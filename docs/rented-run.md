@@ -292,6 +292,9 @@ bucket until you decide.
   # AWS_DEFAULT_REGION='auto'          one to a line
   ```
 
+  Write nothing else into it, and no `export` before a name. The commands below refuse any other file. They name the line,
+  and never show what is in it.
+
 - [ ] In every shell from here on:
 
   ```bash
@@ -299,7 +302,7 @@ bucket until you decide.
   NODE_BIN=$(.venv/bin/python -c 'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])')
   export PATH="$NODE_BIN:$PATH"
   RUN=<run_key>
-  with() ( set -a; . "$1"; set +a; shift; "$@" )      # a credential for one command only
+  with() { python3 -m scripts.with_credentials "$@"; }      # a credential for one command only
   ```
 
 - [ ] Fetch the inputs, then delete that credential file:
@@ -358,9 +361,11 @@ bucket until you decide.
 ### With one command
 
 When the inputs were published with the way the run is started (step 2), this does the fetch of step 4 and all of step 5. It
-needs the two credential files of step 4 and nothing else from there. Afterwards delete `~/inputs-$RUN.env`:
+needs the two credential files of step 4 and nothing else from there. Afterwards delete `~/inputs-<run_key>.env`:
 
 ```bash
+cd ~/areneon
+RUN=<run_key>
 .venv/bin/python -m scripts.continue_run --run-key "$RUN" --manifest-hash <the hash of step 2> \
   --inputs-bucket <inputs bucket> --results-bucket <results bucket>
 ```
@@ -529,7 +534,7 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
 
   ```bash
   RUN=<run_key>
-  with() ( set -a; . "$1"; set +a; shift; "$@" )
+  with() { python3 -m scripts.with_credentials "$@"; }
   with ~/home-$RUN.env node packages/team-dataset/scripts/run-archive.ts pull --run-key "$RUN" --out "runs/$RUN" --bucket <results bucket> --slim
   ```
 

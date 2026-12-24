@@ -174,7 +174,8 @@ export interface BuildRunInputsInput {
 
 /** The files that say how the run is started, by listed path. */
 function startSources(start: RunStart): [string, string | Uint8Array][] {
-  const named = (option: string): boolean => FILLED_IN.some((flag) => option === flag || option.startsWith(`${flag}=`));
+  // A shortened flag too: a parser that completes it would let it win over the one filled in.
+  const named = (option: string): boolean => option.startsWith("--") && FILLED_IN.some((flag) => flag.startsWith(option.split("=", 1)[0] as string));
   if (!Number.isInteger(start.generations) || start.generations < 1 || start.options.some(named)) throw new RunInputError("start_invalid");
   const files: [string, string][] = [[START_LIMITS_FILE, start.limitsFile]];
   if (start.declarationFile !== undefined) files.push([START_DECLARATION_FILE, start.declarationFile]);
