@@ -102,6 +102,9 @@ describe("the run-inputs command", () => {
       ["--limits", list],
       ["--limits", limits, "--", "--run-dir=x"],
       ["--limits", limits, "--", "--config", "x"],
+      ["--limits", limits, "--", "--conf", "x"],
+      ["--limits", limits, "--", "--gen=5"],
+      ["--limits", limits, "--", "--load-processes", "1", "--run-d", "x"],
     ]) {
       const refused = await run([...publishArgs, "--generations", "4", ...start]);
       expect([refused.code, refused.err[0]], start.join(" ")).toEqual([1, expect.stringContaining("start_invalid")]);

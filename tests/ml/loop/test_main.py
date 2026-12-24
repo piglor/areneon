@@ -106,6 +106,18 @@ def test_run_prints_one_canonical_line_and_builds_the_node_player_from_its_flags
     assert (kwargs["policy_workers"], kwargs["game_processes"]) == (1, 1)
 
 
+@pytest.mark.parametrize("short", [["--gen", "5"], ["--run-d", "x"], ["--conf=x"]])
+def test_a_shortened_option_is_a_usage_error(
+    short: list[str], config_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    whole = ["--config", str(config_file), "--run-dir", str(tmp_path / "run")]
+    whole += ["--engine-data", str(DATA), "--generations", "1"]
+    with pytest.raises(SystemExit) as refused:
+        main(["run", *whole, *short])
+    assert refused.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
 def test_worker_and_process_counts_are_flags_of_the_player_not_of_the_config(
     tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,11 @@ from scripts import run_status, start_run
 
 KEY = "a-run"
 MARKER = "do-not-print-me"
+SECRET = f"""AWS_ACCESS_KEY_ID='id'
+AWS_SECRET_ACCESS_KEY='{MARKER}'
+AWS_ENDPOINT_URL='https://a.b'
+AWS_DEFAULT_REGION='auto'
+"""
 BUCKETS = ["--inputs-bucket", "in", "--results-bucket", "out"]
 ARGS = ["--run-key", KEY, "--manifest-hash", "f" * 64, *BUCKETS]
 
@@ -40,7 +46,7 @@ class Machine:
         }
         write(self.root / ".tmp/run-host/installed.json", json.dumps({"node_bin": "/n"}))
         for which in ("inputs", "results"):
-            secret = write(self.home / f"{which}-{KEY}.env", f"AWS_SECRET_ACCESS_KEY='{MARKER}'")
+            secret = write(self.home / f"{which}-{KEY}.env", SECRET)
             secret.chmod(0o600)
 
     @property
@@ -107,6 +113,11 @@ def test_the_two_commands_are_those_that_were_published(
     made = json.loads(said.out)
     assert made["run"][1:3] == ["-m", "scripts.start_run"]
     assert made["run"][-4:] == ["--generations", "12", "--native-play", "a-card"]
+    assert made["push"][1:4] == [
+        "-m",
+        "scripts.with_credentials",
+        f"{machine.home}/results-{KEY}.env",
+    ]
     assert made["push"][-3:] == ["--follow", "--until-generation", "12"]
     assert MARKER not in said.out + said.err + json.dumps(machine.ran)
 
@@ -120,8 +131,9 @@ def test_the_services_start_again_and_hold_no_secret(tmp_path: Path) -> None:
     push = (folder / f"areneon-push-{KEY}.service").read_text()
     assert '"--x" "a \\"b\\" $$c %%d \\\\e"' in run
     assert "RestartPreventExitStatus=2 3 20 21" in run
-    assert "EnvironmentFile" not in run
-    assert f"EnvironmentFile={machine.home}/results-{KEY}.env" in push
+    assert "EnvironmentFile" not in run + push  # systemd would log a line it cannot read
+    assert "with_credentials" not in run
+    assert f'"scripts.with_credentials" "{machine.home}/results-{KEY}.env"' in push
     assert MARKER not in run + push
     for text in (run, push):
         assert "Restart=on-failure" in text
@@ -176,7 +188,7 @@ def test_what_is_missing_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[
     refused(none, "the inputs credential is not there")
     seen = Machine(tmp_path / "seen")
     (seen.home / f"results-{KEY}.env").chmod(0o644)
-    refused(seen, "others can read the results credential")
+    refused(seen, "others can read the credential file")
     other = Machine(tmp_path / "other")
     other.start["format"] = "run-start/2"
     refused(other, "another format")
@@ -199,12 +211,29 @@ def test_a_run_that_plays_is_left_alone(
     assert machine.ran == []
 
 
+@pytest.mark.parametrize("which", ["inputs", "results"])
+def test_a_credential_file_of_another_form_is_refused_before_anything_starts(
+    tmp_path: Path, which: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    machine = Machine(tmp_path)
+    secret = machine.home / f"{which}-{KEY}.env"
+    secret.write_text(SECRET.replace("AWS_SECRET", "export AWS_SECRET"))
+    assert machine.go() == 2
+    said = capfd.readouterr()
+    assert f"line 2 of {secret} begins with `export`" in said.err
+    assert MARKER not in said.out + said.err
+    assert machine.ran == []
+    assert not (machine.home / ".config").exists()
+
+
 def test_a_command_gets_the_credentials_of_its_file_alone(tmp_path: Path) -> None:
-    secret = write(tmp_path / "a file.env", "A_NAME='a value'")
-    shown = cr.shell(["bash", "-c", cr.WITH, "with", str(secret), "printenv", "A_NAME"])
-    assert shown == "a value\n"
+    secret = write(tmp_path / "a file.env", SECRET)
+    secret.chmod(0o600)
+    name = "AWS_SECRET_ACCESS_KEY"
+    begin = [sys.executable, "-m", "scripts.with_credentials", str(secret)]
+    assert cr.shell([*begin, "printenv", name]) == f"{MARKER}\n"
     with pytest.raises(cr.Failed):
-        cr.shell(["printenv", "A_NAME"])
+        cr.shell(["env", "-u", name, "printenv", name])
 
 
 @pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")

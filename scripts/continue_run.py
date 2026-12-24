@@ -12,8 +12,10 @@ The same command for a new machine, for one that restarted and for the first one
 
 The inputs must have been published with the way the run is started (`run-inputs.ts publish --generations N --limits FILE --
 <start options>`). The credentials lie in two files outside the checkout, `~/inputs-KEY.env` and `~/results-KEY.env`
-(`--credentials DIR` for another folder). This program never reads them: a shell or systemd gives them to the one command
-that needs them. Exit code 0: started, or printed; 1: a step failed, its own message is above; 2: refused, the message says why.
+(`--credentials DIR` for another folder). `scripts/with_credentials.py` gives them to the one command that needs them. This
+program only checks the form of the files before it starts anything, and no message holds a value.
+
+Exit code 0: started, or printed; 1: a step failed, its own message is above; 2: refused, the message says why.
 """
 
 # ruff: noqa: E501  (messages and unit lines read better unwrapped)
@@ -31,15 +33,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from scripts import run_host, run_status, start_run
+from scripts import run_host, run_status, start_run, with_credentials
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 INPUTS_COMMAND = "packages/team-dataset/scripts/run-inputs.ts"
 RESULTS_COMMAND = "packages/team-dataset/scripts/run-archive.ts"
 UNITS = ".config/systemd/user"
-#: The credentials of the file "$1", for one command only.
-WITH = 'set -a; . "$1"; set +a; shift; exec "$@"'
 
 
 class Refused(Exception):
@@ -82,12 +82,17 @@ class Place:
         path = self.credentials / f"{which}-{self.key}.env"
         if not path.is_file():
             raise Refused(f"the {which} credential is not there: put it into {path}")
-        if path.stat().st_mode & 0o077:
-            raise Refused(f"others can read the {which} credential: chmod 600 {path}")
+        try:
+            with_credentials.credentials(path)
+        except with_credentials.Refused as exc:
+            raise Refused(str(exc)) from None
         return path
 
     def using(self, which: str, *words: str) -> list[str]:
-        return ["bash", "-c", WITH, "with", str(self.secret(which)), self.node, *words]
+        """A Node command with the credentials of a file, for that command only."""
+        python = str(self.root / ".venv/bin/python")
+        given = ["-m", "scripts.with_credentials", str(self.secret(which))]
+        return [python, *given, self.node, *words]
 
 
 def last_line(text: str) -> dict[str, Any]:
@@ -157,9 +162,9 @@ def commands(place: Place, bucket: str, generations: int | None) -> tuple[list[s
     begin += ["--config", str(place.inputs / "run-config.json")]
     begin += ["--limits", str(place.inputs / "start/limits.json")]
     begin += ["--run-dir", str(place.run), "--generations", until, *map(str, options)]
-    push = [place.node, RESULTS_COMMAND, "push", "--run-dir", str(place.run)]
-    push += ["--bucket", bucket, "--follow", "--until-generation", until]
-    return begin, push
+    words = ["push", "--run-dir", str(place.run), "--bucket", bucket]
+    words += ["--follow", "--until-generation", until]
+    return begin, place.using("results", RESULTS_COMMAND, *words)
 
 
 def quoted(argv: Sequence[str]) -> str:
@@ -188,12 +193,10 @@ def unit(place: Place, what: str, lines: Sequence[str]) -> str:
 
 
 def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[str, str]:
-    secret = str(place.secret("results")).replace("%", "%%")
     exits = "RestartPreventExitStatus=2 3 20 21"  # what the watchdog says is never tried again
     waits = f"until [ -e {shlex.quote(str(place.run / 'run-config.json'))} ]; do sleep 5; done"
     run_lines = [f"ExecStart={quoted(begin)}", "Restart=on-failure", "RestartSec=30", exits]
     push_lines = [
-        f"EnvironmentFile={secret}",
         f"ExecStartPre={quoted(['/bin/bash', '-c', waits])}",
         f"ExecStart={quoted(push)}",
         "TimeoutStartSec=infinity",
@@ -252,6 +255,7 @@ def main(
             run_status.read(Path(f"{place.run}.watch") / "watch.json").get("pid")
         ):
             raise Refused("the run plays here already: `.venv/bin/python -m scripts.run_status`")
+        place.secret("results")  # before anything is fetched or started
         fetch(place, args.inputs_bucket, args.manifest_hash, run)
         declare(place)
         begin, push = commands(place, args.results_bucket, args.generations)
