@@ -260,7 +260,7 @@ def health() -> None:
 
 
 def stand_in() -> dict[str, str]:
-    """What a machine's credential file holds, for a bucket that is a directory."""
+    """A machine's credentials, and what makes its bucket a directory."""
     return {
         "STAND_IN_BUCKET": str(FILES / "bucket"),
         "AWS_ACCESS_KEY_ID": "standin" * 3,
@@ -323,14 +323,20 @@ class Machine:
         self.argv += ["--manifest-hash", pin, "--credentials", str(FILES)]
         self.argv += ["--inputs-bucket", "a-stand-in", "--results-bucket", "a-stand-in"]
         self.argv += [] if services else ["--no-service"]
-        text = "".join(f"{name}='{value}'\n" for name, value in stand_in().items())
+        made = stand_in()
+        text = "".join(f"{n}='{value}'\n" for n, value in made.items() if n.startswith("AWS_"))
+        self.bucket = {n: value for n, value in made.items() if not n.startswith("AWS_")}
+        if services:
+            words = [f"{n}={value}" for n, value in self.bucket.items()]
+            sh("systemctl", "--user", "set-environment", *words)
         for which in ("inputs", "results"):
             path = FILES / f"{which}-{MOVED}.env"
             path.write_text(text)
             path.chmod(0o600)
 
     def ask(self) -> subprocess.CompletedProcess[str]:
-        done = subprocess.run(self.argv, check=False, capture_output=True, text=True)
+        env = {**os.environ, **self.bucket}
+        done = subprocess.run(self.argv, check=False, env=env, capture_output=True, text=True)
         say(f"continue_run ended with {done.returncode}:\n{done.stderr}")
         return done
 
@@ -340,17 +346,17 @@ class Machine:
             raise SystemExit("rehearsal: the run was not started")
         if not self.services:
             made = json.loads(done.stdout)
-            self.spawn(made["run"], {})
+            self.spawn(made["run"])
             until("the run has begun", (MOVED_RUN / "run-config.json").exists)
-            self.spawn(made["push"], stand_in())
+            self.spawn(made["push"])
         return done.stderr
 
-    def spawn(self, argv: list[str], env: dict[str, str]) -> None:
+    def spawn(self, argv: list[str]) -> None:
         with (FILES / f"moved-{len(self.children)}.log").open("wb") as log:
             self.children.append(
                 subprocess.Popen(
                     argv,
-                    env={**os.environ, **env},
+                    env={**os.environ, **self.bucket},
                     stdout=log,
                     stderr=log,
                     start_new_session=True,

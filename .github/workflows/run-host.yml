@@ -26,6 +26,7 @@ on:
       - scripts/run_host.py
       - scripts/setup-run-host.sh
       - scripts/start_run.py
+      - scripts/with_credentials.py
       - packages/team-dataset/scripts/run-archive.ts
       - packages/team-dataset/scripts/run-inputs.ts
       - packages/team-dataset/test/stand-in-bucket.ts
