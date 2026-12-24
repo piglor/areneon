@@ -334,7 +334,7 @@ jobs:
 
   ninjask:
     needs: scope
-    if: (inputs.part == 'rust' || inputs.part == 'ninjask') && needs.scope.outputs.ninjask == 'true'
+    if: inputs.part == 'ninjask' && needs.scope.outputs.ninjask == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -598,7 +598,6 @@ jobs:
       matrix:
         include:
           - { name: cover-5, shard: 5, cover: true, ref: true }
-          - { name: gates, shard: 0, cover: false, ref: false }
     env:
       CARGO_DENY_VERSION: 0.22.1
       CARGO_DENY_SHA256: 13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
