@@ -4,7 +4,7 @@ name: ci
 on:
   workflow_dispatch:
     inputs:
-      part: {type: choice, options: [rust, ninjask, suites], default: rust}
+      part: {type: choice, options: [rust, ninjask, ts, python], default: rust}
       cap: {type: string, default: "2", description: "matrix jobs at a time, per matrix"}
 
 permissions:
@@ -82,8 +82,8 @@ jobs:
           grep -q "^superseded=" "$GITHUB_OUTPUT" || echo "superseded=false" >> "$GITHUB_OUTPUT"
 
   python-static:
-    needs: [scope, python-test, ts-test]
-    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.py_static == 'true' }}
+    needs: [scope, python-test]
+    if: ${{ !cancelled() && inputs.part == 'python' && needs.scope.outputs.py_static == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,12 +110,12 @@ jobs:
 
   python-test:
     needs: scope
-    if: inputs.part == 'suites' && needs.scope.outputs.py == 'true'
+    if: inputs.part == 'python' && needs.scope.outputs.py == 'true'
     runs-on: ubuntu-24.04
     # A shard takes about 15 minutes; a slow runner has taken 1.6 times as long. Anything near this is stuck.
     timeout-minutes: 35
     strategy:
-      max-parallel: ${{ 1 }}
+      max-parallel: ${{ fromJSON(inputs.cap) }}
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
@@ -152,7 +152,7 @@ jobs:
 
   python-coverage:
     needs: [scope, python-test]
-    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.py == 'true' }}
+    if: ${{ !cancelled() && inputs.part == 'python' && needs.scope.outputs.py == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,8 +175,8 @@ jobs:
           uv run --no-project --python 3.12 --with "coverage==$version" coverage report --show-missing --fail-under=90
 
   ts-static:
-    needs: [scope, python-test, ts-test]
-    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.ts_static == 'true' }}
+    needs: [scope, ts-test]
+    if: ${{ !cancelled() && inputs.part == 'ts' && needs.scope.outputs.ts_static == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,7 +218,7 @@ jobs:
 
   ts-test:
     needs: scope
-    if: inputs.part == 'suites' && needs.scope.outputs.ts == 'true'
+    if: inputs.part == 'ts' && needs.scope.outputs.ts == 'true'
     runs-on: ubuntu-24.04
     strategy:
       max-parallel: ${{ fromJSON(inputs.cap) }}
@@ -294,7 +294,7 @@ jobs:
 
   ts-coverage:
     needs: [scope, ts-test]
-    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.ts == 'true' }}
+    if: ${{ !cancelled() && inputs.part == 'ts' && needs.scope.outputs.ts == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -334,7 +334,7 @@ jobs:
 
   ninjask:
     needs: scope
-    if: inputs.part != 'suites' && needs.scope.outputs.ninjask == 'true'
+    if: (inputs.part == 'rust' || inputs.part == 'ninjask') && needs.scope.outputs.ninjask == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
