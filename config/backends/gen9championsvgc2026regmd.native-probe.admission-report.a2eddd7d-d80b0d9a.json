@@ -1,0 +1,612 @@
+{
+  "admission_hash": "f3ff03358cdaf6032133c5aa70d32c99fe05ceb516742da996b8338d14fb7ec0",
+  "corpus": {
+    "id": "fresh-9d1c2ed029d109a3",
+    "first_battle": 100000,
+    "feature_sets": [
+      "probe-damage/2",
+      "probe-damage/4",
+      "probe-damage-sheet/1"
+    ],
+    "pool_hash": "fbbb0ad55fc7138fae8158506513f97a29f56931135a55f4f46924eba42ac8d2"
+  },
+  "differing": [],
+  "fresh": {
+    "battles": 8232,
+    "queries": 2890425,
+    "answered": 2400000,
+    "differences": 0,
+    "note_differences": {},
+    "count_mismatches": 0
+  },
+  "by_sheets": {
+    "closed": {
+      "battles": 4116,
+      "issued": 2086444,
+      "taken": 1731102,
+      "refused": 0,
+      "mega_defenders": 139671,
+      "defenders_with_status": 110357,
+      "defender_items": 178,
+      "defender_abilities": 222,
+      "forms": {
+        "aegislashblade": {
+          "attacker": 1243,
+          "defender": 1098
+        },
+        "castformrainy": {
+          "attacker": 47,
+          "defender": 45
+        },
+        "castformsnowy": {
+          "attacker": 146,
+          "defender": 177
+        },
+        "castformsunny": {
+          "attacker": 213,
+          "defender": 203
+        },
+        "cherrimsunshine": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "cramorantgorging": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "cramorantgulping": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "darmanitangalarzen": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "darmanitanzen": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "eiscuenoice": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "groudonprimal": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "kyogreprimal": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "meloettapirouette": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "mimikyubusted": {
+          "attacker": 2602,
+          "defender": 1762
+        },
+        "mimikyubustedtotem": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "miniormeteor": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "morpekohangry": {
+          "attacker": 627,
+          "defender": 780
+        },
+        "necrozmaultra": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerponcornerstonetera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerponhearthflametera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerpontealtera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerponwellspringtera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "palafinhero": {
+          "attacker": 1718,
+          "defender": 763
+        },
+        "ramnarokradiant": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "terapagosstellar": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "terapagosterastal": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "toxtricitylowkeygmax": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "urshifurapidstrikegmax": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "wishiwashischool": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "zaciancrowned": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "zamazentacrowned": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "zygardecomplete": {
+          "attacker": 0,
+          "defender": 0
+        }
+      }
+    },
+    "open": {
+      "battles": 4116,
+      "issued": 803981,
+      "taken": 668898,
+      "refused": 0,
+      "mega_defenders": 76374,
+      "defenders_with_status": 65037,
+      "defender_items": 178,
+      "defender_abilities": 221,
+      "forms": {
+        "aegislashblade": {
+          "attacker": 1274,
+          "defender": 1196
+        },
+        "castformrainy": {
+          "attacker": 102,
+          "defender": 128
+        },
+        "castformsnowy": {
+          "attacker": 169,
+          "defender": 151
+        },
+        "castformsunny": {
+          "attacker": 136,
+          "defender": 104
+        },
+        "cherrimsunshine": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "cramorantgorging": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "cramorantgulping": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "darmanitangalarzen": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "darmanitanzen": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "eiscuenoice": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "groudonprimal": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "kyogreprimal": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "meloettapirouette": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "mimikyubusted": {
+          "attacker": 1282,
+          "defender": 1446
+        },
+        "mimikyubustedtotem": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "miniormeteor": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "morpekohangry": {
+          "attacker": 618,
+          "defender": 832
+        },
+        "necrozmaultra": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerponcornerstonetera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerponhearthflametera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerpontealtera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "ogerponwellspringtera": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "palafinhero": {
+          "attacker": 837,
+          "defender": 658
+        },
+        "ramnarokradiant": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "terapagosstellar": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "terapagosterastal": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "toxtricitylowkeygmax": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "urshifurapidstrikegmax": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "wishiwashischool": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "zaciancrowned": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "zamazentacrowned": {
+          "attacker": 0,
+          "defender": 0
+        },
+        "zygardecomplete": {
+          "attacker": 0,
+          "defender": 0
+        }
+      }
+    }
+  },
+  "left_out": {
+    "known_errors": [],
+    "record_hash": "ab18bed3b9bb2d118ce9799edd003b324e38ae5f4d627fa55221a1d4c6327ec5",
+    "queries": 0,
+    "by_entity": {},
+    "explained": {},
+    "unexplained": []
+  },
+  "classes": {
+    "format": "native-probe-classes/1",
+    "backend_commit": "d80b0d9a892344ea63332bf6d1b5ede30654671d",
+    "record_hash": "ab18bed3b9bb2d118ce9799edd003b324e38ae5f4d627fa55221a1d4c6327ec5",
+    "shards": 3,
+    "asked": {
+      "user-item": 48081,
+      "user-ability": 23290,
+      "user-mega": 6127,
+      "target-item": 31620,
+      "target-ability": 72420,
+      "target-mega": 30260,
+      "target-item-low": 63240,
+      "target-ability-low": 144840,
+      "target-mega-low": 60520,
+      "user-condition": 65208,
+      "target-condition": 189600,
+      "ability-pair": 179772,
+      "user-declared": 107000,
+      "target-declared": 107000,
+      "suppressed": 121633,
+      "mega-declared": 37914,
+      "speed-order": 107082
+    },
+    "compared": {
+      "user-item": 47709,
+      "user-ability": 23282,
+      "user-mega": 6127,
+      "target-item": 31434,
+      "target-ability": 71994,
+      "target-mega": 30082,
+      "target-item-low": 62868,
+      "target-ability-low": 143988,
+      "target-mega-low": 60164,
+      "user-condition": 65040,
+      "target-condition": 189103,
+      "ability-pair": 179772,
+      "user-declared": 106700,
+      "target-declared": 106700,
+      "suppressed": 121025,
+      "mega-declared": 37914,
+      "speed-order": 104659
+    },
+    "abstained": {
+      "user-item": 372,
+      "user-ability": 8,
+      "target-item": 186,
+      "target-ability": 426,
+      "target-mega": 178,
+      "target-item-low": 372,
+      "target-ability-low": 852,
+      "target-mega-low": 356,
+      "user-condition": 168,
+      "target-condition": 497,
+      "user-declared": 300,
+      "target-declared": 300,
+      "suppressed": 608,
+      "speed-order": 2423
+    },
+    "explained": {},
+    "unexplained": []
+  },
+  "regression": {
+    "random": {
+      "battles": 40,
+      "queries": {
+        "stats": 993,
+        "damage": 14118,
+        "speed_order": 8592
+      },
+      "answered": {
+        "stats": 993,
+        "damage": 14118,
+        "speed_order": 8502
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:focuspunch": 52,
+        "move:counter": 20,
+        "move:mirrorcoat": 18
+      }
+    },
+    "random-probe-damage-4": {
+      "battles": 40,
+      "queries": {
+        "stats": 983,
+        "damage": 8129
+      },
+      "answered": {
+        "stats": 983,
+        "damage": 8129
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "random-probe-damage-sheet-1": {
+      "battles": 40,
+      "queries": {
+        "stats": 983,
+        "damage": 8129
+      },
+      "answered": {
+        "stats": 983,
+        "damage": 8129
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "search-fidelity": {
+      "battles": 191,
+      "queries": {
+        "stats": 4074,
+        "damage": 72508,
+        "speed_order": 43684
+      },
+      "answered": {
+        "stats": 4074,
+        "damage": 72496,
+        "speed_order": 42563
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:focuspunch": 467,
+        "move:counter": 310,
+        "move:mirrorcoat": 286,
+        "state:status:slp": 56,
+        "move:chillyreception": 10,
+        "move:shellsidearm": 4
+      }
+    },
+    "search-fidelity-probe-damage-4": {
+      "battles": 191,
+      "queries": {
+        "stats": 4059,
+        "damage": 42371
+      },
+      "answered": {
+        "stats": 4059,
+        "damage": 42363
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:shellsidearm": 4,
+        "state:status:slp": 4
+      }
+    },
+    "search-fidelity-probe-damage-sheet-1": {
+      "battles": 191,
+      "queries": {
+        "stats": 4059,
+        "damage": 42371
+      },
+      "answered": {
+        "stats": 4059,
+        "damage": 42363
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:shellsidearm": 4,
+        "state:status:slp": 4
+      }
+    },
+    "unavailable": {
+      "battles": 2,
+      "queries": {
+        "stats": 45,
+        "damage": 948,
+        "speed_order": 580
+      },
+      "answered": {
+        "stats": 45,
+        "damage": 948,
+        "speed_order": 580
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "unavailable-probe-damage-4": {
+      "battles": 2,
+      "queries": {
+        "stats": 43,
+        "damage": 529
+      },
+      "answered": {
+        "stats": 43,
+        "damage": 529
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "unavailable-probe-damage-sheet-1": {
+      "battles": 2,
+      "queries": {
+        "stats": 43,
+        "damage": 529
+      },
+      "answered": {
+        "stats": 43,
+        "damage": 529
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "targeted": {
+      "battles": 0,
+      "queries": {
+        "damage": 13
+      },
+      "answered": {
+        "damage": 11
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:shellsidearm": 1,
+        "state:status:slp": 1
+      }
+    },
+    "interaction-sweep": {
+      "battles": 0,
+      "queries": {
+        "damage": 16156
+      },
+      "answered": {
+        "damage": 16156
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "move-sweep": {
+      "battles": 0,
+      "queries": {
+        "damage": 12400
+      },
+      "answered": {
+        "damage": 12302
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:aurawheel": 40,
+        "state:status:slp": 38,
+        "move:shellsidearm": 20
+      }
+    },
+    "speed-sweep-20261125": {
+      "battles": 0,
+      "queries": {
+        "speed_order": 20000
+      },
+      "answered": {
+        "speed_order": 19288
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:focuspunch": 192,
+        "move:counter": 144,
+        "state:status:slp": 127,
+        "state:fractional_priority": 90,
+        "state:status:par": 30,
+        "move:mirrorcoat": 29,
+        "state:status:frz": 28,
+        "state:status:brn": 27,
+        "state:status:tox": 23,
+        "state:status:psn": 22
+      }
+    }
+  },
+  "entities": {
+    "listed": 1359,
+    "admitted": 1335,
+    "by_kind": {
+      "ability": 224,
+      "field": 1,
+      "item": 178,
+      "kind": 3,
+      "move": 499,
+      "side": 4,
+      "species": 412,
+      "status": 6,
+      "terrain": 4,
+      "weather": 4
+    }
+  },
+  "pairs": {
+    "listed": 63295,
+    "admitted": 63256
+  },
+  "revoked": 0
+}

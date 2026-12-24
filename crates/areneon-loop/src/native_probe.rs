@@ -49,7 +49,7 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The suffix of the native ledgers of the live pins (`config/backends/<format>.native-probe.admission.<suffix>.jsonl`): the Showdown
 /// commit then the fork's, eight hex digits each. A pin bump moves this one line (a TypeScript test holds it to the pins).
-pub const LEDGER_SUFFIX: &str = "a2eddd7d-0d65a684";
+pub const LEDGER_SUFFIX: &str = "a2eddd7d-d80b0d9a";
 /// Linux's `O_NONBLOCK`, for opening a pipe's write end before its reader exists.
 const O_NONBLOCK: i32 = 0o4000;
 
