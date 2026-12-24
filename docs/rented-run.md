@@ -167,7 +167,7 @@ little cheaper than the timed one.
 | `K` | Runs side by side. 1 means one after the other |
 | Hours | The most hours one run may take (`max_hours`), and the most the whole rental may take: the runs, the final matches and the 50,000 battles of step 9, whose hours are known only after a sample |
 | Money | The most the whole rental may cost: hours times the hourly price, storage and traffic included |
-| Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted |
+| Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted. For Google Cloud see `docs/run-host.md` |
 
 **What to rent:** Linux x86-64, glibc 2.35 or newer (Ubuntu 22.04 or later), an NVIDIA GPU with driver 580 or newer installed.
 
@@ -371,6 +371,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | --- | --- |
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on with the command that `.venv/bin/python -m scripts.run_status` prints, once the cause is dealt with, or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
+| The machine was restarted, also by the provider | Start the push again (step 5): it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
 | The machine is gone | Rent another, do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
