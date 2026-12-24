@@ -37,6 +37,13 @@ describe("mechanicsEntities", () => {
     ]);
     expect(mechanicsEntities({ ...damage, weather: null, trick_room: false, terrain: "electricterrain", side_conditions: [], slot_conditions: [], mons: [mon("a")], used_moves: [] })).toEqual(["ability:aability", "kind:damage", "species:a", "terrain:electricterrain"]);
   });
+  it("counts a damage query with the steps before the damage as a kind of its own, and nothing else of it differently", () => {
+    const own = (ids: string[]) => ids.map((one) => (one === "kind:damage" ? "kind:damage_hit_steps" : one));
+    const steps: MechanicsDescriptor = { ...damage, hit_steps: true };
+    expect(mechanicsEntities(steps)).toEqual(own(mechanicsEntities(damage)));
+    expect(mechanicsExercised(steps, computed("damage"))).toEqual(own(mechanicsExercised(damage, computed("damage"))));
+    expect(mechanicsExercised(steps, of("refused"))).toEqual(["kind:damage_hit_steps"]);
+  });
   it("refuses an id that is not an engine id", () => {
     expect(() => mechanicsEntities({ ...damage, used_moves: ["Earthquake"] })).toThrow(EntityError);
   });

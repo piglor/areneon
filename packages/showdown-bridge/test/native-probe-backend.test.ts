@@ -8,6 +8,7 @@ import type { Engine, PokemonSet } from "../src/engine.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
 import { loadEngine } from "../src/index.ts";
+import { queryFacts } from "../src/differential-probe.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
@@ -171,6 +172,17 @@ describe("the backend behind the probe's interface", () => {
     expect(damage).toMatchObject({ ok: true, result: { kind: "unsupported", reason: "query_kind", position: null } });
     expect(refused).toMatchObject({ ok: true, result: { kind: "refused", code: "invalid_set", position: 0 } });
     expect(b.counts.unsupported).toBe(1);
+  });
+
+  it("leaves a query that asks for the steps before the damage to the pinned probe, and a ledger counts it as a kind of its own", () => {
+    const plain = query("damage");
+    const steps = { ...plain, query: { ...plain.query, hit_steps: true } } as ParsedMechanicsQuery;
+    const out = stand("plain").run([steps])[0] as { error: NativeAbstain };
+    expect(out.error.entity).toBe("query:hit_steps");
+    expect(nativeCase({ engine, config }, steps)).toBeNull();
+    const facts = queryFacts(engine);
+    expect(facts.describe(plain)).not.toHaveProperty("hit_steps");
+    expect(facts.describe(steps)).toEqual({ ...facts.describe(plain), hit_steps: true });
   });
 
   it("abstains on a history block and on a set the native dex does not know", () => {
