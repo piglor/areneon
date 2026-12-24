@@ -1,0 +1,222 @@
+"""scripts/continue_run.py: one command for a new machine, a restarted one and the first one."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts import continue_run as cr
+from scripts import run_status, start_run
+
+KEY = "a-run"
+MARKER = "do-not-print-me"
+BUCKETS = ["--inputs-bucket", "in", "--results-bucket", "out"]
+ARGS = ["--run-key", KEY, "--manifest-hash", "f" * 64, *BUCKETS]
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+class Machine:
+    """A set-up machine whose commands are recorded, and leave behind what the real ones do."""
+
+    def __init__(self, tmp: Path, stored: int = 0) -> None:
+        self.root, self.home, self.stored = tmp / "areneon", tmp / "home", stored
+        self.ran: list[list[str]] = []
+        self.fails: str | None = None
+        self.start: dict[str, Any] = {
+            "format": "run-start/1",
+            "generations": 40,
+            "options": ["--native-play", "a-card"],
+        }
+        write(self.root / ".tmp/run-host/installed.json", json.dumps({"node_bin": "/n"}))
+        for which in ("inputs", "results"):
+            secret = write(self.home / f"{which}-{KEY}.env", f"AWS_SECRET_ACCESS_KEY='{MARKER}'")
+            secret.chmod(0o600)
+
+    @property
+    def inputs(self) -> Path:
+        return self.root / ".tmp/inputs" / KEY
+
+    @property
+    def run_dir(self) -> Path:
+        return self.root / ".tmp/runs" / KEY
+
+    def commit(self, *generations: int) -> None:
+        for g in generations:
+            (self.run_dir / f"generations/g{g:06d}").mkdir(parents=True)
+
+    def run(self, argv: Sequence[str]) -> str:
+        words = list(argv)
+        self.ran.append(words)
+        if self.fails is not None and self.fails in words:
+            raise cr.Failed
+        if "fetch" in words:
+            write(self.inputs / "run-config.json", "{}")
+            write(self.inputs / "start/options.json", json.dumps(self.start))
+            write(self.inputs / "start/limits.json", "{}")
+        if "pull" in words:
+            self.commit(*range(self.stored))
+        return f'{{"generations":{self.stored},"delete_denied":true}}\n' if "check" in words else ""
+
+    def go(self, *more: str) -> int:
+        return cr.main([*ARGS, *more], root=self.root, home=self.home, run=self.run)
+
+    def did(self) -> list[str]:
+        """The steps by one word each."""
+        names = ("fetch", "check", "pull", "--check-only", "enable-linger", "restart")
+        return [name for words in self.ran for name in names if name in words]
+
+
+def test_the_first_machine_a_new_one_and_a_restarted_one_take_the_same_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = Machine(tmp_path / "first")
+    assert first.go() == 0
+    assert first.did() == ["fetch", "check", "--check-only", "enable-linger", "restart"]
+
+    new = Machine(tmp_path / "new", stored=3)
+    assert new.go() == 0
+    assert new.did() == ["fetch", "check", "pull", "--check-only", "enable-linger", "restart"]
+    pull = next(words for words in new.ran if "pull" in words)
+    assert pull[pull.index("--out") + 1] == str(new.run_dir)
+
+    new.ran.clear()
+    new.commit(3)  # one more, not stored yet
+    assert new.go() == 0
+    assert new.did() == ["check", "--check-only", "enable-linger", "restart"]
+    assert "with 4 generations (3 of them in the bucket)" in capsys.readouterr().err
+
+
+def test_the_two_commands_are_those_that_were_published(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine = Machine(tmp_path)
+    assert machine.go("--no-service", "--generations", "12") == 0
+    assert machine.did() == ["fetch", "check", "--check-only"]
+    said = capsys.readouterr()
+    made = json.loads(said.out)
+    assert made["run"][1:3] == ["-m", "scripts.start_run"]
+    assert made["run"][-4:] == ["--generations", "12", "--native-play", "a-card"]
+    assert made["push"][-3:] == ["--follow", "--until-generation", "12"]
+    assert MARKER not in said.out + said.err + json.dumps(machine.ran)
+
+
+def test_the_services_start_again_and_hold_no_secret(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.start["options"] = ["--x", 'a "b" $c %d \\e']
+    assert machine.go() == 0
+    folder = machine.home / ".config/systemd/user"
+    run = (folder / f"areneon-run-{KEY}.service").read_text()
+    push = (folder / f"areneon-push-{KEY}.service").read_text()
+    assert '"--x" "a \\"b\\" $$c %%d \\\\e"' in run
+    assert "RestartPreventExitStatus=2 3 20 21" in run
+    assert "EnvironmentFile" not in run
+    assert f"EnvironmentFile={machine.home}/results-{KEY}.env" in push
+    assert MARKER not in run + push
+    for text in (run, push):
+        assert "Restart=on-failure" in text
+        assert "WantedBy=default.target" in text
+
+
+def test_the_declaration_goes_where_the_start_looks_for_it_and_over_no_other(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine = Machine(tmp_path)
+    assert machine.go() == 0
+    assert not (machine.root / start_run.EXPERIMENT).exists()
+    write(machine.inputs / "start/declaration.json", '{"a": 1}')
+    assert machine.go() == 0
+    assert machine.go() == 0
+    assert (machine.root / start_run.EXPERIMENT).read_text() == '{"a": 1}'
+    write(machine.root / start_run.EXPERIMENT, '{"a": 2}')
+    assert machine.go() == 2
+    assert "another declaration" in capsys.readouterr().err
+
+
+def test_an_older_machine_that_comes_back_does_not_play_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine = Machine(tmp_path, stored=5)
+    machine.commit(0, 1, 2)
+    assert machine.go() == 2
+    assert "another machine went on with it" in capsys.readouterr().err
+    assert "--check-only" not in machine.did()
+
+
+@pytest.mark.parametrize("step", ["fetch", "check", "pull", "--check-only", "restart"])
+def test_a_step_that_fails_ends_the_command(tmp_path: Path, step: str) -> None:
+    machine = Machine(tmp_path, stored=2)
+    machine.fails = step
+    assert machine.go() == 1
+    assert machine.did()[-1] == step
+
+
+def test_what_is_missing_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def refused(machine: Machine, words: str, *more: str) -> None:
+        assert machine.go(*more) == 2
+        assert words in capsys.readouterr().err
+        assert "restart" not in machine.did()
+
+    refused(Machine(tmp_path / "key"), "not a run key", "--run-key", "../x")
+    bare = Machine(tmp_path / "bare")
+    (bare.root / ".tmp/run-host/installed.json").unlink()
+    refused(bare, "not set up")
+    none = Machine(tmp_path / "none")
+    (none.home / f"inputs-{KEY}.env").unlink()
+    refused(none, "the inputs credential is not there")
+    seen = Machine(tmp_path / "seen")
+    (seen.home / f"results-{KEY}.env").chmod(0o644)
+    refused(seen, "others can read the results credential")
+    other = Machine(tmp_path / "other")
+    other.start["format"] = "run-start/2"
+    refused(other, "another format")
+    old = Machine(tmp_path / "old")
+    write(old.inputs / "run-config.json", "{}")
+    refused(old, "publish the inputs with --generations")
+    listed = Machine(tmp_path / "listed")
+    write(listed.inputs / "start/options.json", "[]")
+    refused(listed, "not a JSON object")
+
+
+def test_a_run_that_plays_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine = Machine(tmp_path)
+    write(Path(f"{machine.run_dir}.watch") / "watch.json", '{"pid": 7}')
+    monkeypatch.setattr(run_status, "watching", lambda pid: pid == 7)
+    assert machine.go() == 2
+    assert "plays here already" in capsys.readouterr().err
+    assert machine.ran == []
+
+
+def test_a_command_gets_the_credentials_of_its_file_alone(tmp_path: Path) -> None:
+    secret = write(tmp_path / "a file.env", "A_NAME='a value'")
+    shown = cr.shell(["bash", "-c", cr.WITH, "with", str(secret), "printenv", "A_NAME"])
+    assert shown == "a value\n"
+    with pytest.raises(cr.Failed):
+        cr.shell(["printenv", "A_NAME"])
+
+
+@pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")
+def test_systemd_reads_the_units(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    for path in (machine.root / ".venv/bin/python", tmp_path / "n/node"):
+        write(path, "#!/bin/sh\n").chmod(0o755)
+    installed = json.dumps({"node_bin": str(tmp_path / "n")})
+    write(machine.root / ".tmp/run-host/installed.json", installed)
+    assert machine.go() == 0
+    files = sorted(str(p) for p in (machine.home / ".config/systemd/user").iterdir())
+    done = subprocess.run(
+        ["systemd-analyze", "verify", "--user", *files], capture_output=True, text=True, check=False
+    )
+    assert [line for line in done.stderr.splitlines() if "areneon-" in line] == []

@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InMemoryObjectStore, type ObjectLayout, type ObjectStore, ObjectStoreError, type R2Settings } from "@areneon/object-store";
 import { afterAll, describe, expect, it } from "vitest";
 import { type RunInputsDeps, runInputsCli } from "../src/run-inputs-cli.ts";
-import { DATASET_DIR, RUN_CONFIG_FILE, runInputLayout } from "../src/run-inputs.ts";
+import { DATASET_DIR, RUN_CONFIG_FILE, runInputLayout, START_DECLARATION_FILE, START_LIMITS_FILE, START_OPTIONS_FILE } from "../src/run-inputs.ts";
 import { COMMIT, configFor, configText, removeDir, RUN_KEY, scratchDir, SOURCE } from "./run-inputs-support.ts";
 import { engine } from "./support.ts";
 
@@ -69,6 +69,43 @@ describe("the run-inputs command", () => {
     expect(JSON.parse(fetched.out[0] as string)).toMatchObject({ manifest_hash: summary.manifest_hash, dataset_dir: join(out, DATASET_DIR), files: summary.files });
     expect(existsSync(join(out, RUN_CONFIG_FILE))).toBe(true);
     noMarkers(fetched);
+  });
+
+  it("publishes how the run is started when it is told, and nothing more when it is not", async () => {
+    const limits = join(scratch, "limits.json");
+    const declaration = join(scratch, "declaration.json");
+    writeFileSync(limits, '{"max_hours": 3}');
+    writeFileSync(declaration, '{"run_config_hashes": {}}');
+    const plain = JSON.parse((await harness().run(publishArgs)).out[0] as string) as { files: number };
+    const told = harness();
+    const published = await told.run([...publishArgs, "--generations", "40", "--limits", limits, "--declaration", declaration, "--", "--native-play", "a-card", "--prune-keep", "2"]);
+    expect(published.err).toEqual([]);
+    const summary = JSON.parse(published.out[0] as string) as { files: number; manifest_hash: string };
+    expect(summary.files).toBe(plain.files + 3);
+    rmSync(FETCHED, { recursive: true, force: true });
+    expect((await told.run(["fetch", "--run-key", RUN_KEY, "--out", FETCHED, "--bucket", BUCKET, "--manifest-hash", summary.manifest_hash])).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(FETCHED, START_OPTIONS_FILE), "utf8"))).toEqual({ format: "run-start/1", generations: 40, options: ["--native-play", "a-card", "--prune-keep", "2"] });
+    expect(readFileSync(join(FETCHED, START_LIMITS_FILE), "utf8")).toBe('{"max_hours": 3}');
+    expect(existsSync(join(FETCHED, START_DECLARATION_FILE))).toBe(true);
+  });
+
+  it("refuses a start that is not whole, or that says what the machine says itself", async () => {
+    const limits = join(scratch, "limits-2.json");
+    writeFileSync(limits, "{}");
+    const { run } = harness();
+    for (const start of [["--generations", "40"], ["--limits", limits], ["--generations", "0", "--limits", limits], ["--", "--profile"]]) expect((await run([...publishArgs, ...start])).code, start.join(" ")).toBe(2);
+    expect((await run(["fetch", "--run-key", RUN_KEY, "--out", FETCHED, "--bucket", BUCKET, "--no-pin", "--generations", "4", "--limits", limits])).code).toBe(2);
+    const list = join(scratch, "list.json");
+    writeFileSync(list, "[]");
+    for (const start of [
+      ["--limits", join(scratch, "none.json")],
+      ["--limits", list],
+      ["--limits", limits, "--", "--run-dir=x"],
+      ["--limits", limits, "--", "--config", "x"],
+    ]) {
+      const refused = await run([...publishArgs, "--generations", "4", ...start]);
+      expect([refused.code, refused.err[0]], start.join(" ")).toEqual([1, expect.stringContaining("start_invalid")]);
+    }
   });
 
   it("exits 1 with the code of a refusal and a fixed message, and leaves no directory", async () => {
