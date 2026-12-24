@@ -377,6 +377,17 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
 
+**Is a run that went on elsewhere still the same run?** Nothing is lost: it starts from the exact weights, optimiser state
+and random numbers of its last stored generation, and refuses to start when their hash is not the stored one. When the
+training runs on the processor, the rest of the run is then the same to the last bit. When it runs on a GPU, that is not
+promised: a GPU may round differently from one time to the next, so the later weights can differ slightly from those of a run
+that was never stopped. It is still a valid run. Do not compare the hashes of later generations then. Compare these:
+
+- the run config's hash and the hash of the state it went on from: equal;
+- the next generation's games, seeds and teams: equal;
+- the losses, KL and game lengths in the train reports and metrics: about as far apart as those of two runs that went on from
+  the same state.
+
 ## 7. End a run
 
 - [ ] After a stop by the watchdog or the last generation the push ends by itself. After you stopped the run yourself it

@@ -118,7 +118,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     root = mkdtempSync(join(tmpdir(), "lost-often-"));
     machine = join(root, "machine");
     args.push("-I", "-m", "areneon_ml.loop", "run", "--config", join(machine, "inputs/run-config.json"), "--run-dir", runDir());
-    args.push("--engine-data", engineDataPath(ACTIVE_FORMAT), "--generations", String(GENERATIONS), "--node", process.execPath, "--worker-python", PYTHON);
+    args.push("--engine-data", engineDataPath(ACTIVE_FORMAT), "--generations", String(GENERATIONS), "--node", process.execPath, "--worker-python", PYTHON, "--keep-records");
     const config = join(root, "config.json");
     writeFileSync(config, configText(configFor(join(machine, "inputs/dataset"))));
     inputs = new InMemoryObjectStore(runInputLayout(RUN_KEY));
@@ -151,5 +151,32 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     // And the copy outside is that run too.
     await pull(bucket);
     expect(tree(), said).toEqual(uninterrupted);
+    lose();
   }, 600_000);
+
+  it("goes on when the push first ran after the run had ended, and the machine is lost while it catches up", async () => {
+    await fetchInputs();
+    execFileSync(PYTHON, args, { env, stdio: "ignore" });
+    const bucket = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
+    put(`${runDir()}.watch`, "watch.json", watchState());
+    const run = await openRun(runDir());
+    const watch = await WatchLog.open(bucket, run);
+    await watch.push();
+    const store: ObjectStore = {
+      putIfAbsent: async (key, body) => {
+        if ((await bucket.list(indexesPrefix(RUN_KEY))).length === 2) throw new Error(LOST);
+        await bucket.putIfAbsent(key, body);
+      },
+      get: (key) => bucket.get(key),
+      head: (key) => bucket.head(key),
+      list: (prefix) => bucket.list(prefix),
+      overwriteCurrent: (body) => bucket.overwriteCurrent(body),
+    };
+    await expect(pushCommitted(store, run, { watch: watch.newest?.sequence ?? null })).rejects.toThrow(LOST);
+    lose();
+    await fetchInputs();
+    await pull(bucket);
+    execFileSync(PYTHON, args, { env, stdio: "ignore" });
+    expect(tree()).toEqual(uninterrupted);
+  }, 300_000);
 });
