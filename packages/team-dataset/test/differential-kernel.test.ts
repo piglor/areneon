@@ -9,11 +9,11 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { admissionHash, admissionLines, type Backend, freshSeed, MIN_FRESH_ITEMS, readAdmissionLines, readBackendAdmission } from "@areneon/differential";
-import { ACTIVE_FORMAT, abstained, goldenTeamVocabulary, KERNEL_LEDGER_SUFFIX, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled, teamFixtures } from "@areneon/showdown-bridge";
+import { admissionHash, admissionLines, admissionRouter, type Backend, freshSeed, mechanicsEntities, MIN_FRESH_ITEMS, readAdmissionLines, readBackendAdmission } from "@areneon/differential";
+import { ACTIVE_FORMAT, abstained, goldenTeamVocabulary, KERNEL_LEDGER_SUFFIX, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, queryFacts, type Settled, teamFixtures } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA } from "../src/differential-mechanics.ts";
-import { freshBattle, importsKernel, interactionSweep, kernelSpecs, targetedSpecs, KERNEL_ADMISSION_HASH, KERNEL_INPUTS, KERNEL_KIND, KERNEL_LEDGER, kernelExportNames, type KernelHarness, kernelFresh, kernelHarness, kernelLedger, kernelRegression, poolHash } from "../src/differential-kernel.ts";
+import { freshBattle, importsKernel, interactionSweep, kernelSpecs, specQuery, targetedSpecs, KERNEL_ADMISSION_HASH, KERNEL_INPUTS, KERNEL_KIND, KERNEL_LEDGER, kernelExportNames, type KernelHarness, kernelFresh, kernelHarness, kernelLedger, kernelRegression, poolHash } from "../src/differential-kernel.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
@@ -184,6 +184,21 @@ describe("3. the ledger", () => {
     expect(fresh?.distinct_items).toBeGreaterThanOrEqual(MIN_FRESH_ITEMS["mechanics-query"]);
     expect(ledger.revoked).toEqual([]);
     expect(ledger.entities.some((e) => e.admitted)).toBe(true);
+  });
+
+  it("the committed ledger routes no query that asks the hit steps to the kernel, which does not read the field", () => {
+    const text = readFileSync(fileURLToPath(new URL(`../../../${KERNEL_LEDGER}`, import.meta.url)), "utf8");
+    const router = admissionRouter(readAdmissionLines(text, { showdown_commit: engine.commit }));
+    const { describe: facts } = queryFacts(engine);
+    let routed = 0;
+    for (const spec of targetedSpecs()) {
+      const query = specQuery(engine, spec, ACTIVE_FORMAT);
+      if (query.query.kind !== "damage" || router.route(mechanicsEntities(facts(query))) !== null) continue;
+      routed += 1;
+      const steps = { ...query, query: { ...query.query, hit_steps: true } } as ParsedMechanicsQuery;
+      expect(router.route(mechanicsEntities(facts(steps)))).toEqual({ entity: "kind:damage_hit_steps" });
+    }
+    expect(routed).toBeGreaterThan(0);
   });
 
   it("names every input that changes a kernel answer", () => {

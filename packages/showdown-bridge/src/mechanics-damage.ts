@@ -69,7 +69,8 @@ interface DmgActions {
   hitStepTryHitEvent: HitStep;
   hitStepTypeImmunity: HitStep;
   hitStepTryImmunity: HitStep;
-  hitStepMoveHitLoop: (targets: DmgPokemon[], pokemon: DmgPokemon, move: DmgMove) => boolean[];
+  hitStepMoveHitLoop: (targets: DmgPokemon[], pokemon: DmgPokemon, move: DmgMove) => unknown;
+  getSpreadDamage: (damage: unknown[], targets: unknown[], source: DmgPokemon, move: DmgMove) => unknown[];
 }
 interface DmgSide {
   pokemon: DmgPokemon[];
@@ -91,6 +92,7 @@ interface DmgBattle {
   field: DmgField;
   actions: DmgActions;
   prng: unknown;
+  activeTarget: unknown;
   initEffectState(state: { id: string; target: DmgPokemon }): unknown;
   dex: { abilities: { get(id: string): { id: string; exists: boolean } }; items: { get(name: string): { id: string } }; conditions: { get(id: string): { exists: boolean; effectType: string } }; moves: { get(id: string): { exists: boolean; category: string; multihit?: unknown; id: string; damage?: unknown; damageCallback?: unknown; ohko?: unknown } } };
   toJSON(): object;
@@ -254,12 +256,38 @@ interface Run {
 }
 
 /**
+ * Put `read` in the place of the damage of `battle`'s hit loop, so nothing is dealt. Without `hitSteps` it stands for the whole loop, on the
+ * declared state as it is. With it the engine's own loop runs up to its damage (the move's TryHit event, then TryPrimaryHit: broken screens, a
+ * used gem) and is told there that no target took any, which ends it before anything else happens. `read` comes once, for a move that reaches
+ * the defender. A move of several hits is outside the probe's scope: it is read without the loop, which would draw their number.
+ */
+function readInsteadOfHitting(battle: DmgBattle, defender: DmgPokemon, hitSteps: boolean, read: (pokemon: DmgPokemon, move: DmgMove, multi: boolean) => void): void {
+  const { actions } = battle;
+  const loop = actions.hitStepMoveHitLoop;
+  actions.hitStepMoveHitLoop = (targets, pokemon, move) => {
+    const multi = move.multihit !== undefined && move.multihit !== null && move.multihit !== false;
+    if (targets.includes(defender)) {
+      if (multi || !hitSteps) read(pokemon, move, multi);
+      else {
+        actions.getSpreadDamage = (_damage, hit, source, active) => {
+          battle.activeTarget = defender;
+          if (hit.includes(defender)) read(source, active, multi);
+          return hit.map(() => false);
+        };
+        loop.call(actions, targets, pokemon, move);
+      }
+    }
+    return targets.map(() => true);
+  };
+}
+
+/**
  * One run of the engine's move step on a clone of the serialised battle `json` (the caller serialises once). `crit` sets the active move's
  * `willCrit` just before `getDamage` (the engine's own field, read before any
  * crit draw); undefined leaves the move's own rule. `forceChance` is what the
  * engine's `randomChance` answers.
  */
-function run(engine: Engine, json: string, moveId: string, roll: number, crit: boolean | undefined, forceChance: boolean): Run {
+function run(engine: Engine, json: string, moveId: string, hitSteps: boolean, roll: number, crit: boolean | undefined, forceChance: boolean): Run {
   const battle = asDmg(restoreScenario(engine, json));
   const random = recordingRandom({ roll, chance: forceChance });
   battle.prng = random;
@@ -278,19 +306,13 @@ function run(engine: Engine, json: string, moveId: string, roll: number, crit: b
       return results;
     };
   }
-  battle.actions.hitStepMoveHitLoop = (targets, pokemon, move) => {
-    seen.multi = move.multihit !== undefined && move.multihit !== null && move.multihit !== false;
-    if (targets.includes(defender)) {
-      if (crit !== undefined) move.willCrit = crit;
-      const damage = battle.actions.getDamage(pokemon, defender, move, true);
-      // `false`, `null` and `undefined` are the engine's "deals nothing" (an immunity, a zero base power).
-      if (typeof damage === "number") seen.damage = damage;
-      else if (damage !== false && damage !== null && damage !== undefined) throw new DamageStateError("getDamage returned a value the probe does not know");
-      seen.hit = true;
-      seen.crit = defender.getMoveHitData(move).crit;
-    }
-    return targets.map(() => true);
-  };
+  readInsteadOfHitting(battle, defender, hitSteps, (pokemon, move, multi) => {
+    seen.multi = multi;
+    if (crit !== undefined) move.willCrit = crit;
+    seen.damage = damageNumber(battle.actions.getDamage(pokemon, defender, move, true));
+    seen.hit = true;
+    seen.crit = defender.getMoveHitData(move).crit;
+  });
   battle.actions.useMoveInner(moveId, attacker, { target: defender });
   return seen;
 }
@@ -351,18 +373,18 @@ function withoutLazyTargets(state: { field: object }): object {
 export const damagePathStats = { one_clone: 0, fell_back: 0 };
 
 /** The reference path: 33 clones, each running the engine's whole move step for one roll. */
-function perRoll(engine: Engine, base: DmgBattle, moveId: string, koBlockers: MechanicsConfig["ko_blockers"]): DamageOutcome {
+function perRoll(engine: Engine, base: DmgBattle, moveId: string, hitSteps: boolean, koBlockers: MechanicsConfig["ko_blockers"]): DamageOutcome {
   const facts = factsOf(base);
   const json = JSON.stringify(base.toJSON());
   // The move never reached the damage loop for a reason other than an engine immunity (a charge turn, a failed
   // precondition, a self-targeting move) or that the engine made multi-hit (Parental Bond): its damage is not this query's answer, so nothing is claimed.
-  const observed = run(engine, json, moveId, 0, undefined, true);
+  const observed = run(engine, json, moveId, hitSteps, 0, undefined, true);
   if ((!observed.hit && !observed.blocked) || observed.multi) return { kind: "unsupported", reason: "query_kind", position: null };
 
   const vectors = (crit: boolean): number[] | null => {
     const out: number[] = [];
     for (const roll of ROLLS) {
-      const seen = run(engine, json, moveId, roll, crit, false);
+      const seen = run(engine, json, moveId, hitSteps, roll, crit, false);
       if (!acceptedDraws(seen.draws, false)) return null;
       out.push(seen.damage);
     }
@@ -395,7 +417,7 @@ function damageNumber(damage: unknown): number {
  * nothing; one more clone, answering as a vector clone does, shows its draws. The draws of each call are the prefix before the loop, the
  * call's own and the suffix after it, which is what its per-roll clone drew.
  */
-function oneClone(engine: Engine, battle: DmgBattle, rebuild: () => DmgBattle, moveId: string, koBlockers: MechanicsConfig["ko_blockers"]): DamageOutcome | null {
+function oneClone(engine: Engine, battle: DmgBattle, rebuild: () => DmgBattle, moveId: string, hitSteps: boolean, koBlockers: MechanicsConfig["ko_blockers"]): DamageOutcome | null {
   const facts = factsOf(battle);
   const realPrng = battle.prng;
   const random = recordingRandom({ roll: 0, chance: true });
@@ -424,9 +446,8 @@ function oneClone(engine: Engine, battle: DmgBattle, rebuild: () => DmgBattle, m
       battle.prng = random;
     }
   };
-  battle.actions.hitStepMoveHitLoop = (targets, pokemon, move) => {
-    seen.multi = move.multihit !== undefined && move.multihit !== null && move.multihit !== false;
-    if (!targets.includes(defender)) return targets.map(() => true);
+  readInsteadOfHitting(battle, defender, hitSteps, (pokemon, move, multi) => {
+    seen.multi = multi;
     seen.hit = true;
     const ownCrit = move.willCrit;
     const hasHitData = move.moveHitData !== undefined;
@@ -454,8 +475,7 @@ function oneClone(engine: Engine, battle: DmgBattle, rebuild: () => DmgBattle, m
       reset();
       if (snapshot(move) !== before) seen.mutated = true;
     }
-    return targets.map(() => true);
-  };
+  });
   battle.actions.useMoveInner(moveId, attacker, { target: defender });
 
   if (seen.mutated) return null;
@@ -463,7 +483,7 @@ function oneClone(engine: Engine, battle: DmgBattle, rebuild: () => DmgBattle, m
   if (!seen.hit && seen.blocked) {
     // An engine immunity or protection stopped the move before the damage loop: every roll deals 0 and the draws are the move step's alone,
     // which one clone with the vectors' chance answer shows (the step's draws do not depend on the damage roll).
-    const vector = run(engine, JSON.stringify(rebuild().toJSON()), moveId, 0, false, false);
+    const vector = run(engine, JSON.stringify(rebuild().toJSON()), moveId, hitSteps, 0, false, false);
     if (!acceptedDraws(vector.draws, false) || !acceptedDraws(random.draws, true)) return { kind: "unsupported", reason: "random_effect", position: null };
     return assemble(facts, { hit: false, crit: false, draws: random.draws }, new Array<number>(16).fill(0), new Array<number>(16).fill(0), koBlockers);
   }
@@ -488,7 +508,8 @@ function oneClone(engine: Engine, battle: DmgBattle, rebuild: () => DmgBattle, m
 /**
  * Answer a `damage` query on the scenario `scenarioId`. `attackerSet` and
  * `defenderSet` are the engine-checked sets (the probe has validated them).
- * `koBlockers` is the mechanics config's list (ADR-016 section 3). `path` picks
+ * `koBlockers` is the mechanics config's list (ADR-016 section 3). With the query's `hit_steps` the damage is the one after the steps
+ * the engine's hit loop runs before it; a used gem boosts one hit, so the counts of two hits are then too high. `path` picks
  * the implementation; the results are byte-identical, the one-clone path is
  * the default and the faster.
  */
@@ -509,6 +530,7 @@ export function probeDamage(
     if (error instanceof RandomDraw) return { kind: "unsupported", reason: "random_effect", position: null };
     throw error;
   }
+  const hitSteps = query.hit_steps === true;
   const move = base.dex.moves.get(query.move);
   if (!move.exists || move.id !== query.move) throw new DamageStateError("the move is not an engine move");
   // Outside the v1 scope (ADR-016 section 3): a move that deals no damage of its own, and a multi-hit move.
@@ -516,7 +538,7 @@ export function probeDamage(
   if (move.category === "Status" || move.multihit !== undefined || move.damage !== undefined || move.damageCallback !== undefined || move.ohko !== undefined) return { kind: "unsupported", reason: "query_kind", position: null };
   const rebuild = (): DmgBattle => declaredBattle(engine, scenarioId, query, attackerSet, defenderSet, path === "per-roll", history);
   if (path === "one-clone") {
-    const fast = oneClone(engine, base, rebuild, query.move, koBlockers);
+    const fast = oneClone(engine, base, rebuild, query.move, hitSteps, koBlockers);
     if (fast !== null) {
       damagePathStats.one_clone++;
       return fast;
@@ -524,7 +546,7 @@ export function probeDamage(
     damagePathStats.fell_back++;
   }
   // The one-clone path played its move step on the scenario battle itself, so the per-roll path starts from a fresh one.
-  return perRoll(engine, path === "one-clone" ? rebuild() : base, query.move, koBlockers);
+  return perRoll(engine, path === "one-clone" ? rebuild() : base, query.move, hitSteps, koBlockers);
 }
 
 /**
