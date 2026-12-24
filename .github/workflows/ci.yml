@@ -395,6 +395,7 @@ jobs:
           ARENEON_REQUIRE_NINJASK: "1"
         run: pnpm exec vitest run packages/showdown-bridge/test/ninjask-pin.test.ts
       - name: native probe backend and its differential against the Showdown probe (the built process is required)
+        if: '!cancelled()'
         # The probe process and the formats `make ninjask` built; no skip here (ARENEON_REQUIRE_NINJASK=1). Bounded subset
         # of the admission run (docs/architecture/native-probe.md): the committed corpora, the sweeps and the fixtures,
         # not the fresh corpus, which is regenerated offline and checked against the vendored commit by an always-run test.
@@ -407,6 +408,7 @@ jobs:
           test -x "$ARENEON_NINJASK_PROBE"
           pnpm exec vitest run packages/showdown-bridge/test/native-probe-backend.test.ts packages/team-dataset/test/differential-native.test.ts packages/team-dataset/test/native-probe-wiring.test.ts
       - name: native damage-aware seat with the real native probe (ADR-032 L4b-2b-ii; the built process is required)
+        if: '!cancelled()'
         # The seat plays the committed games and a fresh smoke of about 200 decisions (the TypeScript actor over the pinned probe is
         # the oracle); choices, the nine counts, the queries asked and every admitted probe answer must equal. The 200,000-decision
         # admission is run offline (docs/architecture/native-loop.md), never here.
@@ -431,6 +433,7 @@ jobs:
           LEDGER_SHOWDOWN=$(head -n 1 "$ledger" | jq -r .header.showdown_commit)
           cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/${fmt}.json" --mechanics config/mechanics/${fmt}.json --ledger config/backends/${fmt}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl --ninjask-commit "$LEDGER_NINJASK" --showdown-commit "$LEDGER_SHOWDOWN" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
       - name: native battle backend against recorded traces of the pinned engine (the built module is required)
+        if: '!cancelled()'
         # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
         # forced-draw through the Python battle server, compared at every step; and the negative controls.
         env:
@@ -444,8 +447,10 @@ jobs:
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
           pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts --coverage.enabled=false
       - name: the extension's PyO3 is the fork's own pin (version requirement, stable-ABI feature, locked version and checksums)
+        if: '!cancelled()'
         run: python3 crates/areneon-loop-py/smoke/check_lock.py vendor/ninjask
       - name: native loop Python host extension, fmt, clippy with the producer rule of 1593 and its tests on the real engine (ADR-032 L3b)
+        if: '!cancelled()'
         # The tests that play on the engine (host_on_ninjask, swapped_viewer) need the format export `make ninjask` wrote and a
         # pool of packed synthetic teams from the committed fixtures; no skip here (ARENEON_REQUIRE_NINJASK=1).
         env:
@@ -457,6 +462,7 @@ jobs:
           export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
           make native-loop-py-check
       - name: native loop Python host extension, built and imported (CPython 3.12 abi3; a plain copy of the cdylib, no PyPI tool)
+        if: '!cancelled()'
         run: |
           set -euo pipefail
           python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
@@ -466,6 +472,7 @@ jobs:
       # it prints enters a record or a hash. The numbers are in the log and the job summary; the perf profile (best effort: the
       # runner's kernel may not offer perf) is uploaded with them.
       - name: profile the engine stage of the wave host (timings per engine call; perf when the runner has it)
+        if: '!cancelled()'
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -493,16 +500,19 @@ jobs:
             echo "perf is not available on this runner" | tee "$out/perf-unavailable.txt"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
         with:
           name: engine-profile
           path: ${{ runner.temp }}/engine-profile
           retention-days: 14
           if-no-files-found: error
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: '!cancelled()'
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: the wave host on the real module and the real engine (CPU torch; MC-8)
+        if: '!cancelled()'
         # `python -m areneon_ml.native_play.wave_host` over the built extension: the Python test calls it in process, the
         # TypeScript test spawns it as the generation's wave host process. No skip here (ARENEON_REQUIRE_NINJASK=1).
         env:
@@ -522,6 +532,7 @@ jobs:
           PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
           pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
       - name: the Python-free Rust game worker equals the Python wave host on the same fake policy (ADR-034 I3)
+        if: '!cancelled()'
         # `make native-loop-worker` (no PyO3) plays the request the Python host plays with the same deterministic fake policy:
         # byte-equal record lines and equal counters. No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
@@ -539,6 +550,7 @@ jobs:
           test -x "$ARENEON_NINJASK_PROBE"
           PYTHONPATH="$PWD/.tmp/loop-py/python" uv run --no-sync pytest tests/ml/native_play/test_rust_worker_parity.py --no-cov -p no:cacheprovider
       - name: the inference service with Rust workers plays the in-process wave host's records (ADR-034, #1683)
+        if: '!cancelled()'
         # The same request through `python -m areneon_ml.native_play.wave_host` and through the per-GPU service with one and with three
         # `areneon-wave-worker` processes (built by the step above): byte-equal record lines; then three generations on one run-lifetime service against a service for each. No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
@@ -551,6 +563,7 @@ jobs:
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           pnpm exec vitest run packages/team-dataset/test/native-wave-ring-real.test.ts packages/team-dataset/test/native-wave-run-ring-real.test.ts packages/team-dataset/test/native-wave-open-sheets-real.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
+        if: '!cancelled()'
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
         # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and two sheet_regimes runs (open-sheet games on the service with a Rust worker), one of whose encoder reads the opponent sheet. No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
@@ -568,6 +581,7 @@ jobs:
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false
       - name: a tiny pair's part of the native campaign, stopped and started again, and its ledger (docs/native-pair-campaign.md)
+        if: '!cancelled()'
         # The rule's marks are replaced by tiny ones in this checkout while it runs; no battle of a real campaign's pair is played. It is the last step.
         run: |
           .venv/bin/python tests/ml/loop/pair_campaign_smoke.py "$RUNNER_TEMP" || { tail -n 40 "$RUNNER_TEMP"/run.campaign/logs/*.log; exit 1; }
