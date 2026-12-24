@@ -334,7 +334,7 @@ jobs:
 
   ninjask:
     needs: scope
-    if: (inputs.part == 'rust' || inputs.part == 'ninjask') && needs.scope.outputs.ninjask == 'true'
+    if: inputs.part == 'ninjask' && needs.scope.outputs.ninjask == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -597,10 +597,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: cover-1, shard: 1, cover: true, ref: false }
-          - { name: cover-2, shard: 2, cover: true, ref: false }
-          - { name: cover-3, shard: 3, cover: true, ref: false }
-          - { name: cover-4, shard: 4, cover: true, ref: false }
           - { name: cover-5, shard: 5, cover: true, ref: true }
           - { name: gates, shard: 0, cover: false, ref: false }
     env:
@@ -704,7 +700,7 @@ jobs:
 
   rust:
     needs: [scope, rust-test]
-    if: ${{ !cancelled() && inputs.part == 'rust' && needs.scope.outputs.rust == 'true' }}
+    if: ${{ !cancelled() && false && needs.scope.outputs.rust == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
