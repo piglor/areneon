@@ -621,7 +621,7 @@ def test_a_smoke_with_a_failed_start_stops_the_pilot_and_stands_in_its_block(
     tried.play(STEADY)
     tried.wait()
     assert lp.complete(tried, STEADY), "later starts made it good"
-    with pytest.raises(lp.Refused, match=r"3 starts of the smoke failed.*RuntimeError: odd"):
+    with pytest.raises(lp.Refused, match=r"3 of the smoke's starts failed.*RuntimeError: odd"):
         lp.require_clean(tried, "steady")
     lp.require_clean(tried, "rising")
     pilot = session(stage, loop)

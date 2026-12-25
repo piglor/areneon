@@ -897,7 +897,7 @@ def require_clean(smoke: Session, variant: str) -> None:
     for, and the long run would meet the same."""
     if failed := failed_smoke_starts(smoke, variant):
         raise Refused(
-            f"{len(failed)} starts of the smoke failed, so the training does not begin. The last one: "
+            f"{len(failed)} of the smoke's starts failed, so the training does not begin. The last one: "
             f"{failed[-1]['reason']}"
         )
 
