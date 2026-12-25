@@ -121,6 +121,8 @@ FINAL = {
     "max_hours": "this run cannot go on: its hours are used up",
     "superseded": "another machine went on with this run: it cannot go on here",
 }
+#: What a run is found as when SIGTERM ends its watchdog: it plays, or the same signal has ended it.
+ENDED_IN_ORDER = (None, 128 + signal.SIGTERM, -signal.SIGTERM)
 #: The last line of every end that was meant: the work has ended, the rent has not.
 RENT = "a rented machine goes on costing money until its owner destroys it at the provider"
 #: How much of the run's last line the log and the state repeat.
@@ -287,7 +289,8 @@ def disk_used_permille(path: Path) -> int:
 
 @dataclass(frozen=True)
 class Tries:
-    """The starts since ``committed`` that brought no new generation; the one that did is none."""
+    """The starts since ``committed`` that brought no new generation; the one that did is none, and
+    neither is one that was ended in order, by SIGTERM."""
 
     committed: int = 0
     count: int = 0
@@ -439,8 +442,25 @@ class Watch:
                 if code is not None:
                     return code
                 self.sleep(POLL_SECONDS)
+        except (SystemExit, KeyboardInterrupt):  # SIGTERM or Ctrl-C: somebody ended the run
+            if self.child.poll() in ENDED_IN_ORDER:
+                self._give_try_back()
+            raise
         finally:
             self._reap()
+
+    def _give_try_back(self) -> None:
+        """This start was no failed one. Only the count changes in the state on disk: what was
+        being judged when the signal came has perhaps not got its stop yet, and must not be called
+        judged."""
+        path = watch_dir(self.judge.run_dir) / WATCH
+        with contextlib.suppress(*UNREADABLE):
+            state = _finite_json(path)
+            if state["started"] == self.started_as.as_dict() and state["tries"]["count"] > 0:
+                tries = state["tries"] | {"count": state["tries"]["count"] - 1}
+                layout.write_atomic(
+                    path, json.dumps(state | {"tries": tries}, sort_keys=True).encode()
+                )
 
     def _record(self, stop: Stop) -> None:
         judge = self.judge
