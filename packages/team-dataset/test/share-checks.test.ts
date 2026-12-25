@@ -84,7 +84,7 @@ async function manifest(of: ShareOrder = order()): Promise<NativeManifest> {
     order_hash: await shareOrderHash(of),
     pair: { ...of.pair },
     games: { played: played.filter((game) => game !== 1997 && game !== 1993), forfeited: [1993], skipped: [1997] },
-    parts: Object.entries(FILES).map(([path, file]) => listed(path, file)),
+    parts: Object.entries(FILES).map(([path, file]) => listed(path, file)) as ShareManifest["parts"],
     environment: environment(),
     play: { kind: "native", audit: { eligible: 900, checked: 70, mismatched: 0 }, shadow: { replayed: SHADOW.filter((game) => game % SHARES === SHARE), reference_limit: [], differing: [], steps: 300 } },
   };
@@ -249,7 +249,7 @@ describe("the files of a share", () => {
     const swap = async (path: string, text: string): Promise<ShareManifest> => {
       put(path, text);
       const changed = await manifest();
-      changed.parts = changed.parts.map((part) => (part.path === path ? listed(path, { ...(FILES[path] as (typeof FILES)[string]), text }) : part));
+      changed.parts = changed.parts.map((part) => (part.path === path ? listed(path, { ...(FILES[path] as (typeof FILES)[string]), text }) : part)) as ShareManifest["parts"];
       return changed;
     };
     const other = ["pri", "vate"].join("");
