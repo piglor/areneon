@@ -22,6 +22,10 @@ for part in (
     "packages/schema/contracts",
 ):
     shutil.copytree(Path(__file__).parents[2] / part, root / part, dirs_exist_ok=True)
+shutil.copy(
+    Path(__file__).parents[2] / "scripts/learner_path_check.py",
+    root / "scripts/learner_path_check.py",
+)
 config = st.smoke_config(ns["config"], cpu=True)
 config["generation"]["games"] = 256
 for entry in config["generation"]["baseline_games"]:
@@ -49,3 +53,25 @@ for path in sorted((stage.ctx.run_dir / "metrics").glob("g*.json")):
         path.name,
         json.dumps({k: row.get(k) for k in ("phase_ms", "early_load", "learner_passes")}),
     )
+real = root / ".tmp/study-config.json"
+real.write_text(json.dumps(ns["config"]))
+engine = next(root.glob("fixtures/showdown/gen9championsvgc2026regmd/engine-data-2.json"))
+env = {
+    "PYTHONPATH": f"{root}/ml:{root}/packages/schema/python:{root}",
+    "PATH": "/usr/bin:/bin",
+    "HOME": "/root",
+}
+sys.stdout.flush()
+sys.exit(
+    subprocess.run(
+        [
+            str(root / ".tmp/gpu-venv/bin/python"),
+            str(Path(__file__).with_name("agree.py")),
+            str(real),
+            str(engine),
+            *map(str, found),
+        ],
+        cwd=root,
+        env=env,
+    ).returncode
+)
