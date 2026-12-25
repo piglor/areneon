@@ -14,7 +14,7 @@ Each learner starts from the run's first weights. The answer holds:
   same games, as a run's learner lives on: the second one is the lasting speed;
 - `repeat`: whether the same step twice, and the same whole update twice, gives the same bits;
 - `not_repeatable`: the operations PyTorch warned about because it has no repeatable form of them;
-- `left_out`: what did not fit in `--seconds`.
+- `left_out`: what did not fit in `--seconds`; sizes are left out of the screening before the finals are.
 
 Compare `reserved_mib`, not `allocated_mib`: the memory a CUDA graph keeps for itself is only in the first. A line on
 stderr says when each part is done. The answer is also printed when the program is ended early by SIGTERM or an error.
@@ -225,6 +225,21 @@ def tried(
     return found
 
 
+def fastest(ran: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The fastest setting so far of today's learner, plain or with graphs, and of the shared parts."""
+    best = []
+    for ours in (False, True):
+        done = [r for r in ran if (r["path"] == "shared") is ours and "seconds" in r]
+        if done:
+            best.append(min(done, key=lambda r: r["seconds"][1]))
+    return best
+
+
+def forecast(one: dict[str, Any]) -> float:
+    """Seconds of one final of a screened setting."""
+    return float(SCREEN_SHARE * sum(one["seconds"]))
+
+
 def screen(
     facts: dict[str, Any],
     clock: Clock,
@@ -249,7 +264,8 @@ def screen(
     longest = 0.0
     for path, size in dict.fromkeys(plans):
         name = f"screening {path} at {size}"
-        if not clock.fits(name, longest):
+        # the finals decide, so their time is kept free: sizes are left out before they are
+        if not clock.fits(name, longest + TURNS * sum(map(forecast, fastest(ran)))):
             continue
         started = time.monotonic()
         at = dataclasses.replace(setting, micro_batch=size)
@@ -260,12 +276,7 @@ def screen(
             continue
         first = after if first is None else first
         found["weights_apart"] = float((after - first).norm() / (first - before).norm())
-    best = []
-    for ours in (False, True):
-        done = [r for r in ran if (r["path"] == "shared") is ours and "seconds" in r]
-        if done:
-            best.append(min(done, key=lambda r: r["seconds"][1]))
-    return best
+    return fastest(ran)
 
 
 def finals(
@@ -283,7 +294,7 @@ def finals(
         path, size = one["path"], one["micro_batch"]
         name = f"all games, {path} at {size}"
         known = [sum(r["seconds"]) for r in ran if "seconds" in r and r["path"] == path]
-        if not clock.fits(name, max(known, default=SCREEN_SHARE * sum(one["seconds"]))):
+        if not clock.fits(name, max(known, default=forecast(one))):
             continue
         at = dataclasses.replace(setting, micro_batch=size)
         found, end = tried(clock, name, at, games, path)

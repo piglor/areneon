@@ -134,6 +134,22 @@ def test_what_does_not_fit_the_time_is_named(run_dir: Path) -> None:
     assert facts["repeat"] == {"step": True}
 
 
+def test_sizes_are_left_out_before_the_finals_are(
+    run_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def timed(setting: check.Setting, games: Any, path: str, warm: Any = ()) -> Any:
+        seconds = [600.0, 500.0]
+        facts = {"path": path, "micro_batch": setting.micro_batch, "seconds": seconds}
+        return facts, check.weights(setting.learner(Learner)) + 1
+
+    monkeypatch.setattr(check, "update", timed)
+    # the four finals are forecast at 4 x 4 x 1100 = 17600 s
+    facts = check.main([*arguments(run_dir, "4,8"), "--seconds", "17000"])
+    assert facts["left_out"] == ["screening shared at 8", "screening today at 8"]
+    assert settings(facts["screening"]["ran"]) == [("today", 4), ("shared", 4)]
+    assert len(facts["finals"]["ran"]) == 4
+
+
 def test_a_final_that_does_not_fit_the_time_is_named(
     run_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
