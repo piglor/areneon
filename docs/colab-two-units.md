@@ -11,6 +11,9 @@ inference service of its own.
 3. **Does a unit play the same games beside another one?** The first unit of the pair plays the same games as the unit of 384
    games alone, and every record of a game is compared byte for byte.
 
+With `MEASURE = "writers"` the same notebook answers another question: **do more writers of finished games shorten a generation,
+and what processor time do they cost?** See "The number of writers". One session answers one of the two.
+
 The numbers belong to the machine they were measured on. Never compare a figure with one from another machine.
 
 ## Running it
@@ -20,8 +23,9 @@ The numbers belong to the machine they were measured on. Never compare a figure 
    place of `COMMIT`. Do not open it from a branch: the notebook there may be another version.
 2. Runtime > Change runtime type: **L4**, high RAM on. Another GPU is refused.
 3. Runtime > View resources: note your compute unit balance.
-4. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open. It takes about 80 minutes.
-5. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with
+4. For the number of writers set `MEASURE = "writers"` in the first cell. Else leave it as it is.
+5. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open. It takes about 80 minutes.
+6. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with
    the unit balance before and after.
 
 **If you see an error and no result block, end the runtime yourself** (Runtime > Disconnect and delete runtime), or it keeps
@@ -31,6 +35,7 @@ costing units.
 
 | parameter | default | what it does |
 | --- | --- | --- |
+| `MEASURE` | `"units"` | `"units"`: the three questions above; `"writers"`: the number of writers |
 | `SMOKE_ONLY` | `False` | every step with an eighth of the games: a check of the setup, nothing measured |
 | `USE_DRIVE` | `True` | keep each finished step in `MyDrive/areneon-speed-test`, so a later session goes on |
 | `MAX_HOURS` | `2.0` | a step that would finish later is left out, and one that still plays then is stopped; half an hour later the result so far is printed and the runtime is ended, once Drive has the results or has not answered for 20 minutes |
@@ -65,6 +70,22 @@ The limits stand in `config/experiments/two-units-one-gpu.json` and were set bef
 - **The seconds that stay:** they are given with a 95% range. When the range is wider than 100 seconds, or when its two ends
   lead to different answers, the result is "not decided".
 - **The same games:** one differing record, a missing one, or a failed check of a service means that units may not share a GPU.
+
+## The number of writers
+
+Finished games are written while the others still play, and each writer also rebuilds the blocks of the opponent's sheet. When the
+writers fall behind, the generation waits for them after its last game. With `MEASURE = "writers"` one unit plays 768 games four
+times, about 12 minutes each, with 2, 4, 6 and 3 writers. Install and networks come on top: 65 to 75 minutes in all.
+
+The rule stands in `config/experiments/writer-count.json` and was set before any run:
+
+- A number of writers helps when it takes at least 5 seconds off the wait in the cold and in the warm generation, and when the
+  whole warm generation is shorter than with 2 writers.
+- Of those that help, the smallest number whose mean wait is at most 3 seconds above the shortest one is taken.
+- When it needs over 10% more processor time than 2 writers, the answer says so: it then pays only where the clock is paid for.
+- Nothing is decided when the runs did not leave the same games, or when the check of a service failed.
+
+Each number is played once, so a difference in processor time of a few percent may be chance.
 
 ## Cost
 
