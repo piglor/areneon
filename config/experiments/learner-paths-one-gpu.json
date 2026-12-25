@@ -1,0 +1,28 @@
+{
+  "format": "learner-paths/1",
+  "games": 384,
+  "run_key": "learner-paths",
+  "steps": {
+    "plain-1": { "expected_minutes": 13, "early_load": false },
+    "paths": { "expected_minutes": 20 },
+    "early-1": { "expected_minutes": 12, "early_load": true },
+    "early-2": { "expected_minutes": 12, "early_load": true },
+    "plain-2": { "expected_minutes": 12, "early_load": false }
+  },
+  "order": ["plain-1", "paths", "early-1", "early-2", "plain-2"],
+  "pairs": [["plain-1", "early-1"], ["plain-2", "early-2"]],
+  "early_load_workers": 4,
+  "shared_parts": {
+    "question": "Should the learner that shares its parts be the recommended default?",
+    "sizes": [64, 128, 256],
+    "faster_permille": 900,
+    "gradient_times": 10,
+    "rule": "Yes when all of these hold, and no when one does not. Faster: the slowest of its lasting updates in its fastest setting takes at most 90% of the time of the fastest lasting update of today's learner in any setting, on the same games. Repeats: the same step twice and the same whole update twice give the same bits, and PyTorch warned about no operation without a repeatable form. Memory: its highest memory in that setting is not above that of today's learner in its own fastest setting. Agrees: its gradient lies at most 10 times as far from today's as today's own with half the micro-batch. Not decided when one of these was not measured."
+  },
+  "early_load": {
+    "question": "Does it pay to encode finished games while others are still played?",
+    "play_permille": 1050,
+    "same_kind_permille": 1050,
+    "rule": "Read from the second generation of each run. Yes when load and play together are shorter with it in both pairs and play takes on average at most 5% longer. Not decided when a pair is missing, or when the play of two runs of the same kind differs by more than 5%: then the machine moves more than the limit. No in every other case."
+  }
+}
