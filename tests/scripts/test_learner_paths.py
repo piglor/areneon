@@ -297,8 +297,8 @@ def test_the_answer_of_the_real_check_can_be_read(tmp_path: Path) -> None:
             str(tmp_path),
             "--engine-data",
             str(engine_data_path(ACTIVE_FORMAT)),
-            "--micro-batch",
-            "4",
+            "--micro-batches",
+            "4,8",
         ]
     )
     found = lp.read_paths(DECLARED, json.loads(json.dumps(answer)))
