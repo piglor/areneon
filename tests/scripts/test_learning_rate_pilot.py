@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
+from areneon_ml.loop.native_profile import parse_profile
 
 from scripts import learning_rate_pilot as lp
 from scripts import native_profile as base
@@ -119,6 +120,39 @@ def test_the_loop_is_started_as_a_run_of_the_experiment(stage: lp.Stage) -> None
     service = json.loads(step.env["ARENEON_WAVE_SERVICE_COMMAND"])
     assert "areneon_ml.native_play.service" in service
     assert "--device" not in service
+
+
+def test_each_gpu_has_settings_made_for_it_and_no_other_gpu_is_taken() -> None:
+    names = {"L4": "NVIDIA L4, 23034", "A100": "NVIDIA A100-SXM4-40GB, 40960"}
+    assert lp.PROFILES.keys() == names.keys()
+    assert lp.PROFILES["L4"] == st.NATIVE_PROFILE
+    for gpu, path in lp.PROFILES.items():
+        profile = st.read_json(ROOT / path)
+        assert parse_profile(profile).name == Path(path).stem
+        assert profile["machine"]["gpu_name"] == gpu
+        for other, printed in names.items():
+            if other == gpu:
+                st.require_gpu(profile, printed)
+                assert st.machine_notes(profile, 12, printed) == []
+            else:
+                with pytest.raises(st.Refused, match=f"made for an {gpu}"):
+                    st.require_gpu(profile, printed)
+
+
+def test_the_loop_plays_with_the_settings_of_its_gpu(stage: lp.Stage) -> None:
+    other = replace(stage, profile=lp.PROFILES["A100"])
+    argv = lp.loop_step(other, STEADY).argv
+    assert argv[argv.index("--native-profile") + 1] == str(stage.root / lp.PROFILES["A100"])
+    assert other.folder(STEADY) != stage.folder(STEADY)
+
+
+def test_only_a_smoke_measures_the_learners_memory(stage: lp.Stage) -> None:
+    assert st.MEMORY_CHECK not in lp.loop_step(stage, STEADY).argv
+    small = replace(stage, smoke=True)
+    argv = lp.loop_step(small, STEADY).argv
+    at = argv.index(st.MEMORY_CHECK)
+    assert argv[at + 1 : at + 3] == (str(small.folder(STEADY) / lp.MEMORY), "run")
+    assert "areneon_ml.loop" not in argv
 
 
 def test_networks_made_with_other_settings_are_never_gone_on_with(stage: lp.Stage) -> None:
@@ -654,13 +688,52 @@ def test_a_smoke_with_a_failed_start_stops_the_pilot_and_stands_in_its_block(
     assert lp.complete(tried, STEADY), "later starts made it good"
     with pytest.raises(lp.Refused, match=r"3 of the smoke's starts failed.*RuntimeError: odd"):
         lp.require_clean(tried, "steady")
-    lp.require_clean(tried, "rising")
+    with pytest.raises(lp.Refused, match="did not measure the learner's memory"):
+        lp.require_clean(tried, "rising")
     pilot = session(stage, loop)
     found = lp.block(pilot, lp.Run("steady", 6201), PINS, tried)
     assert found["failed_starts"] == []
     assert len(found["failed_smoke_starts"]) == 3
     assert found["failed_smoke_starts"][0]["exit_status"] == 5
     assert lp.block(pilot, STEADY, PINS)["failed_smoke_starts"] == []
+
+
+def test_a_smoke_that_leaves_too_little_memory_stops_the_pilot(
+    stage: lp.Stage, loop: Loop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    small = replace(stage, declaration=lp.smoke(SMALL), smoke=True)
+    loop.stage = small
+    fits = {
+        "fits": True,
+        "store_mib": 0,
+        "total_mib": 22_563,
+        "others_mib": 9_000,
+        "reserved_mib": 1,
+    }
+    sizes = [
+        fits | {"micro_batch": n, "allocated_mib": need}
+        for n, need in ((64, 6_500), (128, 8_300), (256, 10_800))
+    ]
+    step = lp.loop_step
+
+    def measuring(one: lp.Stage, run: lp.Run) -> base.Step:
+        (one.folder(run) / lp.MEMORY).write_text(json.dumps(sizes))
+        return step(one, run)
+
+    monkeypatch.setattr(lp, "loop_step", measuring)
+    tried = session(small, loop, match=lambda *_: match_of([2, 3]))
+    tried.store = st.Store(stage.root / "smoke")
+    tried.play(STEADY)
+    tried.wait()
+    tried.clear()
+    lp.require_clean(tried, "steady")
+    whole = replace(tried, stage=replace(small, micro_batch=256))
+    with pytest.raises(lp.Refused, match="largest minibatch in parts of 256"):
+        lp.require_clean(whole, "steady")
+    found = lp.block(session(stage, loop), STEADY, PINS, tried)
+    assert found["native_profile"] == "colab-l4-v3"
+    assert [one["micro_batch"] for one in found["memory_check"]] == [64, 128, 256]
+    assert [one["enough"] for one in found["memory_check"]] == [True, True, False]
 
 
 def test_a_failed_start_says_how_far_it_came_and_what_the_gpu_held(stage: lp.Stage) -> None:
@@ -921,6 +994,7 @@ def block(variant: str, late: int = 20, seed: int = 6101, **change: Any) -> dict
         "out": None,
         "finished": True,
         "micro_batch": 64,
+        "native_profile": "colab-l4-v3",
         "scores": pairs,
     } | change
 
@@ -958,6 +1032,7 @@ def test_a_run_that_is_out_needs_no_matches() -> None:
         ({"pins": {"commit": "c" * 40, "ledger": "l"}}, "does not name its module"),
         ({"teams": "u" * 64}, "same teams"),
         ({"micro_batch": 256}, "same micro_batch"),
+        ({"native_profile": "colab-a100-v1"}, "same native_profile"),
         ({"declaration": "u" * 64}, "same declaration"),
         ({"smoke": True}, "this is a smoke"),
         ({"finished": False}, "not finished"),
