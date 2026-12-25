@@ -43,7 +43,7 @@ import type { CampaignPorts } from "./run-archive-campaign.ts";
 import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
-import { releaseLosses } from "./run-archive-release.ts";
+import { processes, releaseLosses } from "./run-archive-release.ts";
 import { checkFile } from "./run-archive-scan.ts";
 import { WatchLog } from "./run-archive-watch.ts";
 
@@ -141,7 +141,9 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
       const held = claim;
       watch ??= await WatchLog.open(store, run);
       await watch.push(); // small, and a stop or the hours used must not wait for a generation
-      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat, beforeIndex: () => holdClaim(store, run, held) });
+      // A run that was ended just after a commit writes no metrics for it any more.
+      const final = stopped && !processes(run).some(deps.alive);
+      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat, final, beforeIndex: () => holdClaim(store, run, held) });
       recheck = false;
       failing = null;
       if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) {

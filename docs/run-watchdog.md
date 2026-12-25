@@ -150,6 +150,9 @@ seconds. It does so in every way of starting it.
 - **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
   supervisor or a reboot. Every new generation gives three
   new tries, also when the start that made it fails afterwards, and so does an accepted stop.
+- A start that you end in order does not count: `scripts.stop_run`, `kill`, a service that is stopped, a machine that shuts down.
+  A machine that is gone without a signal counts as a crash if it comes back with its disk. On a new machine, which gets
+  the run from the bucket, the count begins again.
 - A run that refuses its own config is not tried again (`run_refused`, exit code 3). A fault of a file or the disk, or too little
   free memory, may pass, so it is tried again like the others.
 - `max_hours` and the other limits count over all starts, the pauses included: another try never extends them.
