@@ -71,6 +71,18 @@ describe("the results archive command", () => {
     expect(record.stop).toEqual({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 });
   });
 
+  it("does not wait for the metrics of a stopped run's last generation once nothing of the run lives", async () => {
+    const dir = makeRun(root, 2);
+    commit(dir, 2, { metrics: false });
+    put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 }, judged_generation: 1 }));
+    put(`${dir}.watch`, "stop.json", stopRecord());
+    let ending = 2; // the watchdog is still ending the run, which may write them yet
+    const sleep = (): Promise<void> => Promise.resolve(void (ending -= 1));
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "50"), { sleep, alive: () => ending > 0 })).toBe(0);
+    expect(ending).toBe(0);
+    expect(said.at(-1)).toContain('"confirmed_generation":2');
+  });
+
   it("tries again while the run's records are being changed", async () => {
     const dir = makeRun(root, 1);
     put(dir, "native/.own-model-check-next.json", "{}");
