@@ -120,6 +120,41 @@ def test_the_loop_is_started_as_a_run_of_the_experiment(stage: lp.Stage) -> None
     assert "--device" not in service
 
 
+def test_networks_made_with_other_settings_are_never_gone_on_with(stage: lp.Stage) -> None:
+    other = DECLARED["variants"] | {"steady": {"epochs": 3, "learning_rate_micro": 30}}
+    stages = [
+        stage,
+        replace(stage, micro_batch=256),
+        replace(stage, cpu=True),
+        replace(stage, smoke=True),
+        replace(stage, declaration=SMALL | {"variants": other}),
+        replace(stage, declaration=SMALL | {"max_moves": 8}),
+        replace(stage, declaration=SMALL | {"generations": 4}),
+    ]
+    folders = [one.folder(STEADY) for one in stages] + [stage.folder(RISING)]
+    folders.append(stage.folder(lp.Run("steady", 6201)))
+    assert len({folder.name for folder in folders}) == len(folders)
+    # What changes only the speed goes on with the same networks.
+    assert replace(stage, vcpus=4).folder(STEADY) == stage.folder(STEADY)
+
+
+def test_a_run_with_another_micro_batch_begins_anew(stage: lp.Stage, loop: Loop) -> None:
+    loop.stops_after = 1
+    first = session(stage, loop, match=lambda *_: match_of([1, 1]), deadline=-1.0)
+    with pytest.raises(lp.Refused, match="time limit"):
+        first.play(STEADY)
+    first.pool.shutdown()
+    assert lp.committed(stage.folder(STEADY) / "run") != []
+    larger = replace(stage, micro_batch=256)
+    again = session(larger, loop)
+    again.store = st.Store(stage.root / "another")
+    assert lp.committed(larger.folder(STEADY) / "run") == []
+    loop.stops_after = None
+    again.play(STEADY)
+    again.wait()
+    assert lp.complete(again, STEADY)
+
+
 def test_without_a_gpu_the_loop_gets_the_small_service(stage: lp.Stage) -> None:
     small = lp.Stage(stage.root, SMALL, stage.installed, vcpus=4, cpu=True, smoke=True)
     step = lp.loop_step(small, STEADY)
@@ -576,6 +611,27 @@ def test_a_loop_that_ends_is_started_again_until_it_brings_nothing(
     assert str(stage.root) not in json.dumps(failed)
 
 
+def test_a_smoke_with_a_failed_start_stops_the_pilot_and_stands_in_its_block(
+    stage: lp.Stage, loop: Loop
+) -> None:
+    small = replace(stage, declaration=lp.smoke(SMALL), smoke=True)
+    loop.stage, loop.stops_after, loop.code, loop.says = small, 1, 5, "RuntimeError: odd"
+    tried = session(small, loop, match=lambda *_: match_of([2, 3]))
+    tried.store = st.Store(stage.root / "smoke")
+    tried.play(STEADY)
+    tried.wait()
+    assert lp.complete(tried, STEADY), "later starts made it good"
+    with pytest.raises(lp.Refused, match=r"3 starts of the smoke failed.*RuntimeError: odd"):
+        lp.require_clean(tried, "steady")
+    lp.require_clean(tried, "rising")
+    pilot = session(stage, loop)
+    found = lp.block(pilot, lp.Run("steady", 6201), PINS, tried)
+    assert found["failed_starts"] == []
+    assert len(found["failed_smoke_starts"]) == 3
+    assert found["failed_smoke_starts"][0]["exit_status"] == 5
+    assert lp.block(pilot, STEADY, PINS)["failed_smoke_starts"] == []
+
+
 def test_a_failed_start_says_how_far_it_came_and_what_the_gpu_held(stage: lp.Stage) -> None:
     folder = stage.folder(STEADY)
     commit(folder / "run", 0)
@@ -605,7 +661,7 @@ def test_the_kept_logs_hold_no_network_and_no_game(stage: lp.Stage, tmp_path: Pa
     (stage.root / lp.FILES / lp.TEAMS_LOG).write_text("x")
     (stage.root / ".tmp" / st.INSTALL_LOG).write_text("x")
     to = tmp_path / "evidence"
-    mine = f"pilot/{STEADY.key}"
+    mine = f"pilot/{folder.name}"
     names = lp.keep_evidence(stage.root, to)
     assert sorted(names) == sorted(
         [st.INSTALL_LOG, lp.TEAMS_LOG]

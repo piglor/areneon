@@ -136,7 +136,11 @@ class Stage:
     micro_batch: int = st.LEARNER_MICRO_BATCH
 
     def folder(self, run: Run) -> Path:
-        return self.root / FILES / ("smoke" if self.smoke else "pilot") / run.key
+        """Where a run plays. Its name depends on everything that changes the networks, so that networks made with other
+        settings are never gone on with. The code is another matter: another commit begins with an empty checkout."""
+        made_with = [loop_config(self, run), self.declaration, self.micro_batch, self.cpu]
+        name = hashlib.sha256(json.dumps(made_with, sort_keys=True).encode()).hexdigest()[:8]
+        return self.root / FILES / ("smoke" if self.smoke else "pilot") / f"{run.key}-{name}"
 
     @property
     def teams(self) -> Path:
@@ -146,6 +150,15 @@ class Stage:
     @property
     def team_file(self) -> dict[str, Any]:
         return st.read_json(self.root / self.declaration["evaluation"]["teams"])
+
+
+def loop_config(stage: Stage, run: Run) -> dict[str, Any]:
+    """The run's config on this machine: a smoke plays a small network and a few games."""
+    config = run_config(stage.root, stage.declaration, run)
+    if stage.smoke:
+        config = st.smoke_config(config, cpu=stage.cpu)
+        config["seeds"]["run_key"] = run.key
+    return config
 
 
 def make_teams(stage: Stage, run_step: Callable[[base.Step], str] | None = None) -> None:
@@ -554,7 +567,7 @@ class Session:
             return
         folder = self.stage.folder(run)
         folder.mkdir(parents=True, exist_ok=True)
-        config = json.dumps(self._config(run), indent=1)
+        config = json.dumps(loop_config(self.stage, run), indent=1)
         (folder / "config.json").write_text(config)
         run_dir = folder / "run"
         if not committed(run_dir):
@@ -572,13 +585,6 @@ class Session:
                 )
             before = newest
             why = self._train(run, run_dir)
-
-    def _config(self, run: Run) -> dict[str, Any]:
-        config = run_config(self.stage.root, self.stage.declaration, run)
-        if self.stage.smoke:
-            config = st.smoke_config(config, cpu=self.stage.cpu)
-            config["seeds"]["run_key"] = run.key
-        return config
 
     def _drop_unknown(self, run: Run, run_dir: Path) -> None:
         """Forgets what is stored of generations this copy of the run does not have."""
@@ -881,8 +887,27 @@ COLUMNS = (
 )
 
 
-def block(session: Session, run: Run, pins: Mapping[str, str]) -> dict[str, Any]:
-    """The block of one run, to send back: what `compare` needs, and what happened. One run alone decides nothing."""
+def failed_smoke_starts(smoke: Session, variant: str) -> list[dict[str, Any]]:
+    """The failed starts of a smoke's runs of one variant."""
+    return [facts for run in smoke.runs() if run.variant == variant for facts in smoke.failed(run)]
+
+
+def require_clean(smoke: Session, variant: str) -> None:
+    """Refuses to go on after a smoke with a failed start, also when a later start made it good: the hours after it are paid
+    for, and the long run would meet the same."""
+    if failed := failed_smoke_starts(smoke, variant):
+        raise Refused(
+            f"{len(failed)} starts of the smoke failed, so the training does not begin. The last one: "
+            f"{failed[-1]['reason']}"
+        )
+
+
+def block(
+    session: Session, run: Run, pins: Mapping[str, str], smoke: Session | None = None
+) -> dict[str, Any]:
+    """The block of one run, to send back: what `compare` needs, and what happened. One run alone decides nothing.
+
+    `smoke` is the session of the smoke before it, whose failed starts are named too."""
     stage, rows = session.stage, session.rows(run)
     shown = {
         str(g): dict(zip(("score", "error"), mean_and_error(match["pairs"]), strict=True))
@@ -908,6 +933,7 @@ def block(session: Session, run: Run, pins: Mapping[str, str]) -> dict[str, Any]
         "alarms": {str(row["generation"]): row["alarms"] for row in rows if row["alarms"]},
         "micro_batch": None if stage.cpu else stage.micro_batch,
         "failed_starts": session.failed(run),
+        "failed_smoke_starts": [] if smoke is None else failed_smoke_starts(smoke, run.variant),
         "notes": list(LIMITS),
     }
 
