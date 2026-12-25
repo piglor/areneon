@@ -90,6 +90,8 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/throughput/wave-launcher.ts",
   // The inference benchmark times the native inference path (`areneon_ml.native_play` buckets and softmax) on a synthetic batch; a throughput tool, no evaluation and no model-input path.
   "scripts/inference_benchmark.py",
+  // The memory check of the inference service's batches: it sets them up with untrained networks and made-up queries, reads the card and hashes the answers; a throughput tool, no evaluation.
+  "scripts/service_memory.py",
   // The M-C window's idle check names the wave service and worker processes as other work, and its preconditions read the worker binary and the service command; neither imports or calls the backend.
   "packages/team-dataset/src/throughput/guard.ts",
   "packages/team-dataset/src/throughput/mc-window.ts",

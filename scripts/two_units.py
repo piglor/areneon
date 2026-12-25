@@ -355,6 +355,16 @@ def writing_after_the_games(spans: Sequence[st.Span]) -> list[float]:
     return [round(max(0.0, written - played), 1) for played, written in pairs]
 
 
+def seconds_by_phase(spans: Sequence[st.Span], after: float, until: float) -> dict[str, float]:
+    """The seconds of every phase of every process that ended in this time. Phases may overlap, so they do not add up."""
+    found: dict[str, float] = {}
+    for span in spans:
+        if after < span.end <= until:
+            name = f"{span.process}/{span.phase}"
+            found[name] = found.get(name, 0.0) + span.end - span.start
+    return {name: round(seconds, 1) for name, seconds in sorted(found.items())}
+
+
 def read_unit(
     unit: Unit, watch: st.PhaseWatch, thread: PlayThread, code: int | None
 ) -> dict[str, Any]:
@@ -386,12 +396,17 @@ def read_unit(
     roles = record.get("startup", {}).get("roles", [])
     return {
         "name": unit.name,
+        "settings": asked,
         "cpus": len(unit.cpus) if unit.cpus else None,
         "cold_wall_ms": cold["wall_ms"],
         **{key: warm[key] for key in ("games", "decisions", "wall_ms", "cpu_ms")},
         **{key: warm[key] for key in ("shadow_games", "audit_checked", "audit_eligible")},
         "window": [round(start, 1), round(end, 1)],
         "phases": phases[-1],
+        "all_phases": {
+            "cold": seconds_by_phase(watch.spans, -math.inf, start),
+            "warm": seconds_by_phase(watch.spans, start, end),
+        },
         "writing_after_the_games": writing_after_the_games(watch.spans),
         "full_check_seconds": round(in_warm, 1),
         "full_check_of_the_run_seconds": round(sum(s.end - s.start for s in checked), 1),

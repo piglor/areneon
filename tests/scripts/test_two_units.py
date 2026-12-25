@@ -322,6 +322,21 @@ def test_the_check_of_each_new_pair_of_checkpoints_stays_in_the_generations_time
     watch.spans = [st.Span(*mark) for mark in marks]
     found = tu.read_unit(unit, watch, tu.PlayThread(unit.stage.ctx.config), 0)
     assert found["full_check_seconds"] == found["full_check_of_the_run_seconds"] == 3
+    assert found["settings"] == "colab-l4-v3"
+    assert found["all_phases"] == {
+        "cold": {"play/native_generation": 10.0},
+        "warm": {
+            "play/native_generation": 80.0,
+            "service/gate_cross": 2.0,
+            "service/gate_rinv": 3.0,
+        },
+    }
+
+
+def test_a_phase_that_comes_twice_is_added_up() -> None:
+    spans = [st.Span("standing", "build", 0.0, 14.0), st.Span("standing", "build", 20.0, 21.5)]
+    assert tu.seconds_by_phase(spans, 0.0, 30.0) == {"standing/build": 15.5}
+    assert tu.seconds_by_phase(spans, 14.0, 30.0) == {"standing/build": 1.5}
 
 
 @pytest.mark.parametrize(
