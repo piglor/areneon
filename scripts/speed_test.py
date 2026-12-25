@@ -283,6 +283,7 @@ MEMORY_METRICS = (
 )
 INSTALL_LOG = "speed-test-install.log"
 TRAINING_LOG = "training.log"
+SERVICE_LOG = "service-memory.log"
 #: What shows why a step failed, below the checkout's `.tmp`: logs, times and counts. No weights and no games.
 EVIDENCE = (
     INSTALL_LOG,
@@ -295,6 +296,8 @@ EVIDENCE = (
     "speed-test-*/out/*/generation-void.json",
     "speed-test-*/out/*/phases.jsonl",
     "speed-test-*/out/*/gpu.csv",
+    "speed-test-*/gpu-memory.csv",
+    f"speed-test-*/{SERVICE_LOG}",
 )
 
 

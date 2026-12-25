@@ -23,7 +23,10 @@ def test_the_steps_play_the_same_games_and_differ_only_in_the_writers() -> None:
     assert sorted(DECLARED["order"]) == sorted(DECLARED["steps"])
     assert DECLARED["order"][0] == wc.FIRST
     first = st.read_json(ROOT / st.NATIVE_PROFILE)
-    for name, step in DECLARED["steps"].items():
+    steps = dict(DECLARED["steps"])
+    [large] = steps.pop(wc.LARGER)["units"]
+    assert DECLARED["order"][-1] == wc.LARGER and large["games"] == 1536 and "profile" not in large
+    for name, step in steps.items():
         [unit] = step["units"]
         assert (unit["games"], unit["run_key"]) == (768, "writer-count")
         profile = st.read_json(ROOT / unit["profile"])
@@ -38,7 +41,11 @@ def test_the_steps_play_the_same_games_and_differ_only_in_the_writers() -> None:
 def _run(waits: tuple[float, ...], wall: float, cpu: float = 380.0, **more: Any) -> dict[str, Any]:
     unit = {
         "name": "a unit",
+        "settings": "s2",
         "games": 2,
+        "decisions": 100,
+        "phases": {"shadow": {"seconds": 20.0}, "rescore": {"seconds": 10.0}},
+        "full_check_seconds": 0,
         "wall_ms": round(wall * 1000),
         "cpu_ms": round(cpu * 1000),
         "writing_after_the_games": list(waits),
@@ -73,7 +80,7 @@ def test_the_fewest_writers_that_take_the_wait_away_are_taken(read: Callable[...
     assert found["taken"] == 4 and found["reading"] == "Play with this many writers."
     assert list(found["settings"]) == ["writers-2", "writers-3", "writers-4", "writers-6"]
     assert found["settings"]["writers-4"]["added_cpu_permille"] == 26
-    assert found["not_measured"] == [] and result["finished"]
+    assert found["not_measured"] == [] and not result["finished"] and result["larger"] is None
     text = wc.headline(result)
     assert "4 writers: 2 and 2 s of waiting" in text and "processor time +2.6%" in text
     assert "Taken by the rule: 4 writers." in text and "SMOKE" not in text
@@ -136,7 +143,7 @@ def test_without_a_comparison_nothing_is_said(read: Callable[..., Any]) -> None:
 
 def test_every_step_is_played_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     played: list[Any] = []
-    monkeypatch.setattr(tu.Session, "units", lambda _self, step: step)
+    monkeypatch.setattr(wc.Session, "units", lambda _self, step: step)
 
     def play(step: Any, *_: Any) -> dict[str, Any]:
         played.append(step)
@@ -146,3 +153,77 @@ def test_every_step_is_played_once(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     session.run_all()
     session.run_all()
     assert played == DECLARED["order"] and session.finished
+
+
+def test_without_the_first_number_the_larger_generation_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(wc.Session, "units", lambda _self, step: step)
+    play = lambda step, *_: {"void": "failed"} if step == wc.FIRST else BEFORE  # noqa: E731
+    session = wc.Session(ROOT, DECLARED, st.Store(tmp_path), play=play)
+    session.run_all()
+    assert session.store.load(wc.LARGER) is None and not session.finished
+    assert "larger: left out" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("steps", "profile"),
+    [
+        ({"writers_4": _run((2.0, 2.0), 189.0)}, "config/native-play/colab-l4-4-writers-v3.json"),
+        ({"writers_4": _run((14.0, 16.0), 202.0)}, st.NATIVE_PROFILE),  # none is taken
+        ({}, st.NATIVE_PROFILE),  # nothing to compare
+    ],
+)
+def test_the_larger_generation_plays_with_the_number_that_was_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, steps: dict[str, Any], profile: str
+) -> None:
+    unit = tu.Unit("a unit", st.Stage(None, {}), {})  # type: ignore[arg-type]
+    monkeypatch.setattr(tu.Session, "units", lambda _self, _step: [unit])
+    session = wc.Session(ROOT, DECLARED, st.Store(tmp_path))
+    for name, done in {"writers_2": BEFORE, **steps}.items():
+        session.store.save(name.replace("_", "-"), done)
+    assert [found.profile for found in session.units(wc.LARGER)] == [profile]
+    assert session.units("writers-4") == [unit]
+
+
+def _larger(wait: float = 1.0, **more: Any) -> dict[str, Any]:
+    checks = {"shadow": {"seconds": 40.0}, "rescore": {"seconds": 20.0}}
+    return _run((9.0, wait), 303.0, decisions=20_100, phases=checks, **more)
+
+
+def test_the_larger_generation_gives_the_cost_of_each_further_decision(
+    read: Callable[..., Any],
+) -> None:
+    other = _run((2.0, 2.0), 150.0, settings="s4")
+    result = read(writers_2=BEFORE, writers_4=other, larger=_larger())
+    found = result["larger"]
+    # 303 - 60 seconds against 203 - 30, for 20,000 decisions more, at the same settings
+    low, each, high = found["ms_per_further_decision"]
+    assert each == 3.5 and (low, high) == (2.79, 4.21)
+    assert found["limited_by"] == "the games" and found["generation_seconds"] == [203.0, 303.0]
+    text = wc.headline(result)
+    assert "3.5 ms for each decision more" in text and "set by the games" in text
+    assert "larger" not in result["writers"]["settings"]
+    assert read(writers_2=BEFORE, larger=_larger(5.0))["larger"]["limited_by"] == "the writers"
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"check": {"passed": False, "environment": "e"}},
+        {"check": {"passed": True, "environment": "f"}},  # played on another runtime
+        {"episodes": {"g3": {"a": "x"}, "g4": {"a": "x"}}},
+        {"writing_after_the_games": [1.0]},
+    ],
+)
+def test_a_larger_generation_that_is_not_sound_is_said_to_be_so(
+    read: Callable[..., Any], changed: dict[str, Any]
+) -> None:
+    result = read(writers_2=BEFORE, larger=_larger(**changed))
+    assert result["larger"]["limited_by"] is None and "Not sound" in wc.headline(result)
+
+
+def test_a_larger_generation_at_other_settings_is_compared_with_nothing(
+    read: Callable[..., Any],
+) -> None:
+    assert read(writers_2=BEFORE, larger=_larger(settings="s6"))["larger"] is None

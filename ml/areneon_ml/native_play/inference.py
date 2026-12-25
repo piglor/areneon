@@ -16,7 +16,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -127,6 +127,21 @@ def _wait(done: Any) -> None:  # pragma: no cover (needs a CUDA device)
             return
 
 
+def capture_order(
+    roles: Iterable[str], buckets: Sequence[Bucket], largest_first: bool
+) -> list[tuple[str, int]]:
+    """The order in which the forward of every (role, bucket) is captured.
+
+    All graphs share one memory pool, and a later capture reuses what an earlier one gave back, but
+    only in blocks that are large enough. ``largest_first`` begins with the most candidates in all
+    rows together, so that the smaller captures can live in the blocks of the larger ones.
+    """
+    keys = [(role, index) for role in sorted(roles) for index in range(len(buckets))]
+    if not largest_first:
+        return keys
+    return sorted(keys, key=lambda key: -buckets[key[1]].rows * buckets[key[1]].max_candidates)
+
+
 class BucketedInference:
     """Fixed-shape forward passes of both networks, with the softmax and the static buffers."""
 
@@ -139,6 +154,7 @@ class BucketedInference:
         rows: int | None = None,
         temperature_ppm: int = FULL_TEMPERATURE_PPM,
         graphs: bool | None = None,
+        largest_first: bool = False,
     ) -> None:
         if set(networks) != set(ROLES) or set(fillers) != set(ROLES):
             raise InferenceError(f"one network and one filler query per role: {sorted(ROLES)}")
@@ -167,9 +183,8 @@ class BucketedInference:
         self._slots: dict[tuple[str, int], _Slot] = {}
         self.replays = 0
         pool = torch.cuda.graph_pool_handle() if self.use_graphs else None
-        for role in sorted(self._networks):
-            for index in range(len(self.buckets)):
-                self._slots[(role, index)] = self._build(role, index, pool)
+        for role, index in capture_order(self._networks, self.buckets, largest_first):
+            self._slots[(role, index)] = self._build(role, index, pool)
 
     # -- building --------------------------------------------------------------------------
 

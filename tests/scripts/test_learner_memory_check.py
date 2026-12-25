@@ -21,6 +21,7 @@ from scripts import learner_memory_check as check
 from tests.ml.learner.support import tiny_config
 from tests.ml.learner.test_trainer import trajs
 from tests.ml.loop.support import FakePlayer
+from tests.ml.native_play.support import pool
 
 
 @pytest.fixture(autouse=True)
@@ -29,11 +30,18 @@ def loop_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "NodePlayer", lambda **_kwargs: FakePlayer())
 
 
-def run(tmp_path: Path, *more: str) -> tuple[int, list[dict[str, Any]]]:
+def run(
+    tmp_path: Path, generations: int = 2, *more: str, **ppo: Any
+) -> tuple[int, list[dict[str, Any]]]:
     config, out = tmp_path / "config.json", tmp_path / "memory.json"
-    config.write_text(json.dumps(tiny_config().raw))
+    config.write_text(json.dumps(tiny_config(**ppo).raw))
     argv = [str(out), "run", "--config", str(config), "--run-dir", str(tmp_path / "run")]
-    argv += ["--engine-data", str(engine_data_path(ACTIVE_FORMAT)), "--generations", "2"]
+    argv += [
+        "--engine-data",
+        str(engine_data_path(ACTIVE_FORMAT)),
+        "--generations",
+        str(generations),
+    ]
     done = check.main([*argv, "--worker-python", "x", "--learner-micro-batch", "4", *more])
     return done, json.loads(out.read_text())
 
@@ -43,7 +51,7 @@ def test_the_widest_decision_has_every_pair_once_and_every_action_of_a_slot() ->
     query = next(t for t in trajs(tiny_config()) if t.role == "battle").steps[0].query
     before = query.cand_cat.clone()
     query = dataclasses.replace(query, cand_num=torch.rand(*query.cand_cat.shape[:2], 3))
-    wide = check.widest(query)
+    wide = check.widened(query, check.MOST_CANDIDATES)
     fields = (wide.cand_cat, wide.cand_tok, wide.cand_num)
     actions = torch.cat([field.double() for field in fields if field is not None], -1)
     assert wide.cand_num is not None and wide.pending.shape[0] == actions.shape[0] == 530
@@ -51,6 +59,21 @@ def test_the_widest_decision_has_every_pair_once_and_every_action_of_a_slot() ->
     assert len(torch.unique(actions.flatten(1), dim=0)) == 530
     assert torch.equal(wide.mon_cat, query.mon_cat), "the Pokemon are as they were"
     assert torch.equal(query.cand_cat, before), "the played decision is not changed"
+
+
+def test_any_other_width_keeps_what_is_there_or_adds_different_actions() -> None:
+    """The service's batches are also narrower than a played decision, and one is wider than any turn."""
+    battle, preview = (next(q for q in pool() if q.kind == kind) for kind in ("battle", "preview"))
+    own = int(battle.pending.shape[0])
+    for width in (1, own - 1, own):
+        assert torch.equal(check.widened(battle, width).cand_cat, battle.cand_cat[:width])
+    for width in (own + 1, 530, 1024):
+        wide = check.widened(battle, width)
+        assert wide.cand_cat.shape[0] == wide.cand_tok.shape[0] == wide.pending.shape[0] == width
+        assert len(torch.unique(wide.cand_cat.flatten(1), dim=0)) == min(width, 530)
+    # Team Preview has no shared parts, and its candidates are no actions: they are repeated.
+    many = check.widened(preview, 1024)
+    assert torch.equal(many.cand_cat, preview.cand_cat[torch.arange(1024) % 360])
 
 
 def test_with_shared_parts_the_network_computes_every_action_of_the_widest_minibatch(
@@ -65,7 +88,7 @@ def test_with_shared_parts_the_network_computes_every_action_of_the_widest_minib
         return real(self, s, cat, *rest)
 
     monkeypatch.setattr(PolicyNetwork, "_slot_part", part)
-    done, facts = run(tmp_path, "--learner-shared-parts")
+    done, facts = run(tmp_path, 2, "--learner-shared-parts")
     assert done == 0 and all(found["fits"] for found in facts)
     assert max(computed) == 26 * tiny_config().ppo.minibatch_size
 
@@ -103,6 +126,19 @@ def test_the_loop_runs_to_its_end_and_leaves_what_each_size_needed(
     assert passes["width_max"] == updates[0][2] < 530, "the run's own minibatches, not the check's"
     newest = layout.latest_complete(tmp_path / "run")
     assert newest is not None and newest.generation == 2
+
+
+def test_a_run_that_was_checked_can_be_gone_on_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The state it stores names its own update's learning rate, which climbs, and not that of a measured one."""
+    schedule = {"kind": "linear", "final_micro": 900, "generations": 9}
+    player = FakePlayer(config=tiny_config(learning_rate_schedule=schedule))
+    monkeypatch.setattr(module, "NodePlayer", lambda **_kwargs: player)
+    for generations in (1, 2):
+        done, _ = run(tmp_path, generations, learning_rate_schedule=schedule)
+        newest = layout.latest_complete(tmp_path / "run")
+        assert done == 0 and newest is not None and newest.generation == generations
 
 
 def test_a_size_that_does_not_fit_is_an_answer_and_the_next_one_is_tried(

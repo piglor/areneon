@@ -48,24 +48,24 @@ MIB = 1 << 20
 SIZES = (64, 128, 256)
 
 
-def widest(query: EncodedQuery) -> EncodedQuery:
-    """The query with as many candidates as a turn can have, and as many different actions in each slot: the learner's
-    shared parts compute an action once, so repeated ones would need less memory than a real widest turn. The actions are the
-    query's own with other moves; they mean nothing, and only their shapes count."""
+def widened(query: EncodedQuery, candidates: int) -> EncodedQuery:
+    """The query with this many candidates. More than it has are, in a battle, those of the widest turn, with as many different
+    actions in each slot: the learner's shared parts compute an action once, so repeated ones would need less memory than a
+    real wide turn. The actions are the query's own with other moves; they mean nothing, and only their shapes count."""
     count = int(query.pending.shape[0])
-    pairs = torch.tensor(WIDEST)
-    index = torch.arange(len(pairs)) % count
+    index = torch.arange(candidates) % count
     wide = {
         field.name: getattr(query, field.name)[index]
         for field in dataclasses.fields(query)
         if field.name in _BY_CANDIDATES and getattr(query, field.name) is not None
     }
-    for name in {"cand_cat", "cand_tok", "cand_num"} & set(wide):
-        actions = getattr(query, name)
-        wide[name] = torch.stack([actions[pairs[:, s] % count, s] for s in range(2)], 1)
-    wide["cand_cat"][:, :, MOVE] = (
-        1 + pairs
-    )  # the first moves of the vocabulary, each action another one
+    if candidates > count and query.kind == "battle":
+        pairs = torch.tensor(WIDEST)[torch.arange(candidates) % len(WIDEST)]
+        for name in {"cand_cat", "cand_tok", "cand_num"} & set(wide):
+            actions = getattr(query, name)
+            wide[name] = torch.stack([actions[pairs[:, s] % count, s] for s in range(2)], 1)
+        # the first moves of the vocabulary, each action another one
+        wide["cand_cat"][:, :, MOVE] = 1 + pairs
     return dataclasses.replace(query, **wide)
 
 
@@ -75,7 +75,7 @@ def widest_minibatch(found: Sequence[Trajectory], size: int) -> list[Trajectory]
     out = []
     for n in range(size):
         game, step = turns[n % len(turns)]
-        wide = dataclasses.replace(step, query=widest(step.query))
+        wide = dataclasses.replace(step, query=widened(step.query, MOST_CANDIDATES))
         out.append(dataclasses.replace(game, steps=(wide,)))
     return out
 
@@ -92,11 +92,11 @@ class Checked(Learner):
         report = super().train(trajectories, labels, teacher)
         if not Checked.checked:
             Checked.checked = True
-            kept = self.generation, self.generator.get_state(), self.micro_batch, self._passes
+            # the measured updates replace what the learner says of its last one, and that is written with the run's state
+            kept, drawn = dict(vars(self)), self.generator.get_state()
             Checked.out.write_text(json.dumps([self.measure(trajectories, n) for n in SIZES]))
-            self.generation, self.micro_batch = kept[0], kept[2]
-            self.generator.set_state(kept[1])
-            self._passes = kept[3]  # the run's metrics count its own minibatches, not these
+            vars(self).update(kept)
+            self.generator.set_state(drawn)
         return report
 
     def measure(self, trajectories: Sequence[Trajectory], size: int) -> dict[str, Any]:
