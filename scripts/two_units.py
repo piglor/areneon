@@ -29,6 +29,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -328,7 +329,7 @@ def environment_facts(generation: Path) -> dict[str, Any]:
     found = st.read_json(generation / "inference-env.json")
     check = found.pop("r_inv")
     return {
-        "passed": check["passed"],
+        "passed": check["result"] == "passed",
         "queries": check["queries"],
         "batching": found.get("batching"),
         "environment": config_hash(found)[:16],
@@ -377,6 +378,26 @@ def read_unit(
         "check": environment_facts(generations[-1].parent),
         "episodes": {p.parent.name: episode_hashes(p.parent) for p in generations},
     }
+
+
+def read_or_void(
+    unit: Unit, watch: st.PhaseWatch, thread: PlayThread, code: int | None
+) -> dict[str, Any]:
+    """`read_unit`, but a file that is not as expected costs this unit and not the session's result."""
+    try:
+        return read_unit(unit, watch, thread, code)
+    except (OSError, LookupError, TypeError, ValueError) as error:
+        why = f"what it left could not be read: {type(error).__name__}: {error}"
+        return {"name": unit.name, "void": why[:600]}
+
+
+def keep_records(unit: Unit) -> None:
+    """Keeps the small files a unit was read from beside its log, and deletes its games."""
+    with suppress(OSError):
+        shutil.copyfile(unit.work / "phases.jsonl", unit.out / "phases.jsonl")
+        for path in unit.work.glob("play/g*/inference-env.json"):
+            shutil.copyfile(path, unit.out / f"{path.parent.name}-inference-env.json")
+    shutil.rmtree(unit.work, ignore_errors=True)
 
 
 def start(unit: Unit) -> subprocess.Popen[bytes]:
@@ -437,11 +458,11 @@ def play_units(
     read = [
         {"name": unit.name, "void": CUT if cut else "stopped, because the other unit failed"}
         if unit.name in stopped
-        else read_unit(unit, watch, thread, process.returncode)
+        else read_or_void(unit, watch, thread, process.returncode)
         for unit, watch, thread, process in zip(units, watches, threads, processes, strict=True)
     ]
     for unit in units:
-        shutil.rmtree(unit.work, ignore_errors=True)
+        keep_records(unit)
     result: dict[str, Any] = {
         "units": read,
         "gpu": gpu.figures(),
@@ -645,6 +666,8 @@ def fixed_part(session: Session) -> dict[str, Any] | None:
     rule, noise = session.declared["fixed_part"], session.declared["noise"]["permille"] / 1000
     found = {name: session.store.load(name) for name in ("single", "half", "quarter")}
     units = [done["units"][0] for done in found.values() if done is not None]
+    # the time of a check whose line was lost would count as time that does not shrink
+    lost = sum(done.get("bad_phase_lines", 0) for done in found.values() if done is not None)
     if len(units) < 2:  # noqa: PLR2004
         return None
     points = [
@@ -663,7 +686,7 @@ def fixed_part(session: Session) -> dict[str, Any] | None:
             more, most = rule["more_than_one_unit_seconds"], rule["most_units"]
             allowed.append(machines(fixed + check, shared, other, more, most))
     width, four = seen["high"] - seen["low"], rule["units"]
-    if width > rule["widest_range_seconds"]:
+    if lost or width > rule["widest_range_seconds"]:
         decision = "not decided"
     elif min(allowed) >= four:
         decision = f"{four} machines pay"
@@ -678,6 +701,7 @@ def fixed_part(session: Session) -> dict[str, Any] | None:
         "width": round(width, 1),
         "widest_for_a_decision": rule["widest_range_seconds"],
         "on_one_line": seen["on_one_line"],
+        "lost_phase_lines": lost,
         "sizes": sorted(u["games"] for u in units),
         "seconds_per_size": {
             str(u["games"]): round(left_over_seconds(u), 1)
@@ -738,7 +762,8 @@ def gain(session: Session) -> dict[str, Any] | None:
 
 def same_games(session: Session) -> dict[str, Any] | None:
     """Whether the pair's first unit played the same games, byte for byte, as the same unit alone, and whether every
-    service's own check passed; None without both runs."""
+    service's own check passed; None without both runs. The pair's second unit is never played alone, so its games are
+    compared with nothing: the first one stands for both."""
     half = session.store.load("half")
     pairs = [p for name in ("pair", "pair-again") if (p := session.store.load(name)) is not None]
     if half is None or not pairs:
@@ -832,6 +857,10 @@ def headline(result: Mapping[str, Any]) -> str:
         )
         if not fixed["on_one_line"]:
             lines.append("   The times do not lie on one line, so the range was made wider.")
+        if fixed["lost_phase_lines"]:
+            lines.append(
+                "   Lines of the phase log were lost, so nothing is decided from these times."
+            )
     lines.append("3. THE SAME GAMES BESIDE ANOTHER UNIT:")
     if same is None:
         lines.append("   not measured.")
@@ -840,6 +869,9 @@ def headline(result: Mapping[str, Any]) -> str:
             f"   {same['different']} of {same['records_compared']} game records differ; the services' own checks "
             f"{'passed' if same['checks_passed'] else 'DID NOT PASS'}. Units "
             f"{'may' if same['units_may_share_a_gpu'] else 'MAY NOT'} share a GPU."
+        )
+        lines.append(
+            "   Compared: the pair's first unit with the same unit alone. The second one is not played alone."
         )
     if result["smoke"]:
         lines.append("THIS WAS A SMOKE: its few games say nothing about any of the three.")
