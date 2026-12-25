@@ -111,6 +111,18 @@ describe("a play unit", () => {
     expect(existsSync(input.scratch)).toBe(false);
   });
 
+  it.each([
+    ["tensor_difference", { wrong: [0] }, NativeAuditError],
+    ["host_failure", { crash: true }, NativeHostFailure],
+  ] as const)("stores a %s it meets in a replay, although the share was finished before", async (rule, engine, kind) => {
+    const good = await unit();
+    await playUnitTask(good.input);
+    const { input, task } = await unit({ replay: [2], engine });
+    await expect(playUnitTask({ ...input, task: { ...task, n: 1 } })).rejects.toThrow(kind);
+    expect(exchange().failures(1)).toMatchObject([{ rule, share: 0 }]);
+    expect(exchange().replays({ ...task.order, share: 0, n: 1 })).toBeUndefined();
+  });
+
   it("is asked for by the state file alone", () => {
     expect(unitTaskOf({ ledger: {} })).toBeUndefined();
     expect(unitTaskOf({ unit: { share: 1 } })).toEqual({ share: 1 });

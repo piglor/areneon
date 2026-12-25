@@ -22,7 +22,7 @@ export interface UnitTask {
   standing: Standing;
   /** The interpreter of the policy workers: it says what this machine is when no inference service does. */
   worker_python: string;
-  /** Replay these games for the shadow, and leave no share. */
+  /** Replay these games for the shadow, and leave no share. The share is played again for it, so it can fail now although it was finished before. */
   replay?: number[];
 }
 
@@ -56,11 +56,11 @@ export async function playUnitTask(input: UnitInput): Promise<void> {
   const exchange = localExchange(task.exchange);
   const copy: Copy = { generation: order.generation, attempt: order.attempt, share, n };
   const share_input: NativeShareInput = { ...rest, order, share, dir: exchange.files(copy), attempt: order.attempt, standing: task.standing, audit: { ...rest.audit, everything: !proven.yet } };
-  if (task.replay !== undefined) {
-    exchange.replayed(copy, await replayShadowGames({ ...share_input, dir: scratch, audit: rest.audit }, task.replay));
-    return;
-  }
   try {
+    if (task.replay !== undefined) {
+      exchange.replayed(copy, await replayShadowGames({ ...share_input, dir: scratch, audit: rest.audit }, task.replay));
+      return;
+    }
     const native = order.play.kind === "native";
     const played = native ? await playNativeShare(share_input) : await playShowdownShare(share_input);
     const environment: ShareManifest["environment"] = native ? playEnvironment(existsSync(environment_path) ? JSON.parse(readFileSync(environment_path, "utf8")) : service_environment()) : machineEnvironment(machine());
