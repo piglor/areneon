@@ -218,7 +218,12 @@ def machine_refusals(
     if not plan.gpu:
         return out
     if not machine.gpus or machine.driver_cuda is None:
-        out.append(Refusal("gpu_missing", "nvidia-smi shows no CUDA GPU with a working driver"))
+        out.append(
+            Refusal(
+                "gpu_missing",
+                "nvidia-smi shows no CUDA GPU with a working driver (on Google Cloud you install it: docs/run-host.md)",
+            )
+        )
         return out
     if machine.driver_cuda < cuda:
         have, need = (".".join(map(str, v)) for v in (machine.driver_cuda, cuda))

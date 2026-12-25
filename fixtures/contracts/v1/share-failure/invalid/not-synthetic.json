@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "data_class": "public",
+  "run_key": "tiny-run",
+  "generation": 7,
+  "attempt": 1,
+  "share": 2,
+  "order_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "rule": "shadow_difference"
+}

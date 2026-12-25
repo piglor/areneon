@@ -69,9 +69,10 @@ export function loadEqualPairs(file: string = EQUAL_PAIRS_FILE, recipes: string 
     else if (pair.from_a === undefined || pair.from_b === undefined) throw new Error(`the equal pairs give neither what brings ${equalPairName(pair)} nor a reason against it`);
     else out.pairs.push(pair as EqualPair);
   }
-  for (const { event, a, b, ...recipe } of (JSON.parse(readFileSync(recipes, "utf8")) as { recipes: (Recipe & Pick<EqualPair, "event" | "a" | "b">)[] }).recipes) {
-    const pair = out.pairs.find((p) => p.event === event && p.a === a && p.b === b);
-    if (pair === undefined) throw new Error(`a recipe is for ${equalPairName({ event, a, b })}, which is no pair of the list`);
+  for (const { event, a, b, cause, ...recipe } of (JSON.parse(readFileSync(recipes, "utf8")) as { recipes: (Recipe & Pick<EqualPair, "event" | "a" | "b" | "cause">)[] }).recipes) {
+    const name = equalPairName(cause === undefined ? { event, a, b } : { event, a, b, cause });
+    const pair = out.pairs.find((p) => equalPairName(p) === name);
+    if (pair === undefined) throw new Error(`a recipe is for ${name}, which is no pair of the list`);
     pair.recipe = recipe;
   }
   return out;

@@ -31,7 +31,7 @@ permissions:
 
 env:
   # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line.
-  NATIVE_LEDGER_SUFFIX: a2eddd7d-6dbc90d6
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-50182859
 
 jobs:
   plan:

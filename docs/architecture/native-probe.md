@@ -107,7 +107,7 @@ A native generation answers its probe queries through the router when it is give
 
 ```
 node packages/team-dataset/scripts/play-generation.ts ... --native-state STATE --native-summary FILE --routed-policy-id ID \
-  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-6dbc90d6.jsonl \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-50182859.jsonl \
   [--native-probe-admission-hash HEX64]
 ```
 

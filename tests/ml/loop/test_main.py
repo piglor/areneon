@@ -106,6 +106,18 @@ def test_run_prints_one_canonical_line_and_builds_the_node_player_from_its_flags
     assert (kwargs["policy_workers"], kwargs["game_processes"]) == (1, 1)
 
 
+@pytest.mark.parametrize("short", [["--gen", "5"], ["--run-d", "x"], ["--conf=x"]])
+def test_a_shortened_option_is_a_usage_error(
+    short: list[str], config_file: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    whole = ["--config", str(config_file), "--run-dir", str(tmp_path / "run")]
+    whole += ["--engine-data", str(DATA), "--generations", "1"]
+    with pytest.raises(SystemExit) as refused:
+        main(["run", *whole, *short])
+    assert refused.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
 def test_worker_and_process_counts_are_flags_of_the_player_not_of_the_config(
     tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -373,6 +385,29 @@ def test_a_population_run_cannot_be_profiled_and_says_so(
     assert "--profile does not apply to a population run" in capsys.readouterr().err
 
 
+def test_a_population_run_cannot_load_early_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    assert main(run(path, tmp_path / "r", 1, "--early-load-workers", "2")) == EXIT_REFUSED
+    said = capsys.readouterr().err
+    assert "--early-load-workers" in said
+
+
+def test_a_population_run_cannot_keep_records_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    assert main(run(path, tmp_path / "r", 1, "--keep-records")) == EXIT_REFUSED
+    assert "--keep-records does not apply to a population run" in capsys.readouterr().err
+
+
 def test_a_population_run_cannot_use_the_batch_seam_and_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -495,6 +530,31 @@ def test_a_native_backend_run_refuses_more_than_one_game_process(
     assert main(args) != 0
     assert "--game-processes" in capsys.readouterr().err
     assert built == []
+
+
+def test_early_loading_is_for_natively_played_games_and_off_by_default(
+    tmp_path: Path,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    built = fake_node(monkeypatch)
+    assert main(run(config_file, tmp_path / "r", 1, "--early-load-workers", "4")) == EXIT_REFUSED
+    assert "--early-load-workers: the run config declares no native" in capsys.readouterr().err
+    assert built == []
+    seen: list[tuple[int, int]] = []
+
+    def spy(self: Loop, generations: int) -> Any:
+        seen.append((self.early_load_workers, self.early_load_mb))
+        raise LoopError("seen")
+
+    monkeypatch.setattr(Loop, "run", spy)
+    config, ledger = backend_config(tmp_path)
+    native = ("--backend-ledger", str(ledger), UNAUDITED)
+    main(run(config, tmp_path / "s", 1, *native))
+    main(run(config, tmp_path / "t", 1, *native, "--early-load-workers", "4"))
+    assert seen == [(0, 4096), (4, 4096)]
+    assert (built[1]["early_load_workers"], built[1]["early_load_mb"]) == (4, 4096)
 
 
 def test_a_run_with_its_ledger_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -20,12 +20,16 @@ on:
       - ml/areneon_ml/progress/run.py
       - ml/gpu-env/**
       - scripts/check_cuda_separation.py
+      - scripts/continue_run.py
       - scripts/native_module_release.py
       - scripts/native_profile.py
       - scripts/run_host.py
       - scripts/setup-run-host.sh
       - scripts/start_run.py
+      - scripts/stop_run.py
+      - scripts/with_credentials.py
       - packages/team-dataset/scripts/run-archive.ts
+      - packages/team-dataset/scripts/run-inputs.ts
       - packages/team-dataset/test/stand-in-bucket.ts
       - tests/ml/loop/plateau_smoke.py
       - tests/run_host/**
@@ -131,14 +135,14 @@ jobs:
           curl -fsSLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
           bash setup-run-host.sh --commit "$COMMIT" --dir "$PWD/areneon" --generations 1 --games 64 --without-gpu --without-native --check-only
           bash setup-run-host.sh --commit "$COMMIT" --dir "$PWD/areneon" --generations 1 --games 64 --without-gpu --without-native
-      - name: a tiny run under the restart loop, killed twice, and its results
+      - name: a tiny run under the restart loop, killed twice, its results, and a second run that changes its machine
         shell: bash
         run: |
           set -euo pipefail
           # The kill step's own tools: a rented image has them.
           apt-get install -qy procps
           cd "$HOME/rented/areneon"
-          .venv/bin/python tests/run_host/rehearsal.py --supervisor loop || { cat .tmp/rehearsal/supervisor.log .tmp/runs/rehearsal.watch/*.log; exit 1; }
+          .venv/bin/python tests/run_host/rehearsal.py --supervisor loop || { cat .tmp/rehearsal/*.log .tmp/runs/*.watch/*.log; exit 1; }
 
   service:
     runs-on: ubuntu-24.04
@@ -152,9 +156,9 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
           bash setup-run-host.sh --commit "$COMMIT" --dir "$HOME/areneon" --generations 1 --games 64 --without-gpu --without-native
-      - name: a tiny run as a systemd service, killed twice and brought back by a restart of the service manager, and its results
+      - name: a tiny run as a systemd service, killed twice and brought back by a restart of the service manager, its results, and a second run that changes its machine
         run: |
           set -euo pipefail
           cd "$HOME/areneon"
           .venv/bin/python tests/run_host/rehearsal.py --supervisor systemd ||
-            { journalctl --user -u areneon-run --no-pager | tail -n 100; cat .tmp/runs/rehearsal.watch/*.log; exit 1; }
+            { journalctl --user -u 'areneon-*' --no-pager | tail -n 200; cat .tmp/runs/*.watch/*.log; exit 1; }

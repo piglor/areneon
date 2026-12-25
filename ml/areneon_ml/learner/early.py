@@ -1,0 +1,603 @@
+"""Encode finished Episodes while others are still played, so the load phase finds them ready.
+
+A generation's stream is written when its last game has been checked, but the play side leaves
+each finished Episode's lines as they will stand in the stream long before that. The workers here
+take those (from any ``Source``: a directory the local play side writes, or games that arrive from
+elsewhere), check and encode them as the loader does and keep the result in memory. When the
+stream is there, ``trajectories`` uses an early result only if it was made from exactly the bytes
+the stream holds for that Episode (by SHA-256) and reads every other Episode as
+``parallel_trajectories`` does. So the result, tensor for tensor, and every refusal are those of a
+plain load: an early result that is missing, stale, refused or lost costs time and nothing else.
+
+What became of every Episode is counted (``EarlyLoad.report``), with the reason where the early
+result was not used. The results may take ``limit_mb`` in all: a worker that reaches its share
+stops encoding. The results of a voided attempt are dropped as soon as the source no longer counts
+it. The workers write no file and end with the process that started them, also when it is killed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import multiprocessing
+import os
+import re
+import signal
+import sys
+import threading
+import time
+from collections import Counter
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
+from pathlib import Path
+from typing import Any, NamedTuple, Protocol
+
+import torch
+from areneon_contracts.training import (
+    EpisodeSpan,
+    StreamChecker,
+    TrainingStreamError,
+    stream_episodes,
+)
+
+from areneon_ml import stopwatch
+from areneon_ml.learner import parallel
+from areneon_ml.learner.data import LearnerDataError, Trajectory, _Collector
+from areneon_ml.learner.parallel import _Piece
+from areneon_ml.learner.situation import Groups
+from areneon_ml.model.encoder import Encoder
+from areneon_ml.parent_death import set_pdeathsig
+
+#: The first line of a file the play side leaves names this format (``training-loader.ts``).
+SPOOL_FORMAT = "training-spool/2"
+#: How long a worker that found nothing new waits before it looks for finished Episodes again (after
+#: one that did, it looks once more as soon as it is done with them). A look lists all of them:
+#: about 14 ms of processor time at 3,840 Episodes, 56 ms at 16,000.
+LOOK_SECONDS = 1.0
+#: A worker that has not answered after this long is ended and its Episodes are read as before.
+ANSWER_SECONDS = 60.0
+#: The workers give way to the games that are still played.
+NICENESS = 10
+MIB = 1 << 20
+#: The memory limit of a run that names none, in MB.
+DEFAULT_LIMIT_MB = 4096
+
+#: A batch (an attempt, a play unit) and an Episode's hash.
+Key = tuple[str, str]
+
+
+class EarlyLoadError(ValueError):
+    """A file that is not the finished Episode its name says."""
+
+
+class Look(NamedTuple):
+    """What a source has at one moment."""
+
+    #: The finished Episodes, whole and never written again, by batch and Episode hash.
+    files: Mapping[Key, Path]
+    #: The batches whose Episodes may still count; the results of any other are dropped.
+    #: None: all of them.
+    live: set[str] | None
+
+
+class Source(Protocol):
+    """Where finished Episodes appear. Every worker asks its own copy."""
+
+    def look(self) -> Look: ...
+
+    def body(self, path: Path, episode: str) -> bytes:
+        """The Episode's stream lines from its file, each ended by its newline."""
+        ...
+
+
+_EPISODE_FILE = re.compile(r"[0-9a-f]{64}\.jsonl")
+
+
+class SpoolDirectory:
+    """The finished Episodes of the attempts the local play side makes under ``out``.
+
+    An attempt's directory is ``attempts/<n>``, its finished Episodes ``spool/<hash>.jsonl`` in
+    it. The spool goes when the games are written. The attempt's directory goes when the attempt
+    is voided or when it is taken as the generation, which leaves ``stream.jsonl`` in ``out``.
+    """
+
+    def __init__(self, out: Path) -> None:
+        self._out = out
+
+    def look(self) -> Look:
+        files: dict[Key, Path] = {}
+        live: set[str] = set()
+        for attempt in _names(self._out / "attempts"):
+            live.add(attempt)
+            spool = self._out / "attempts" / attempt / "spool"
+            for name in _names(spool):
+                if _EPISODE_FILE.fullmatch(name):
+                    files[(attempt, name.removesuffix(".jsonl"))] = spool / name
+        return Look(files, None if (self._out / "stream.jsonl").exists() else live)
+
+    def body(self, path: Path, episode: str) -> bytes:
+        head, _, body = path.read_bytes().partition(b"\n")
+        try:
+            named = json.loads(head)
+            sound = (named["format"], named["episode_hash"]) == (SPOOL_FORMAT, episode)
+        except (ValueError, KeyError, TypeError):
+            sound = False
+        if not sound:
+            raise EarlyLoadError("the file is not the finished Episode its name says")
+        return body
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _names(directory: Path) -> list[str]:
+    try:
+        return os.listdir(directory)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+@dataclass(frozen=True)
+class Options:
+    """What besides the encoders decides an Episode's steps (see ``data.trajectories``)."""
+
+    private_pool: bool = False
+    shaping: bool = False
+    aux_moves: bool = False
+    groups: Groups | None = None
+    aux_opponent: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Held:
+    """What the workers hold at one moment."""
+
+    episodes: int = 0
+    bytes: int = 0
+    refused: int = 0
+    over_limit: int = 0
+
+
+#: Why an Episode was read in the load phase: see ``EarlyReport.loaded``.
+REASONS = ("missing", "unfinished", "changed", "refused", "limit", "worker", "apart")
+
+
+@dataclass
+class EarlyReport:
+    """What became of the early results of one stream."""
+
+    #: The stream's Episodes, and those taken from an early result.
+    episodes: int
+    used: int = 0
+    #: The Episodes read as before, by reason: ``missing`` (no worker saw it finished),
+    #: ``unfinished`` (seen, but not encoded in time), ``changed`` (made from other bytes than the
+    #: stream's), ``refused`` (it did not pass the checks), ``limit`` (the memory limit),
+    #: ``worker`` (its worker ended or did not answer), ``apart`` (the stream does not list its
+    #: Episodes together, so none was used).
+    loaded: dict[str, int] = field(default_factory=dict)
+    #: The class names of what refused an Episode (never a message).
+    errors: dict[str, int] = field(default_factory=dict)
+    held_bytes: int = 0
+    limit_bytes: int = 0
+    workers: int = 0
+    #: Processor time the workers used beside the play.
+    cpu_ms: int = 0
+
+    def record(self) -> dict[str, Any]:
+        """The ``early_load`` value of the run metrics: every reason, also those nothing met."""
+        found = asdict(self)
+        del found["errors"]
+        return {**found, "loaded": {reason: self.loaded.get(reason, 0) for reason in REASONS}}
+
+    def words(self) -> str:
+        """One line for the run's log."""
+        reasons = ", ".join(f"{count} {reason}" for reason, count in self.loaded.items())
+        kinds = ", ".join(f"{count} {name}" for name, count in self.errors.items())
+        return (
+            f"early load: {self.used} of {self.episodes} Episodes were ready"
+            + (f"; read as before: {reasons}" if reasons else "")
+            + (f" (refused by {kinds})" if kinds else "")
+        )
+
+
+def worker_of(episode: str, workers: int) -> int:
+    """The worker an Episode belongs to: the workers share the work without speaking."""
+    return int(episode[:8], 16) % workers
+
+
+class _Keeper:
+    """One worker's share: what it has seen, what it keeps, and why it does not keep the rest."""
+
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        source: Source,
+        encoders: dict[str, Encoder],
+        options: Options,
+        index: int,
+        workers: int,
+        limit: int,
+    ) -> None:
+        self._source = source
+        self._encoders = encoders
+        self._options = options
+        self._index = index
+        self._workers = workers
+        self._limit = limit
+        self._checker: StreamChecker | None = None
+        self._full = False
+        self._seen: set[Key] = set()
+        self._queue: list[tuple[Key, Path]] = []
+        self._next_look = 0.0
+        #: The SHA-256 of the lines an Episode was encoded from, and the piece as one blob.
+        self.kept: dict[Key, tuple[str, bytes]] = {}
+        self.reasons: dict[Key, str] = {}
+        self.errors: dict[Key, str] = {}
+        self.bytes = 0
+
+    def look(self) -> dict[Key, Path]:
+        """This worker's finished Episodes with no verdict yet; forgets every voided batch."""
+        files, live = self._source.look()
+        if live is not None:
+            voided = {key for key in self._seen if key[0] not in live}
+            if voided:
+                self._forget(voided)
+        mine = {k: p for k, p in files.items() if worker_of(k[1], self._workers) == self._index}
+        self._seen.update(mine)
+        return {k: p for k, p in mine.items() if k not in self.kept and k not in self.reasons}
+
+    def _forget(self, voided: set[Key]) -> None:
+        self._seen -= voided
+        for key in voided:
+            self.reasons.pop(key, None)
+            self.errors.pop(key, None)
+            _, blob = self.kept.pop(key, ("", b""))
+            self.bytes -= len(blob)
+        self._full = False
+
+    def turn(self) -> bool:
+        """Encode one finished Episode; False when there is none to encode now.
+
+        A look lists every finished Episode, so it is not made for each of them: what one look
+        found is worked through, with a new look every ``LOOK_SECONDS``.
+        """
+        if not self._queue or _now() >= self._next_look:
+            self._queue = list(self.look().items())
+            self._next_look = _now() + LOOK_SECONDS
+        while self._queue:
+            key, path = self._queue.pop()
+            if self._full:
+                self.reasons[key] = "limit"
+                continue
+            try:
+                body = self._source.body(path, key[1])
+            except OSError:
+                continue  # it went between the look and the read
+            except EarlyLoadError as error:
+                self._refuse(key, type(error).__name__)
+                return True
+            self._encode(key, body)
+            return True
+        return False
+
+    def _refuse(self, key: Key, kind: str) -> None:
+        self.reasons[key] = "refused"
+        self.errors[key] = kind
+
+    def _encode(self, key: Key, body: bytes) -> None:
+        self._checker = StreamChecker.of_episode(key[1], self._checker)
+        options = self._options
+        collector = _Collector(
+            self._encoders,
+            options.shaping,
+            options.aux_moves,
+            options.groups,
+            options.aux_opponent,
+        )
+        piece = parallel.check_bytes(body, 1, self._checker, collector)
+        if piece.contract_error is not None:
+            self._refuse(key, TrainingStreamError.__name__)
+        elif piece.encode_error is not None:
+            self._refuse(key, piece.encode_error[0].rpartition(".")[2])
+        else:
+            blob = parallel.pack_piece(piece)
+            if self.bytes + len(blob) > self._limit:
+                self._full = True
+                self.reasons[key] = "limit"
+                return
+            self.kept[key] = (hashlib.sha256(body).hexdigest(), blob)
+            self.bytes += len(blob)
+
+    def held(self) -> Held:
+        reasons = Counter(self.reasons.values())
+        return Held(len(self.kept), self.bytes, reasons["refused"], reasons["limit"])
+
+    def answer(
+        self, path: str, asked: list[tuple[str, int, int]]
+    ) -> tuple[list[Key], dict[str, str]]:
+        """Of the asked Episodes (hash, first and last byte in the stream): the results made from
+        those bytes, and the reason for every other."""
+        found: dict[str, list[Key]] = {}
+        for key in self._seen:
+            found.setdefault(key[1], []).append(key)
+        given: list[Key] = []
+        reasons: dict[str, str] = {}
+        with Path(path).open("rb") as handle:
+            for episode, start, end in asked:
+                keys = sorted(found.get(episode, []))
+                kept = [key for key in keys if key in self.kept]
+                if kept:
+                    handle.seek(start)
+                    digest = hashlib.sha256(handle.read(end - start)).hexdigest()
+                    same = [key for key in kept if self.kept[key][0] == digest]
+                    if same:
+                        given.append(same[0])
+                    else:
+                        reasons[episode] = "changed"
+                elif keys:
+                    reasons[episode] = self.reasons.get(keys[-1], "unfinished")
+                else:
+                    reasons[episode] = "missing"
+        return given, reasons
+
+
+def _serve(keeper: _Keeper, connection: Connection, parent: int) -> None:
+    """A worker: encode what has finished until asked for it, then hand it over and end."""
+    # The handlers are the driver's, inherited by the fork: this process has nothing to save.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # the driver ends its workers
+    set_pdeathsig()
+    os.nice(NICENESS)
+    torch.set_num_threads(1)
+    try:
+        while os.getppid() == parent:
+            busy = keeper.turn()
+            if not connection.poll(0 if busy else LOOK_SECONDS):
+                continue
+            ask = json.loads(connection.recv_bytes())
+            if ask is None:
+                connection.send_bytes(json.dumps(asdict(keeper.held())).encode())
+                continue
+            _hand_over(keeper, connection, ask["path"], ask["episodes"])
+            return
+    except Exception as error:
+        # Only the class: a message may hold a value of the Episode. The driver counts the loss.
+        sys.stderr.write(f"an early load worker ended: {type(error).__name__}\n")
+        sys.stderr.flush()
+        raise SystemExit(1) from None
+
+
+def _hand_over(keeper: _Keeper, connection: Connection, path: str, asked: list[Any]) -> None:
+    held = keeper.bytes
+    given, reasons = keeper.answer(path, [(e, start, end) for e, start, end in asked])
+    errors = Counter(name for key, name in keeper.errors.items() if key[1] in reasons)
+    head = {
+        "given": [episode for _, episode in given],
+        "reasons": reasons,
+        "errors": errors,
+        "bytes": held,
+        "cpu_ms": time.process_time_ns() // 1_000_000,
+    }
+    connection.send_bytes(json.dumps(head).encode())
+    for key in given:
+        connection.send_bytes(keeper.kept.pop(key)[1])  # its memory goes as it is sent
+
+
+class EarlyLoad:
+    """The early results of one generation: ``start`` before its games, ``trajectories`` after."""
+
+    def __init__(self, encoders: dict[str, Encoder], options: Options, limit: int) -> None:
+        self.encoders = encoders
+        self.options = options
+        self.processes: list[BaseProcess] = []
+        self.report: EarlyReport | None = None
+        self._limit = limit
+        self._connections: list[Connection] = []
+
+    @classmethod
+    def start(  # noqa: PLR0913
+        cls,
+        source: Source,
+        encoders: dict[str, Encoder],
+        *,
+        workers: int,
+        limit_mb: int,
+        private_pool: bool = False,
+        shaping: bool = False,
+        aux_moves: bool = False,
+        groups: Groups | None = None,
+        aux_opponent: tuple[str, ...] = (),
+    ) -> EarlyLoad | None:
+        """Fork the workers and return at once; None without ``fork`` or with no worker.
+
+        Call it from the main thread: the workers end when the thread that started them does.
+        ``limit_mb`` is for the results of all workers together; a worker process itself takes up
+        to ``parallel.WORKER_MB`` beside it.
+        """
+        if workers < 1 or "fork" not in multiprocessing.get_all_start_methods():
+            return None
+        options = Options(private_pool, shaping, aux_moves, groups, aux_opponent)
+        load = cls(encoders, options, limit_mb * MIB)
+        context = multiprocessing.get_context("fork")
+        try:
+            for index in range(workers):
+                keeper = _Keeper(
+                    source, encoders, options, index, workers, limit_mb * MIB // workers
+                )
+                ours, theirs = context.Pipe()
+                load._connections.append(ours)
+                process = context.Process(
+                    target=_serve, args=(keeper, theirs, os.getpid()), daemon=True
+                )
+                process.start()
+                load.processes.append(process)
+                theirs.close()  # only the worker holds its end: its death is an EOF here
+        except BaseException:
+            load.close()
+            raise
+        return load
+
+    def close(self) -> None:
+        """End and reap every worker, with what it holds; safe at any time, and twice."""
+        for process in self.processes:
+            process.kill()
+        for process in self.processes:
+            process.join()
+        for connection in self._connections:
+            connection.close()
+
+    def held(self) -> Held:
+        """What the workers hold now; a worker that has ended holds nothing."""
+        total = Held()
+        for worker, connection in zip(self.processes, self._connections, strict=True):
+            asked = _send(worker, connection, None)
+            answer = _receive(worker, connection) if asked else None
+            if answer is not None:
+                more = json.loads(answer)
+                total = Held(**{k: v + more[k] for k, v in asdict(total).items()})
+        return total
+
+    def trajectories(
+        self,
+        path: Path,
+        manifest: dict[str, Any],
+        encoders: dict[str, Encoder],
+        processes: int,
+        options: Options,
+    ) -> list[Trajectory] | None:
+        """The stream's trajectories; None (nothing checked but the file) if its Episodes are not
+        listed together. The workers have ended afterwards, whatever happens."""
+        try:
+            if encoders is not self.encoders or options != self.options:
+                raise LearnerDataError("the early results were made with other options")
+            return self._trajectories(path, manifest, processes)
+        finally:
+            self.close()
+
+    def _trajectories(
+        self, path: Path, manifest: dict[str, Any], processes: int
+    ) -> list[Trajectory] | None:
+        mark = stopwatch.begin()
+        try:
+            spans = stream_episodes(path, manifest, self.options.private_pool)
+        except TrainingStreamError as exc:
+            raise LearnerDataError(str(exc)) from exc
+        stopwatch.end("validate", mark)
+        names = [span.episode for span in spans]
+        report = EarlyReport(len(set(names)), limit_bytes=self._limit, workers=len(self.processes))
+        self.report = report
+        if len(set(names)) != len(names):
+            report.loaded = {"apart": report.episodes}
+            return None
+        known = set(manifest["episode_hashes"])
+        early = self._collect(path, [s for s in spans if s.episode in known], report)
+        rest = _pieces([s for s in spans if s.episode not in early], processes)
+        pieces = [(s.start, early[s.episode]) for s in spans if s.episode in early]
+        if rest:
+            read = parallel.run_pieces(
+                rest,
+                max(1, min(processes, os.cpu_count() or 1)),
+                manifest=manifest,
+                encoders=self.encoders,
+                path=str(path),
+                **vars(self.options),
+            )
+            pieces += [(start, piece) for (start, _, _), piece in zip(rest, read, strict=True)]
+        pieces.sort(key=lambda entry: entry[0])
+        return parallel.join_pieces(
+            [piece for _, piece in pieces], manifest, self.options.private_pool
+        )
+
+    def _collect(
+        self, path: Path, spans: list[EpisodeSpan], report: EarlyReport
+    ) -> dict[str | None, _Piece]:
+        """The early results the workers still hold for these Episodes, counted in ``report``."""
+        workers = len(self._connections)
+        asked: list[list[tuple[str, int, int]]] = [[] for _ in range(workers)]
+        for span in spans:
+            assert span.episode is not None  # it is one of the manifest's
+            asked[worker_of(span.episode, workers)].append((span.episode, span.start, span.end))
+        sent = [
+            _send(worker, connection, {"path": str(path), "episodes": episodes})
+            for worker, connection, episodes in zip(
+                self.processes, self._connections, asked, strict=True
+            )
+        ]
+        found: dict[str | None, _Piece] = {}
+        loaded: Counter[str] = Counter()
+        errors: Counter[str] = Counter()
+        for worker, connection, episodes, reached in zip(
+            self.processes, self._connections, asked, sent, strict=True
+        ):
+            answer = _receive(worker, connection) if reached else None
+            if answer is None:
+                loaded["worker"] += len(episodes)
+                continue
+            head = json.loads(answer)
+            loaded.update(head["reasons"].values())
+            errors.update(head["errors"])
+            report.held_bytes += head["bytes"]
+            report.cpu_ms += head["cpu_ms"]
+            for position, episode in enumerate(head["given"]):
+                blob = _receive(worker, connection)
+                if blob is None:
+                    loaded["worker"] += len(head["given"]) - position
+                    break
+                found[episode] = parallel.unpack_piece(blob)
+        report.used = len(found)
+        report.loaded = {reason: n for reason, n in sorted(loaded.items()) if n}
+        report.errors = dict(sorted(errors.items()))
+        return found
+
+
+@contextmanager
+def _limited(worker: BaseProcess) -> Iterator[None]:
+    """A read from or write to the worker inside waits at most ``ANSWER_SECONDS``: a worker that is
+    stopped, not dead, reads nothing and would hold the driver once its pipe is full. It is killed
+    then, which ends its pipe, so the call fails as it does for a worker that died."""
+    timer = threading.Timer(ANSWER_SECONDS, worker.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()  # the load phase may fork next
+
+
+def _send(worker: BaseProcess, connection: Connection, message: object) -> bool:
+    """Ask a worker; False if it has ended or does not read."""
+    try:
+        with _limited(worker):
+            connection.send_bytes(json.dumps(message).encode())
+    except OSError:
+        return False
+    return True
+
+
+def _receive(worker: BaseProcess, connection: Connection) -> bytes | None:
+    """A worker's next answer; None if it has ended or does not answer."""
+    try:
+        if not connection.poll(ANSWER_SECONDS):
+            return None
+        with _limited(worker):
+            return connection.recv_bytes()
+    except (EOFError, OSError):
+        return None
+
+
+def _pieces(spans: list[EpisodeSpan], processes: int) -> list[tuple[int, int, int]]:
+    """The Episodes to read as the loader's pieces: neighbours together, up to a piece's size."""
+    size = sum(span.end - span.start for span in spans)
+    most = max(parallel.MIN_PIECE_BYTES, size // (max(1, processes) * parallel.PIECES_PER_WORKER))
+    pieces: list[tuple[int, int, int]] = []
+    for span in spans:
+        if pieces and pieces[-1][1] == span.start and span.start - pieces[-1][0] < most:
+            pieces[-1] = (pieces[-1][0], span.end, pieces[-1][2])
+        else:
+            pieces.append((span.start, span.end, span.first))
+    return pieces

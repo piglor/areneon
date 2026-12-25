@@ -1,6 +1,6 @@
 """What the runs on this machine are doing (standard library only; it reads and changes nothing).
 
-  .venv/bin/python -m scripts.run_status [--price 0.53]
+  .venv/bin/python -m scripts.run_status [--price 0.69 | --price google-g2-standard-12]
 
 From home: `ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'`.
 
@@ -22,8 +22,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = ".tmp/runs"
-#: USD an hour of the machine E1 is planned for, read on 2026-12-23.
-PRICE = 0.53
+#: What the machines we looked at cost, each with the day it was read, and which one is meant by default.
+PRICES = ROOT / "config/run-host/prices.json"
+PRICE_HELP = "of the machine: USD an hour, or a name in config/run-host/prices.json"
 #: The watchdog writes its state every 15 seconds; a check beside it may take some minutes.
 SILENT_SECONDS = 900
 
@@ -130,9 +131,23 @@ def report(
     return lines, plays
 
 
+def price(text: str) -> float:
+    """USD an hour: a number, or the name of a machine in `config/run-host/prices.json`; empty for its default."""
+    known = json.loads(PRICES.read_text(encoding="utf-8"))
+    machines = known["machines"]
+    found = machines.get(text or known["default"])
+    try:
+        value = float(text if found is None else found["usd_per_hour"])
+    except ValueError:
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError(f"a number above 0, or one of {', '.join(machines)}")
+    return value
+
+
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.run_status", allow_abbrev=False)
-    parser.add_argument("--price", type=float, default=PRICE, help="of the machine, USD an hour")
+    parser.add_argument("--price", type=price, default="", help=PRICE_HELP)
     args = parser.parse_args(argv)
     lines, plays = report(root, args.price, time.time(), watching, boot_time())
     print("\n".join(lines))

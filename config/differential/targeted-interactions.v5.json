@@ -8672,12 +8672,486 @@
               "species": "Chesnaught"
             },
             {
+              "ability": "Intimidate",
+              "moves": [
+                "protect",
+                "rest"
+              ],
+              "species": "Tauros"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Prankster",
+              "moves": [
+                "encore",
+                "protect"
+              ],
+              "species": "Whimsicott"
+            },
+            {
+              "ability": "Cursed Body",
+              "moves": [
+                "protect",
+                "rest"
+              ],
+              "species": "Gengar"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move focuspunch 1, move rest",
+              "move encore 1, move rest"
+            ]
+          ]
+        }
+      },
+      {
+        "a": "spikyshield:own",
+        "b": "focuspunch:own",
+        "cause": {
+          "move": "healbell"
+        },
+        "event": "Hit",
+        "from_a": {
+          "move": "spikyshield"
+        },
+        "from_b": {
+          "move": "focuspunch"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Overgrow",
+              "moves": [
+                "focuspunch",
+                "spikyshield"
+              ],
+              "species": "Chesnaught"
+            },
+            {
+              "ability": "Levitate",
+              "moves": [
+                "healbell",
+                "protect",
+                "rest"
+              ],
+              "species": "Chimecho"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Prankster",
+              "moves": [
+                "encore",
+                "protect"
+              ],
+              "species": "Whimsicott"
+            },
+            {
+              "ability": "Cursed Body",
+              "moves": [
+                "protect",
+                "rest"
+              ],
+              "species": "Gengar"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move focuspunch 1, move healbell",
+              "move encore 1, move rest"
+            ]
+          ]
+        }
+      },
+      {
+        "a": "spikyshield:own",
+        "b": "focuspunch:own",
+        "cause": {
+          "move": "afteryou"
+        },
+        "event": "Hit",
+        "from_a": {
+          "move": "spikyshield"
+        },
+        "from_b": {
+          "move": "focuspunch"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Overgrow",
+              "moves": [
+                "focuspunch",
+                "spikyshield"
+              ],
+              "species": "Chesnaught"
+            },
+            {
+              "ability": "Static",
+              "moves": [
+                "afteryou",
+                "protect",
+                "rest"
+              ],
+              "species": "Ampharos"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Prankster",
+              "moves": [
+                "encore",
+                "protect"
+              ],
+              "species": "Whimsicott"
+            },
+            {
+              "ability": "Cursed Body",
+              "moves": [
+                "protect",
+                "rest"
+              ],
+              "species": "Gengar"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move focuspunch 1, move afteryou -1",
+              "move encore 1, move rest"
+            ]
+          ]
+        }
+      },
+      {
+        "a": "spikyshield:own",
+        "b": "focuspunch:own",
+        "cause": {
+          "move": "block"
+        },
+        "event": "Hit",
+        "from_a": {
+          "move": "spikyshield"
+        },
+        "from_b": {
+          "move": "focuspunch"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Overgrow",
+              "moves": [
+                "focuspunch",
+                "spikyshield"
+              ],
+              "species": "Chesnaught"
+            },
+            {
+              "ability": "Intimidate",
+              "moves": [
+                "protect",
+                "rest"
+              ],
+              "species": "Tauros"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Prankster",
+              "moves": [
+                "encore",
+                "protect"
+              ],
+              "species": "Whimsicott"
+            },
+            {
               "ability": "Thick Fat",
               "moves": [
-                "rest",
-                "bodyslam"
+                "block",
+                "protect",
+                "rest"
               ],
               "species": "Snorlax"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move focuspunch 1, move rest",
+              "move encore 1, move block 1"
+            ]
+          ]
+        }
+      },
+      {
+        "a": "spikyshield:own",
+        "b": "focuspunch:own",
+        "cause": {
+          "move": "roar"
+        },
+        "event": "Hit",
+        "from_a": {
+          "move": "spikyshield"
+        },
+        "from_b": {
+          "move": "focuspunch"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Overgrow",
+              "moves": [
+                "focuspunch",
+                "spikyshield"
+              ],
+              "species": "Chesnaught"
+            },
+            {
+              "ability": "Intimidate",
+              "moves": [
+                "protect",
+                "rest"
+              ],
+              "species": "Tauros"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Prankster",
+              "moves": [
+                "encore",
+                "protect"
+              ],
+              "species": "Whimsicott"
+            },
+            {
+              "ability": "Intimidate",
+              "moves": [
+                "roar",
+                "protect",
+                "rest"
+              ],
+              "species": "Arcanine"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move spikyshield, move rest",
+              "move protect, move rest"
+            ],
+            [
+              "move focuspunch 1, move rest",
+              "move encore 1, move roar 1"
+            ]
+          ]
+        }
+      },
+      {
+        "a": "spikyshield:own",
+        "b": "focuspunch:own",
+        "cause": {
+          "move": "futuresight"
+        },
+        "event": "Hit",
+        "from_a": {
+          "move": "spikyshield"
+        },
+        "from_b": {
+          "move": "focuspunch"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Overgrow",
+              "moves": [
+                "focuspunch",
+                "spikyshield"
+              ],
+              "species": "Chesnaught"
+            },
+            {
+              "ability": "Intimidate",
+              "moves": [
+                "protect",
+                "rest"
+              ],
+              "species": "Tauros"
             },
             {
               "ability": "Sturdy",
@@ -8706,8 +9180,9 @@
             {
               "ability": "Oblivious",
               "moves": [
-                "rest",
-                "surf"
+                "futuresight",
+                "protect",
+                "rest"
               ],
               "species": "Slowbro"
             },
@@ -8727,6 +9202,10 @@
             }
           ],
           "turns": [
+            [
+              "move spikyshield, move rest",
+              "move protect, move futuresight 1"
+            ],
             [
               "move spikyshield, move rest",
               "move protect, move rest"

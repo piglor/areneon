@@ -167,6 +167,9 @@ class NodePlayer:
     #: Refuse a play phase whose game processes do not fit the memory available (#1394).
     #: Operational; ``--no-memory-guard`` turns it off.
     memory_guard: bool = True
+    #: What the driver's early load workers may take beside a native play, for the memory guard.
+    early_load_workers: int = 0
+    early_load_mb: int = 0
     #: Where the guard reads the memory available; a test points it at a fake file.
     meminfo: Path = guard.MEMINFO
     #: Ask the play script to time its phases, its processes and its workers (ADR-028 section 1,
@@ -267,6 +270,8 @@ class NodePlayer:
             None if up else native.workers,
             native.writers if native.sheet and not up else 0,
             native.writers if native.wave else 0,
+            self.early_load_workers,
+            self.early_load_mb,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:

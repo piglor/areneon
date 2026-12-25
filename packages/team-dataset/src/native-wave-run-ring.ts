@@ -12,7 +12,7 @@
 // The parent-death signal of the service follows the thread that spawned it: this host spawns from the thread that calls it, the process's main thread.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -358,6 +358,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         await dones.catch(() => undefined);
       }
     },
+    environment: () => (live === undefined ? undefined : JSON.parse(readFileSync(join(live.directory, "inference-env.json"), "utf8"))),
     close: () => Promise.resolve(), // the run's host ends with the run
   };
 
