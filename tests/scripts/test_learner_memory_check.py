@@ -27,11 +27,16 @@ def loop_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "NodePlayer", lambda **_kwargs: FakePlayer())
 
 
-def run(tmp_path: Path) -> tuple[int, list[dict[str, Any]]]:
+def run(tmp_path: Path, generations: int = 2, **ppo: Any) -> tuple[int, list[dict[str, Any]]]:
     config, out = tmp_path / "config.json", tmp_path / "memory.json"
-    config.write_text(json.dumps(tiny_config().raw))
+    config.write_text(json.dumps(tiny_config(**ppo).raw))
     argv = [str(out), "run", "--config", str(config), "--run-dir", str(tmp_path / "run")]
-    argv += ["--engine-data", str(engine_data_path(ACTIVE_FORMAT)), "--generations", "2"]
+    argv += [
+        "--engine-data",
+        str(engine_data_path(ACTIVE_FORMAT)),
+        "--generations",
+        str(generations),
+    ]
     done = check.main([*argv, "--worker-python", "x", "--learner-micro-batch", "4"])
     return done, json.loads(out.read_text())
 
@@ -79,6 +84,19 @@ def test_the_loop_runs_to_its_end_and_leaves_what_each_size_needed(
     assert passes["width_max"] == updates[0][2] < 530, "the run's own minibatches, not the check's"
     newest = layout.latest_complete(tmp_path / "run")
     assert newest is not None and newest.generation == 2
+
+
+def test_a_run_that_was_checked_can_be_gone_on_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The state it stores names its own update's learning rate, which climbs, and not that of a measured one."""
+    schedule = {"kind": "linear", "final_micro": 900, "generations": 9}
+    player = FakePlayer(config=tiny_config(learning_rate_schedule=schedule))
+    monkeypatch.setattr(module, "NodePlayer", lambda **_kwargs: player)
+    for generations in (1, 2):
+        done, _ = run(tmp_path, generations, learning_rate_schedule=schedule)
+        newest = layout.latest_complete(tmp_path / "run")
+        assert done == 0 and newest is not None and newest.generation == generations
 
 
 def test_a_size_that_does_not_fit_is_an_answer_and_the_next_one_is_tried(
