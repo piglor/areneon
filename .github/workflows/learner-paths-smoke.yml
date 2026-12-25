@@ -47,17 +47,20 @@ jobs:
           # this runner has not the memory for the 3 game workers of the L4's settings beside the early loader; one engine
           # thread, because the settings with more threads must give a worker more than these do
           jq '.native_workers = 1 | .native_threads = 1' config/native-play/colab-l4-v3.json > "$RUNNER_TEMP/runner-profile.json"
+          # one more cell before the steps: the loop keeps free what the early loader may hold, and here that has to be less
+          jq '.cells |= (.[:5] + [{cell_type: "code", source: ["session.declared[\"early_load_mb\"] = 128\n"]}] + .[5:])' \
+            "$NOTEBOOK" > "$RUNNER_TEMP/rehearsal.ipynb"
+          jq -e '.cells[5].source | join("") | contains("session.run_all()")' "$NOTEBOOK"
           # as root, like a rented runtime: the install uses apt-get and the system Python
           cat > "$RUNNER_TEMP/run.sh" <<EOF
           cd "$RUNNER_TEMP/runtime"
           exec sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" "\$NOTEBOOK" \
-            SMOKE_ONLY=true USE_DRIVE=false DISCONNECT_AT_END=false 'st.NATIVE_PROFILE="$RUNNER_TEMP/runner-profile.json"' \
-            'lp.SMOKE_EARLY_LOAD={"early_load_workers": 1, "early_load_mb": 128}' "\$@"
+            SMOKE_ONLY=true USE_DRIVE=false DISCONNECT_AT_END=false 'st.NATIVE_PROFILE="$RUNNER_TEMP/runner-profile.json"' "\$@"
           EOF
       - name: every step is run and both questions are read
         run: |
           set -euo pipefail
-          bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
+          NOTEBOOK="$RUNNER_TEMP/rehearsal.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
           jq -e '.smoke and .finished and .without_result == {} and (has("stopped_by") | not)' first.json
           jq -e '[.questions[] | (.rule | length) > 0 and (.answer | IN("yes", "no", "not decided"))] | all' first.json
@@ -68,6 +71,7 @@ jobs:
           jq -e '.questions.early_load | .pairs == 2 and all(.seconds[]; .play > 0 and .load > 0 and .train > 0 and .wall > 0)' first.json
           # the early loader worked where it was asked for, and nowhere else
           jq -e '[.steps | .["early-1"], .["early-2"] | .generations[-1].early_load.used] | length == 2 and all(.[]; . > 0)' first.json
+          jq -e '[.steps | .["early-1"], .["early-2"] | .generations[-1].early_load.limit_bytes] | all(.[]; . == 128 * 1048576)' first.json
           jq -e '[.steps | .["plain-1"], .["plain-2"] | .generations[].early_load] | length == 4 and all(.[]; . == null)' first.json
           test ! -e "$RUNNER_TEMP/runtime/areneon/.tmp/speed-test-learner-paths-plain-1"
           # what a run without a browser and without Drive leaves to fetch: the printed block as a file, beside the steps
@@ -78,7 +82,7 @@ jobs:
           sudo rm -r "$RUNNER_TEMP/runtime/learner-paths-smoke"
           # the real loop refuses to go on in a run directory with a generation it does not know, with exit status 5
           sudo mkdir -p "$RUNNER_TEMP/runtime/areneon/.tmp/speed-test-learner-paths-early-1/run/generations/unknown"
-          bash "$RUNNER_TEMP/run.sh" 2>&1 | tee second.log
+          NOTEBOOK="$RUNNER_TEMP/rehearsal.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee second.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 > second.json
           jq -e '.without_result | keys == ["early-1"] and (.["early-1"].void | contains("generations/unknown is not a generation of this run"))' second.json
           jq -e '.questions.early_load | .pairs == 1 and .answer == "not decided"' second.json
