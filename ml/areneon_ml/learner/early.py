@@ -23,12 +23,12 @@ import multiprocessing
 import os
 import re
 import signal
-import socket
-import struct
 import sys
+import threading
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -452,8 +452,9 @@ class EarlyLoad:
     def held(self) -> Held:
         """What the workers hold now; a worker that has ended holds nothing."""
         total = Held()
-        for connection in self._connections:
-            answer = _receive(connection) if _send(connection, None) else None
+        for worker, connection in zip(self.processes, self._connections, strict=True):
+            asked = _send(worker, connection, None)
+            answer = _receive(worker, connection) if asked else None
             if answer is not None:
                 more = json.loads(answer)
                 total = Held(**{k: v + more[k] for k, v in asdict(total).items()})
@@ -520,14 +521,18 @@ class EarlyLoad:
             assert span.episode is not None  # it is one of the manifest's
             asked[worker_of(span.episode, workers)].append((span.episode, span.start, span.end))
         sent = [
-            _send(connection, {"path": str(path), "episodes": episodes})
-            for connection, episodes in zip(self._connections, asked, strict=True)
+            _send(worker, connection, {"path": str(path), "episodes": episodes})
+            for worker, connection, episodes in zip(
+                self.processes, self._connections, asked, strict=True
+            )
         ]
         found: dict[str | None, _Piece] = {}
         loaded: Counter[str] = Counter()
         errors: Counter[str] = Counter()
-        for connection, episodes, reached in zip(self._connections, asked, sent, strict=True):
-            answer = _receive(connection) if reached else None
+        for worker, connection, episodes, reached in zip(
+            self.processes, self._connections, asked, sent, strict=True
+        ):
+            answer = _receive(worker, connection) if reached else None
             if answer is None:
                 loaded["worker"] += len(episodes)
                 continue
@@ -537,7 +542,7 @@ class EarlyLoad:
             report.held_bytes += head["bytes"]
             report.cpu_ms += head["cpu_ms"]
             for position, episode in enumerate(head["given"]):
-                blob = _receive(connection)
+                blob = _receive(worker, connection)
                 if blob is None:
                     loaded["worker"] += len(head["given"]) - position
                     break
@@ -548,29 +553,38 @@ class EarlyLoad:
         return found
 
 
-def _bound(connection: Connection) -> None:
-    """No single read or write of the driver's end waits longer than ``ANSWER_SECONDS``: a worker
-    that is stopped, not dead, reads nothing and would hold the driver once its pipe is full."""
-    limit = struct.pack("ll", int(ANSWER_SECONDS), int(ANSWER_SECONDS % 1 * 1_000_000))
-    with socket.socket(fileno=os.dup(connection.fileno())) as end:
-        end.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, limit)
-        end.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, limit)
+@contextmanager
+def _limited(worker: BaseProcess) -> Iterator[None]:
+    """A read from or write to the worker inside waits at most ``ANSWER_SECONDS``: a worker that is
+    stopped, not dead, reads nothing and would hold the driver once its pipe is full. It is killed
+    then, which ends its pipe, so the call fails as it does for a worker that died."""
+    timer = threading.Timer(ANSWER_SECONDS, worker.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()  # the load phase may fork next
 
 
-def _send(connection: Connection, message: object) -> bool:
+def _send(worker: BaseProcess, connection: Connection, message: object) -> bool:
     """Ask a worker; False if it has ended or does not read."""
     try:
-        _bound(connection)
-        connection.send_bytes(json.dumps(message).encode())
+        with _limited(worker):
+            connection.send_bytes(json.dumps(message).encode())
     except OSError:
         return False
     return True
 
 
-def _receive(connection: Connection) -> bytes | None:
+def _receive(worker: BaseProcess, connection: Connection) -> bytes | None:
     """A worker's next answer; None if it has ended or does not answer."""
     try:
-        return connection.recv_bytes() if connection.poll(ANSWER_SECONDS) else None
+        if not connection.poll(ANSWER_SECONDS):
+            return None
+        with _limited(worker):
+            return connection.recv_bytes()
     except (EOFError, OSError):
         return None
 
