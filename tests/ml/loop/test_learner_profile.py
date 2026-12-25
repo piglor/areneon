@@ -74,6 +74,17 @@ def test_what_is_typed_beside_the_file_has_to_agree(
         settings(monkeypatch, L4, "--learner-profile", str(PROFILE), *typed)
 
 
+@pytest.mark.parametrize(
+    "flag", ["--learner-micro-batch", "--learner-resident-mb", "--early-load-workers"]
+)
+def test_a_typed_zero_is_refused_and_never_replaced_by_the_file(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flag: str
+) -> None:
+    with pytest.raises(SystemExit):
+        settings(monkeypatch, L4, "--learner-profile", str(PROFILE), flag, "0")
+    assert f"argument {flag}: must be at least 1" in capsys.readouterr().err
+
+
 def test_a_file_without_shared_parts_refuses_them_typed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
