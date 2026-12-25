@@ -3,7 +3,7 @@
   .venv/bin/python -m scripts.with_credentials FILE COMMAND [ARGUMENT ...]
 
 The file holds one `NAME='value'` to a line; empty lines and lines that begin with `#` are allowed. The names are those of
-the object store's client. The file belongs to this user and nobody else may read it. Anything else is refused before the
+the object store's client. Nobody but its owner may read it. Anything else is refused before the
 command starts, and the message names the rule and the line's number, never what the line holds. A shell or systemd would
 print a line it cannot read, a key with it.
 
@@ -52,6 +52,8 @@ def credentials(path: Path) -> dict[str, str]:
         if line.strip() == "" or line.startswith("#"):
             continue
         where = f"line {number} of {path}"
+        if line.endswith("\r"):
+            raise Refused(f"{where} has a Windows line ending: write the file on this machine")
         if line.startswith("export "):
             raise Refused(f"{where} begins with `export`: write only NAME='value'")
         match = LINE.fullmatch(line)

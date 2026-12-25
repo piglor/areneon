@@ -64,7 +64,7 @@ def test_the_program_becomes_the_command(monkeypatch: pytest.MonkeyPatch) -> Non
         (f" AWS_SECRET_ACCESS_KEY='{MADE_UP}'", "line 2 of .* is not one NAME='value'"),
         (f"AWS_SECRET_ACCESS_KEY = {MADE_UP}", "line 2 of .* is not one NAME='value'"),
         (f"AWS_SECRET_ACCESS_KEY='{MADE_UP}", "line 2 of .* is not one NAME='value'"),
-        (f"AWS_SECRET_ACCESS_KEY='{MADE_UP}'\r", "line 2 of .* is not one NAME='value'"),
+        (f"AWS_SECRET_ACCESS_KEY='{MADE_UP}'\r", "line 2 of .* has a Windows line ending"),
         (f"AWS_SECRET_ACCESS_KEY=$({MADE_UP})", "line 2 of .* is not one NAME='value'"),
         (MADE_UP, "line 2 of .* is not one NAME='value'"),
         (f"A_{MADE_UP.upper()}='x'", "line 2 of .* sets another name than AWS_"),
