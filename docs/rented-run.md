@@ -373,15 +373,19 @@ RUN=<run_key>
 ```
 
 It fetches the inputs if they are not here and claims the run for this machine. If the results bucket holds a part of the run and this machine has none, it
-pulls it. Then it checks the start and starts the run and its push as two services, which start again after a crash and when the
-machine restarts. Give the same command
+pulls it. Then it checks the start and starts three services, which start again after a crash and when the
+machine restarts: the run, its push, and one that stores the results of evaluations. Give the same command
 
 - on the first machine;
 - **on a new machine, when the old one is gone** (after step 3, with new credentials);
 - after a restart, if the services did not come back.
 
-`--generations 12` ends the run earlier; give the command again without it to go on. `--no-service` starts nothing and prints the two
-commands, for a machine without systemd. When the results credential was renewed: `systemctl --user restart areneon-push-$RUN`.
+`--generations 12` ends the run earlier; give the command again without it to go on. `--no-service` starts nothing and prints the three
+commands, for a machine without systemd. When the results credential was renewed:
+`systemctl --user restart areneon-push-$RUN areneon-evaluations-$RUN`.
+
+Evaluations with their own teams (step 8): add `--evaluation-dataset .tmp/evaluation-teams/eval-sheet-policy-1` and the same with
+`-2`, as the sets of step 8 are named. They may be made later. Without them the results of such evaluations are not stored by themselves.
 
 **To stop the run for good.** This ends the work, not the rent: the machine costs money until its owner destroys it at the
 provider. The same holds when the run stops at a limit or is finished.
@@ -507,7 +511,9 @@ They are too heavy for the PC at home, so they are played here, before the machi
   It also plays sampled matches and matches against scripted players, so it takes longer than the games asked for.
 - [ ] Look at the result by the recorded rule. A fault, or more forfeits than the rule allows, means playing the whole set
   again, and that needs the machine: with `--progress-dir ".tmp/runs/<first run>.progress-again"`.
-- [ ] Store the results in the bucket, for the first run of **each** pair:
+- [ ] The results are stored by themselves about two minutes after the match has ended, if the run was started with the one command
+  and its `--evaluation-dataset`: `journalctl --user -u areneon-evaluations-$RUN -n 20` says so. A match that was cut off
+  starts again from its beginning on a new machine. If they were not stored, do it by hand, for the first run of **each** pair:
 
   ```bash
   RUN=<first run>
@@ -555,9 +561,18 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
   tail -f ".tmp/campaign-$RUN.log"       # Ctrl-C ends only the looking
   ```
 
+  **On a Spot machine** the battles are safe only when the command ends, so end it every hour and go on. This has not been
+  tried on a rented machine. The pause gives the service time to store what there is:
+
+  ```bash
+  { while timeout 1h "${CAMPAIGN[@]}" --max-hours <hours>; [ $? = 124 ]; do sleep 300; done; } > ".tmp/campaign-$RUN.log" 2>&1 &
+  ```
+
+  A new machine gets them back with the one command, and the same campaign command goes on.
+
   When the log says that it is not finished, or the machine restarted, give the same command again: it goes on. When the pair
   did not pass or the engines differ, more hours do not help. That is a result as well, and it is stored like any other.
-- [ ] Store it, and ask `release` once more for this run, with the two commands of step 8. `release` refuses while the campaign
+- [ ] It is stored like the matches, or by hand with the command of step 8. Ask `release` once more for this run. `release` refuses while the campaign
   is playing. If it could still go on and you want to end it here, add `--give-up-campaign`: what there is stays in the bucket.
 
 ## 10. Pull slim copies, at home

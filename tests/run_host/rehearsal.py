@@ -427,9 +427,10 @@ class Machine:
     def lose(self) -> None:
         """Nothing of the machine is left; its run is put aside, for it comes back later."""
         if self.services:
-            sh("systemctl", "--user", "kill", "--signal=KILL", *self.units())
-            sh("systemctl", "--user", "disable", "--now", *self.units())
-            for unit in self.units():
+            every = [*self.units(), f"areneon-evaluations-{self.key}.service"]
+            sh("systemctl", "--user", "kill", "--signal=KILL", *every)
+            sh("systemctl", "--user", "disable", "--now", *every)
+            for unit in every:
                 (Path.home() / ".config/systemd/user" / unit).unlink()
         for child in self.children:
             os.killpg(child.pid, signal.SIGKILL)
