@@ -203,6 +203,9 @@ systemctl --user status areneon-run
 Exit codes 20 (stopped), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config) are
 never tried again. Everything else is a watchdog that died, and the watchdog itself counts those starts too. A service has a clean environment, so no credential of your shell reaches the run.
 
+A finished run starts nothing when its service starts again with the machine: the watchdog says so in its log and ends with 0. Ask
+for more generations to go on.
+
 A container without systemd can use a loop in its place. After a restart of the container, start it again yourself:
 
 ```bash
