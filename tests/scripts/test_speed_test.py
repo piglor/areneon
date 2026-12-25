@@ -1452,6 +1452,13 @@ def test_a_long_reason_keeps_its_beginning_and_its_end() -> None:
     assert len(said) <= st.REASON_CHARS + 210
 
 
+def test_what_a_program_said_earlier_does_not_come_after_its_reason(tmp_path: Path) -> None:
+    program = f"import sys; print('playing'); print({REASON!r}, file=sys.stderr); sys.exit(5)"
+    with pytest.raises(st.CommandFailed) as caught:
+        st.logged(tmp_path / "x.log")(base.Step("s", (sys.executable, "-c", program)))
+    assert caught.value.last == f"playing\n{REASON}"
+
+
 def test_a_command_that_fails_without_a_word_says_so(tmp_path: Path) -> None:
     step = base.Step("s", (sys.executable, "-c", "raise SystemExit(3)"))
     with pytest.raises(st.CommandFailed, match=r"^it wrote nothing \(exit status 3 of: s\)$"):

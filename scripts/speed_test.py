@@ -84,7 +84,8 @@ MEMORY_CHECK = "scripts/learner_memory_check.py"
 #: smoke's service has the same slots, but fewer games may leave it with less.
 SERVICE_MIB = 10_288
 #: What has to be left on the card. The largest minibatch, a full store and the service are all counted, so this is for
-#: what the check cannot see: memory in pieces too small to use, and what else a longer run keeps.
+#: what the check cannot see: memory in pieces too small to use, what else a longer run keeps, and the learner's own CUDA
+#: context where the service's figure is the larger one.
 LEAST_LEFT_MIB = 2048
 #: From this many vCPUs on, the Showdown arm's busy processes each have a physical core of their own.
 COMFORTABLE_VCPUS = 12
@@ -337,7 +338,8 @@ def logged(log: Path, tick: Callable[[], None] | None = None) -> Callable[[base.
             done = subprocess.Popen(
                 list(step.argv),
                 cwd=step.cwd,
-                env={**os.environ, **step.env},
+                # a Python program would keep its output back and write it after the reason it failed for
+                env={**os.environ, "PYTHONUNBUFFERED": "1", **step.env},
                 stdout=out,
                 stderr=subprocess.STDOUT,
             )
