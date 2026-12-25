@@ -23,6 +23,8 @@ import multiprocessing
 import os
 import re
 import signal
+import socket
+import struct
 import sys
 import time
 from collections import Counter
@@ -124,6 +126,10 @@ class SpoolDirectory:
         return body
 
 
+def _now() -> float:
+    return time.monotonic()
+
+
 def _names(directory: Path) -> list[str]:
     try:
         return os.listdir(directory)
@@ -203,6 +209,8 @@ class _Keeper:
         self._checker: StreamChecker | None = None
         self._full = False
         self._seen: set[Key] = set()
+        self._queue: list[tuple[Key, Path]] = []
+        self._next_look = 0.0
         #: The SHA-256 of the lines an Episode was encoded from, and the piece as one blob.
         self.kept: dict[Key, tuple[str, bytes]] = {}
         self.reasons: dict[Key, str] = {}
@@ -230,8 +238,16 @@ class _Keeper:
         self._full = False
 
     def turn(self) -> bool:
-        """Encode one finished Episode; False when there is none to encode now."""
-        for key, path in self.look().items():
+        """Encode one finished Episode; False when there is none to encode now.
+
+        A look lists every finished Episode, so it is not made for each of them: what one look
+        found is worked through, with a new look every ``LOOK_SECONDS``.
+        """
+        if not self._queue or _now() >= self._next_look:
+            self._queue = list(self.look().items())
+            self._next_look = _now() + LOOK_SECONDS
+        while self._queue:
+            key, path = self._queue.pop()
             if self._full:
                 self.reasons[key] = "limit"
                 continue
@@ -512,9 +528,19 @@ class EarlyLoad:
         return found
 
 
+def _bound(connection: Connection) -> None:
+    """No single read or write of the driver's end waits longer than ``ANSWER_SECONDS``: a worker
+    that is stopped, not dead, reads nothing and would hold the driver once its pipe is full."""
+    limit = struct.pack("ll", int(ANSWER_SECONDS), int(ANSWER_SECONDS % 1 * 1_000_000))
+    with socket.socket(fileno=os.dup(connection.fileno())) as end:
+        end.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, limit)
+        end.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, limit)
+
+
 def _send(connection: Connection, message: object) -> bool:
-    """Ask a worker; False if it has ended."""
+    """Ask a worker; False if it has ended or does not read."""
     try:
+        _bound(connection)
         connection.send_bytes(json.dumps(message).encode())
     except OSError:
         return False

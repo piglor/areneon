@@ -382,14 +382,20 @@ def trajectories(  # noqa: PLR0913
     from it and the rest is read here: the same trajectories, tensor for tensor, and the same
     refusals. Its workers have ended afterwards, whatever happens.
     """
-    _ready(manifest, behaviour_policy_id, routed_behaviour_policy_id)
-    if early is not None and isinstance(stream, Path):
+    if early is not None:
         from areneon_ml.learner.early import Options  # noqa: PLC0415
 
-        options = Options(private_pool, shaping, aux_moves, groups, aux_opponent)
-        ready = early.trajectories(stream, manifest, encoders, processes, options)
+        try:
+            _ready(manifest, behaviour_policy_id, routed_behaviour_policy_id)
+            if not isinstance(stream, Path):
+                raise LearnerDataError("early results are for a stream file")
+            options = Options(private_pool, shaping, aux_moves, groups, aux_opponent)
+            ready = early.trajectories(stream, manifest, encoders, processes, options)
+        finally:
+            early.close()
         if ready is not None:
             return ready
+    _ready(manifest, behaviour_policy_id, routed_behaviour_policy_id)
     if processes > 1 and isinstance(stream, Path):
         from areneon_ml.learner.parallel import parallel_trajectories  # noqa: PLC0415
 

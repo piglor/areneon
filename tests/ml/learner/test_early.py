@@ -295,6 +295,36 @@ def test_a_worker_that_does_not_answer_is_ended_and_its_part_loaded_as_before(
     assert not load.processes[0].is_alive()
 
 
+def test_a_stopped_worker_cannot_hold_the_driver_with_a_large_ask(
+    tmp_path: Path, started: list[EarlyLoad], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load = begin(started, SpoolDirectory(tmp_path), encoders(), workers=1)
+    load.held()
+    pid = load.processes[0].pid
+    assert pid is not None
+    os.kill(pid, signal.SIGSTOP)
+    monkeypatch.setattr(early, "ANSWER_SECONDS", 0.2)
+    before = time.monotonic()
+    assert early._send(load._connections[0], "x" * (8 << 20)) is False  # more than a pipe holds
+    assert time.monotonic() - before < 10
+
+
+@pytest.mark.parametrize("case", ["not ready", "not a file"])
+def test_the_workers_end_also_when_the_set_is_refused_before_they_are_asked(
+    tmp_path: Path, started: list[EarlyLoad], case: str
+) -> None:
+    text, manifest = stream_of(examples_of())
+    load = begin(started, SpoolDirectory(tmp_path), encoders())
+    if case == "not ready":
+        path, manifest = write(tmp_path, text, {**manifest, "learner_ready": False})
+        with pytest.raises(LearnerDataError, match="not learner_ready"):
+            trajectories(path, manifest, load.encoders, POLICY, early=load)
+    else:
+        with pytest.raises(LearnerDataError, match="stream file"):
+            trajectories(text, manifest, load.encoders, POLICY, early=load)
+    assert not any(p.is_alive() for p in load.processes)
+
+
 class Units:
     """Another source: the finished games of several play units, each a directory of its own."""
 
@@ -495,6 +525,33 @@ def test_a_worker_takes_only_its_own_episodes_and_one_at_a_time(tmp_path: Path) 
     names = [{episode for _, episode in one.kept} for one in both]
     assert names[0] | names[1] == set(bodies(text))
     assert not names[0] & names[1]
+
+
+def test_a_worker_works_through_what_it_saw_before_it_looks_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text, _ = stream_of(examples_of())
+    for episode, body in bodies(text).items():
+        spool(tmp_path, 1, episode, body)
+    source = SpoolDirectory(tmp_path)
+    looks: list[float] = []
+    real = source.look
+    now = [0.0]
+    monkeypatch.setattr(early, "_now", lambda: now[0])
+
+    def look() -> Look:
+        looks.append(now[0])
+        return real()
+
+    monkeypatch.setattr(source, "look", look)
+    one = keeper(source)
+    for _ in range(6):
+        assert one.turn()
+    assert looks == [0.0]
+    now[0] += early.LOOK_SECONDS  # but a voided attempt is seen in time
+    commit(tmp_path, "").unlink()
+    assert one.turn() is False
+    assert one.held() == early.Held()
 
 
 def test_a_worker_answers_with_the_reason_for_every_episode_it_cannot_give(tmp_path: Path) -> None:
