@@ -78,7 +78,24 @@ def test_the_notebook_is_a_clean_notebook_for_an_l4_with_high_ram() -> None:
     assert re.fullmatch("[0-9a-f]{40}", values["COMMIT"])
     assert re.fullmatch("[0-9a-f]{40}", values["MODULE"])
     assert values["REPO"] == "piglor/areneon" and values["SMOKE_ONLY"] is False
-    assert values["MAX_HOURS"] == 1.6
+
+
+def test_the_time_limit_has_room_for_every_step_after_the_slowest_install_and_check(
+    tmp_path: Path,
+) -> None:
+    """The later loops are said to need as much longer as the check took: it runs to a limit of its own."""
+    declared = lp.declaration(ROOT)
+    now = 25 * 60.0  # the longest install the page names
+    deadline = _parameters()["MAX_HOURS"] * 3600
+    store = st.Store(tmp_path)
+    session = lp.Session(ROOT, declared, store, deadline=deadline, clock=lambda: now)
+    for name in declared["order"]:
+        assert session._refusal(name) is None, name
+        step = declared["steps"][name]
+        seconds = 60.0 * step.get("most_minutes", step["expected_minutes"])
+        store.save(name, {"step_seconds": seconds})
+        now += seconds
+    assert now < deadline
 
 
 def test_what_the_speed_tests_notebook_does_too_is_done_in_the_same_way() -> None:

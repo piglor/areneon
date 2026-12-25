@@ -35,8 +35,8 @@ costing units.
 | parameter | default | what it does |
 | --- | --- | --- |
 | `SMOKE_ONLY` | `False` | every step with a quarter of the games: a check of the setup, nothing measured |
-| `USE_DRIVE` | `True` | save each finished step in `MyDrive/areneon-speed-test` |
-| `MAX_HOURS` | `1.6` | a step that would finish later is left out, and one that still runs then is stopped; half an hour later the result so far is printed and the runtime is ended, once Drive has the results or has not answered for 20 minutes |
+| `USE_DRIVE` | `True` | save each finished step in `MyDrive/areneon-speed-test`, so its result is not lost; a new runtime still starts from the beginning |
+| `MAX_HOURS` | `1.9` | a step that would finish later is left out, and one that still runs then is stopped; half an hour later the result so far is printed and the runtime is ended, once Drive has the results or has not answered for 20 minutes |
 | `DISCONNECT_AT_END` | `True` | end the runtime once the result is in Drive, so it stops costing units |
 
 ## Running it without a browser
@@ -64,7 +64,7 @@ answered first.
 ## Cost
 
 Google publishes no fixed unit rate. Users report about 1.5 to 1.7 units an hour for an L4; our own earlier runs cost 4 to 5 an
-hour. For 90 minutes that is 3 to 8 units, and at most 11 for the 2.1 hours after which the runtime is ended.
+hour. For 90 minutes that is 3 to 8 units, and at most 12 for the 2.4 hours after which the runtime is ended.
 
 ## Which machines it accepts
 
