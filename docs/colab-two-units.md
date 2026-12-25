@@ -24,7 +24,8 @@ The numbers belong to the machine they were measured on. Never compare a figure 
 2. Runtime > Change runtime type: **L4**, high RAM on. Another GPU is refused.
 3. Runtime > View resources: note your compute unit balance.
 4. For the number of writers set `MEASURE = "writers"` in the first cell. Else leave it as it is.
-5. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open. It takes about 80 minutes.
+5. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open. It takes about 80 minutes, and 85 to 90 for
+   the number of writers.
 6. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with
    the unit balance before and after.
 
@@ -47,6 +48,7 @@ costing units.
 | --- | --- |
 | fetch, checks, install | 15 to 25 minutes |
 | two small generations of the training loop, which make the networks | 5 to 10 minutes |
+| the memory of the inference service, measured twice | a few minutes |
 | one unit, 768 games | 15 minutes |
 | two units at the same time, 384 games each | 14 minutes |
 | one unit, 384 games | 12 minutes |
@@ -59,6 +61,14 @@ generation, and only the warm one is read.
 The launcher plays only with networks made under the same run config. So one small training run makes them, and every size
 plays with a copy whose records name that size's config. Each copy carries a marker file. It holds no run config and no
 learner state, so neither the training loop nor the results archive takes it for a run. All of them are deleted at the end.
+
+**Before the first step the memory of the inference service is measured.** The service sets up a graph for every size of a
+batch, in the usual order and then with the largest first. All steps play with the largest first when that needs less memory
+and gives the same answers. The pair is left out when two services would not fit on the card. The figures are in the block
+under `service_memory`.
+
+Each unit's `all_phases` holds the seconds of every phase of every process, for its cold and its warm generation. Phases may
+overlap, so they do not add up to the generation's time.
 
 ## How the result is read
 
@@ -75,7 +85,8 @@ The limits stand in `config/experiments/two-units-one-gpu.json` and were set bef
 
 Finished games are written while the others still play, and each writer also rebuilds the blocks of the opponent's sheet. When the
 writers fall behind, the generation waits for them after its last game. With `MEASURE = "writers"` one unit plays 768 games four
-times, about 12 minutes each, with 2, 4, 6 and 3 writers. Install and networks come on top: 65 to 75 minutes in all.
+times, about 12 minutes each, with 2, 4, 6 and 3 writers. Then it plays 1,536 games once with the number that was taken, about 19
+minutes. Install and networks come on top: 85 to 90 minutes in all. When the time runs short, the larger generation is left out.
 
 The rule stands in `config/experiments/writer-count.json` and was set before any run:
 
@@ -86,6 +97,15 @@ The rule stands in `config/experiments/writer-count.json` and was set before any
 - Nothing is decided when the runs did not leave the same games, or when the check of a service failed.
 
 Each number is played once, so a difference in processor time of a few percent may be chance.
+
+**The larger generation** plays with 2 writers when no other number is taken or nothing is decided. Its time is compared with
+that of 768 games at the same settings. The block gives under `larger` the milliseconds for each further decision, with a 95%
+range that assumes a noise of 2% in each time. It also says whether the writers or the games set the length: the writers do when
+the generation waits at least 5 seconds for them after its last game. This is a measurement only. It says nothing about how many
+games a training generation should have.
+
+Play all steps in one session if you can. A session that goes on later may get another machine, and it makes its networks anew.
+The checks refuse to compare runs from different environments, but the same environment does not prove the same machine.
 
 ## Cost
 
