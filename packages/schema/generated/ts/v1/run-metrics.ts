@@ -50,6 +50,7 @@ export interface RunMetrics {
   sheet_blocks?: SheetBlocks;
   device_memory_at_end?: DeviceMemory;
   learner_passes?: LearnerPasses;
+  early_load?: EarlyLoad;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.
@@ -277,4 +278,32 @@ export interface RolePasses {
   width_max: Count;
   mean_median: Count;
   mean_max: Count;
+}
+/**
+ * Optional, written only by a run with --early-load-workers; a diagnostic outside every hash. What became of the generation's Episodes that worker processes encoded while other games were still played. used of the stream's episodes were taken from those results; loaded says why each of the others was read in the load phase as without the option: missing (no worker saw it finished), unfinished (seen, not encoded in time), changed (encoded from other bytes than the stream's), refused (it did not pass the checks), limit (the memory limit was reached), worker (its worker ended or did not answer), apart (the stream does not list its Episodes together). held_bytes is what the workers held at the end of play, limit_bytes the most they may hold, cpu_ms the processor time they used beside the play.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "EarlyLoad".
+ */
+export interface EarlyLoad {
+  episodes: Count;
+  used: Count;
+  loaded: LoadedAsBefore;
+  held_bytes: Count;
+  limit_bytes: Count;
+  workers: Count;
+  cpu_ms: Count;
+}
+/**
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "LoadedAsBefore".
+ */
+export interface LoadedAsBefore {
+  missing: Count;
+  unfinished: Count;
+  changed: Count;
+  refused: Count;
+  limit: Count;
+  worker: Count;
+  apart: Count;
 }

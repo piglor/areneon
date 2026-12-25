@@ -97,6 +97,9 @@
     },
     "learner_passes": {
       "$ref": "#/$defs/LearnerPasses"
+    },
+    "early_load": {
+      "$ref": "#/$defs/EarlyLoad"
     }
   },
   "$defs": {
@@ -554,6 +557,79 @@
           "$ref": "#/$defs/Count"
         },
         "mean_max": {
+          "$ref": "#/$defs/Count"
+        }
+      }
+    },
+    "EarlyLoad": {
+      "description": "Optional, written only by a run with --early-load-workers; a diagnostic outside every hash. What became of the generation's Episodes that worker processes encoded while other games were still played. used of the stream's episodes were taken from those results; loaded says why each of the others was read in the load phase as without the option: missing (no worker saw it finished), unfinished (seen, not encoded in time), changed (encoded from other bytes than the stream's), refused (it did not pass the checks), limit (the memory limit was reached), worker (its worker ended or did not answer), apart (the stream does not list its Episodes together). held_bytes is what the workers held at the end of play, limit_bytes the most they may hold, cpu_ms the processor time they used beside the play.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "episodes",
+        "used",
+        "loaded",
+        "held_bytes",
+        "limit_bytes",
+        "workers",
+        "cpu_ms"
+      ],
+      "properties": {
+        "episodes": {
+          "$ref": "#/$defs/Count"
+        },
+        "used": {
+          "$ref": "#/$defs/Count"
+        },
+        "loaded": {
+          "$ref": "#/$defs/LoadedAsBefore"
+        },
+        "held_bytes": {
+          "$ref": "#/$defs/Count"
+        },
+        "limit_bytes": {
+          "$ref": "#/$defs/Count"
+        },
+        "workers": {
+          "$ref": "#/$defs/Count"
+        },
+        "cpu_ms": {
+          "$ref": "#/$defs/Count"
+        }
+      }
+    },
+    "LoadedAsBefore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "missing",
+        "unfinished",
+        "changed",
+        "refused",
+        "limit",
+        "worker",
+        "apart"
+      ],
+      "properties": {
+        "missing": {
+          "$ref": "#/$defs/Count"
+        },
+        "unfinished": {
+          "$ref": "#/$defs/Count"
+        },
+        "changed": {
+          "$ref": "#/$defs/Count"
+        },
+        "refused": {
+          "$ref": "#/$defs/Count"
+        },
+        "limit": {
+          "$ref": "#/$defs/Count"
+        },
+        "worker": {
+          "$ref": "#/$defs/Count"
+        },
+        "apart": {
           "$ref": "#/$defs/Count"
         }
       }
