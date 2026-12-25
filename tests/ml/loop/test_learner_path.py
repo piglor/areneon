@@ -11,7 +11,7 @@ from areneon_ml.loop.driver import ConfigRefusedError, Loop
 from areneon_ml.loop.metrics import read_run_metrics
 
 from tests.ml.learner.support import tiny_config
-from tests.ml.loop.support import make_loop
+from tests.ml.loop.support import Killed, killer, make_loop
 
 
 def loop(run_dir: Path, shared: bool, switch: bool = False) -> Loop:
@@ -40,13 +40,19 @@ def test_a_run_that_goes_on_keeps_its_path_unless_told_to_change(
     assert recorded(tmp_path, 3) is (None if first else True)
 
 
-def test_without_a_record_to_compare_the_run_says_so(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_run_stopped_between_commit_and_metrics_still_knows_its_path(
+    tmp_path: Path, shared: bool
 ) -> None:
-    loop(tmp_path, True).run(1)
-    (tmp_path / "metrics/g000001.json").unlink()
-    loop(tmp_path, True).run(2)
-    assert "generation 1 has no metrics file" in capsys.readouterr().err
+    stopped = loop(tmp_path, shared)
+    stopped._on_stage = killer(1, "committed")
+    with pytest.raises(Killed):
+        stopped.run(2)
+    assert not (tmp_path / "metrics/g000001.json").exists()
+    with pytest.raises(ConfigRefusedError, match="--switch-learner-path"):
+        loop(tmp_path, not shared).run(2)
+    loop(tmp_path, shared).run(2)
+    assert recorded(tmp_path, 2) is (True if shared else None)
 
 
 def test_generation_zero_was_not_trained_and_binds_nothing(tmp_path: Path) -> None:

@@ -20,7 +20,6 @@ across machines or torch builds, and a CUDA learner is not bit-reproducible.
 
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 import time
@@ -125,6 +124,8 @@ from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 
 StageHook = Callable[[int, str], None]
 Clock = Callable[[], float]
+#: The file of a generation that was trained with ``--learner-shared-parts``; others have none.
+LEARNER_PATH = "learner-path.json"
 #: What the run says when the check with its own model moves its play to Showdown.
 _CHECK_WORDS = {
     "check_overdue": "WARNING: the check with this run's own model is overdue. The next "
@@ -445,7 +446,7 @@ class Loop:
         newest = layout.latest_complete(self.run_dir)
         result = RunResult(None if newest is None else newest.generation, discarded)
         if newest is not None and newest.generation > 0:
-            self._keep_learner_path(newest.generation)
+            self._keep_learner_path(newest)
         if self.native is not None:
             cut_torn_line(self.run_dir)
             settle(self.run_dir)
@@ -484,20 +485,11 @@ class Loop:
             result.generations.append(self._frozen)
         return result
 
-    def _keep_learner_path(self, generation: int) -> None:
+    def _keep_learner_path(self, newest: layout.Committed) -> None:
         """Refuse to go on with another learner path than the newest generation was trained with,
-        unless the operator asked for the switch; say so when there is no record to compare."""
-        path = self.run_dir / "metrics" / f"g{generation:06d}.json"
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except OSError:
-            print(
-                f"generation {generation} has no metrics file: whether it was trained with "
-                "--learner-shared-parts is not known, and this run cannot be checked against it",
-                file=sys.stderr,
-            )
-            return
-        before = bool(record.get("learner_shared_parts", False))
+        unless the operator asked for the switch. The generation itself says which one it was, so
+        a run that was stopped right after its commit, before its metrics, knows it too."""
+        generation, before = newest.generation, (newest.path / LEARNER_PATH).exists()
         if before == self.learner_shared_parts:
             return
         words = {True: "with --learner-shared-parts", False: "without --learner-shared-parts"}
@@ -790,6 +782,8 @@ class Loop:
         result.reports[generation] = report.as_dict()
         with timing.phase("write"):
             layout.write_json(work / "train-report.json", report.as_dict())
+            if self.learner_shared_parts:
+                layout.write_json(work / LEARNER_PATH, {"learner_shared_parts": True})
         self._on_stage(generation, "trained")
         teams = sorted(set(previous.team_hashes) | set(summary["team_hashes"]))
         sealing = Sealing(
