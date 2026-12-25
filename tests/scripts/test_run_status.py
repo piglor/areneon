@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -147,3 +149,15 @@ def test_the_command_reads_and_writes_nothing(
     assert rs.main([], root=tmp_path) == 1
     assert "a: NOT RUNNING" in capsys.readouterr().out
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_price_is_a_number_or_a_machine_that_was_looked_at() -> None:
+    known = json.loads(rs.PRICES.read_text())
+    for name, machine in known["machines"].items():
+        assert rs.price(name) == machine["usd_per_hour"]
+        assert date.fromisoformat(machine["read"])
+    assert rs.price("") == known["machines"][known["default"]]["usd_per_hour"]
+    assert rs.price("0.69") == 0.69
+    for wrong in ("0", "-1", "inf", "nan", "a-machine"):
+        with pytest.raises(argparse.ArgumentTypeError, match="google-g2-standard-12"):
+            rs.price(wrong)
