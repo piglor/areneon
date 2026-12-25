@@ -11,7 +11,7 @@ import type { BattleStepOutput } from "@areneon/differential/battle";
 /** What the generation host needs of a native backend. */
 export interface NativeBackend {
   /** Play the routed games; each record's steps and choices stay available to `steps` and `replay` until `forget`. */
-  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string }): AsyncIterable<NativeGameRecord | NativeForfeit | NativeSkip>;
+  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string; /** The native games the cap on skipped games is a share of, when `entries` are a part of a generation's (default: `entries`). */ skips_of?: number }): AsyncIterable<NativeGameRecord | NativeForfeit | NativeSkip>;
   /** The id the shadow check names a played game by. */
   id(entry: Pick<GamePlan, "game">): string;
   /** Whether the game was played to an end (a forfeited game has no steps to shadow). */

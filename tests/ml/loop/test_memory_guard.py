@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from areneon_ml.learner.parallel import WORKER_MB
 from areneon_ml.loop import memory_guard as guard
 from areneon_ml.loop.native_run import DEFAULT_WRITERS, NativeRequest
 from areneon_ml.loop.play import (
@@ -444,6 +445,14 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         None,
         guard.NativePlay(None, 0, 4),
     ]
+
+
+def test_the_early_load_workers_and_their_limit_are_counted(tmp_path: Path) -> None:
+    native = guard.NativePlay(early_load_workers=4, early_load_mb=4096)
+    assert native.parts == {"4 early load workers and what they hold": (4 * WORKER_MB + 4096) << 20}
+    request = NativeRequest(tmp_path, tmp_path, "policy:x")
+    runner = player(tmp_path, "", early_load_workers=4, early_load_mb=4096)
+    assert runner._native_starts(request) == native
 
 
 def test_the_default_number_of_writers_is_the_play_scripts() -> None:

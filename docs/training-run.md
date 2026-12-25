@@ -145,6 +145,8 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--generation-timeout-minutes M` | wall-clock limit of a generation's play phase; past it the driver kills the Node process tree and the generation fails, nothing committed | 180 |
 | `--per-generation-process` | start one play process per generation instead of one play session for the run (see "One play session for the run"); the files are the same bytes | one session |
 | `--load-processes N\|auto` | worker processes that check and encode the stream in the load phase (and that encode the teacher draw of `ppo.imitation` in the train phase); `auto` sizes them at each load phase from the usable cores (half, at most 16) and the `MemAvailable` read at that moment (400 MB each above a 2 GB reserve; an estimate, not a guarantee), capped by `--load-memory-mb` | 1 |
+| `--early-load-workers N` | for a run with natively played games: `N` worker processes (start with 4) check and encode each finished game while others are still played, so the load phase finds it ready. The trajectories and every hash are the same. `metrics/g*.json` counts in `early_load` how many Episodes were ready and why the others were read as before, and the run prints one line a generation | off |
+| `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to 400 MB for each worker beside it | 4096 |
 | `--no-teacher-prefetch` | with `ppo.imitation`, fetch the teacher draw in the train phase instead of while the generation plays. By default the draw's first indices (a quarter more than the previous generation's K, from the learner's own seed) are read and encoded in forked workers during the play and found in memory by the update, which reads only a shortfall; every file is the same bytes either way. The prefetch holds that draw, for every member of a population, in memory from the play on and runs its workers beside the play | off |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
 | `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
@@ -1566,7 +1568,7 @@ A full audit costs up to about 3 ms of CPU per decision (measured on one PC for 
 it, more on a slower machine) and a sampled one about a thirteenth of that, so each start of the
 driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions, spread over as many audit processes as
 the profile has writers. A start on another
-commit costs five of them, unless only tests or documents changed. Restart a run when you need to, not as a routine.
+commit costs five of them, unless only tests or documents changed. So does a start on another processor model, GPU or driver. Restart a run when you need to, not as a routine.
 
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in

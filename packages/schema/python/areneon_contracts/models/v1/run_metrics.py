@@ -140,6 +140,19 @@ class RolePasses(BaseModel):
     mean_max: Count
 
 
+class LoadedAsBefore(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    missing: Count
+    unfinished: Count
+    changed: Count
+    refused: Count
+    limit: Count
+    worker: Count
+    apart: Count
+
+
 class TensorAudit(BaseModel):
     """
     The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A generation whose every game was played on Showdown has the record too, with checked 0. A diagnostic outside every hash.
@@ -260,6 +273,23 @@ class LearnerPasses(BaseModel):
     preview: RolePasses | MISSING = MISSING
 
 
+class EarlyLoad(BaseModel):
+    """
+    Optional, written only by a run with --early-load-workers; a diagnostic outside every hash. What became of the generation's Episodes that worker processes encoded while other games were still played. used of the stream's episodes were taken from those results; loaded says why each of the others was read in the load phase as without the option: missing (no worker saw it finished), unfinished (seen, not encoded in time), changed (encoded from other bytes than the stream's), refused (it did not pass the checks), limit (the memory limit was reached), worker (its worker ended or did not answer), apart (the stream does not list its Episodes together). held_bytes is what the workers held at the end of play, limit_bytes the most they may hold, cpu_ms the processor time they used beside the play.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    episodes: Count
+    used: Count
+    loaded: LoadedAsBefore
+    held_bytes: Count
+    limit_bytes: Count
+    workers: Count
+    cpu_ms: Count
+
+
 class Profile(BaseModel):
     """
     Optional (ADR-028 section 1, #1191), written only by a run started with --profile; diagnostics only, never read by the loop, the loader or the learner. Where one generation's time went. All times are whole milliseconds (rounded down per process). decisions: Episode decision entries of the generation's games, both seats, baseline seats included.
@@ -328,3 +358,4 @@ class RunMetrics(BaseModel):
     sheet_blocks: SheetBlocks | MISSING = MISSING
     device_memory_at_end: DeviceMemory | MISSING = MISSING
     learner_passes: LearnerPasses | MISSING = MISSING
+    early_load: EarlyLoad | MISSING = MISSING

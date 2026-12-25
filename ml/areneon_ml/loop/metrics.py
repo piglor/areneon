@@ -104,6 +104,8 @@ class Peaks:
     device: dict[str, int] | None = None
     #: The ``learner_passes`` value: what the learner's minibatches held (``Learner.last_passes``).
     passes: dict[str, Any] | None = None
+    #: The ``early_load`` value of a run with ``--early-load-workers`` (``EarlyReport.record``).
+    early_load: dict[str, Any] | None = None
 
 
 def build_metrics(
@@ -155,6 +157,8 @@ def build_metrics(
         record["device_memory_at_end"] = peaks.device
     if peaks.passes:
         record["learner_passes"] = peaks.passes
+    if peaks.early_load is not None:
+        record["early_load"] = peaks.early_load
     validate("run-metrics", record)
     return record
 
@@ -247,6 +251,10 @@ def _check_diagnostics(raw: dict[str, Any], config: RunConfig) -> None:
     for found in raw.get("learner_passes", {}).values():
         if found["padded_candidates"] < found["candidates"]:
             raise MetricsError("padding cannot make a pass smaller")
+    if "early_load" in raw:
+        early = raw["early_load"]
+        if early["used"] + sum(early["loaded"].values()) != early["episodes"]:
+            raise MetricsError("every Episode is used early or loaded for one reason")
 
 
 def check_sheet_blocks(found: dict[str, Any]) -> None:

@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from areneon_ml.learner.parallel import WORKER_MB
+
 GIB = 1 << 30
 #: Without a measurement: a Node game process (0.6 GB with ``--node-heap-mb 640``) ...
 DEFAULT_GAME_PROCESS_BYTES = 6 * GIB // 10
@@ -66,6 +68,9 @@ class NativePlay:
     service_workers: int | None = None
     sheet_threads: int = 0
     audit_processes: int = 0
+    #: The workers of ``--early-load-workers`` and, in MB, the limit of what they hold.
+    early_load_workers: int = 0
+    early_load_mb: int = 0
 
     @property
     def parts(self) -> dict[str, int]:
@@ -83,6 +88,10 @@ class NativePlay:
             found[f"{self.audit_processes} audit processes"] = (
                 AUDIT_PROCESS_BYTES * self.audit_processes
             )
+        if self.early_load_workers > 0:
+            found[f"{self.early_load_workers} early load workers and what they hold"] = (
+                WORKER_MB * self.early_load_workers + self.early_load_mb
+            ) << 20
         return found
 
 
