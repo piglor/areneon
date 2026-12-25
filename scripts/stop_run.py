@@ -6,7 +6,7 @@ It ends the run and its results push and stores every finished generation that i
 again by itself after that, also not after a restart of the machine. The generation being played is lost. To go on later,
 give the one command again. The machine goes on costing money until its owner destroys it.
 
-Exit code 0: stopped, and everything finished is in the bucket; 1: something failed, the message says whether the run has
+Exit code 0: stopped, and everything finished is in the bucket, or another machine has the run and nothing here is needed; 1: something failed, the message says whether the run has
 stopped; 2: refused.
 """
 
@@ -14,6 +14,7 @@ stopped; 2: refused.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,11 +22,35 @@ from pathlib import Path
 from scripts import continue_run as cr
 from scripts import run_status
 
+#: The push's exit code on a machine that was replaced.
+SUPERSEDED = "3"
 RENT = "THE MACHINE STILL COSTS MONEY until its owner destroys it at the provider"
 
 
 def say(line: str) -> None:
     print(f"stop-run: {line}", file=sys.stderr, flush=True)
+
+
+def store_the_rest(last: str, run: cr.Run) -> bool:
+    """Whether nothing on this machine is needed any more, as far as its results go."""
+    try:
+        run(["systemctl", "--user", "start", last])  # waits for its end
+    except cr.Failed:
+        if ended_with(last, run) == SUPERSEDED:
+            say("another machine went on with this run. Nothing on this one is needed: destroy it")
+            return True
+        say(f"BUT NOT EVERYTHING IS IN THE BUCKET: journalctl --user -u {last} -n 20 says why.")
+        say("Give the command again once that is dealt with, and keep the machine until then")
+        return False
+    say("every finished generation is in the bucket")
+    return True
+
+
+def ended_with(unit: str, run: cr.Run) -> str:
+    shown = ["systemctl", "--user", "show", "--property=ExecMainStatus", "--value", unit]
+    with contextlib.suppress(cr.Failed):
+        return run(shown).strip()
+    return ""
 
 
 def main(
@@ -68,16 +93,9 @@ def main(
         return 1
     say("the run and its push have ended, and nothing starts them again")
     last = cr.unit_name("last-push", key)
-    try:
-        run(["systemctl", "--user", "start", last])  # waits for its end
-    except cr.Failed:
-        say(f"BUT NOT EVERYTHING IS IN THE BUCKET: journalctl --user -u {last} -n 20 says why.")
-        say("Give the command again once that is dealt with, and keep the machine until then")
-        say(RENT)
-        return 1
-    say("every finished generation is in the bucket")
+    stored = store_the_rest(last, run)
     say(RENT)
-    return 0
+    return 0 if stored else 1
 
 
 if __name__ == "__main__":

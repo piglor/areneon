@@ -41,6 +41,7 @@ import { shareFailureSamples } from "./share-failure-samples.ts";
 import { shareManifestSamples } from "./share-manifest-samples.ts";
 import { shareOrderSamples } from "./share-order-samples.ts";
 import { runCampaignFilesSamples } from "./run-campaign-files-samples.ts";
+import { runClaimSamples } from "./run-claim-samples.ts";
 import { runWatchRecordSamples } from "./run-watch-record-samples.ts";
 import { runInputManifestSamples } from "./run-input-manifest-samples.ts";
 import { bestResponseSamples } from "./best-response-samples.ts";
@@ -1200,6 +1201,16 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.peak_accelerator_reserved_bytes = 4_294_967_296;
       r.device_memory_at_end = { in_use: 7_516_192_768, total: 17_179_869_184 };
     }),
+    "run-metrics/learner-passes": runMetricsWith((r) => {
+      r.learner_passes = {
+        battle: { store: "held", passes: 32, candidates: 37_824, padded_candidates: 175_616, width_median: 342, width_max: 530, mean_median: 78, mean_max: 91 },
+        preview: { store: "too_big", passes: 4, candidates: 11_520, padded_candidates: 11_520, width_median: 360, width_max: 360, mean_median: 360, mean_max: 360 },
+      };
+    }),
+    "run-metrics/early-load": runMetricsWith((r) => {
+      const loaded = { missing: 9, unfinished: 2, changed: 0, refused: 0, limit: 0, worker: 1, apart: 0 };
+      r.early_load = { episodes: 1280, used: 1268, loaded, held_bytes: 764_411_904, limit_bytes: 4_294_967_296, workers: 4, cpu_ms: 151_000 };
+    }),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
     "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
@@ -1755,6 +1766,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/fractional-ms": runMetricsWith((r) => (r.phase_ms = { ...runMetrics.phase_ms, play: 1.5 })),
     "run-metrics/negative-reserved": runMetricsWith((r) => (r.peak_accelerator_reserved_bytes = -1)),
     "run-metrics/device-memory-extra-field": runMetricsWith((r) => (r.device_memory_at_end = { in_use: 1, total: 2, free: 1 })),
+    "run-metrics/learner-passes-unknown-store": runMetricsWith((r) => {
+      r.learner_passes = { battle: { store: "maybe", passes: 1, candidates: 1, padded_candidates: 1, width_median: 1, width_max: 1, mean_median: 1, mean_max: 1 } };
+    }),
+    "run-metrics/early-load-no-reasons": runMetricsWith((r) => (r.early_load = { episodes: 2, used: 1, held_bytes: 1, limit_bytes: 1, workers: 1, cpu_ms: 1 })),
     "run-metrics/profile-unknown-field": runMetricsWith((r) => (r.profile = { ...profileSample(), kernel: 1 })),
     "run-metrics/profile-fractional-ms": runMetricsWith((r) => {
       const profile = profileSample();
@@ -2278,9 +2293,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const shareFailureOnes = shareFailureSamples();
   const shareManifestOnes = shareManifestSamples();
   const runWatchOnes = runWatchRecordSamples();
+  const runClaimOnes = runClaimSamples();
   const runCampaignOnes = runCampaignFilesSamples();
   for (const kind of ["valid", "invalid", "readerInvalid"] as const) Object.assign(privateOnes[kind], privateManifests[kind], privateTests[kind]);
-  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...encoderRebindOnes.valid, ...datasetRebindOnes.valid, ...featureSetRebindOnes.valid, ...admissionOnes.valid, ...eventOnes.valid, ...checkResultOnes.valid, ...runCampaignOnes.valid, ...battleStateOnes.valid, ...battleTraceOnes.valid, ...searchConfigOnes.valid, ...previewSolveOnes.valid, ...scriptedOnes.valid, ...throughputOnes.valid, ...bestOnes.valid, ...leagueV2Ones.valid, ...ladderOnes.valid, ...runInputOnes.valid, ...runWatchOnes.valid, ...runArchiveOnes.valid, ...shareOrderOnes.valid, ...shareFailureOnes.valid, ...shareManifestOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...encoderRebindOnes.invalid, ...datasetRebindOnes.invalid, ...featureSetRebindOnes.invalid, ...admissionOnes.invalid, ...eventOnes.invalid, ...checkResultOnes.invalid, ...runCampaignOnes.invalid, ...battleStateOnes.invalid, ...battleTraceOnes.invalid, ...searchConfigOnes.invalid, ...previewSolveOnes.invalid, ...scriptedOnes.invalid, ...throughputOnes.invalid, ...bestOnes.invalid, ...leagueV2Ones.invalid, ...ladderOnes.invalid, ...runInputOnes.invalid, ...runWatchOnes.invalid, ...runArchiveOnes.invalid, ...shareOrderOnes.invalid, ...shareFailureOnes.invalid, ...shareManifestOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...encoderRebindOnes.readerInvalid, ...datasetRebindOnes.readerInvalid, ...featureSetRebindOnes.readerInvalid, ...admissionOnes.readerInvalid, ...eventOnes.readerInvalid, ...checkResultOnes.readerInvalid, ...runCampaignOnes.readerInvalid, ...battleStateOnes.readerInvalid, ...battleTraceOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...previewSolveOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...throughputOnes.readerInvalid, ...bestOnes.readerInvalid, ...leagueV2Ones.readerInvalid, ...ladderOnes.readerInvalid, ...runInputOnes.readerInvalid, ...runWatchOnes.readerInvalid, ...runArchiveOnes.readerInvalid, ...shareOrderOnes.readerInvalid, ...shareManifestOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
+  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...encoderRebindOnes.valid, ...datasetRebindOnes.valid, ...featureSetRebindOnes.valid, ...admissionOnes.valid, ...eventOnes.valid, ...checkResultOnes.valid, ...runCampaignOnes.valid, ...battleStateOnes.valid, ...battleTraceOnes.valid, ...searchConfigOnes.valid, ...previewSolveOnes.valid, ...scriptedOnes.valid, ...throughputOnes.valid, ...bestOnes.valid, ...leagueV2Ones.valid, ...ladderOnes.valid, ...runInputOnes.valid, ...runWatchOnes.valid, ...shareFailureOnes.valid, ...runClaimOnes.valid, ...runArchiveOnes.valid, ...shareOrderOnes.valid, ...shareManifestOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...encoderRebindOnes.invalid, ...datasetRebindOnes.invalid, ...featureSetRebindOnes.invalid, ...admissionOnes.invalid, ...eventOnes.invalid, ...checkResultOnes.invalid, ...runCampaignOnes.invalid, ...battleStateOnes.invalid, ...battleTraceOnes.invalid, ...searchConfigOnes.invalid, ...previewSolveOnes.invalid, ...scriptedOnes.invalid, ...throughputOnes.invalid, ...bestOnes.invalid, ...leagueV2Ones.invalid, ...ladderOnes.invalid, ...runInputOnes.invalid, ...runWatchOnes.invalid, ...shareFailureOnes.invalid, ...runClaimOnes.invalid, ...runArchiveOnes.invalid, ...shareOrderOnes.invalid, ...shareManifestOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...encoderRebindOnes.readerInvalid, ...datasetRebindOnes.readerInvalid, ...featureSetRebindOnes.readerInvalid, ...admissionOnes.readerInvalid, ...eventOnes.readerInvalid, ...checkResultOnes.readerInvalid, ...runCampaignOnes.readerInvalid, ...battleStateOnes.readerInvalid, ...battleTraceOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...previewSolveOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...throughputOnes.readerInvalid, ...bestOnes.readerInvalid, ...leagueV2Ones.readerInvalid, ...ladderOnes.readerInvalid, ...runInputOnes.readerInvalid, ...runWatchOnes.readerInvalid, ...runClaimOnes.readerInvalid, ...runArchiveOnes.readerInvalid, ...shareOrderOnes.readerInvalid, ...shareManifestOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
     for (const [key, value] of Object.entries(cases)) {
       const [contract, name] = key.split("/") as [string, string];
       samples[`v1/${contract}/${kind}/${name}.json`] = value;

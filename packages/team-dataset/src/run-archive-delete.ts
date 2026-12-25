@@ -29,7 +29,7 @@ import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import type { ObjectRemover } from "@areneon/object-store/remover";
 import { isGrowingRunFile, readRunWatchRecord, type RunArchiveIndex, runArchiveIndexHash, type RunWatchRecord, sameArchive } from "@areneon/showdown-bridge";
-import { type ArchivedRun, evaluationsPrefix, indexesPrefix, openRun, partsPrefix, RunArchiveError, runArchiveLayout, sha256Of, stopsPrefix } from "./run-archive.ts";
+import { type ArchivedRun, claimsPrefix, evaluationsPrefix, indexesPrefix, openRun, partsPrefix, RunArchiveError, runArchiveLayout, sha256Of, stopsPrefix } from "./run-archive.ts";
 import { evaluationIsHere, storedEvaluations } from "./run-archive-evaluation.ts";
 import { readGeneration } from "./run-archive-pack.ts";
 import { olderRecordsDir, type PullReceipt, receiptFile, runObjects } from "./run-archive-pull.ts";
@@ -42,6 +42,7 @@ const REFUSALS = {
   listing_changed: "the bucket holds an object the receipt does not name; pull the run again",
   copy_read_only: "the pull was made with --read-only, so the hours used and a stop are only in the bucket; pull the run without it",
   copy_slim: "the pull was made with --slim, so the learner states, streams and Episodes are only in the bucket; pull the run without it",
+  copy_to_go_on: "the pull was made with --to-go-on, so the bulk files of the older generations are only in the bucket; pull the run without it",
   copy_partial: "the pull was of a part of the run only; pull the whole run before deleting it",
   index_changed: "an index in the bucket is not the one the receipt names; pull the run again",
   copy_changed: "the local copy no longer has every file its index lists",
@@ -146,8 +147,9 @@ export async function inspectDeletion(store: ObjectStore, run: ArchivedRun): Pro
   const objects = await runObjects(store, run.runKey);
   const of = (prefix: string): string[] => objects.filter((key) => key.startsWith(prefix));
   const [parts, indexes, evaluations, stops] = [partsPrefix, indexesPrefix, evaluationsPrefix, stopsPrefix].map((prefix) => of(prefix(run.runKey))) as [string[], string[], string[], string[]];
+  const claims = of(claimsPrefix(run.runKey));
   const rest = objects.filter((key) => !parts.includes(key));
-  const counts = { parts: parts.length, indexes: indexes.length, evaluations: evaluations.length, stops: stops.length, watch: rest.length - indexes.length - evaluations.length - stops.length };
+  const counts = { parts: parts.length, indexes: indexes.length, evaluations: evaluations.length, stops: stops.length, claims: claims.length, watch: rest.length - indexes.length - evaluations.length - stops.length - claims.length };
   const objections: Objection[] = [];
   let watch: RunWatchRecord | null = null;
   const receipt = receiptOf(run);
@@ -156,6 +158,7 @@ export async function inspectDeletion(store: ObjectStore, run: ArchivedRun): Pro
     const named = new Set(receipt.objects);
     if (objects.some((key) => !named.has(key))) objections.push({ code: "listing_changed" });
     if (receipt.slim !== false) objections.push({ code: "copy_slim" });
+    if (receipt.to_go_on !== undefined) objections.push({ code: "copy_to_go_on" });
     if (receipt.read_only !== false) objections.push({ code: "copy_read_only" });
     if (receipt.objects.filter((key) => key.startsWith(indexesPrefix(run.runKey))).length !== receipt.index_hashes.length) objections.push({ code: "copy_partial" });
     if (parts.length > 0) {
