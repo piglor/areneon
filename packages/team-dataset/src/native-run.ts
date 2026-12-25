@@ -395,7 +395,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
     if (task !== undefined) {
       const { order } = task;
       if (order.play.kind === "native" && auditPort === undefined) throw new NativeRunError("a play unit plays its native shares with --native-wave");
-      await playUnitTask({ ...common, task: { ...task, standing }, pair, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
+      await playUnitTask({ ...common, task: { ...task, standing }, pair, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), service_started: () => waveHost?.started?.() === true, scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
       return { training_set_hash: "", examples: 0, summary: budget === undefined ? {} : { wave: waveSummary(budget, counters) } };
     }
     const shares = wave?.units === undefined ? undefined : (context.early?.handle as PlayUnits).generation({ generation, out, pair, policy_id: context.policy_id, routed_policy_id: context.routed_policy_id, code_commit: headOf(ROOT), state: { last_committed: state.last_committed, writers: state.writers, threads: state.threads, audit: state.audit } });

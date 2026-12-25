@@ -355,6 +355,12 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     // Also when no look met it: nothing with its number is a service any more.
     expect(recorded.filter((pid) => isService({ pid, command: commandOf(pid) }))).toEqual([]);
     expect(existsSync(join(wrong, "generations", gen(1)))).toBe(false);
+    // The same with a service for each generation: a wrong set-up never turns into a run on Showdown.
+    const each = join(dir, "wrong-worker-each");
+    const again = await start(each, ["--per-generation-process"], command).ended;
+    expect(again.code, again.stderr).toBe(4);
+    expect(again.stderr).toContain("the native host did not start");
+    expect(existsSync(join(each, "generations", gen(1)))).toBe(false);
   }, 1_800_000);
 
   it("goes on when its play is moved to Showdown: later generations play no native game on the service and still train and commit", async () => {

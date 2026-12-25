@@ -260,6 +260,7 @@ describe("runRingHost", () => {
     const failed = made("unasked-failed-at-1");
     await failed.host.begin({ generation: 1, ...pair(1) });
     expect(failed.host.lost_in_play).toBe(false); // nobody was playing on it
+    expect(failed.host.wave.started?.()).toBe(false); // one reload says nothing of the workers
     await vi.waitFor(async () => expect((await codeOf(events(failed.host, request(2)))).code).toBe("service_failed"));
     expect(failed.host.lost_in_play).toBe(true); // but this wave was
     expect((await codeOf(events(failed.host, request(2)))).message).toContain("a forward failed");
@@ -273,6 +274,7 @@ describe("runRingHost", () => {
     expect(error.code).toBe("service_died");
     expect(got).toEqual([]);
     expect(died.host.lost_in_play).toBe(true);
+    expect(died.host.wave.started?.()).toBe(true); // it had answered two reloads
     await gone(died);
   });
 

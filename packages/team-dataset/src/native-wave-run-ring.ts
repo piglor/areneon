@@ -135,6 +135,8 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   let live: Live | undefined;
   let broken: RunHostError | undefined;
   let lostInPlay = false;
+  let reloads = 0;
+  let waves = 0;
   let closed = false;
   let playing = false;
   let reloading = false;
@@ -360,6 +362,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
             });
           }
         }
+        waves++;
         yield mergedDone(await dones);
       } finally {
         leaving = true;
@@ -368,6 +371,8 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
       }
     },
     environment: () => (live === undefined || broken !== undefined || live.isEnded() ? undefined : JSON.parse(readFileSync(join(live.directory, "inference-env.json"), "utf8"))),
+    // Its workers do not answer the reload, and one that cannot run is gone long before a second one.
+    started: () => waves > 0 || reloads > 1,
     close: () => Promise.resolve(), // the run's host ends with the run
   };
 
@@ -399,7 +404,9 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         }
         for (const lines of service.workers) if (lines.ended) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));
         (service.child.stdin as Writable).write(`${JSON.stringify({ kind: "reload", generation: next.generation, preview: next.preview, battle: next.battle })}\n`);
-        return await reloadReply(service, next.generation);
+        const served = await reloadReply(service, next.generation);
+        reloads++;
+        return served;
       } catch (error) {
         if (closed) throw new RunHostError("closed", "the run's ring host was closed during the reload");
         throw fail(error instanceof RunHostError ? error : new RunHostError("protocol", (error as Error).message));
