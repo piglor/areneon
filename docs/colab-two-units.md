@@ -105,7 +105,8 @@ the generation waits at least 5 seconds for them after its last game. This is a 
 games a training generation should have.
 
 Play all steps in one session if you can. A session that goes on later may get another machine, and it makes its networks anew.
-The checks refuse to compare runs from different environments, but the same environment does not prove the same machine.
+Runs of the writer count from different environments are not compared, but the same environment does not prove the same machine.
+The seconds that stay, from the other question, are read without such a check.
 
 ## Cost
 
