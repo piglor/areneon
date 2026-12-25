@@ -8,7 +8,7 @@ renting a machine to giving it back is in `docs/rented-run.md`.
 ## What the machine needs
 
 - Linux on x86-64 with glibc 2.35 or newer (Ubuntu 22.04 or later).
-- An NVIDIA GPU whose driver is already installed (`nvidia-smi` works) and runs CUDA 13.0: driver 580 or newer. The script
+- An NVIDIA GPU whose driver is already installed (`nvidia-smi` works; on Google Cloud you install it yourself, see below) and runs CUDA 13.0: driver 580 or newer. The script
   looks at this first, before it downloads anything, and says in one line to give the machine back if it is too old.
 - `git`, `curl`, `make`, `tar` and `xz` (Ubuntu: `sudo apt-get update && sudo apt-get install -y ca-certificates git curl make xz-utils`).
 - For one run: 12 vCPUs, 20 GiB of memory and a 16 GB GPU, plus free disk for the plan (below). `config/run-host/requirements.json` holds the numbers.
