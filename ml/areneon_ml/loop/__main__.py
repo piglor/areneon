@@ -63,6 +63,7 @@ from areneon_ml.inspector.resimulate_command import parse_target, resimulate_gam
 from areneon_ml.learner.__main__ import MAX_MICRO_BATCH
 from areneon_ml.learner.config import RunConfig, RunConfigError, read_run_config
 from areneon_ml.learner.data import LearnerDataError
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
@@ -361,6 +362,23 @@ def _add_run(commands: Any) -> None:
         "memory available at that moment (an estimate), capped by --load-memory-mb (default 1; "
         "operational: the trajectories and every hash are the same for any number; each worker "
         "adds its piece's tensors to memory while it runs, see docs/training-run.md)",
+    )
+    run.add_argument(
+        "--early-load-workers",
+        type=_positive,
+        default=0,
+        help="encode finished games in this many worker processes while others are still played, "
+        "so that the load phase finds them ready (default: off; for a run with natively played "
+        "games; operational: the trajectories and every hash are the same; metrics/g*.json "
+        "counts what was used and why the rest was not)",
+    )
+    run.add_argument(
+        "--early-load-mb",
+        type=_positive,
+        default=DEFAULT_LIMIT_MB,
+        help="the memory the results of --early-load-workers may take in all, in MB (each worker "
+        "takes up to 400 MB beside it); above it the rest is read in the load phase "
+        "(default %(default)s)",
     )
     run.add_argument(
         "--no-teacher-prefetch",
@@ -1266,11 +1284,20 @@ def _single_run_flags(args: argparse.Namespace) -> None:
     """Refuse the flags a population run would ignore."""
     for flag, given in (
         ("--profile", args.profile),
+        ("--early-load-workers", args.early_load_workers),
         ("--keep-records", args.keep_records),
         ("--batch-seam", args.batch_seam),
     ):
         if given:
             raise ConfigRefusedError(f"population: {flag} does not apply to a population run")
+
+
+def _early_load_flag(args: argparse.Namespace, declared: bool) -> None:
+    if args.early_load_workers and not declared:
+        raise ConfigRefusedError(
+            "--early-load-workers: the run config declares no native battle backend, and only "
+            "natively played games are written while others are still played"
+        )
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
@@ -1289,6 +1316,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         raise ConfigRefusedError(
             "the config declares generation.backends: give its root --backend-ledger"
         )
+    _early_load_flag(args, declared)
     if args.journaled_heads is not None and not declared:
         raise ConfigRefusedError(
             "--journaled-heads: the run config declares no native battle backend"
@@ -1336,6 +1364,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         node_heap_mb=args.node_heap_mb,
         max_concurrent_starts=args.max_concurrent_starts,
         memory_guard=not args.no_memory_guard,
+        early_load_workers=args.early_load_workers,
+        early_load_mb=args.early_load_mb,
         profile=args.profile,
         batch_seam=args.batch_seam,
         session=not args.per_generation_process,
@@ -1369,6 +1399,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.load_processes = load_processes
     loop.load_auto = auto
     loop.load_memory_mb = args.load_memory_mb
+    loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
     loop.prefetch_teacher = not args.no_teacher_prefetch
     loop.learner_micro_batch = args.learner_micro_batch
     loop.learner_resident_mb = args.learner_resident_mb

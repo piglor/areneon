@@ -53,13 +53,16 @@ from areneon_ml.parent_death import set_pdeathsig
 
 #: The first line of a file the play side leaves names this format (``training-loader.ts``).
 SPOOL_FORMAT = "training-spool/2"
-#: How long a worker with nothing to do waits before it looks for finished Episodes again.
-LOOK_SECONDS = 0.25
+#: How long a worker goes on before it looks for finished Episodes again. A look lists all of them:
+#: about 14 ms of processor time at 3,840 Episodes, 56 ms at 16,000.
+LOOK_SECONDS = 1.0
 #: A worker that has not answered after this long is ended and its Episodes are read as before.
 ANSWER_SECONDS = 60.0
 #: The workers give way to the games that are still played.
 NICENESS = 10
 MIB = 1 << 20
+#: The memory limit of a run that names none, in MB.
+DEFAULT_LIMIT_MB = 4096
 
 #: A batch (an attempt, a play unit) and an Episode's hash.
 Key = tuple[str, str]
@@ -158,6 +161,10 @@ class Held:
     over_limit: int = 0
 
 
+#: Why an Episode was read in the load phase: see ``EarlyReport.loaded``.
+REASONS = ("missing", "unfinished", "changed", "refused", "limit", "worker", "apart")
+
+
 @dataclass
 class EarlyReport:
     """What became of the early results of one stream."""
@@ -179,8 +186,21 @@ class EarlyReport:
     #: Processor time the workers used beside the play.
     cpu_ms: int = 0
 
-    def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def record(self) -> dict[str, Any]:
+        """The ``early_load`` value of the run metrics: every reason, also those nothing met."""
+        found = asdict(self)
+        del found["errors"]
+        return {**found, "loaded": {reason: self.loaded.get(reason, 0) for reason in REASONS}}
+
+    def words(self) -> str:
+        """One line for the run's log."""
+        reasons = ", ".join(f"{count} {reason}" for reason, count in self.loaded.items())
+        kinds = ", ".join(f"{count} {name}" for name, count in self.errors.items())
+        return (
+            f"early load: {self.used} of {self.episodes} Episodes were ready"
+            + (f"; read as before: {reasons}" if reasons else "")
+            + (f" (refused by {kinds})" if kinds else "")
+        )
 
 
 def worker_of(episode: str, workers: int) -> int:
