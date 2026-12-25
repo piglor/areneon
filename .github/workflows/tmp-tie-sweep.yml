@@ -13,8 +13,6 @@ jobs:
       matrix:
         include:
           - { part: 0, script: grid }
-          - { part: 0, script: qgrid }
-          - { part: 0, script: crowd }
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
