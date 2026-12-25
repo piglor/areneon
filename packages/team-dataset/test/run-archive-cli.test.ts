@@ -51,9 +51,18 @@ describe("the results archive command", () => {
     expect(await cli(args("push", dir, "--follow", "--until-generation", "5"))).toBe(3);
     expect(said.at(-1)).toContain("superseded: run archive refused: another machine went on with this run");
     expect(await cli(args("push", dir))).toBe(3);
+    expect(await cli(args("release", dir, "--anyway"))).toBe(3);
     expect(store.keys()).toEqual(held);
     expect((JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { failing: string }).failing).toBe("superseded");
     expect(await cli(["claim", "--run-dir", inputs, "--bucket", BUCKET])).toBe(2);
+  });
+
+  it("still says what would be lost when the bucket takes no claim either", async () => {
+    const dir = makeRun(root, 1);
+    const denied = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), putIfAbsent: () => Promise.reject(new ObjectStoreError("denied")) });
+    expect(await cli(args("release", dir, "--anyway"), { openStore: () => denied })).toBe(0);
+    expect((JSON.parse(said.at(-1) as string) as { losses: string[] }).losses.join()).toContain("generation 0");
+    expect(store.keys()).toEqual([]);
   });
 
   it("notices between two rounds that it was replaced, also while it uploads", async () => {

@@ -15,7 +15,8 @@
 //   run-archive.ts release --run-dir DIR --bucket NAME [--anyway] [--give-up-campaign]
 //       the machine, after the run: push what is left and say whether the machine may be given up; refused, with what
 //       would be lost, until everything is stored and read back, or until --anyway;
-//       a battle campaign that could still go on is given up only with --give-up-campaign
+//       a battle campaign that could still go on is given up only with --give-up-campaign. A machine that was replaced gets
+//       the answer superseded: another one has the run, and nothing more is stored from here
 //   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only | --slim] [--to-generation N]
 //       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
 //       --read-only only to look at it (the watchdog refuses to start it), with --slim also without the bulk files; with --to-generation to go back to an older generation

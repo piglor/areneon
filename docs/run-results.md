@@ -141,7 +141,7 @@ When the run has ended, in this order:
    It pushes what is left and then reads it back: the stop, every committed generation, the results of the
    evaluations and the newest record of the hours used. If anything is missing it says what would be lost and ends with exit code 1. Then keep the machine, look
    at why the push fails (an expired credential, for example), and ask again. `--anyway` gives the machine up with the
-   losses it lists. It also names every other directory `<run-dir>.*` beside the run: `not stored: ...`. The generation that was still being played is always lost.
+   losses it lists. On a machine that was replaced it stores nothing and says `superseded` ("Two machines" above). It also names every other directory `<run-dir>.*` beside the run: `not stored: ...`. The generation that was still being played is always lost.
 2. At home, pull the run and look at it.
 3. Destroy the machine and its disks at the provider, and look that no snapshot is left. **Nothing technical stops you
    from doing this earlier**: the provider knows nothing of step 1.
