@@ -40,6 +40,7 @@ measured.
 | `SMOKE_ONLY` | `False` | stop after the smoke |
 | `USE_DRIVE` | `True` | keep each finished run in `MyDrive/areneon-speed-test`, so a later session goes on |
 | `MAX_HOURS` | `4.0` | nothing starts that would finish later than this; one hour after it the result so far is printed and the runtime is ended, once Drive has the results or has not answered for 20 minutes |
+| `PARALLEL_CHECKS` | `False` | the training loop runs a generation's check against Showdown and its re-score at the same time, not one after the other |
 | `DISCONNECT_AT_END` | `True` | end the runtime once the result is in Drive, so it stops costing units |
 
 ## What it plays
@@ -172,6 +173,9 @@ meanwhile, and check afterwards that it is disconnected.
   percent, highest memory. `memory` is what PyTorch had allocated and reserved at most, and what every process on the
   card held when the training ended. **The training seconds are no figure for a real run**: the learner takes its minibatches in
   small parts here, and a real run may take larger ones and be faster.
+  `parallel_checks` says whether the training loop ran its two checks at once. To see what that saves, compare the second
+  generation's `checks` in `play_phases` of a run with `PARALLEL_CHECKS = True` with `rescore` plus `shadow` of a run
+  without it, on the same kind of GPU and processor. The runs of the pairs are played without it in both cases.
 - `learner_micro_batch`: the decisions in a part of a minibatch. A result without this field was made with whole minibatches:
   its training seconds are not directly comparable, and its arms played with other weights.
 - `memory_check`: for each size of the parts, `allocated_mib` and `reserved_mib` at the largest minibatch, `others_mib` (what
