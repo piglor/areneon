@@ -76,14 +76,15 @@ function below(root: number): Seen[] {
   }
   return found;
 }
-const alive = (seen: readonly Seen[]): Seen[] =>
-  seen.filter(({ pid, command }) => {
-    try {
-      return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ") === command && command !== "";
-    } catch {
-      return false;
-    }
-  });
+/** What a process runs; empty once it has ended. */
+const commandOf = (pid: number): string => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+  } catch {
+    return "";
+  }
+};
+const alive = (seen: readonly Seen[]): Seen[] => seen.filter(({ pid, command }) => command !== "" && commandOf(pid) === command);
 const isService = (seen: Seen): boolean => seen.command.includes("areneon_ml.native_play.service");
 const isPlayWorker = (seen: Seen): boolean => seen.command.startsWith(worker as string);
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
@@ -265,7 +266,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(recorded, stderr).toHaveLength(1);
     await goneSoon([...seen.values()]);
     // Also when no look met it: nothing with its number is a service any more.
-    expect(recorded.filter((pid) => existsSync(`/proc/${pid}/cmdline`) && isService({ pid, command: readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ") }))).toEqual([]);
+    expect(recorded.filter((pid) => isService({ pid, command: commandOf(pid) }))).toEqual([]);
     expect(existsSync(join(wrong, "generations", gen(1)))).toBe(false);
   }, 1_800_000);
 
