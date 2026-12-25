@@ -419,6 +419,8 @@ def test_a_learner_without_enough_gpu_memory_says_what_else_is_on_the_gpu(
     mib = 1 << 20
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _device: (512 * mib, 22_528 * mib))
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 9_000 * mib)
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda _device: 11_000 * mib)
+    monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda _device: 11_900 * mib)
 
     def full(*_: Any) -> None:
         raise torch.cuda.OutOfMemoryError("CUDA out of memory")
@@ -428,5 +430,6 @@ def test_a_learner_without_enough_gpu_memory_says_what_else_is_on_the_gpu(
         made.run(1)
     said = str(refused.value)
     assert "9000 MiB were its own, 512 of 22528 MiB are free" in said
+    assert "at most it had 11000 MiB in use and 11900 MiB reserved" in said
     assert ("inference service stays on the same GPU" in said) is (workers is not None)
     assert not layout.generation_dir(tmp_path, 1).exists()
