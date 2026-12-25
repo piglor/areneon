@@ -27,7 +27,7 @@ game:
 - The experiment starts with the winner only if it gained at least 2 standard errors from generation 10 to 20, or is above
   85% at generation 20.
 
-The two sessions may get different machines: only points are compared, never time. The pilot answers which setting to use. It
+The two sessions may get different machines with the same kind of GPU: only points are compared, never time. The pilot answers which setting to use. It
 does not say how strong the experiment's networks will be.
 
 ## Running it
@@ -36,7 +36,8 @@ does not say how strong the experiment's networks will be.
    `https://colab.research.google.com/github/piglor/areneon/blob/COMMIT/notebooks/learning-rate-pilot.ipynb`, with a commit
    in place of `COMMIT`. Do not open it from a branch: the notebook there may be another version.
 2. To be safe, choose File > Save a copy in Drive and go on in the copy. Colab then saves the printed text with it.
-3. Runtime > Change runtime type: **L4**, high RAM on. Another GPU is refused.
+3. Runtime > Change runtime type: **L4**, high RAM on. An **A100** is accepted too if you set `GPU = "A100"` in the first
+   cell. **Both settings have to run on the same kind of GPU**: blocks of different ones are not compared.
 4. Runtime > View resources: note your compute unit balance.
 5. In the first cell set `SETTING = "steady"`, or `"rising"` in the other session.
 6. Runtime > Run all. Keep the browser tab open.
@@ -56,6 +57,7 @@ is decided by it.
 | parameter | default | what it does |
 | --- | --- | --- |
 | `SETTING` | `"steady"` | the setting this session trains: `"steady"` or `"rising"` |
+| `GPU` | `"L4"` | the GPU this runtime has: `"L4"` or `"A100"`; another one than named here is refused, and both settings need the same |
 | `SECOND_SEED` | `False` | train this setting once more, from another start; useful only for both settings |
 | `SMOKE_ONLY` | `False` | stop after the smoke |
 | `KEEP_PROGRESS_IN_DRIVE` | `False` | see "Keeping the progress in Drive" |
@@ -68,7 +70,7 @@ is decided by it.
 
 ## Running it without a browser
 
-A program that runs the cells in order on a machine with an L4 sets `WITHOUT_BROWSER = True` and leaves
+A program that runs the cells in order on a rented machine sets `WITHOUT_BROWSER = True` and `GPU`, and leaves
 `KEEP_PROGRESS_IN_DRIVE` off, because Drive asks a person. Everything to keep is then beside the clone: the finished steps in
 `pilot-results/`, the logs of a stop in `pilot-results/evidence/`, and the printed block as `learning-rate-pilot.json`. None of
 them holds a network or a game. After a stop the program that runs the cells ends with an error.
@@ -84,7 +86,8 @@ expects to end, and stops there if the setting would not fit into `MAX_HOURS`.
 
 Google publishes no fixed unit rate for an L4. Reports and our own earlier runs lie between 1.5 and 5 units an hour, which is
 about 2 to 33 units for one setting, plus up to 5 for the last hour before the runtime ends. End it yourself once you have the
-block (Runtime > Disconnect and delete runtime) to save that hour.
+block (Runtime > Disconnect and delete runtime) to save that hour. For an A100 neither the units
+an hour nor the pilot's speed were measured, and the settings of the play it uses there are not tuned.
 
 ## Keeping the progress in Drive
 
@@ -111,7 +114,7 @@ the network go to your own Drive only with `KEEP_PROGRESS_IN_DRIVE = True`, whic
 
 ## Which machines it accepts
 
-It refuses to start, before installing anything, on another GPU than an L4, fewer than 8 vCPUs, less than 28 GiB of memory,
+It refuses to start, before installing anything, on another GPU than `GPU` names, fewer than 8 vCPUs, less than 28 GiB of memory,
 less than 22 GiB of it free, less than 40 GiB of free disk, or a wrong pin. The block then says why, and the runtime ends 60
 minutes later: end it yourself and choose the right one.
 
@@ -132,6 +135,9 @@ lasts, Run all goes on from the last finished generation.
 - `pins` and the hashes of the declaration and the evaluation teams: blocks are only compared when these are the same.
 - `machine`: the machine of this session.
 - `micro_batch`: the parts the learner took its minibatches in.
+- `native_profile`: the settings of the play, which belong to the kind of GPU.
+- `memory_check`: what the learner's largest minibatch needed of the GPU's memory in the smoke, for each size of its parts, and
+  what was left. With too little left the training does not begin.
 - `failed_starts`: every start of the training loop that failed, also one that a later start made good: the exit status, the last
   it wrote, the generation and phase it was in, the GPU's memory, and the free disk and main memory.
 - `failed_smoke_starts`: the same for the smoke before the training. After such a start the training does not begin, also when a

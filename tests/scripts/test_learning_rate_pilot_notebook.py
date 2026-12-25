@@ -77,6 +77,9 @@ def test_the_defaults_train_one_setting_and_send_nothing_to_drive() -> None:
     for name in ("SECOND_SEED", "SMOKE_ONLY", "KEEP_PROGRESS_IN_DRIVE", "KEEP_RUNTIME"):
         assert _parameter(name) is False, name
     assert _parameter("WITHOUT_BROWSER") is False
+    assert _parameter("GPU") == "L4" and lp.PROFILES["L4"] == st.NATIVE_PROFILE
+    for gpu in lp.PROFILES:
+        assert f'"{gpu}"' in _code()[0].splitlines()[3] and f'`"{gpu}"`' in DOC.read_text()
     assert f"| `MICRO_BATCH` | `{_parameter('MICRO_BATCH')}` |" in DOC.read_text()
     assert _parameter("REPO") == "piglor/areneon"
     assert (_parameter("MAX_HOURS") + 1) * 60 == LAST_RESORT
@@ -175,6 +178,7 @@ class Colab:
         self.tmp = tmp
         self.did: list[str] = []
         self.copies: bool | None = None
+        self.profiles: set[str] = set()
         self.timers: dict[int, tuple[float, Any]] = {}
         self.gpu = "NVIDIA L4, 23034"
         self.ram = 50.0
@@ -241,6 +245,7 @@ class Colab:
         smoke, generations = session.stage.smoke, session.stage.declaration["generations"]
         self.did.append("smoke" if smoke else f"play {run.key}")
         self.copies = session.copies
+        self.profiles.add(session.stage.profile)
         if smoke:
             sizes = [{"micro_batch": n, "fits": True, "enough": True} for n in (64, 128, 256)]
             known = {"left_mib": None}  # as on a machine without a GPU
@@ -313,7 +318,7 @@ def _run_all(colab: Colab, space: dict[str, Any] | None = None, **changed: Any) 
     runtime once more. Drive's folder is `tmp/drive`."""
     space = {"HERE": colab.tmp} if space is None else space
     read = (lp.DECLARATION, DECLARATION["evaluation"]["teams"], DECLARATION["template"])
-    for path in (st.NATIVE_PROFILE, *read):
+    for path in (*lp.PROFILES.values(), *read):
         copy = colab.tmp / "areneon" / path
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_text((ROOT / path).read_text())
@@ -335,6 +340,7 @@ def _said(capsys: pytest.CaptureFixture[str]) -> tuple[str, dict[str, Any]]:
 
 
 RUN = "rate-pilot-steady-6101"
+A100 = "NVIDIA A100-SXM4-40GB, 40960"
 IN_AN_HOUR = "THIS RUNTIME ENDS BY ITSELF IN 60 MINUTES, AT "
 COPY_IT = "COPY THE BLOCK ABOVE BEFORE YOU CLOSE THIS TAB."
 
@@ -376,6 +382,33 @@ def test_the_blocks_of_two_sessions_can_be_compared(
         paths[-1].write_text(text)
     assert lp.main(["compare", *map(str, paths)]) == 0
     assert "steady" in capsys.readouterr().out
+
+
+def test_an_a100_plays_with_its_own_settings_and_is_not_compared_with_an_l4(
+    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = []
+    for name, gpu, printed in (("steady", "L4", colab.gpu), ("rising", "A100", A100)):
+        colab.gpu, colab.profiles = printed, set()
+        _run_all(colab, SETTING=name, GPU=gpu)
+        text, block = _said(capsys)
+        assert block["finished"] is True and "stopped_by" not in block
+        assert colab.profiles == {lp.PROFILES[gpu]}, "the smoke and the training"
+        assert block["native_profile"] == Path(lp.PROFILES[gpu]).stem
+        assert [found["micro_batch"] for found in block["memory_check"]] == [64, 128, 256]
+        paths.append(tmp_path / f"{name}.txt")
+        paths[-1].write_text(text)
+    assert lp.main(["compare", *map(str, paths)]) != 0
+    assert "not made with the same native_profile" in capsys.readouterr().err
+
+
+def test_results_of_one_gpu_are_not_gone_on_with_on_another(
+    colab: Colab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _run_all(colab)
+    colab.gpu = A100
+    _run_all(colab, GPU="A100")
+    assert colab.did == ["install", "smoke", f"play {RUN}", "download"]
 
 
 def test_the_second_seed_is_another_run(colab: Colab, capsys: pytest.CaptureFixture[str]) -> None:
@@ -426,6 +459,9 @@ def test_with_the_switch_a_new_session_goes_on_from_drive(
     [
         ({"fetch_fails": True}, {}, "the pinned commit could not be fetched: CalledProcessError"),
         ({"gpu": "Tesla T4, 15360"}, {}, "made for an L4"),
+        ({"gpu": A100}, {}, "made for an L4"),
+        ({}, {"GPU": "A100"}, "made for an A100"),
+        ({}, {"GPU": "T4"}, "GPU is one of L4, A100"),
         ({"ram": 12.7}, {}, "main memory (GiB): this runtime has 12.7"),
         ({}, {"SETTING": "fast"}, "SETTING is one of steady, rising"),
         (
