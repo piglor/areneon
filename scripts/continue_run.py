@@ -136,8 +136,12 @@ def declare(place: Place) -> None:
 
 def restore(place: Place, bucket: str, run: Run) -> str:
     """Bring the run to where the bucket has it; says what was found."""
-    asked = ["check", "--run-dir", str(place.inputs), "--bucket", bucket]
-    stored = int(last_line(run(place.using("results", RESULTS_COMMAND, *asked)))["generations"])
+
+    def generations() -> int:
+        asked = ["check", "--run-dir", str(place.inputs), "--bucket", bucket]
+        return int(last_line(run(place.using("results", RESULTS_COMMAND, *asked)))["generations"])
+
+    stored = generations()
     claim = ["claim", "--run-dir", str(place.inputs), "--for", str(place.run), "--bucket", bucket]
     if place.run.exists():
         here = list((place.run / "generations").glob("g[0-9]*"))
@@ -149,6 +153,7 @@ def restore(place: Place, bucket: str, run: Run) -> str:
         run(place.using("results", RESULTS_COMMAND, *claim))
         return f"goes on here, with {len(here)} generations ({stored} of them in the bucket)"
     run(place.using("results", RESULTS_COMMAND, *claim))
+    stored = generations()  # again: until the claim the old machine may have stored one more
     if stored == 0:
         return "starts from the beginning: the bucket holds nothing of it"
     words = ["pull", "--run-key", place.key, "--out", str(place.run), "--bucket", bucket]

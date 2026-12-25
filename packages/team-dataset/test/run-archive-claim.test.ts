@@ -48,9 +48,33 @@ describe("the claim on a run", () => {
         await store.putIfAbsent(key, body);
       },
     });
-    expect((await takeClaim(faster, run)).claim).toBe(2);
+    expect((await takeClaim(faster, run, join(root, "slower"))).claim).toBe(2);
     const lost = over({ putIfAbsent: (key, body) => store.putIfAbsent(key, body).then(() => Promise.reject(new ObjectStoreError("exists"))) });
     expect((await takeClaim(lost, run, join(root, "lost"))).claim).toBe(3);
+  });
+
+  it("claims for a run whose directory's parent is not there yet, and stores no claim it could not keep", async () => {
+    const fresh = join(root, "new-machine/runs/a-run");
+    expect((await takeClaim(store, run, fresh)).claim).toBe(1);
+    expect(existsSync(claimFile(fresh))).toBe(true);
+    writeFileSync(join(root, "a-file"), "");
+    await expect(takeClaim(store, run, join(root, "a-file/a-run"))).rejects.toThrow();
+    expect(store.keys()).toEqual([claimKey(RUN_KEY, 1)]);
+  });
+
+  it("takes a run over only when told to: a copy without a claim does not end the machine that has the run", async () => {
+    const other = await takeClaim(store, run, join(root, "other"));
+    await expect(takeClaim(store, run)).rejects.toEqual(code("not_claimed"));
+    await holdClaim(store, run, other);
+    expect((await takeClaim(store, run, run.dir)).claim).toBe(2);
+  });
+
+  it("knows its claim again when it was stored but could not be read back", async () => {
+    await expect(takeClaim(over({ get: () => Promise.reject(new ObjectStoreError("unavailable")) }), run)).rejects.toEqual(code("unavailable"));
+    expect(existsSync(claimFile(run.dir))).toBe(false);
+    expect((await takeClaim(store, run)).claim).toBe(1);
+    expect(existsSync(claimFile(run.dir))).toBe(true);
+    expect(store.keys()).toEqual([claimKey(RUN_KEY, 1)]);
   });
 
   it("leaves no claim beside the run when the bucket cannot be reached or does not keep it", async () => {

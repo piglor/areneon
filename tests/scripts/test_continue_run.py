@@ -90,7 +90,15 @@ def test_the_first_machine_a_new_one_and_a_restarted_one_take_the_same_command(
 ) -> None:
     first = Machine(tmp_path / "first")
     assert first.go() == 0
-    assert first.did() == ["fetch", "check", "claim", "--check-only", "enable-linger", "restart"]
+    assert first.did() == [
+        "fetch",
+        "check",
+        "claim",
+        "check",
+        "--check-only",
+        "enable-linger",
+        "restart",
+    ]
     assert ["loginctl", "enable-linger", getpass.getuser()] in first.ran  # works without a session
 
     new = Machine(tmp_path / "new", stored=3)
@@ -99,6 +107,7 @@ def test_the_first_machine_a_new_one_and_a_restarted_one_take_the_same_command(
         "fetch",
         "check",
         "claim",
+        "check",
         "pull",
         "--check-only",
         "enable-linger",
@@ -120,7 +129,7 @@ def test_the_two_commands_are_those_that_were_published(
 ) -> None:
     machine = Machine(tmp_path)
     assert machine.go("--no-service", "--generations", "12") == 0
-    assert machine.did() == ["fetch", "check", "claim", "--check-only"]
+    assert machine.did() == ["fetch", "check", "claim", "check", "--check-only"]
     said = capsys.readouterr()
     made = json.loads(said.out)
     assert made["run"][1:3] == ["-m", "scripts.start_run"]
@@ -175,6 +184,21 @@ def test_the_declaration_goes_where_the_start_looks_for_it_and_over_no_other(
     write(machine.root / start_run.EXPERIMENT, '{"a": 2}')
     assert machine.go() == 2
     assert "another declaration" in capsys.readouterr().err
+
+
+def test_what_the_old_machine_stored_until_the_claim_is_pulled_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine = Machine(tmp_path)
+    run = machine.run
+
+    def last_push(argv: Sequence[str]) -> str:
+        machine.stored += "claim" in argv
+        return run(argv)
+
+    machine.run = last_push  # type: ignore[method-assign]
+    assert machine.go() == 0
+    assert "goes on after 1 generations pulled" in capsys.readouterr().err
 
 
 def test_an_older_machine_that_comes_back_does_not_play_on(
