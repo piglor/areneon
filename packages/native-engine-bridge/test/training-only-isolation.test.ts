@@ -50,6 +50,8 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/native-share.ts",
   "packages/team-dataset/src/native-seam.ts",
   "packages/team-dataset/src/share-gather.ts",
+  "packages/team-dataset/src/share-exchange.ts",
+  "packages/team-dataset/src/native-unit.ts",
   "packages/team-dataset/src/share-manifest-writer.ts",
   // The wave host port and the backend over it (ADR-032 L5a): the same reach as native-host.ts.
   "packages/team-dataset/src/native-wave-host.ts",

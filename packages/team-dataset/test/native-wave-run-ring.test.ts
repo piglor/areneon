@@ -120,6 +120,7 @@ describe("runRingHost", () => {
 
   it("starts one service for the whole run, in control mode with the first pair, and reloads it between the generations", async () => {
     const m = made("ok");
+    expect(m.host.wave.environment?.()).toBeUndefined();
     for (const generation of [1, 2, 3]) {
       const served = await m.host.begin({ generation, ...pair(generation) });
       expect(served).toEqual({ preview: digest("preview", pair(generation).preview), battle: digest("battle", pair(generation).battle) });
@@ -133,6 +134,7 @@ describe("runRingHost", () => {
     expect([named("--run-id"), named("--workers"), named("--stdio-base"), named("--run-dir"), named("--parent-pid")]).toEqual([m.runId, "3", "3", "/the/run", String(process.pid)]);
     expect([named("--preview"), named("--battle")]).toEqual([pair(1).preview, pair(1).battle]);
     expect(argv).toContain("--control");
+    expect(m.host.wave.environment?.()).toEqual({ workers: 3 });
     expect(lines(m.controlLog).map((line) => JSON.parse(line))).toEqual([1, 2, 3].map((generation) => ({ kind: "reload", generation, ...pair(generation) })));
     await m.host.close();
     expect(lines(m.controlLog).pop()).toBe('{"kind":"stop"}');
