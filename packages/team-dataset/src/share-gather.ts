@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { LEVEL_2_RULE } from "@areneon/differential";
-import { type GameEvidence, joinEvidence, readShadowEvidence, type ShadowInput, type ShadowReport, type Standing, weightedShadowSample } from "@areneon/native-engine-bridge";
+import { type GameEvidence, joinEvidence, readShadowEvidence, type ShadowGame, type ShadowInput, type ShadowReport, type Standing, weightedShadowSample } from "@areneon/native-engine-bridge";
 import { type GamePlan, type NativeAttemptResult, type NativeGameRecord, type PlayedEntry, readShardFile, readShareFailure, readShareOrder, type ShareFailure, type ShareManifest, type ShareOrder, shareOrderHash, skipCap, type WrittenSeat } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { DIGESTS, EVIDENCE, type NativeOrderInput, ownOrder, PRIORS, ROWS, SEATS, type ShadowReplay } from "./native-share.ts";
@@ -38,7 +38,7 @@ export interface ShareSource {
   collect(order: ShareOrder, standing: Standing): Promise<ReadonlyMap<number, { manifest: unknown; dir: string }>>;
   /** Every failure stored for the generation, of all its attempts. */
   failures(generation: number): Promise<readonly unknown[]>;
-  /** Shadow replays of games the order did not ask for, by a machine that plays them again (`replayShadowGames`). */
+  /** Shadow replays of games the order did not ask for, by a machine that plays them again (`replayShadowGames`). A replay that failed is missing, and the failure is stored. */
   replay(order: ShareOrder, games: readonly number[]): Promise<readonly ShadowReplay[]>;
 }
 
@@ -125,7 +125,7 @@ export async function gatherAttempt(input: GatherInput): Promise<Gathered | Shad
   const evidence = new Map<string, GameEvidence>();
   const checked: { manifest: ShareManifest; dir: string }[] = [];
   let differs = false;
-  const failedAs = new Map(failed.map((failure) => [failure.share, failure.rule]));
+  const failedAs = new Map([...failed].sort((a, b) => Number(b.rule === "shadow_difference") - Number(a.rule === "shadow_difference")).map((failure) => [failure.share, failure.rule])); // of two, the one beside a shadow difference
   // A tensor that differs, told by a manifest instead of a failure, is one all the same.
   let tensor = false;
   for (let share = 0; share < order.shares; share++) {
@@ -248,23 +248,31 @@ function take(from: string, to: string): void {
 }
 
 /**
- * The generation's one shadow report, from the shares' evidence. The sample is drawn as in one process, over the native games that were played to an end; a
- * sampled game that no share replayed (one the order asked for was forfeited or skipped) is replayed now. A game that was replayed beyond the sample counts
- * when it differs: a difference that was found is never dropped.
+ * Has the games replayed that the shadow will sample and no share replayed (one the order asked for was forfeited or skipped): the sample is drawn as in one
+ * process, over the native games that were played to an end. Before the last look at the failures, because a replay plays its share again and can fail.
  */
-export async function gatheredShadow(input: ShadowInput, gathered: Gathered, source: ShareSource, plan: readonly GamePlan[], backend: Pick<NativeBackend, "id">): Promise<ShadowReport | null> {
+export async function replayMissing(gathered: Gathered, games: readonly ShadowGame[], standing: Standing, source: ShareSource, plan: readonly GamePlan[], backend: Pick<NativeBackend, "id">): Promise<void> {
+  if (gathered.native === null) return;
+  const { evidence } = gathered.native;
+  const drawn = new Set(weightedShadowSample(games, standing.ledger, LEVEL_2_RULE, standing.routing.routing_format));
+  const missing = plan.filter((entry) => drawn.has(backend.id(entry)) && !evidence.has(backend.id(entry))).map(({ game }) => game);
+  if (missing.length === 0) return;
+  const stored = new Map(gathered.entries.map((entry) => [backend.id(entry), (entry.stored ?? []).map(({ hash }) => hash).join()]));
+  for (const { evidence: one, episodes } of await source.replay(gathered.order, missing)) {
+    if (stored.get(one.game) !== episodes.join()) throw new ShareStopError("a game played again for its shadow gave other Episodes");
+    evidence.set(one.game, one);
+  }
+}
+
+/**
+ * The generation's one shadow report, from the shares' evidence. A game that was replayed beyond the sample counts when it differs: a difference that was found
+ * is never dropped.
+ */
+export function gatheredShadow(input: ShadowInput, gathered: Gathered): ShadowReport | null {
   if (gathered.native === null) return null;
   const { evidence } = gathered.native;
   const drawn = new Set(weightedShadowSample(input.games, input.ledger, LEVEL_2_RULE, input.routing_format ?? 1));
-  const missing = plan.filter((entry) => drawn.has(backend.id(entry)) && !evidence.has(backend.id(entry))).map(({ game }) => game);
-  if (missing.length > 0) {
-    const stored = new Map(gathered.entries.map((entry) => [backend.id(entry), (entry.stored ?? []).map(({ hash }) => hash).join()]));
-    for (const { evidence: one, episodes } of await source.replay(gathered.order, missing)) {
-      if (stored.get(one.game) !== episodes.join()) throw new ShareStopError("a game played again for its shadow gave other Episodes");
-      evidence.set(one.game, one);
-    }
-  }
+  if ([...drawn].some((id) => !evidence.has(id))) throw new ShareStopError("a game of the shadow's sample was not replayed");
   const sample = input.games.map(({ id }) => id).filter((id) => drawn.has(id) || (evidence.get(id)?.difference ?? null) !== null);
   return joinEvidence(input, sample, evidence);
 }
-

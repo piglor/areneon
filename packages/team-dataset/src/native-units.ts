@@ -48,7 +48,7 @@ export interface UnitsGeneration {
   routed_policy_id: string;
   code_commit: string;
   /** What a unit needs of the driver's state beside the standing. */
-  state: { last_committed: number; writers?: number | undefined; threads?: number | undefined };
+  state: { last_committed: number; writers?: number | undefined; threads?: number | undefined; audit?: string | undefined };
 }
 /** How a share was played: for the run's metrics, in no hashed file. */
 export interface UnitReport {
@@ -236,8 +236,11 @@ export function playUnits(options: PlayUnitsOptions): PlayUnits {
         const shares = [...new Set(games.map((game) => game % order.shares))];
         await spread(shares, async (share, unit) => {
           const at = (n: number): ShadowReplay[] | undefined => exchange.replays({ generation: order.generation, attempt: order.attempt, share, n });
-          const n = await giveOut(order, share, unit, (issued) => at(issued) !== undefined, games.filter((game) => game % order.shares === share));
-          found.push(...(at(n) as ShadowReplay[]));
+          // A failure that was not there before is this replay's.
+          const failures = (): number => exchange.failures(order.generation).filter((failure) => failure.attempt === order.attempt && failure.share === share).length;
+          const before = failures();
+          const n = await giveOut(order, share, unit, (issued) => at(issued) !== undefined || failures() > before, games.filter((game) => game % order.shares === share));
+          found.push(...(at(n) ?? []));
         });
         return found;
       },

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { engineDataHash, engineDataPath, readEngineDataAny } from "../src/engine-data.ts";
-import { type GenerationRequest, openGenerationRun, runGenerationCli, ServiceLifetimeError, UsageError } from "../src/generation-cli.ts";
+import { type GenerationRequest, type NativeRunSetup, openGenerationRun, runGenerationCli, ServiceLifetimeError, UsageError } from "../src/generation-cli.ts";
 import { GENERATION_SESSION_FORMAT, parseSessionLine, runSession, SessionRequestError } from "../src/generation-session.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { trainingTeamPool } from "../src/league-generation.ts";
@@ -350,12 +350,12 @@ describe("play-generation --session", () => {
       );
       return { log, runner };
     };
-    const play = async (flags: string[], generations: number[], runner: unknown) => {
+    const play = async (flags: string[], generations: number[], runner: unknown, script?: string) => {
       const root = mkdtempSync(join(dir, "lifetime-"));
       const state = join(root, "state.json");
       writeFileSync(state, "{}");
       const printed: string[] = [];
-      const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
+      const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, script, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
       return { code, root, printed };
     };
 
@@ -406,6 +406,39 @@ describe("play-generation --session", () => {
         expect(readdirSync(root).filter((entry) => entry === "scratch" || entry.startsWith("closed"))).toEqual(["closed"]);
       }
     }, 180_000);
+
+    describe("--native-units", () => {
+      const units = (flags: string[], script: string | undefined, runner: unknown) =>
+        openGenerationRun([...common(), "--session", "--native-wave", "--native-workers", "2", ...flags], { print: () => undefined, poolSource: pool({ n: 0 }) as never, nativeRunner: runner as never, ...(script === undefined ? {} : { shardScript: script }) });
+
+      it("gives the run's host the number of units and the command of one, with the inference service or without", async () => {
+        const { runner } = kit();
+        const seen: { wave: { units?: number }; run: NativeRunSetup }[] = [];
+        const host = runner.run_host;
+        runner.run_host = (wave, run) => (seen.push({ wave: wave as { units?: number }, run: run as NativeRunSetup }), host(wave, run));
+        expect((await play(["--native-units", "2", "--native-routed", "3", "--native-unit-threads", "30", "--native-threads", "2"], [1], runner, "play.ts")).code).toBe(0);
+        expect((await play(["--native-units", "1"], [1], runner)).code).toBe(0);
+        expect(seen.map(({ wave }) => wave.units)).toEqual([2, undefined]);
+        const { run } = seen[0] as (typeof seen)[number];
+        const command = (kind: "native" | "showdown"): string[] => (run.unit_command as NonNullable<NativeRunSetup["unit_command"]>)(kind, 15);
+        const [native, showdown] = [command("native"), command("showdown")];
+        expect(native.slice(0, 2 + process.execArgv.length)).toEqual([process.execPath, ...process.execArgv, "play.ts"]);
+        const flagsOf = (line: string[]): string[] => line.filter((word) => word.startsWith("--") && !process.execArgv.includes(word));
+        expect(flagsOf(native)).toEqual(expect.arrayContaining(["--session", "--native-wave", "--native-routed", "--native-threads", "--native-workers", "--run-dir"]));
+        expect(native.slice(-2)).toEqual(["--native-unit-threads", "15"]);
+        expect(flagsOf(native)).not.toContain("--native-units");
+        expect(flagsOf(showdown).filter((flag) => flag.startsWith("--native"))).toEqual([]);
+        expect(flagsOf(showdown)).toContain("--session");
+        expect(run.worker_python).toBe(native[native.indexOf("--worker-python") + 1]);
+      }, 120_000);
+
+      it("is a whole number from 1 to 16, for a session whose inference service lives for the run", async () => {
+        const { runner } = kit();
+        for (const bad of ["0", "17", "2.5", "two"]) await expect(async () => units(["--native-units", bad], "play.ts", runner), bad).rejects.toThrow("--native-units is a whole number from 1 to 16");
+        await expect(async () => units(["--native-units", "2", "--service-lifetime", "play"], "play.ts", runner)).rejects.toThrow("whose service lives for the run");
+        await expect(async () => units(["--native-units", "2"], undefined, runner)).rejects.toThrow("whose service lives for the run");
+      });
+    });
 
     it("refuses --service-lifetime run without a native wave session with workers and a runner that has a run-lifetime host", async () => {
       const { runner } = kit();
