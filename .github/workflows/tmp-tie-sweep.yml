@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [0, 1, 2]
+        script: [tie-sweep, crowd]
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -72,21 +73,22 @@ jobs:
       - name: four processes, each its own part of the events and causes
         env:
           PART: ${{ matrix.part }}
+          SCRIPT: ${{ matrix.script }}
         run: |
           set -uo pipefail
           mkdir -p out
-          export FORK=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MOD="$PWD/.tmp/ninjask" PY="$(command -v python3)" TRIES=8 SECS=18000
+          export FORK=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MOD="$PWD/.tmp/ninjask" PY="$(command -v python3)" TRIES=8
           pids=()
           for k in 0 1 2 3; do
             n=$((PART * 4 + k))
-            node --max-old-space-size=3000 spike-tie/tie-sweep.mjs $n/12 out/tie-$n.json > out/tie-$n.log 2>&1 & pids+=($!)
+            SECS=$([ "$SCRIPT" = crowd ] && echo 9000 || echo 18000) node --max-old-space-size=3000 spike-tie/$SCRIPT.mjs $n/12 out/tie-$n.json > out/tie-$n.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
-          grep -h "^END\|^DIFF\|Error" out/*.log | head -60 || true
+          grep -h "^END\|^DIFF\|Error" out/*.log | head -100 || true
           test "$bad" = 0 && test "$(grep -h "^END" out/*.log | grep -c "DIFFERENCES 0 ")" = 4
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tie-${{ matrix.part }}
+          name: ${{ matrix.script }}-${{ matrix.part }}
           path: out
           retention-days: 30
