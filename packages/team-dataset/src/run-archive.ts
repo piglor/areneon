@@ -81,7 +81,7 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   watch_invalid: "the watchdog's state of this run, or a stored record of it, cannot be read or is not this run's",
   claim_invalid: "a claim on this run, in the bucket or on this machine, cannot be read, is not this run's or is missing",
   superseded: "another machine went on with this run, so this one ends it here; nothing in the bucket is harmed",
-  not_claimed: "a machine has claimed this run, and this copy of it has no claim, so nothing is stored from here; `claim` takes the run over and ends it on the other machine",
+  not_claimed: "a machine has claimed this run, and this copy of it has no claim, so nothing is stored from here; only if no machine plays the run any more, give `claim` first: it would end the run there",
   part_mismatch: "a stored part is not the bytes its name states",
   index_invalid: "a stored index is not a valid RunArchiveIndex of its generation",
   index_mismatch: "the bucket holds another archive of this generation",
