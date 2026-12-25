@@ -50,7 +50,8 @@ Nothing below has to be filled in, except the learning rate and the address of y
 a GPU with 24 GB or more.
 
 - [ ] **[owner]** Rent the machine and set the provider's own limit on runtime or spending to the most the trial may take. Log in by
-  ssh key.
+  ssh key. Nothing in this project ends the rent. On Google Cloud set every line of the table in `docs/run-host.md`: the driver, the
+  login name and the date at which the machine is deleted.
 - [ ] Set it up, about half an hour: paste the block that `--ready` printed (above). If it refuses the machine, give the machine back
   now.
 - [ ] Make the runs' files. `trial-sheet` reads the opponent's sheet, and plays open and closed games from the start: a real
@@ -116,7 +117,8 @@ a GPU with 24 GB or more.
 
   `"estimated": true` marks a size with another number of games than the trial played: its time is calculated from the two it played. The
   costs are for one seed, which is a run of either kind; `second_seed_adds` is what a second seed costs on top. The
-  price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69`. For another size add it, as in `--size 1536x40`.
+  price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12` (the names are in
+  `config/run-host/prices.json`, each with the day it was read). For another size add it, as in `--size 1536x40`.
 - [ ] **[owner]** Choose the size, or none, from these costs. With a limit, as in `--money 40`, it says `go` or `stop` for each size:
   `verdict` for one seed, `verdict_with_two_seeds` for two.
   **Do not start the real runs on this machine** after a trial run that ended without a second generation, or a kill step that left
@@ -255,7 +257,8 @@ bucket until you decide.
 ## 3. Rent and set up
 
 - [ ] **[owner]** Rent the machine. At once, set the provider's own limit on runtime or spending. Log in by ssh key only,
-  and open no other port.
+  and open no other port. Nothing in this project ends the rent, so without that limit only you do. On Google Cloud set every line
+  of the table in `docs/run-host.md`; its time limit is by date.
 - [ ] Use a normal account like `ubuntu`; `root` only if the provider gives nothing else. With your own name as the
   account name the push refuses to work wherever a file names it.
 - [ ] Check the machine, then install:
@@ -456,7 +459,8 @@ same.) The run is still valid, but the hashes of its later generations are no pr
 
 ## 7. End a run
 
-**The end of a run is not the end of the rent.** The machine costs money until its owner destroys it at the provider.
+**The end of a run is not the end of the rent.** The machine costs money until its owner destroys it at the provider, or until the
+limit set there in step 3 does.
 
 - [ ] After a stop by the watchdog, after the last generation and after `scripts.stop_run` the push has ended by itself. After
   you stopped a run by hand it goes on waiting: end it with `kill <pid>`, the number in `.tmp/runs/$RUN.push/heartbeat.json`. Otherwise the next command

@@ -1,0 +1,10 @@
+{
+  "format": "machine-prices/1",
+  "note": "USD an hour with an IPv4 address and, on Google, 200 GiB of balanced disk. A price is only as good as its date: look at the provider's page before you rent.",
+  "default": "hyperstack-a6000",
+  "machines": {
+    "google-g2-standard-12": { "usd_per_hour": 1.03, "read": "2026-12-24" },
+    "google-g2-standard-12-spot": { "usd_per_hour": 0.63, "read": "2026-12-24" },
+    "hyperstack-a6000": { "usd_per_hour": 0.53, "read": "2026-12-23" }
+  }
+}
