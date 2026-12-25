@@ -19,7 +19,8 @@ names:
 8. ``systemd`` only, on the first machine of that second run: its watchdog is killed as in a crash,
    and the service starts it again. Its watchdog is ended by ``kill``, the run by
    ``scripts/stop_run.py``, and at the end the run finishes: each time nothing starts again for
-   longer than the restart delay, and after ``stop_run`` not after a restart of the manager either;
+   longer than the restart delay, and after ``stop_run`` not after a restart of the manager either.
+   A finished run is looked at after such a restart, and neither plays nor stores anything;
 9. ``systemd`` only: a third run reaches its limit of hours. The watchdog ends it with 20, nothing
    starts again, and after a restart of the manager the start is refused with 21.
 
@@ -465,10 +466,25 @@ def stays_quiet(what: str, units: list[str]) -> None:
     say(f"nothing started again for {QUIET:.0f} s: {what}")
 
 
-def restart_manager() -> None:
-    """What a restart of the machine is to the services."""
+def restart_manager(*finished: str) -> None:
+    """What a restart of the machine is to the services. They are still enabled where a run of
+    these keys has finished: each looks once, ends with 0 and plays and records nothing."""
+    watched = [run_dir(key).with_name(f"{key}.watch") for key in finished]
+    before = [(folder / "watch.json").read_bytes() for folder in watched]
+    logged = [len((folder / "watchdog.log").read_text().splitlines()) for folder in watched]
     sh("sudo", "systemctl", "restart", f"user@{os.getuid()}.service")
     until("the account's service manager runs", Systemd.manager_runs, 60)
+    for folder, state, lines in zip(watched, before, logged, strict=True):
+        log = folder / "watchdog.log"
+        until(
+            f"the finished run {folder.stem} was looked at",
+            lambda log=log, lines=lines: len(log.read_text().splitlines()) > lines,  # type: ignore[misc]
+            60,
+        )
+        new = log.read_text().splitlines()[lines:]
+        if len(new) != 1 or "nothing is started" not in new[0]:
+            raise SystemExit(f"rehearsal: a finished run did something: {new}")
+        assert (folder / "watch.json").read_bytes() == state
 
 
 def ended_with(units: list[str], codes: list[str]) -> bool:
@@ -497,7 +513,7 @@ def limit_of_hours() -> None:
     log = Path(f"{machine.run}.watch/watchdog.log").read_text().splitlines()
     assert "costing money" in log[-1], log[-1]
     stays_quiet("the limit of hours", units)
-    restart_manager()
+    restart_manager(KEY)
     until("the start was refused with 21", lambda: ended_with(units, ["21", "0"]))
     stays_quiet("the limit of hours, and the machine restarted", units)
 
@@ -519,11 +535,22 @@ def crash_and_stops(machine: Machine) -> None:
     newest = len(list((machine.run / "generations").glob("g[0-9]*")))
     assert machine.stored() >= newest - 1  # the newest may have been stopped before its metrics
     stays_quiet("stop_run", [run, push])
-    restart_manager()
+    restart_manager(KEY)
     stays_quiet("stop_run, and the machine restarted", [run, push])
     before = machine.watchdog()
     machine.go()
     until("the one command goes on with it again", lambda: plays(machine, before))
+
+
+def finished_stays_finished(machine: Machine) -> None:
+    """Its services are enabled still, so they look once after a restart of the machine."""
+    stays_quiet("the run is finished", machine.units())
+    bucket = sorted((FILES / "bucket").rglob("*"))
+    restart_manager(KEY, machine.key)
+    until("both services ended again", lambda: ended_with(machine.units(), ["0", "0"]))
+    stays_quiet("the run is finished, and the machine restarted", machine.units())
+    assert sorted((FILES / "bucket").rglob("*")) == bucket
+    machine.stop()  # the files of the first machine come here next
 
 
 def put_aside(name: str) -> None:
@@ -545,7 +572,7 @@ def moved(services: bool) -> None:
     assert f"goes on after {held} generations pulled" in machine.go()
     until("the run and its push ended on the new machine", machine.ended)
     if services:
-        stays_quiet("the run is finished", machine.units())
+        finished_stays_finished(machine)
     assert machine.stored() == MOVED_END + 1
     assert (machine.run / f"metrics/g{MOVED_END:06d}.json").is_file()
     put_aside("new")

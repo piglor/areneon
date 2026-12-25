@@ -487,6 +487,8 @@ class Saved:
     stops: int = 0
     tries: Tries = Tries()
     last_fault: dict[str, Any] | None = None
+    #: The last start ended because every generation it was asked for was played.
+    finished: bool = False
 
 
 def _last_start(run_dir: Path) -> Started | None:
@@ -563,6 +565,7 @@ def _saved(run_dir: Path, limits: RunLimits, *, never_watched: bool = False) -> 
             # A state of before, or one a pull made, has neither.
             Tries(**{key: int(value) for key, value in state.get("tries", {}).items()}),
             state.get("last_fault"),
+            state.get("exit_code") == 0,
         )
     except PreflightError:
         raise
@@ -730,6 +733,8 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
         watch.tries = replace(watch.tries, count=0)
         watch._save(code)
         watch.say(f"watchdog: the run has played all its generations; {RENT}")
+    if code == CODE_USAGE:
+        watch.say(f"watchdog: {RENT}")
     if code in (0, CODE_USAGE, EXIT_STOPPED):
         return code
     run_dir, tries = watch.judge.run_dir, watch.tries
@@ -779,6 +784,10 @@ def _once(  # noqa: PLR0913, PLR0917
     limits, saved = checked()
     judge = Judge(run_dir, limits)
     newest = judge.newest()
+    if saved.finished and newest >= args.generations:
+        # A service starts with the machine. Nothing is to be played, so no record changes.
+        say(f"watchdog: the run was finished before: nothing is started; {RENT}")
+        return 0
     tries = saved.tries.next(newest, saved.stops)
     if tries.count > MAX_TRIES:
         say(f"watchdog: {MAX_TRIES} starts without a new generation: no other one")

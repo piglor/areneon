@@ -565,7 +565,15 @@ def test_a_run_that_makes_no_progress_in_three_starts_is_stopped(host: Path) -> 
 
 
 def test_a_finished_run_can_be_asked_for_again_and_again(host: Path) -> None:
+    assert start(host, "--forfeit-at", "0") == 0
+    kept = [host / "run.watch" / name for name in (watchdog.WATCH, watchdog.RUN_LOG)]
+    before = [path.read_bytes() for path in kept]
     assert [start(host, "--forfeit-at", "0") for _ in range(5)] == [0] * 5
+    assert [path.read_bytes() for path in kept] == before  # nothing was started
+    said = (host / "run.watch" / watchdog.LOG).read_text().splitlines()[-1]
+    assert "finished before: nothing is started" in said
+    assert start(host, "--forfeit-at", "0", "--generations", "4") == 0  # more: it goes on
+    assert (host / "run/generations/g000004").is_dir()
 
 
 def test_every_new_generation_gives_new_tries(host: Path) -> None:
@@ -673,7 +681,8 @@ def test_a_later_start_goes_on_from_what_the_earlier_ones_used(host: Path) -> No
     assert start(host, "--forfeit-at", "0") == 0
     path = host / "run.watch" / watchdog.WATCH
     plateau = {"done": 50, "missed": 1, "results": [[25, 600_000]]}
-    state = json.loads(path.read_text()) | {"used_seconds": 36_000, "plateau": plateau}
+    change = {"used_seconds": 36_000, "plateau": plateau, "exit_code": None}
+    state = json.loads(path.read_text()) | change
     path.write_text(json.dumps(state))
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
     assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "max_hours"
