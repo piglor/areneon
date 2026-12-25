@@ -33,8 +33,9 @@ export interface ShareSource {
   /**
    * Resolves once every share of the order is finished or has failed, with one copy of each finished one: its manifest and the directory of its files, which is
    * on the file system of the generation's directory and is taken over. A machine that vanished has done neither: its share is played again, natively.
+   * `standing` is the run's in this attempt: the ledger and the mode the shares are played under.
    */
-  collect(order: ShareOrder): Promise<ReadonlyMap<number, { manifest: unknown; dir: string }>>;
+  collect(order: ShareOrder, standing: Standing): Promise<ReadonlyMap<number, { manifest: unknown; dir: string }>>;
   /** Every failure stored for the generation, of all its attempts. */
   failures(generation: number): Promise<readonly unknown[]>;
   /** Shadow replays of games the order did not ask for, by a machine that plays them again (`replayShadowGames`). */
@@ -115,7 +116,7 @@ export async function gatherAttempt(input: GatherInput): Promise<Gathered | Shad
 
   const order = readShareOrder(await source.order(await propose(input, own)));
   checkOrder(order, own);
-  const finished = await source.collect(order);
+  const finished = await source.collect(order, standing);
   const failures = await open();
   const hash = await shareOrderHash(order);
   const failed = failures.filter((failure) => failure.attempt === attempt);
