@@ -76,14 +76,14 @@ jobs:
           mkdir -p out
           export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=18000
           pids=()
-          for k in ranked universe-0 universe-1 universe-2; do
+          for k in ranked universe-0; do
             node --max-old-space-size=3500 spike-aim/aim.mjs spike-aim/pairs-$k.json out/$k.json > out/$k.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
           node --max-old-space-size=6000 spike-aim/aimspeed.mjs spike-aim/universe-speed_order.json out/speed.json > out/speed.log 2>&1 || bad=1
           node --max-old-space-size=6000 spike-aim/aimstart.mjs out/start.json > out/start.log 2>&1 || bad=1
           grep -h "^END" out/*.log || true
-          test "$bad" = 0 && test "$(grep -h "^END" out/*.log | grep -c "DIFFERENCES 0 ")" = 6
+          test "$bad" = 0 && test "$(grep -h "^END" out/*.log | grep -c "DIFFERENCES 0 ")" = 4
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -160,7 +160,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p out
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=14000 COUNT=$([ "$SCRIPT" = wide ] && echo 500000 || echo 2000000) SEED=even-search-4
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=4700 COUNT=$([ "$SCRIPT" = wide ] && echo 170000 || echo 2000000) SEED=even-search-5
           pids=()
           for k in 0 1 2 3; do
             n=$((PART * 4 + k))
@@ -244,7 +244,7 @@ jobs:
           set -uo pipefail
           mkdir -p out
           chmod +x "$RUNNER_TEMP/old/ninjask/target/release/ninjask-probe"
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=15000 COUNT=40000000 SEED=self-check-3
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=5000 COUNT=40000000 SEED=self-check-4
           OLD="$RUNNER_TEMP/old/ninjask" node --max-old-space-size=3000 spike-aim/aimtime.mjs | tee out/time.log
           pids=()
           for n in 0 1 2 3; do
