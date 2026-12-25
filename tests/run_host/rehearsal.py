@@ -587,11 +587,15 @@ def evaluation(machine: Machine) -> None:
 def finished_stays_finished(machine: Machine) -> None:
     """Its services are enabled still, so they look once after a restart of the machine."""
     stays_quiet("the run is finished", machine.units())
-    bucket = sorted((FILES / "bucket").rglob("*"))
+    bucket = set((FILES / "bucket").rglob("*"))
     restart_manager(KEY, machine.key)
     until("both services ended again", lambda: ended_with(machine.units(), ["0", "0"]))
     stays_quiet("the run is finished, and the machine restarted", machine.units())
-    assert sorted((FILES / "bucket").rglob("*")) == bucket
+    now = set((FILES / "bucket").rglob("*"))
+    # A push that ended before the watchdog judged the last generation stores that now.
+    new = [path.relative_to(FILES / "bucket").as_posix() for path in now - bucket]
+    if bucket - now or len(new) > 1 or any("/watch/" not in path for path in new):
+        raise SystemExit(f"rehearsal: a finished run changed the bucket: {new}")
     machine.stop()  # the files of the first machine come here next
 
 
