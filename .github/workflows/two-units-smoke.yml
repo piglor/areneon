@@ -11,6 +11,7 @@ on:
       - config/experiments/two-units-one-gpu.json
       - config/experiments/writer-count.json
       - notebooks/two-units-one-gpu.ipynb
+      - scripts/service_memory.py
       - scripts/two_units.py
       - scripts/writer_count.py
       - tests/scripts/test_two_units_notebook.py
@@ -76,6 +77,10 @@ jobs:
           jq -e '[.steps[].units[]] | length == 5 and all(.[]; .decisions > 0 and .wall_ms > 0 and .cpu_ms > 0 and .shadow_games > 0
             and .audit_checked > 0 and .audit_eligible > 0 and (.role_cpu_ms | length) > 0 and .check.queries > 0
             and .check.batching != null and .window[1] > .window[0] and .play_thread_busy_percent > 0)' first.json
+          # the phases of the other processes were seen in both generations
+          jq -e '[.steps[].units[].all_phases[]] | length == 10 and all(.[]; .["standing/build"] > 0 and .["service/gate_probe"] > 0)' first.json
+          # without a GPU the memory is not read, but both orders give the same answers and the largest batches go first
+          jq -e '.service_memory.reading | .same_answers and .largest_first and .two_fit == null' first.json
           # the service's full start check was seen, and in its first generation, not in the measured one
           jq -e '[.steps[].units[]] | all(.[]; .full_check_of_the_run_seconds > 0 and .full_check_seconds == 0)' first.json
           jq -e '[.steps[].units[].phases] | all(.[]; .wave.seconds > 0 and .shadow.seconds > 0 and has("rescore") and has("audit_floor"))' first.json
@@ -100,7 +105,9 @@ jobs:
           set -euo pipefail
           sudo rm -r "$RUNNER_TEMP/runtime/two-units-smoke"
           # one more cell after the one that makes the networks: ten seconds are left, and every step is said to need less
+          # the service's memory is measured before that, or it would take the ten seconds
           jq '.cells |= (.[:5] + [{cell_type: "code", source: [
+            "session.check_service()\n",
             "session.deadline = time.monotonic() + 10\n",
             "for a_step in session.declared[\"steps\"].values():\n",
             "    a_step[\"expected_minutes\"] = 0.01\n"]}] + .[5:])' "$NOTEBOOK" > "$RUNNER_TEMP/cut-off.ipynb"
@@ -118,6 +125,7 @@ jobs:
           jq -e '.format == "writer-count-result/1" and .smoke and .finished and .without_result == {} and (has("stopped_by") | not)' fourth.json
           jq -e '.writers.settings | length == 4 and all(.[]; (.wait_seconds | length) == 2 and .generation_seconds > 0)' fourth.json
           jq -e '.writers | .not_measured == [] and (.reading | startswith("Not decided") | not)' fourth.json
+          jq -e '.larger | .games == [96, 192] and .limited_by != null and (.ms_per_further_decision | length) == 3' fourth.json
       - name: what the launcher said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +

@@ -41,6 +41,8 @@ export interface UnitInput extends Omit<NativeShareInput, "order" | "share" | "d
   /** Where the inference service writes what it runs on when it plays a game, and how to ask it when it played none of this share. */
   environment_path: string;
   service_environment: () => unknown;
+  /** Whether that service has shown that it can play; one that never did is a wrong set-up, which stops the run. */
+  service_started: () => boolean;
   /** A directory for what is not kept. */
   scratch: string;
   /** Test seam: this machine without a service (default: asked of the task's interpreter). */
@@ -51,13 +53,13 @@ export interface UnitInput extends Omit<NativeShareInput, "order" | "share" | "d
 const machineOf = (python: string): unknown => JSON.parse(execFileSync(python, ["-I", "-m", "areneon_ml.native_play.machine"], { encoding: "utf8", env: { ...process.env, CUDA_VISIBLE_DEVICES: "" } }));
 
 /** A share without a native game asks its service for nothing, so only this shows that the service is gone. */
-function ofLiveService(environment: unknown): unknown {
-  if (environment === undefined) throw new NativeHostFailure("the inference service was gone when the share was finished");
+function ofLiveService(environment: unknown, started: boolean): unknown {
+  if (environment === undefined) throw new (started ? NativeHostFailure : Error)("the inference service was gone when the share was finished");
   return environment;
 }
 
 export async function playUnitTask(input: UnitInput): Promise<void> {
-  const { task, environment_path, service_environment, scratch, machine = () => machineOf(task.worker_python), ...rest } = input;
+  const { task, environment_path, service_environment, service_started, scratch, machine = () => machineOf(task.worker_python), ...rest } = input;
   const { order, share, n } = task;
   const exchange = localExchange(task.exchange);
   const copy: Copy = { generation: order.generation, attempt: order.attempt, share, n };
@@ -69,7 +71,7 @@ export async function playUnitTask(input: UnitInput): Promise<void> {
     }
     const native = order.play.kind === "native";
     const played = native ? await playNativeShare(share_input) : await playShowdownShare(share_input);
-    const environment: ShareManifest["environment"] = native ? playEnvironment(existsSync(environment_path) ? JSON.parse(readFileSync(environment_path, "utf8")) : ofLiveService(service_environment())) : machineEnvironment(machine());
+    const environment: ShareManifest["environment"] = native ? playEnvironment(existsSync(environment_path) ? JSON.parse(readFileSync(environment_path, "utf8")) : ofLiveService(service_environment(), service_started())) : machineEnvironment(machine());
     // The share first: a difference is acted on by its evidence.
     exchange.finish(copy, await nativeShareManifest({ order, share, dir: share_input.dir, played, environment }));
     if ("shadow" in played) {

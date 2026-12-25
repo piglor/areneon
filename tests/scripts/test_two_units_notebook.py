@@ -272,6 +272,11 @@ def test_the_page_is_usage_only_and_states_the_limits() -> None:
     for permille in rule["gain"]["limits_permille"]:
         assert f"{permille / 1000:g}" in page
     assert f"{rule['fixed_part']['widest_range_seconds']} seconds" in page
+    large = wc.declaration(ROOT)
+    [unit] = large["steps"][wc.LARGER]["units"]
+    assert f"{unit['games']:,} games" in page and f"{unit['games']:,} games" in NOTEBOOK.read_text()
+    assert f"at least {large['larger']['writers_wait_seconds']} seconds for them" in page
+    assert f"noise of {large['larger']['noise_permille'] / 10:g}%" in page
     writers = wc.declaration(ROOT)["rule"]
     assert f"at least {writers['least_saved_seconds']} seconds off" in page
     assert f"at most {writers['close_seconds']} seconds above" in page
