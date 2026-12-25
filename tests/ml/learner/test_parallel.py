@@ -413,4 +413,4 @@ def test_pieces_join_the_label_class_of_a_stream() -> None:
     labelled = parallel._Piece(Collected([], {}, {}), hashes, {"labels:y"})
     plain = parallel._Piece(Collected([], {}, {}), set(), {"labels:"})
     with pytest.raises(LearnerDataError, match="on every line"):
-        parallel._join([labelled, plain], manifest)
+        parallel.join_pieces([labelled, plain], manifest)

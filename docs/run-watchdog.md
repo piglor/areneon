@@ -149,6 +149,9 @@ seconds. It does so in every way of starting it.
 - **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
   supervisor or a reboot. Every new generation gives three
   new tries, also when the start that made it fails afterwards, and so does an accepted stop.
+- A start that you end in order does not count: `scripts.stop_run`, `kill`, a service that is stopped, a machine that shuts down.
+  A machine that is gone without a signal counts as a crash if it comes back with its disk. On a new machine, which gets
+  the run from the bucket, the count begins again.
 - A run that refuses its own config is not tried again (`run_refused`, exit code 3). A fault of a file or the disk, or too little
   free memory, may pass, so it is tried again like the others.
 - `max_hours` and the other limits count over all starts, the pauses included: another try never extends them.
@@ -186,6 +189,8 @@ ExecStart=%h/areneon/.venv/bin/python -m scripts.start_run <the options above>
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=2 3 20 21
+SuccessExitStatus=143
+OOMPolicy=continue
 TimeoutStopSec=300
 
 [Install]
@@ -200,6 +205,12 @@ systemctl --user status areneon-run
 
 Exit codes 20 (stopped), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config) are
 never tried again. Everything else is a watchdog that died, and the watchdog itself counts those starts too. A service has a clean environment, so no credential of your shell reaches the run.
+
+`OOMPolicy=continue` matters: without it systemd ends the service in order when the kernel kills one process of the run for its
+memory. That would count as no failed try, and the run would be started again until its hours are used up.
+
+A finished run starts nothing when its service starts again with the machine: the watchdog says so in its log and ends with 0. Ask
+for more generations to go on.
 
 A container without systemd can use a loop in its place. After a restart of the container, start it again yourself:
 
