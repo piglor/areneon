@@ -1,0 +1,29 @@
+{
+  "format": "learner-paths/1",
+  "games": 384,
+  "run_key": "learner-paths",
+  "steps": {
+    "plain-1": { "expected_minutes": 13, "early_load": false },
+    "paths": { "expected_minutes": 20, "most_minutes": 25 },
+    "early-1": { "expected_minutes": 12, "early_load": true },
+    "early-2": { "expected_minutes": 12, "early_load": true },
+    "plain-2": { "expected_minutes": 12, "early_load": false }
+  },
+  "order": ["plain-1", "paths", "early-1", "early-2", "plain-2"],
+  "pairs": [["plain-1", "early-1"], ["plain-2", "early-2"]],
+  "early_load_workers": 4,
+  "shared_parts": {
+    "question": "Should the learner that shares its parts be the recommended default?",
+    "sizes": [64, 128, 256],
+    "faster_permille": 900,
+    "gradient_times": 10,
+    "rule": "Yes when all of these hold, and no when one does not. A screening on a quarter of the games finds the fastest setting of each side: the size of the parts, and for today's learner CUDA graphs where the card takes them. Both settings are then timed twice on all games, in the order today, shared, shared, today. Faster: its slowest lasting update there takes at most 90% of the time of today's fastest one. Repeats: the same step twice and the same whole update twice give the same bits, and PyTorch warned about no operation without a repeatable form. Memory: the most it reserved on the card there is not above the most today's learner reserved; reserved, because the memory of CUDA graphs does not count as allocated and because nothing beside the learner can use it. Agrees: its gradient lies at most 10 times as far from today's as today's own with half the micro-batch. Not decided when one of these was not measured, which includes a setting that was timed only once on all games and gradients that were compared on only one of the two sets of decisions (the widest and the narrowest), or when all hold but there was no time to try today's learner in every setting."
+  },
+  "early_load": {
+    "question": "Does it pay to encode finished games while others are still played?",
+    "play_permille": 1050,
+    "same_kind_permille": 1050,
+    "ready_permille": 500,
+    "rule": "Read from the second generation of each run; the seconds saved are those of 384 games and grow with the number of games. Yes when load and play together are shorter with it in both pairs and play takes on average at most 5% longer. Not decided when a pair is missing, when fewer than half of the Episodes were ready early in a run with the option (then it hardly did anything), or when the play of two runs of the same kind differs by more than 5%: then the machine moves more than the limit. No in every other case."
+  }
+}
