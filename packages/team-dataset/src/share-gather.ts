@@ -41,6 +41,9 @@ export interface ShareSource {
   replay(order: ShareOrder, games: readonly number[]): Promise<readonly ShadowReplay[]>;
 }
 
+/** The causes under which an attempt is voided: by its shadow (a difference, or a replay at the reference's limit) or before the shadow decides. */
+const VOIDED: ReadonlySet<string> = new Set(["shadow_difference", "reference_limit", "canary_failure", "host_failure"]);
+
 /** What an open failure asks for: native play ends (`rows`: and what was played natively before is in doubt), the host failed, or nothing but a stop. */
 export type FollowUp = "canary" | "rows" | "host" | "stop";
 
@@ -57,8 +60,8 @@ export function nextFollowUp(standing: Standing, generation: number, attempt: nu
   if ((has("tensor_difference") || has("canary_failure")) && !halted) return "canary";
   if (has("host_failure") && standing.mode === "native") return "host";
   if (has("other")) return "stop";
-  // Every share is waited for before an attempt is voided for its shadow, so a difference that nothing in the log answers belongs to a second copy.
-  const answered = new Set(events.filter(({ cause }) => cause === "shadow_difference").map((event) => event.attempt));
+  // A difference is answered by whatever voided its attempt. Every share is waited for before that, so one of an attempt nothing voided is a second copy's.
+  const answered = new Set(events.filter(({ cause }) => VOIDED.has(cause)).map((event) => event.attempt));
   return failures.some((failure) => failure.rule === "shadow_difference" && failure.attempt < attempt && !answered.has(failure.attempt)) ? "stop" : null;
 }
 
@@ -144,10 +147,11 @@ export async function gatherAttempt(input: GatherInput): Promise<Gathered | Shad
   }
   // The shadow's decision first: its evidence is of this attempt. Any other failure still stands when the next attempt is about to be ordered.
   const after = nextFollowUp(standing, generation, attempt, failures);
+  // A wrong tensor that no stored failure tells would be forgotten with this attempt, so it is acted on now, as in one process, where it comes before the shadow.
+  if (tensor && after === null) return { followUp: "canary" };
   const lacking = checked.length < order.shares;
   if (differs && (after !== null || lacking)) return { differs: evidence };
   if (after !== null) return { followUp: after };
-  if (tensor) return { followUp: "canary" };
   if (lacking) throw new ShareStopError("a share of an attempt on Showdown failed");
   return merge(input, order, checked, evidence, own.play.kind === "native" ? own.play.native_games : []);
 }

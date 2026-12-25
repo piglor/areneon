@@ -34,8 +34,8 @@ export const client = (): PolicyClient & { beginGame: () => Promise<void> } => (
   },
 });
 
-/** The pinned Showdown as the native engine. Every decision is recorded with a digest (`wrong`: the games recorded with another one); `differs` drops the first draws of every game, or of the games it lists; `crash`: the host dies before its first game; `bare` records no decision. */
-export const standIn = (change: { differs?: boolean | readonly number[]; crash?: boolean; wrong?: readonly number[]; skip?: readonly number[]; bare?: boolean } = {}): NativeBackend & { asked: { games: number[]; skips_of: number | undefined }[] } => {
+/** The pinned Showdown as the native engine. Every decision is recorded with a digest (`wrong`: the games recorded with another one); `differs` drops the first draws of every game, or of the games it lists; `crash`: the host dies before its first game; `bare` records no decision; `limited`: a replay with forced draws reaches the reference's limit. */
+export const standIn = (change: { differs?: boolean | readonly number[]; crash?: boolean; wrong?: readonly number[]; skip?: readonly number[]; bare?: boolean; limited?: boolean } = {}): NativeBackend & { asked: { games: number[]; skips_of: number | undefined }[] } => {
   const real = showdownBattleBackend(engine) as unknown as BattleBackend;
   const differs = (id: string): boolean => (typeof change.differs === "object" ? change.differs.some((game) => id === `game-${game}`) : change.differs === true);
   const natural: BattleBackend = { ...real, start: (batch) => real.start(batch).map((r, at) => (r.ok && differs(batch[at]?.battle_id as string) ? { ...r, result: { ...r.result, output: { ...r.result.output, draws: [] } } } : r)) as never };
@@ -43,6 +43,7 @@ export const standIn = (change: { differs?: boolean | readonly number[]; crash?:
   const asked: { games: number[]; skips_of: number | undefined }[] = [];
   return {
     ...host,
+    ...(change.limited === true ? { forced: () => Promise.resolve("reference_limit" as const) } : {}),
     asked,
     async *play(entries, tools, ctx) {
       asked.push({ games: entries.map((entry) => entry.game), skips_of: ctx.skips_of });

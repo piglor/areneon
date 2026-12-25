@@ -57,7 +57,7 @@ A `ShareFailure` says that a share failed and by which `rule`; it names no value
 | `host_failure` | The native host crashed, hung or answered something invalid. | The attempt is void and the run moves to Showdown (`host_failure` in the event log). Nothing is tainted. |
 | `other` | Anything else. | The generation stops: somebody looks first. |
 
-A failure counts whenever it arrives, also after its attempt was voided.
+A failure counts whenever it arrives, also after its attempt was voided. A shadow difference is settled by whatever voided its attempt: the revised ledger, or a halt that came first.
 
 ## Reading them
 

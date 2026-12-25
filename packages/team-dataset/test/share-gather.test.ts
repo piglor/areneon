@@ -304,6 +304,30 @@ describe("a share that found a shadow difference", () => {
     expect(run.source?.orders.map(({ attempt, play }) => [attempt, play.kind])).toEqual([[1, "native"], [3, "showdown"]]);
   }, 600_000);
 
+  it("goes on natively when its forced replay reached the reference's limit, with the event of one process", async () => {
+    const whole = (await generation("limited-whole", null, { alone: { differs: [4], limited: true }, max_attempts: 1 }).catch((error: unknown) => error)) as NativeGenerationAborted;
+    const run = await generation("limited", { shares: 3, engine: ({ attempt }) => (attempt === 1 ? { differs: [4], limited: true } : {}) });
+    expect(causes(run.summary.events)).toEqual([["ledger", "reference_limit", 1]]);
+    expect(run.summary.events).toEqual(whole.summary.events);
+    expect(run.source?.stored.map(({ rule }) => rule)).toEqual(["shadow_difference"]);
+    expect(run.source?.orders.map(({ play }) => play.kind)).toEqual(["native", "native"]);
+    expect(run.summary.committed_attempt).toBe(2);
+  }, 600_000);
+
+  it("goes on with Showdown when its attempt was voided for something else before the shadow's decision", async () => {
+    let standing = newStanding(ledger);
+    const source = machines("differs-late", () => standing, { shares: 3, engine: ({ attempt }) => (attempt === 1 ? { differs: [4] } : {}) });
+    const stored = source.failures;
+    let asked = 0;
+    // The canary's failure arrives while the shares of attempt 1 are put together.
+    source.failures = async (of) => [...(await stored(of)), ...(++asked < 3 ? [] : [{ ...(await shareFailure(source.orders[0] as ShareOrder, 0, { error: null })), rule: "canary_failure" }])];
+    const run = await playNativeGeneration({ ...common(standIn()), out: fresh("differs-late"), now: () => 1_800_000_000, audit: SAMPLED, shares: source, route: (entries, s) => even(entries, (standing = s)) });
+    expect(source.stored.map(({ rule }) => rule)).toEqual(["shadow_difference"]);
+    expect(causes(run.summary.events)).toEqual([["mode", "canary_failure", 1]]);
+    expect(source.orders.map(({ play }) => play.kind)).toEqual(["native", "showdown"]);
+    expect(run.summary.committed_attempt).toBe(2);
+  }, 600_000);
+
   it("stops when the difference comes without its evidence", async () => {
     const gone = await failureOf(generation("no-evidence", { shares: 3, engine: () => ({ differs: [4] }), tamper: ({ share, manifest }) => (share === 1 ? undefined : manifest) }));
     expect(gone.message).toBe("a shadow difference was reported without its evidence");
@@ -378,7 +402,7 @@ describe("a share that failed", () => {
 
 describe("what the stored failures still ask for", () => {
   const failure = (rule: ShareFailure["rule"], attempt = 1): ShareFailure => ({ schema_version: 1, data_class: "synthetic", run_key: "tiny-run", generation: 5, attempt, share: 0, order_hash: "a".repeat(64), rule });
-  const event = (cause: string, attempt = 1) => ({ generation: 5, attempt, kind: cause === "shadow_difference" ? "ledger" : "mode", cause }) as never;
+  const event = (cause: string, attempt = 1) => ({ generation: 5, attempt, kind: cause === "shadow_difference" || cause === "reference_limit" ? "ledger" : "mode", cause }) as never;
   const native = (): Standing => newStanding(ledger);
   it("is read from the event log, so whoever takes the run over comes to the same answer", () => {
     const ask = (standing: Standing, ...failures: ShareFailure[]) => nextFollowUp(standing, 5, 2, failures);
@@ -396,7 +420,12 @@ describe("what the stored failures still ask for", () => {
     // A shadow difference is decided from the evidence of its own attempt; one that nothing answered is a second copy's.
     expect(ask(native(), failure("shadow_difference", 2))).toBeNull();
     expect(ask(native(), failure("shadow_difference", 1))).toBe("stop");
-    expect(ask({ ...native(), events: [event("shadow_difference")] }, failure("shadow_difference", 1))).toBeNull();
+    // Whatever voided its attempt answers it; an event that voids nothing, or one of another attempt, does not.
+    for (const cause of ["shadow_difference", "reference_limit", "canary_failure", "host_failure"]) {
+      expect(ask({ ...native(), events: [event(cause)] }, failure("shadow_difference", 1)), cause).toBeNull();
+      expect(ask({ ...native(), events: [event(cause, 2)] }, failure("shadow_difference", 1)), cause).toBe("stop");
+    }
+    expect(ask({ ...native(), events: [event("owner_decision")] }, failure("shadow_difference", 1))).toBe("stop");
   });
 });
 
@@ -515,6 +544,10 @@ describe("a finished share is refused, and the generation stops,", () => {
   it("except for a tensor that differs, which ends native play however it was told", async () => {
     const run = await generation("told-by-manifest", { shares: 3, tamper: ({ attempt, share, manifest }) => (attempt === 1 && share === 0 && manifest.play.kind === "native" ? { ...manifest, play: { ...manifest.play, audit: { ...manifest.play.audit, mismatched: 1 } } } : manifest) });
     expect(causes(run.summary.events)).toEqual([["mode", "canary_failure", 1]]);
+    // Beside a shadow difference too: no stored failure would ask for the halt later.
+    const both = await generation("told-beside-shadow", { shares: 3, engine: ({ attempt }) => (attempt === 1 ? { differs: [4] } : {}), tamper: ({ attempt, share, manifest }) => (attempt === 1 && share === 0 && manifest.play.kind === "native" ? { ...manifest, play: { ...manifest.play, audit: { ...manifest.play.audit, mismatched: 1 } } } : manifest) });
+    expect(causes(both.summary.events)).toEqual([["mode", "canary_failure", 1]]);
+    expect(both.source?.orders.map(({ play }) => play.kind)).toEqual(["native", "showdown"]);
   }, 300_000);
 
   it("when two shares hold one file", async () => {
