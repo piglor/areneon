@@ -1,6 +1,6 @@
 name: learner-speed-study
 
-# THROWAWAY (study branch only): what a learner minibatch costs on real M-D games. Synthetic data, no GPU, nothing kept.
+# THROWAWAY (study branch only): how far rounding carries the learner's weights, over many seeds. A tiny network, no GPU, nothing kept.
 on:
   push:
     branches: [1689-learner-speed-study]
@@ -9,17 +9,19 @@ permissions:
   contents: read
 
 jobs:
-  study:
+  seeds:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: play, then measure
-        run: |
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/runtime"
-          cd "$RUNNER_TEMP/runtime"
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/.github/study/play.py" "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" 2>&1 | tee study.log
+          export PYTHONPATH="$PWD"
+          for part in 0 1 2 3; do .venv/bin/python .github/study/seeds.py "$part" 4 > "seeds.$part" 2>&1 & done
+          wait
+          cat seeds.*
+          test "$(cat seeds.* | grep -c '^SEED')" = 40
