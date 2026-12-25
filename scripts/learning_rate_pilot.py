@@ -42,13 +42,11 @@ from scripts import start_run
 
 Refused = base.Refused
 
-FORMAT = "learning-rate-pilot/1"
+FORMAT = "learning-rate-pilot/2"
 DECLARATION = "config/experiments/learning-rate-pilot.json"
 FILES = ".tmp/learning-rate-pilot"
 RUN_KEY = "rate-pilot"
 SEEDED = ("init_preview", "init_battle", "learner")
-#: The learner's micro-batch on a card with 24 GB, as in the experiment's runs.
-MICRO_BATCH = 256
 #: Starts in a row without a new generation before the pilot gives up.
 STARTS = 3
 #: The health check's exit codes that come with a report: no alarm, or an alarm.
@@ -67,6 +65,13 @@ SPARE = 1.25
 #: What a generation holds that only the newest one, or one still to be evaluated, needs to go on.
 BULKY = re.compile(r"stream\.jsonl|learner-[0-9]+\.safetensors|episodes/.*")
 GENERATION = re.compile(r"g([0-9]{6})")
+#: The GPU's use in percent and its memory in use (MiB), every few seconds while the loop runs.
+GPU_SAMPLER = (
+    *("nvidia-smi", "--query-gpu=utilization.gpu,memory.used"),
+    *("--format=csv,noheader,nounits", "-l", "5"),
+)
+#: What is kept of a run beside its records, to find out why something failed: no network and no game.
+TEAMS_LOG, LOOP_LOG, PHASES, GPU = "teams.log", "loop.log", "phases.jsonl", "gpu.csv"
 
 
 # ---- what is played ----
@@ -126,9 +131,16 @@ class Stage:
     cpu: bool = False
     #: A handful of games with a network that has learned nothing: no check of it means anything.
     smoke: bool = False
+    #: The learner takes a minibatch in parts of so many decisions. It changes the rounding of the weights, so runs that
+    #: are compared need the same number.
+    micro_batch: int = st.LEARNER_MICRO_BATCH
 
     def folder(self, run: Run) -> Path:
-        return self.root / FILES / ("smoke" if self.smoke else "pilot") / run.key
+        """Where a run plays. Its name depends on everything that changes the networks, so that networks made with other
+        settings are never gone on with. The code is another matter: another commit begins with an empty checkout."""
+        made_with = [loop_config(self, run), self.declaration, self.micro_batch, self.cpu]
+        name = hashlib.sha256(json.dumps(made_with, sort_keys=True).encode()).hexdigest()[:8]
+        return self.root / FILES / ("smoke" if self.smoke else "pilot") / f"{run.key}-{name}"
 
     @property
     def teams(self) -> Path:
@@ -140,7 +152,16 @@ class Stage:
         return st.read_json(self.root / self.declaration["evaluation"]["teams"])
 
 
-def make_teams(stage: Stage, run_step: Callable[[base.Step], str] = base.run_step) -> None:
+def loop_config(stage: Stage, run: Run) -> dict[str, Any]:
+    """The run's config on this machine: a smoke plays a small network and a few games."""
+    config = run_config(stage.root, stage.declaration, run)
+    if stage.smoke:
+        config = st.smoke_config(config, cpu=stage.cpu)
+        config["seeds"]["run_key"] = run.key
+    return config
+
+
+def make_teams(stage: Stage, run_step: Callable[[base.Step], str] | None = None) -> None:
     """The evaluation teams, made here from their reviewed file; the command refuses a set with another hash."""
     if stage.teams.parent.with_suffix(".made").is_file():
         return
@@ -149,6 +170,7 @@ def make_teams(stage: Stage, run_step: Callable[[base.Step], str] = base.run_ste
     argv = ["node", script, "--training", ".tmp/datasets/train-md-v1"]
     argv += ["--out", str(stage.teams.parent), "--config", stage.declaration["evaluation"]["teams"]]
     env = st.node_path(stage.installed.node_bin)
+    run_step = run_step or st.logged(stage.root / FILES / TEAMS_LOG)
     run_step(base.Step("the evaluation teams", tuple(argv), str(stage.root), env))
     stage.teams.parent.with_suffix(".made").touch()
 
@@ -172,7 +194,7 @@ def loop_step(stage: Stage, run: Run) -> base.Step:
         service += st.CPU_SERVICE
     else:
         argv += ["--native-profile", str(root / st.NATIVE_PROFILE)]
-        argv += ["--learner-micro-batch", str(MICRO_BATCH)]
+        argv += ["--learner-micro-batch", str(stage.micro_batch)]
     env = base.session_env(root, node, service, {})
     return base.Step(run.key, tuple(argv), str(root), env)
 
@@ -182,18 +204,34 @@ def python_env(root: Path, node_bin: Path) -> dict[str, str]:
     return {**os.environ, **st.node_path(node_bin), "PYTHONPATH": paths}
 
 
+def called(
+    stage: Stage, argv: Sequence[str], what: str, log: Path, fine: Sequence[int] = (0,)
+) -> str:
+    """What a command of the CPU interpreter prints. A failure is said with the last it wrote; all of it goes to `log`."""
+    env = python_env(stage.root, stage.installed.node_bin)
+    done = subprocess.run(
+        list(argv), cwd=stage.root, env=env, capture_output=True, text=True, check=False
+    )
+    if done.returncode not in fine:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"{done.stdout}\n{done.stderr}")
+        said = without_root(stage.root, done.stderr[-400:].strip()) or "it wrote no reason"
+        raise Refused(f"{what}: {said} (exit status {done.returncode})")
+    return done.stdout
+
+
+def without_root(root: Path, text: str) -> str:
+    return text.replace(str(root), ".")
+
+
 def health(stage: Stage, run_dir: Path, generation: int) -> dict[str, Any]:
     """The check for a collapsed network of one committed generation, on the CPU."""
     argv = [str(stage.root / ".venv/bin/python"), "-m", "areneon_ml.inspector.checkpoint_health"]
     argv += ["--run-dir", str(run_dir), "--generation", str(generation), "--json"]
     argv += ["--engine-data", str(base.engine_data(stage.root))]
-    env = python_env(stage.root, stage.installed.node_bin)
-    done = subprocess.run(
-        argv, cwd=stage.root, env=env, capture_output=True, text=True, check=False
-    )
-    if done.returncode not in CHECKED:
-        raise Refused(f"generation {generation} could not be checked: {done.stderr[-400:]}")
-    report: dict[str, Any] = json.loads(done.stdout)
+    log = run_dir.with_name(f"check-g{generation}.log")
+    out = called(stage, argv, f"generation {generation} could not be checked", log, CHECKED)
+    report: dict[str, Any] = json.loads(out)
     return report
 
 
@@ -217,12 +255,8 @@ def evaluate(stage: Stage, run_dir: Path, generation: int, games: int) -> dict[s
     }
     argv = ["nice", "-n", "19", str(stage.root / ".venv/bin/python"), "-m", "areneon_ml.loop"]
     argv += ["progress", "--allow-pruned", *(word for pair in options.items() for word in pair)]
-    env = python_env(stage.root, stage.installed.node_bin)
-    done = subprocess.run(
-        argv, cwd=stage.root, env=env, capture_output=True, text=True, check=False
-    )
-    if done.returncode != 0:
-        raise Refused(f"the match of generation {generation} failed: {done.stderr[-400:]}")
+    log = run_dir.with_name(f"match-g{generation}.log")
+    called(stage, argv, f"the match of generation {generation} failed", log)
     record = st.read_json(out / f"g{generation:06d}" / "progress.json")
     return played_match(record, declared["match"], games)
 
@@ -341,6 +375,43 @@ def ruled_out(declaration: Mapping[str, Any], rows: Sequence[Mapping[str, Any]])
         ):
             return f"battle {name} above its limit at generations {last[0]['generation']} to {last[-1]['generation']}"
     return None
+
+
+# ---- why something failed ----
+
+
+def failed_start(root: Path, folder: Path, error: st.CommandFailed) -> dict[str, Any]:
+    """What a reader needs to find out why a start of the training loop failed."""
+    facts: dict[str, Any] = {
+        "reason": str(error),
+        "exit_status": error.status,
+        "minutes": round(error.seconds / 60, 1),
+        "last_output": error.last,
+        "training_loop": st.loop_reached(folder / PHASES),
+        "gpu_memory": st.gpu_memory(folder / GPU),
+    }
+    # Counted from this start; the generations of the whole run are the committed ones.
+    facts["training_loop"]["committed"] = committed(folder / "run")
+    timed = sorted((folder / "run/metrics").glob("g*.json"))
+    newest = st.read_json(timed[-1]) if timed else {}
+    facts["last_whole_generation"] = {
+        key: newest[key] for key in ("generation", *st.MEMORY_METRICS) if key in newest
+    }
+    now = st.read_machine(root)
+    facts |= {key: now[key] for key in ("disk_free_gib", "ram_available_gib")}
+    told: dict[str, Any] = json.loads(without_root(root, json.dumps(facts)))
+    return told
+
+
+def keep_evidence(root: Path, to: Path) -> list[str]:
+    """Copies the logs, times and counts of this checkout's runs to `to`; gives the names copied. No network, no game."""
+    names = st.keep_evidence(root, to, [root / FILES / TEAMS_LOG])
+    for folder in sorted((root / FILES).glob(f"*/{RUN_KEY}-*")):
+        files = [folder / PHASES, folder / GPU, *folder.glob("*.log")]
+        files += (folder / "run/metrics").glob("g*.json")
+        name = folder.relative_to(root / FILES)
+        names += [f"{name}/{kept}" for kept in st.keep_evidence(folder, to / name, files)]
+    return names
 
 
 # ---- the packed copy of a run ----
@@ -496,7 +567,7 @@ class Session:
             return
         folder = self.stage.folder(run)
         folder.mkdir(parents=True, exist_ok=True)
-        config = json.dumps(self._config(run), indent=1)
+        config = json.dumps(loop_config(self.stage, run), indent=1)
         (folder / "config.json").write_text(config)
         run_dir = folder / "run"
         if not committed(run_dir):
@@ -504,23 +575,20 @@ class Session:
             if (generation := self.keeper.restore(run, run_dir)) is not None:
                 print(f"{run.key}: goes on after generation {generation}", flush=True)
         self._drop_unknown(run, run_dir)
-        tries, before = 0, -1
+        tries, before, why = 0, -1, ""
         while not self._look(run, run_dir):
             newest = len(committed(run_dir))
             tries = 1 if newest > before else tries + 1
             if tries > STARTS:
                 raise Refused(
-                    f"{run.key}: {STARTS} starts brought no generation. {self._tail(folder)}"
+                    f"{run.key}: {STARTS} starts brought no generation. The last one: {why}"
                 )
             before = newest
-            self._train(run, run_dir)
-
-    def _config(self, run: Run) -> dict[str, Any]:
-        config = run_config(self.stage.root, self.stage.declaration, run)
-        if self.stage.smoke:
-            config = st.smoke_config(config, cpu=self.stage.cpu)
-            config["seeds"]["run_key"] = run.key
-        return config
+            if self.stage.cpu:
+                # A machine without a GPU has little memory. The matches an earlier session left would begin together with
+                # the loop, whose memory guard then refuses to start.
+                self.wait()
+            why = self._train(run, run_dir)
 
     def _drop_unknown(self, run: Run, run_dir: Path) -> None:
         """Forgets what is stored of generations this copy of the run does not have."""
@@ -534,18 +602,27 @@ class Session:
         if rows != self.rows(run):
             self.store.save(run.key, {"generations": rows})
 
-    def _tail(self, folder: Path) -> str:
-        return (folder / "loop.log").read_text(errors="replace")[-1200:]
+    def failed(self, run: Run) -> list[dict[str, Any]]:
+        """Every start of the run's loop that failed, also those a later start made good."""
+        return list((self.store.load(f"failed-{run.key}") or {}).get("starts", []))
 
-    def _train(self, run: Run, run_dir: Path) -> None:
-        """One start of the loop, watched: until it ends by itself, the run is out or the time is up."""
+    def _train(self, run: Run, run_dir: Path) -> str:
+        """One start of the loop, watched: until it ends by itself, the run is out or the time is up. Says how it ended."""
         step = loop_step(self.stage, run)
         before = len(self.rows(run))
-        with run_dir.with_name("loop.log").open("a") as log:
+        folder, started = run_dir.parent, time.monotonic()
+        # Unbuffered: otherwise the loop's own output can come after the reason it failed for.
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", **step.env}
+        env[st.PHASE_LOG_ENV] = str(folder / PHASES)
+        with (
+            (folder / LOOP_LOG).open("ab") as log,
+            st.PhaseWatch(folder / PHASES, folder / GPU, GPU_SAMPLER),
+        ):
+            begin = log.seek(0, os.SEEK_END)
             child = self.popen(
                 list(step.argv),
                 cwd=step.cwd,
-                env={**os.environ, **step.env},
+                env=env,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -553,7 +630,7 @@ class Session:
             try:
                 while child.poll() is None:
                     if self._look(run, run_dir, alive=True) and self.out(run) is not None:
-                        return
+                        return "the run is out"
                     self._expect(run, run_dir, before)
                     if self.clock() > self.deadline:
                         raise Refused(
@@ -562,6 +639,18 @@ class Session:
                     self.sleep(POLL_SECONDS)
             finally:
                 end(child)
+        with (folder / LOOP_LOG).open("rb") as log:
+            log.seek(max(begin, log.seek(0, os.SEEK_END) - st.REASON_CHARS))
+            last = log.read().decode(errors="replace").strip()
+        error = st.CommandFailed(
+            "the training loop", child.returncode, time.monotonic() - started, last
+        )
+        why = without_root(self.stage.root, str(error))
+        if child.returncode != 0:
+            print(f"{run.key}: the training loop failed: {why}", flush=True)
+            starts = [*self.failed(run), failed_start(self.stage.root, folder, error)]
+            self.store.save(f"failed-{run.key}", {"starts": starts})
+        return why
 
     def _expect(self, run: Run, run_dir: Path, before: int) -> None:
         """Says once a session when the run will end, and stops it when that is past the time limit.
@@ -802,8 +891,27 @@ COLUMNS = (
 )
 
 
-def block(session: Session, run: Run, pins: Mapping[str, str]) -> dict[str, Any]:
-    """The block of one run, to send back: what `compare` needs, and what happened. One run alone decides nothing."""
+def failed_smoke_starts(smoke: Session, variant: str) -> list[dict[str, Any]]:
+    """The failed starts of a smoke's runs of one variant."""
+    return [facts for run in smoke.runs() if run.variant == variant for facts in smoke.failed(run)]
+
+
+def require_clean(smoke: Session, variant: str) -> None:
+    """Refuses to go on after a smoke with a failed start, also when a later start made it good: the hours after it are paid
+    for, and the long run would meet the same."""
+    if failed := failed_smoke_starts(smoke, variant):
+        raise Refused(
+            f"{len(failed)} of the smoke's starts failed, so the training does not begin. The last one: "
+            f"{failed[-1]['reason']}"
+        )
+
+
+def block(
+    session: Session, run: Run, pins: Mapping[str, str], smoke: Session | None = None
+) -> dict[str, Any]:
+    """The block of one run, to send back: what `compare` needs, and what happened. One run alone decides nothing.
+
+    `smoke` is the session of the smoke before it, whose failed starts are named too."""
     stage, rows = session.stage, session.rows(run)
     shown = {
         str(g): dict(zip(("score", "error"), mean_and_error(match["pairs"]), strict=True))
@@ -827,12 +935,15 @@ def block(session: Session, run: Run, pins: Mapping[str, str]) -> dict[str, Any]
         "generations": [[row[name] for name in COLUMNS] for row in rows],
         # Those that did not end the run too: the experiment's own rule is set from these numbers.
         "alarms": {str(row["generation"]): row["alarms"] for row in rows if row["alarms"]},
+        "micro_batch": None if stage.cpu else stage.micro_batch,
+        "failed_starts": session.failed(run),
+        "failed_smoke_starts": [] if smoke is None else failed_smoke_starts(smoke, run.variant),
         "notes": list(LIMITS),
     }
 
 
 #: What has to be the same in all blocks: otherwise they are not one experiment.
-SAME = ("pins", "declaration", "teams")
+SAME = ("pins", "declaration", "teams", "micro_batch")
 
 
 def compare(root: Path, blocks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
