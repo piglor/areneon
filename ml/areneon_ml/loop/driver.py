@@ -85,6 +85,7 @@ from areneon_ml.loop.native_run import (
     NativeRequest,
     NativeRun,
     NativeStandingError,
+    StandingEncoder,
     native_diagnostics,
     recover_aborted,
     standing_state,
@@ -363,6 +364,7 @@ class Loop:
         #: The run's native battle backend (ADR-032, N7 S7f): its generations are played by the
         #: attempt machine and its events staged, committed and appended by this driver.
         self.native: NativeRun | None = None
+        self._standing_encoder = StandingEncoder()
         #: The audit setting of the generation in play (``loop.audit_schedule``), and whether this
         #: process has played a native generation yet.
         self._audit: str | None = None
@@ -875,7 +877,7 @@ class Loop:
         directory = summary_dir(self.run_dir)
         name = f"g{last_committed + 1:06d}.json"
         state_path = directory / f".state-{name}"
-        layout.write_atomic(state_path, jcs(standing) + b"\n")
+        layout.write_atomic(state_path, self._standing_encoder.encode(standing))
         found = revocation(state_path, result, int(time.time()))
         layout.write_atomic(directory / f".summary-{name}", jcs(found) + b"\n")
         recover_aborted(self.run_dir)
@@ -917,7 +919,7 @@ class Loop:
             self._audit = standing["audit"] = audit_setting(
                 self.run_dir, last_committed, self._programs, first=not self._played_native
             )
-        layout.write_atomic(state_path, jcs(standing) + b"\n")
+        layout.write_atomic(state_path, self._standing_encoder.encode(standing))
         return NativeRequest(
             state_path,
             directory / f".summary-g{generation:06d}.json",

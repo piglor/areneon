@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from areneon_contracts.contracts import jcs
+
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 
@@ -210,6 +212,35 @@ def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dic
         "journaled": journaled_heads(native, events),
         "last_committed": max(committed_generations, default=0),
     }
+
+
+class StandingEncoder:
+    """The bytes of a run's standing files: ``jcs(standing)`` and one newline, always.
+
+    The root ledger is by far the largest part (about 100 MB) and one object for the whole run: a
+    revision travels beside it, as ``ledger_delta``. The canonical form of an object is that of its
+    members in key order, so the ledger's own bytes are made once and kept, and only the other
+    members are encoded for each generation. The bytes belong to the ledger object they were made
+    from (which is read once and never changed in place): another object is encoded in full. They
+    are held in memory only, so a new process, on any machine, makes them again from the ledger.
+    """
+
+    def __init__(self) -> None:
+        self._ledger: dict[str, Any] | None = None
+        self._bytes = b""
+
+    def _ledger_bytes(self, ledger: dict[str, Any]) -> bytes:
+        if self._ledger is not ledger:
+            self._bytes = jcs(ledger)
+            self._ledger = ledger
+        return self._bytes
+
+    def encode(self, standing: dict[str, Any]) -> bytes:
+        members = [
+            jcs(key) + b":" + (self._ledger_bytes(value) if key == "ledger" else jcs(value))
+            for key, value in sorted(standing.items(), key=lambda m: m[0].encode("utf-16-be"))
+        ]
+        return b"{" + b",".join(members) + b"}\n"
 
 
 def summary_dir(run_dir: Path) -> Path:

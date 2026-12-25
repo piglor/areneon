@@ -16,7 +16,7 @@ import pytest
 import torch
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
-from areneon_ml.loop import layout
+from areneon_ml.loop import layout, native_run
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
 from areneon_ml.loop.driver import LearnerMemoryError
 from areneon_ml.loop.metrics import metrics_path
@@ -24,6 +24,7 @@ from areneon_ml.loop.native_run import (
     HISTORY,
     NativeRun,
     NativeStandingError,
+    StandingEncoder,
     native_diagnostics,
     standing_state,
 )
@@ -460,3 +461,97 @@ def test_a_learner_without_enough_gpu_memory_says_what_else_is_on_the_gpu(
     assert "at most it had 11000 MiB in use and 11900 MiB reserved" in said
     assert ("inference service stays on the same GPU" in said) is (workers is not None)
     assert not layout.generation_dir(tmp_path, 1).exists()
+
+
+# -- the standing file's bytes: the root ledger is encoded once ----------------------------------
+
+#: A root ledger with what the canonical form treats specially: key order, escapes, other scripts.
+ROOT: dict[str, Any] = {
+    "tier": "full",
+    "backend": {"commit": "c" * 40, "a": 1},
+    "entities": [{"id": "z\u00e9\u20ac", "n": 0}, {"id": '"\\\n', "n": -7}, {"n": 2, "id": ""}],
+    "\ue000": 1,
+    "\U0001f600": 2,
+}
+
+
+class LedgerEncodings:
+    """Counts how often a value that holds the root ledger is encoded."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, ledger: dict[str, Any]) -> None:
+        self.count = 0
+
+        def counted(value: Any) -> bytes:
+            whole = isinstance(value, dict) and value.get("ledger") is ledger
+            self.count += value is ledger or whole
+            return jcs(value)
+
+        monkeypatch.setattr(native_run, "jcs", counted)
+
+
+def test_the_standing_bytes_of_every_generation_are_those_of_a_full_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout.ensure_run_dirs(tmp_path)
+    native = NativeRun(ledger=ROOT, routing={"routing_format": 2, "mix": ["b", "a"]})
+    encodings = LedgerEncodings(monkeypatch, ROOT)
+    encoder = StandingEncoder()
+    events: list[dict[str, Any]] = []
+    seen = set()
+    for generation in range(1, 25):
+        standing = standing_state(native, tmp_path, generation - 1)
+        # The members the driver and the standing server add, in some generations only.
+        if generation % 2:
+            standing["threads"] = generation
+        if generation % 3 == 0:
+            standing |= {"writers": 2, "audit": "sampled:25"}
+        full = jcs(standing) + b"\n"
+        assert encoder.encode(standing) == full
+        # A new process (a restart, another machine) holds nothing and reads the same run.
+        assert StandingEncoder().encode(standing) == full
+        seen.add(full)
+        # The generation commits: its entities, and now and then a revision of the ledger.
+        directory = layout.generation_dir(tmp_path, generation)
+        directory.mkdir(parents=True)
+        layout.write_json(
+            directory / HISTORY,
+            {"generation": generation, "entities": [f"e{generation}", "\u00e9"]},
+        )
+        if generation % 5 == 0:
+            revision = {"kind": "ledger", "cause": "shadow_difference", "admission_hash": H}
+            events.append(next_event(events, generation, **revision))
+            (tmp_path / EVENT_LOG).write_bytes(b"".join(jcs(e) + b"\n" for e in events))
+            layout.write_json(
+                directory / "native-ledger-delta.json",
+                {"after_seq": len(events), "delta": {**DELTA, "revoked": [{"id": generation}]}},
+            )
+    assert len(seen) == 24
+    # Once by the encoder that is kept, and once by each of the 24 new ones.
+    assert encodings.count == 1 + 24
+
+
+def test_another_root_ledger_is_never_answered_with_the_held_bytes(tmp_path: Path) -> None:
+    layout.ensure_run_dirs(tmp_path)
+    encoder = StandingEncoder()
+    for ledger in (ROOT, {**ROOT, "tier": "provisional"}, ROOT, {}):
+        standing = standing_state(NativeRun(ledger=ledger, routing={}), tmp_path, 0)
+        assert encoder.encode(standing) == jcs(standing) + b"\n"
+
+
+def test_the_loop_encodes_its_root_ledger_once_for_all_generations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Raw(RevokingPlayer):
+        def play(self, request: PlayRequest) -> None:
+            assert request.native is not None
+            raw = request.native.state_path.read_bytes()
+            assert raw == jcs(json.loads(raw)) + b"\n"
+            super().play(request)
+
+    player = Raw()
+    running = loop(tmp_path, player)
+    assert running.native is not None
+    encodings = LedgerEncodings(monkeypatch, running.native.ledger)
+    running.run(4)
+    assert len(player.states) == 4
+    assert encodings.count == 1
