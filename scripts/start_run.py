@@ -136,6 +136,7 @@ def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) 
     env = {"PATH": f"{host['node_bin']}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
     argv = [str(learner), *WATCHDOG, "--config", str(config), "--engine-data", str(table)]
     argv += ["--worker-python", str(shipped), "--node", f"{host['node_bin']}/node"]
+    argv += ["--keep-records"]  # a results push that starts late needs them
     if not generation.get("backends"):
         if profile is not None:
             raise Refused("--native-play is for a run whose config names a native engine")

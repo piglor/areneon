@@ -58,8 +58,9 @@ Under `results/<run_key>/`, every object written once:
 
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
 native summary, the records of a warm start, and the native event log and every JSON record in the run's `native/`
-directory as they were while the generation was the newest one. The push keeps a copy of those at the time; when it was
-not running then, the archive has none, and a run cannot go on from that generation. So keep the push running.
+directory as they were while the generation was the newest one. The push keeps a copy of those at the time, and a
+run started with `--keep-records` (the start command adds it) keeps its own in `<run-dir>.records/` until they are in the
+bucket. So the push may start late or be down for a while. Without either copy a run cannot go on from that generation.
 
 Before anything of a generation is stored, every file of it is searched for a home directory and for the name of the
 machine's user, also where they are written with JSON escapes. A run that names one is refused (`record_personal`). Only

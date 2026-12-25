@@ -57,6 +57,7 @@ from areneon_ml.loop.backend_events import (
     reconcile_run,
     stage_events,
 )
+from areneon_ml.loop.kept_records import keep_records
 from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
 from areneon_ml.loop.league import (
     LeagueRecordError,
@@ -325,6 +326,9 @@ class Loop:
         #: as CUDA graphs, as the run config's ``learner.cuda_graphs`` does; bit-identical to the
         #: eager path, so it leaves every hash as it is.
         self.learner_cuda_graphs = False
+        #: ``--keep-records`` (operational): keep a copy of the run's changing records beside the
+        #: run before each generation, for the results push (``loop.kept_records``).
+        self.keep_records = False
         self._on_stage = on_stage or (lambda _generation, _stage: None)
         #: Wall-clock source for the run-metrics record; a test replaces it.
         self.clock: Clock = time.monotonic
@@ -588,6 +592,8 @@ class Loop:
     def _generation(self, previous: Frozen, result: RunResult) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
+        if self.keep_records:
+            keep_records(self.run_dir, previous.generation)
         teacher = self._teacher_set() if self.prefetch_teacher else None
         pending = None
         if teacher is not None:
