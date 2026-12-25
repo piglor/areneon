@@ -6,12 +6,18 @@ Each learner starts from the run's first weights. The answer holds:
 
 - `agreement`: the loss and each parameter's gradient of the first Battle step of both paths, on the generation's widest
   decisions and on its narrowest ones (decisions with a single candidate, when there are enough);
+- `screening`: each path at each of `--micro-batches`, on a quarter of the games, after an update on the widest
+  decisions. A setting that needs more GPU memory than there is says `out_of_memory`. On a GPU today's learner runs with
+  CUDA graphs, its fastest setting, or `graphs` says why it cannot have them. `weights_apart` is how far the weights ended
+  from those of today's learner at the first size, as a share of the way they moved;
+- `finals`: the fastest setting of each side on all games, in the order A, B, B, A. Each learner takes two updates on the
+  same games, as a run's learner lives on: the second one is the lasting speed;
 - `repeat`: whether the same step twice, and the same whole update twice, gives the same bits;
-- `updates`: seconds and peak memory of whole updates, in the order they ran, and how far apart the weights ended. Each
-  learner takes two on the same games, as a run's learner lives on: the second one is the lasting speed. On a GPU today's
-  learner is also timed with CUDA graphs, its fastest setting, or the answer says why it cannot have them;
-- `not_repeatable`: the operations PyTorch warned about because it has no repeatable form of them.
+- `not_repeatable`: the operations PyTorch warned about because it has no repeatable form of them;
+- `left_out`: what did not fit in `--seconds`.
 
+Compare `reserved_mib`, not `allocated_mib`: the memory a CUDA graph keeps for itself is only in the first. A line on
+stderr says when each part is done. The answer is also printed when the program is ended early by SIGTERM or an error.
 It writes nothing to the run.
 """
 
@@ -20,7 +26,10 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import gc
 import json
+import signal
+import sys
 import time
 import warnings
 from collections.abc import Sequence
@@ -38,6 +47,10 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
 
 MIB = 1 << 20
+#: The settings are first timed on one game in this many, and only the fastest of each side on all of them.
+SCREEN_SHARE = 4
+#: How often each finalist runs.
+TURNS = 2
 
 
 class Stop(Exception):
@@ -145,76 +158,160 @@ def weights(learner: Learner) -> torch.Tensor:
 
 
 def update(
-    setting: Setting, games: Sequence[Trajectory], path: str, micro_batch: int | None = None
+    setting: Setting, games: Sequence[Trajectory], path: str, warm: Sequence[Trajectory] = ()
 ) -> tuple[dict[str, Any], torch.Tensor]:
     """Two whole updates of one learner, timed, with their peak memory; and the weights they end with."""
-    learner = setting.learner(Learner, path, micro_batch)
     cuda = setting.device.type == "cuda"
+    gc.collect()  # an earlier learner's memory must not count here
     if cuda:  # pragma: no cover - needs a GPU
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats(setting.device)
+    facts: dict[str, Any] = {"path": path, "micro_batch": setting.micro_batch}
+    if cuda:  # pragma: no cover - needs a GPU
+        facts["reserved_before_mib"] = torch.cuda.memory_reserved(setting.device) // MIB
+    if warm:
+        setting.learner(Learner, path).train(warm)
+    learner = setting.learner(Learner, path)
     seconds = []
     for _ in range(2):
         started = time.monotonic()
         learner.train(games)
         after = weights(learner).cpu()  # waits for the device
         seconds.append(round(time.monotonic() - started, 3))
-    facts: dict[str, Any] = {
-        "path": path,
-        "micro_batch": learner.micro_batch,
-        "seconds": seconds,
-        "passes": learner.last_passes(),
-    }
+    facts |= {"seconds": seconds, "passes": learner.last_passes()}
     if cuda:  # pragma: no cover - needs a GPU
         facts["allocated_mib"] = torch.cuda.max_memory_allocated(setting.device) // MIB
         facts["reserved_mib"] = torch.cuda.max_memory_reserved(setting.device) // MIB
     return facts, after
 
 
-def compare(setting: Setting, games: Sequence[Trajectory]) -> dict[str, Any]:
-    size = setting.config.ppo.minibatch_size
-    wide, narrow = by_width(games, size, True), by_width(games, size, False)
-    facts: dict[str, Any] = {
-        "format": "learner-path-check/1",
-        "torch": torch.__version__,
-        "device": torch.cuda.get_device_name() if setting.device.type == "cuda" else "cpu",
-        "agreement": {
-            "widest": agreement(setting, wide),
-            "narrowest": agreement(setting, narrow),
-        },
-    }
-    (loss, grads), (loss_b, grads_b) = (first_step(setting, wide, "shared") for _ in range(2))
-    same_step = torch.equal(loss, loss_b) and all(
-        torch.equal(g, grads_b[n]) for n, g in grads.items()
-    )
-    before = weights(setting.learner(Learner)).cpu()
-    graphs: dict[str, Any] = {"used": True}
+class Clock:
+    """What still fits in the time that was given, and what was left out because it did not."""
+
+    def __init__(self, seconds: float | None) -> None:
+        self.started = time.monotonic()
+        self.seconds = seconds
+        self.left_out: list[str] = []
+
+    def fits(self, name: str, needs: float) -> bool:
+        spent = time.monotonic() - self.started
+        fits = self.seconds is None or spent + needs <= self.seconds
+        if not fits:
+            self.left_out.append(name)
+            self.say(f"{name}: left out, it needs about {needs:.0f} s")
+        return fits
+
+    def say(self, text: str) -> None:
+        print(f"[{time.monotonic() - self.started:.0f} s] {text}", file=sys.stderr, flush=True)
+
+
+def tried(
+    clock: Clock, name: str, setting: Setting, games: Sequence[Trajectory], path: str, **more: Any
+) -> tuple[dict[str, Any], torch.Tensor | None]:
+    """`update`, with too little GPU memory as an answer."""
+    found: tuple[dict[str, Any], torch.Tensor | None]
+    try:
+        found = update(setting, games, path, **more)
+    except torch.OutOfMemoryError:
+        found = ({"path": path, "micro_batch": setting.micro_batch, "out_of_memory": True}, None)
+    clock.say(f"{name}: {found[0].get('seconds', 'out of memory')}")
+    return found
+
+
+def screen(
+    facts: dict[str, Any],
+    clock: Clock,
+    setting: Setting,
+    games: Sequence[Trajectory],
+    sizes: Sequence[int],
+) -> list[dict[str, Any]]:
+    """Each path at each size on a part of the games, and the fastest setting of each side."""
+    part = [t for role in ROLES for t in [g for g in games if g.role == role][::SCREEN_SHARE]]
     try:
         setting.learner(Learner, "graphs")
+        rival, facts["graphs"] = "graphs", {"used": True}
     except LearnerError as error:
-        graphs = {"used": False, "reason": str(error)}
-    fastest = ["graphs"] if graphs["used"] else []
-    # each path once before it is timed, then in turns and back, so that a machine that slows down slows all of them
-    turn = ["today", *fastest, "shared"]
-    for path in turn:
-        update(setting, wide, path)
-    ran = [update(setting, games, path) for path in (*turn, *reversed(turn))]
-    after = {path: [w for facts_, w in ran if facts_["path"] == path] for path in turn}
-    today, one = after["today"][0], after["shared"][0]
-    halved, other = update(setting, games, "today", setting.micro_batch // 2 or 1)
-    moved = float((today - before).norm())
-    facts["repeat"] = {
-        "step": same_step,
-        **{f"update_{path}": torch.equal(*pair) for path, pair in after.items()},
+        rival, facts["graphs"] = "today", {"used": False, "reason": str(error)}
+    plans = [("today", sizes[0])]
+    plans += [(path, size) for size in sizes for path in ("shared", rival)]
+    wide = by_width(games, setting.config.ppo.minibatch_size, True)
+    ran: list[dict[str, Any]] = []
+    facts["screening"] = {"share_of_games": f"1/{SCREEN_SHARE}", "ran": ran}
+    before = weights(setting.learner(Learner)).cpu()
+    first: torch.Tensor | None = None
+    longest = 0.0
+    for path, size in dict.fromkeys(plans):
+        name = f"screening {path} at {size}"
+        if not clock.fits(name, longest):
+            continue
+        started = time.monotonic()
+        at = dataclasses.replace(setting, micro_batch=size)
+        found, after = tried(clock, name, at, part, path, warm=wide)
+        longest = max(longest, time.monotonic() - started)
+        ran.append(found)
+        if after is None:
+            continue
+        first = after if first is None else first
+        found["weights_apart"] = float((after - first).norm() / (first - before).norm())
+    best = []
+    for path in (rival, "shared"):
+        done = [r for r in ran if r["path"] == path and "seconds" in r]
+        if done:
+            best.append(min(done, key=lambda r: r["seconds"][1]))
+    return best
+
+
+def finals(
+    facts: dict[str, Any],
+    clock: Clock,
+    setting: Setting,
+    games: Sequence[Trajectory],
+    best: Sequence[dict[str, Any]],
+) -> None:
+    """The two fastest settings on all games, in turns and back, so that a machine that slows down slows both."""
+    ran: list[dict[str, Any]] = []
+    facts["finals"] = {"ran": ran}
+    after: dict[str, list[torch.Tensor]] = {}
+    for one in (*best, *reversed(best)):
+        path, size = one["path"], one["micro_batch"]
+        name = f"all games, {path} at {size}"
+        known = [sum(r["seconds"]) for r in ran if "seconds" in r and r["path"] == path]
+        if not clock.fits(name, max(known, default=SCREEN_SHARE * sum(one["seconds"]))):
+            continue
+        at = dataclasses.replace(setting, micro_batch=size)
+        found, end = tried(clock, name, at, games, path)
+        ran.append(found)
+        if end is not None:
+            after.setdefault(path, []).append(end)
+    facts["repeat"] |= {
+        f"update_{path}": torch.equal(*pair) for path, pair in after.items() if len(pair) == TURNS
     }
-    facts["updates"] = {
-        "ran": [*(found for found, _ in ran), halved],
-        "graphs": graphs,
-        "weights_moved": moved,
-        "apart_shared": float((one - today).norm()) / moved,
-        "apart_other_micro_batch": float((other - today).norm()) / moved,
-    }
-    return facts
+
+
+def compare(
+    facts: dict[str, Any],
+    clock: Clock,
+    setting: Setting,
+    games: Sequence[Trajectory],
+    sizes: Sequence[int],
+) -> None:
+    size = setting.config.ppo.minibatch_size
+    wide, narrow = by_width(games, size, True), by_width(games, size, False)
+    facts["agreement"] = {}
+    for name, some in (("widest", wide), ("narrowest", narrow)):
+        facts["agreement"][name] = agreement(setting, some)
+    (loss, grads), (loss_b, grads_b) = (first_step(setting, wide, "shared") for _ in range(2))
+    same = torch.equal(loss, loss_b) and all(torch.equal(g, grads_b[n]) for n, g in grads.items())
+    facts["repeat"] = {"step": same}
+    clock.say(f"one step of both paths compared; the same step twice gives the same bits: {same}")
+    finals(facts, clock, setting, games, screen(facts, clock, setting, games, sizes))
+
+
+def _sizes(text: str) -> list[int]:
+    found = sorted({int(part) for part in text.split(",")})
+    if found[0] < 1:
+        raise ValueError
+    return found
 
 
 def main(argv: Sequence[str] | None = None) -> dict[str, Any]:
@@ -222,9 +319,14 @@ def main(argv: Sequence[str] | None = None) -> dict[str, Any]:
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--engine-data", type=Path, required=True)
     parser.add_argument("--generation", type=int, default=1)
-    parser.add_argument("--micro-batch", type=int, default=64)
+    parser.add_argument(
+        "--micro-batches", type=_sizes, default=[64], help="sizes to try, such as 64,128,256"
+    )
     parser.add_argument("--resident-mb", type=int, help="as the run's --learner-resident-mb")
     parser.add_argument("--load-processes", type=int, default=1)
+    parser.add_argument(
+        "--seconds", type=float, help="leave out what would not end within this time"
+    )
     args = parser.parse_args(argv)
     config = read_run_config(json.loads((args.run_dir / "run-config.json").read_text()))
     if config.warm_start is not None or config.ppo.anchor is not None:
@@ -233,26 +335,38 @@ def main(argv: Sequence[str] | None = None) -> dict[str, Any]:
     played = layout.generation_dir(args.run_dir, args.generation)
     training_set = layout.read_json(played / "training-set.json")
     ppo = config.ppo
+    clock = Clock(args.seconds)
+    facts: dict[str, Any] = {"format": "learner-path-check/2", "complete": False}
+    # a time limit around this program ends it with SIGTERM: what was measured is still printed
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended from outside"))
     with warnings.catch_warnings(record=True) as warned:
         warnings.simplefilter("always")
-        setting = Setting(
-            config, game, configure_learner(config), args.micro_batch, args.resident_mb
-        )
-        games = trajectories(
-            played / "stream.jsonl",
-            training_set,
-            {role: Encoder(game, config.model.encoder) for role in ROLES},
-            training_set["behaviour_policy_id"],
-            args.load_processes,
-            routed_behaviour_policy_id=training_set.get("routed_behaviour_policy_id"),
-            shaping=ppo.shaping is not None,
-            aux_moves=ppo.aux_moves is not None,
-            aux_opponent=ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
-        )
-        facts = compare(setting, games)
-    said = {str(w.message).split("\n", 1)[0][:200] for w in warned}
-    facts["not_repeatable"] = sorted(text for text in said if "deterministic" in text)
-    print(json.dumps(facts), flush=True)
+        try:
+            setting = Setting(
+                config, game, configure_learner(config), args.micro_batches[0], args.resident_mb
+            )
+            cuda = setting.device.type == "cuda"
+            facts["torch"] = torch.__version__
+            facts["device"] = torch.cuda.get_device_name() if cuda else "cpu"
+            games = trajectories(
+                played / "stream.jsonl",
+                training_set,
+                {role: Encoder(game, config.model.encoder) for role in ROLES},
+                training_set["behaviour_policy_id"],
+                args.load_processes,
+                routed_behaviour_policy_id=training_set.get("routed_behaviour_policy_id"),
+                shaping=ppo.shaping is not None,
+                aux_moves=ppo.aux_moves is not None,
+                aux_opponent=ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
+            )
+            clock.say(f"{len(games)} trajectories loaded")
+            compare(facts, clock, setting, games, args.micro_batches)
+            facts["complete"] = not clock.left_out
+        finally:
+            said = {str(w.message).split("\n", 1)[0][:200] for w in warned}
+            facts["not_repeatable"] = sorted(text for text in said if "deterministic" in text)
+            facts["left_out"] = clock.left_out
+            print(json.dumps(facts), flush=True)
     return facts
 
 
