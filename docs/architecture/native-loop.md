@@ -331,7 +331,7 @@ drops in later. `packages/team-dataset/src`:
 - **`native-wave-counters.ts`**: G-c (busy share and the share of wall time with fewer than a quarter of the slots live, from the host's
   per-cycle samples) and G-d (the time the writers hold each record, per decision and as a share of the play wall time). Integers, operational,
   outside every hash.
-- **`native-wave-budget.ts`**: `T_rust = 24 - 2 - W - ceil(1.4 R)` and the choice of R (0 to 8, default 4 without metrics) so the routed games
+- **`native-wave-budget.ts`**: `T_rust = T - 2 - W - ceil(1.4 R)`, with `T` = 24 threads unless `--native-unit-threads` says otherwise, and the choice of R (0 to 8, default 4 without metrics) so the routed games
   and the native waves are expected to finish together.
 - **`native-wave-parking.ts`**: a miss parks its slot for one cycle, below a live-slot threshold the half-wave blocks instead. The #1596
   batch-invariance test plays the same plan with no parking, random forced parking, a pre-warmed cache and every miss blocked, and requires
@@ -380,6 +380,9 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `--native-threads N` (1 to 1024, only with `--native-wave`) replaces the Rust pool's share of the thread budget (`budget.rust`, so `request.threads` and the summary's
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
+
+`--native-unit-threads N` (3 to 1024, only with `--native-wave`) says how many processor threads this play process may count on; the default is 24. The thread budget splits
+that number. When several play processes share a machine, give each its own part. It is operational like `--native-threads`, which replaces the Rust pool's share of the result.
 
 `--native-workers N` (1 to 999, only with `--native-wave`) plays each attempt through the per-GPU inference service and N Rust game workers (`areneon-wave-worker`)
 instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`)
