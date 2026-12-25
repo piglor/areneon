@@ -207,6 +207,17 @@ describe("a share checked against its order", () => {
     expect(await check(short, { order: full })).toEqual(short);
   });
 
+  it("must have audited something of a sampled game that was played natively", async () => {
+    const good = await manifest();
+    good.play.audit.checked = 0;
+    await refused("audit-incomplete", () => check(good));
+    // Not when the share played no such game: a sampled game that was skipped has no decision to compare.
+    const sampled = new Set(good.games.played.filter((game) => game % 13 === 0 && NATIVE.includes(game)));
+    good.games = { played: good.games.played.filter((game) => !sampled.has(game)), forfeited: [], skipped: [...sampled, 1993, 1997].sort((a, b) => a - b) };
+    good.play.shadow.replayed = good.play.shadow.replayed.filter((game) => !sampled.has(game));
+    expect(await check(good)).toEqual(good);
+  });
+
   it("may leave out a shadow game that was forfeited, and name one Showdown cannot replay", async () => {
     const [first, second, ...rest] = SHADOW.filter((game) => game % SHARES === SHARE) as [number, number, ...number[]];
     const good = await manifest();
@@ -261,6 +272,7 @@ describe("the files of a share", () => {
       ["games.jsonl", `{"game":1,"notes":[{"data_class":"${other}"}]}\n`],
       ["spool/a.jsonl", `{"format":"training-spool/2"}\n{"observation":{"data_class":"synthetic"}}\n{"observation":{"data_class":"${other}"}}\n`],
       ["spool/a.jsonl", '{"format":"training-spool/2"}\n{"observation":{}}\n'],
+      ["spool/a.jsonl", '{"observation":{}}\n{"observation":{"data_class":"synthetic"}}\n'], // no header: its first example is not let through
       ["spool/a.jsonl", '{"format":"training-spool/2"}\n{"choice":"move 1"}\n'],
     ];
     for (const [path, text] of cases) {

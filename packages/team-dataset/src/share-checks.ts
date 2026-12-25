@@ -30,7 +30,7 @@ const RULES = {
   "other-environment": "it was played on another GPU or with other libraries or settings",
   "game-foreign": "it holds a game of another share",
   "game-missing": "a game of the share is missing",
-  "audit-incomplete": "the order asks for a full audit and not every decision was compared",
+  "audit-incomplete": "the audit did not compare what the order asks for",
   "audit-difference": "the audit found a difference",
   "extra-audit-difference": "an audit beyond the order found a difference",
   "shadow-not-as-ordered": "the shadow did not look at the games the order asks for",
@@ -92,7 +92,10 @@ export interface ShareCheck {
   own: OwnOrder;
   /** Which share was asked for. */
   share: number;
-  /** The environment of the run, which every machine must report; its `r_inv` is not compared. */
+  /**
+   * The environment of the run, which every machine must report; its `r_inv` is not compared. A manifest of Showdown play has no `graph_config_hash`
+   * and no `r_inv`, so for an attempt on Showdown give it without them: otherwise every share is refused as `other-environment`.
+   */
   environment: ShareManifest["environment"];
   /** The directory that holds the share's files and nothing else (the manifest is not in it). */
   dir: string;
@@ -112,7 +115,7 @@ export async function checkShare(value: unknown, input: ShareCheck): Promise<Sha
   refuseUnless(same(manifest.environment.processor, input.environment.processor), "other-processor");
   refuseUnless(same(comparedEnvironment(manifest.environment), comparedEnvironment(input.environment)), "other-environment");
   checkGames(manifest, gamesOfShare(order, share));
-  checkOutcome(manifest, order);
+  checkOutcome(manifest, order, input.own);
   await checkFiles(manifest.parts, input.dir);
   return manifest;
 }
@@ -128,25 +131,31 @@ function checkGames({ games }: ShareManifest, asked: readonly number[]): void {
   refuseUnless(listed.length === mine.size, "game-missing");
 }
 
-function checkOutcome({ games, play }: ShareManifest, order: ShareOrder): void {
-  if (play.kind !== "native" || order.play.kind !== "native") return;
+function checkOutcome({ games, play }: ShareManifest, order: ShareOrder, own: OwnOrder): void {
+  if (play.kind !== "native" || order.play.kind !== "native" || own.play.kind !== "native") return;
   const { audit, extra_audit: extra, shadow } = play;
   refuseUnless(audit.mismatched === 0, "audit-difference");
   refuseUnless(extra === undefined || extra.mismatched === 0, "extra-audit-difference");
-  refuseUnless(order.play.audit.kind !== "full" || audit.checked === audit.eligible, "audit-incomplete");
   const played = new Set(games.played);
+  const setting = order.play.audit;
+  if (setting.kind === "full") refuseUnless(audit.checked === audit.eligible, "audit-incomplete");
+  // How many decisions a sampled game has is not in the manifest, but it has some.
+  else refuseUnless(audit.checked > 0 || !own.play.native_games.some((game) => game % setting.stride === 0 && played.has(game)), "audit-incomplete");
   const asked = order.play.shadow_games.filter((game) => played.has(game));
   refuseUnless(same([...shadow.replayed, ...shadow.reference_limit].sort((a, b) => a - b), asked), "shadow-not-as-ordered");
   refuseUnless(shadow.differing.length === 0, "shadow-difference");
 }
 
-/** How the records of a file of games are read, and which of them must carry a label. Every label found anywhere must be synthetic. */
-const FORMATS: Record<string, { records: (text: string) => string[]; labelled: (at: number) => boolean; label: (record: Labelled) => unknown }> = {
-  "episode/1": { records: (text) => [text], labelled: () => true, label: (record) => record.data_class },
-  "training-spool/2": { records: lines, labelled: (at) => at > 0, label: (record) => record.observation?.data_class }, // its first line is a header
-  "game-rows/1": { records: lines, labelled: () => false, label: () => undefined }, // seeds, policy ids and results: no team, no label
+const SPOOL = "training-spool/2";
+/** How the records of a file of games are read, and whether a record is one that needs no label or carries the right one. Every label found anywhere must be synthetic. */
+const FORMATS: Record<string, { records: (text: string) => string[]; labelled: (record: Labelled, at: number) => boolean }> = {
+  "episode/1": { records: (text) => [text], labelled: (record) => record.data_class === "synthetic" },
+  // The first line, and only that, is the header.
+  [SPOOL]: { records: lines, labelled: (record, at) => (at === 0 ? record.format === SPOOL : record.observation?.data_class === "synthetic") },
+  "game-rows/1": { records: lines, labelled: () => true }, // seeds, policy ids and results: no team, no label
 };
 interface Labelled {
+  format?: unknown;
   data_class?: unknown;
   observation?: { data_class?: unknown };
 }
@@ -201,7 +210,7 @@ function checkRecords(text: string, name: string): void {
     } catch {
       throw new ShareRefusedError("record-not-synthetic");
     }
-    refuseUnless(!foreign && record !== null && (!format.labelled(at) || format.label(record) === "synthetic"), "record-not-synthetic");
+    refuseUnless(!foreign && record !== null && format.labelled(record, at), "record-not-synthetic");
   });
 }
 
