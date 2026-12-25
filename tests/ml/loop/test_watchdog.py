@@ -481,6 +481,8 @@ code, commits = None, 0
 if faults.exists() and (left := json.loads(faults.read_text())):
     (code, commits), *left = left
     faults.write_text(json.dumps(left))
+while (run.parent / "waits").exists():
+    time.sleep(0.05)
 for g in range(1, int(args["--generations"]) + 1):
     if code is not None and commits == 0:
         print("areneon_ml.loop: a helper hangs", file=sys.stderr, flush=True)
@@ -976,6 +978,86 @@ def judged(host: Path) -> int:
 def outside(host: Path) -> Iterator[subprocess.Popen[bytes]]:
     with watching(host, lambda: judged(host) == 3, "none") as child:
         yield child
+
+
+def end_early(host: Path, *, crash: bool = False, all_at_once: bool = False) -> None:
+    """One start that is ended before it commits anything: in order, or by a kill it cannot see."""
+    (host / "waits").touch()
+    pids = host / "run/pids.json"
+    pids.unlink(missing_ok=True)
+
+    def playing() -> bool:  # and this watchdog has written its state: the last one's is dead
+        written = (host / "run.watch" / watchdog.WATCH).exists() and alive(state_of(host)["pid"])
+        return written and pids.exists() and pids.read_text().endswith("]")
+
+    with watching(host, playing, "0") as child:
+        if all_at_once:  # what a service manager and a machine that shuts down do
+            os.kill(json.loads(pids.read_text())[0], signal.SIGTERM)
+        os.kill(child.pid, signal.SIGKILL if crash else signal.SIGTERM)
+        child.wait(30)
+        assert child.returncode == (-signal.SIGKILL if crash else 128 + signal.SIGTERM)
+        wait_until(lambda: not any(map(alive, json.loads(pids.read_text()))))
+    (host / "waits").unlink()
+
+
+@pytest.mark.parametrize("all_at_once", [False, True])
+def test_a_run_that_is_ended_in_order_keeps_its_tries(host: Path, all_at_once: bool) -> None:
+    for _ in range(4):
+        end_early(host, all_at_once=all_at_once)
+    assert state_of(host)["tries"]["count"] == 0
+    assert start(host, "--forfeit-at", "0") == 0
+
+
+def test_a_run_whose_watchdog_is_killed_three_times_is_still_stopped(host: Path) -> None:
+    for _ in range(3):
+        end_early(host, crash=True)
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "no_progress"
+
+
+def test_an_end_in_order_takes_no_crash_back(host: Path) -> None:
+    for crash in (True, False, True, False, False):
+        end_early(host, crash=crash)
+    assert state_of(host)["tries"]["count"] == 2
+    faults(host, (4, 0), (4, 0))
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED  # the third
+    assert len(json.loads((host / "faults.json").read_text())) == 1
+
+
+@pytest.mark.parametrize(
+    ("ended", "count"), [(None, 0), (143, 0), (-signal.SIGTERM, 0), (4, 1), (137, 1), (0, 1)]
+)
+def test_only_a_run_that_still_played_is_ended_in_order(
+    tmp_path: Path, ended: int | None, count: int
+) -> None:
+    found, _ = watch(tmp_path, FakeChild())
+    found.tries = watchdog.Tries(0, 1)
+
+    def told(_seconds: float) -> None:
+        found.child.poll = lambda: ended  # type: ignore[method-assign]
+        raise SystemExit(143)
+
+    found.sleep = told
+    with pytest.raises(SystemExit):
+        found.run()
+    state = state_of(tmp_path)
+    assert state["tries"]["count"] == count
+    assert state["exit_code"] is None
+
+
+def test_an_end_while_a_generation_is_judged_does_not_call_it_judged(tmp_path: Path) -> None:
+    found, _ = watch(tmp_path, FakeChild())
+    found.tries = watchdog.Tries(0, 1)
+
+    def told() -> None:
+        found.judge.done = 7
+        raise SystemExit(143)
+
+    found._find = told  # type: ignore[method-assign]
+    with pytest.raises(SystemExit):
+        found.run()
+    state = state_of(tmp_path)
+    assert (state["judged_generation"], state["tries"]["count"]) == (0, 0)
 
 
 def test_a_stop_is_not_forgotten_when_the_watchdog_dies_while_it_ends_the_run(
