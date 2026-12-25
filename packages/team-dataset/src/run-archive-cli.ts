@@ -17,9 +17,10 @@
 //       would be lost, until everything is stored and read back, or until --anyway;
 //       a battle campaign that could still go on is given up only with --give-up-campaign. A machine that was replaced gets
 //       the answer superseded: another one has the run, and nothing more is stored from here
-//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only | --slim] [--to-generation N]
+//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only | --slim | --to-go-on] [--to-generation N]
 //       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
-//       --read-only only to look at it (the watchdog refuses to start it), with --slim also without the bulk files; with --to-generation to go back to an older generation
+//       --read-only only to look at it (the watchdog refuses to start it), with --slim also without the bulk files; with --to-go-on for a new
+//       machine: without the bulk files of generations the run will not read again, and without the export that needs them; with --to-generation to go back to an older generation
 //
 // `push` makes the same check first; `pull` needs a credential that may only read. The credentials come from this command's
 // environment only (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL,
@@ -82,7 +83,7 @@ const OPTIONS = {
   "evaluation-dataset": { type: "string", multiple: true },
 } as const;
 const CLAIM_OPTIONS = { "run-dir": { type: "string" }, for: { type: "string" }, bucket: { type: "string" } } as const;
-const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, slim: { type: "boolean" }, "to-generation": { type: "string" } } as const;
+const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, slim: { type: "boolean" }, "to-go-on": { type: "boolean" }, "to-generation": { type: "string" } } as const;
 
 function parsed<T>(parse: () => T): T {
   try {
@@ -92,11 +93,12 @@ function parsed<T>(parse: () => T): T {
   }
 }
 
-function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string; readOnly: boolean; slim: boolean; toGeneration?: number } {
-  const { "run-key": runKey, out, bucket, python, "read-only": readOnly, slim, "to-generation": to } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
+function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string; readOnly: boolean; slim: boolean; toGoOn: boolean; toGeneration?: number } {
+  const { "run-key": runKey, out, bucket, python, "read-only": readOnly, slim, "to-go-on": toGoOn, "to-generation": to } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
   if (runKey === undefined || out === undefined || bucket === undefined) throw new UsageError("--run-key, --out and --bucket are required");
+  if (toGoOn === true && (readOnly === true || slim === true)) throw new UsageError("--to-go-on is for a run that goes on, --read-only and --slim are only to look at one");
   if (to !== undefined && !GENERATION.test(to)) throw new UsageError("--to-generation is a generation number");
-  return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
+  return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, toGoOn: toGoOn === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
 function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean; giveUp: boolean; datasets: string[] } {

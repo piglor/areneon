@@ -433,7 +433,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | `push_silent` has a reason | Read what the push says (above) and start it again, as when a credential is renewed |
 | The machine was restarted, also by the provider | Started with the one command: both come back by themselves; if not, give it again. Started by hand: start the push again (step 5), it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
 | The heartbeat is older than five minutes | After the one command: `systemctl --user restart areneon-run-$RUN`. By hand: start the same watchdog command again. The run goes on from its last whole generation |
-| The machine is gone | Rent another, do step 3, make new credentials and give the one command of step 5. Without it: do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
+| The machine is gone | Rent another, do step 3, make new credentials and give the one command of step 5. Without it: do steps 3 and 4, pull the run there: the command of step 10 with `--to-go-on` in place of `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
 To stop a run yourself: after the one command, `.venv/bin/python -m scripts.stop_run --run-key "$RUN"` (step 5). Started by hand:
 `kill <the watchdog's process number>` (`pid` in `watch.json`). If your own supervisor starts it again, end that first. At most the
