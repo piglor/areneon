@@ -58,7 +58,7 @@ jobs:
           jq '.cells |= (.[:7] + [{cell_type: "code", source: [
             "for kept in (root / \".tmp\").glob(\"speed-test-two-units-*/**/*.json*\"):\n",
             "    name = kept.relative_to(root / \".tmp\")\n",
-            "    if not {\"episodes\", \"work\"} & set(name.parts):\n",
+            "    if not {\"episodes\", \"work\"} & set(name.parts) and tu.WEIGHTS not in name.parts[0]:\n",
             "        (HERE / \"records\" / name).parent.mkdir(parents=True, exist_ok=True)\n",
             "        (HERE / \"records\" / name).write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
           NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
@@ -73,6 +73,8 @@ jobs:
           jq -e '[.steps[].units[]] | length == 5 and all(.[]; .decisions > 0 and .wall_ms > 0 and .cpu_ms > 0 and .shadow_games > 0
             and .audit_checked > 0 and .audit_eligible > 0 and (.role_cpu_ms | length) > 0 and .check.queries > 0
             and .check.batching != null and .window[1] > .window[0] and .play_thread_busy_percent > 0)' first.json
+          # the service's full start check was seen, and in its first generation, not in the measured one
+          jq -e '[.steps[].units[]] | all(.[]; .full_check_of_the_run_seconds > 0 and .full_check_seconds == 0)' first.json
           jq -e '[.steps[].units[].phases] | all(.[]; .wave.seconds > 0 and .shadow.seconds > 0 and has("rescore") and has("audit_floor"))' first.json
           test -z "$(sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-two-units-*' -name '*.safetensors')"
       - name: one unit of the pair is killed, with the regimes batched together
@@ -104,10 +106,6 @@ jobs:
           grep -A1 -F '=== RESULT JSON BEGIN ===' third.log | tail -1 > third.json
           jq -e '.steps == {} and .without_result.single.void == "cut off at the time limit"' third.json
           jq -e '.without_result | del(.single) | length == 3 and all(.[]; .void == "left out: it would pass the time limit")' third.json
-      - name: the full start check was timed inside the warm generation
-        run: |
-          jq -c 'select(.process == "service")' "$RUNNER_TEMP"/runtime/records/speed-test-two-units-single/out/single/phases.jsonl
-          jq -e '.steps.single.units[0].full_check_seconds > 0' first.json
       - name: what the launcher said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +
