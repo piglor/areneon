@@ -6,7 +6,8 @@ export { classifyDifferences, type Consequence, consequenceOf, type DifferenceCl
 export { type BoundedExposure, boundedExposure, corpusBoundPpb, sumBounded } from "./bounded-exposure.ts";
 export { type Exposure, exposureOf, sumExposure } from "./exposure.ts";
 export { recordedBattleBackend, REFERENCE_LIMIT, runShadow, type ShadowInput, type ShadowReport, shadowCorpusId, ShadowError } from "./shadow.ts";
-export { adoptionBlockers, afterOwnModelCheck, afterShadow, clearTaint, type Decision, haltOnCanary, haltOnRowsDifference, newStanding, nextAttempt, restoreHistory, type Routed, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
+export { type GameEvidence, gameEvidence, joinEvidence, readShadowEvidence, SHADOW_EVIDENCE_FORMAT, ShadowEvidenceError, shadowEvidenceText } from "./shadow-evidence.ts";
+export { adoptionBlockers, afterOwnModelCheck, afterShadow, clearTaint, type Decision, haltOnCanary, haltOnHostFailure, haltOnRowsDifference, newStanding, nextAttempt, restoreHistory, type Routed, routeEntities, routeGame, setMode, type Shadowed, type Standing, StandingError } from "./standing.ts";
 export { foeEntities, type SheetRouteData, SheetRouteError, setEntities, sheetEntities } from "./sheet-route.ts";
 export { detailCounts, type GameRoute, gameEntities, NATIVE_ACTOR_PREFIXES, type PlanGame, type RouteCounts, routePlan, RoutePlanError, type RoutePlanInput } from "./route-plan.ts";
 export { type AttemptPlay, type AttemptRecord, DEFAULT_MAX_ATTEMPTS, GenerationAbort, type GenerationPorts, type GenerationResult, resumeStanding, type ResumeInput, runGeneration } from "./attempt-machine.ts";

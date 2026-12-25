@@ -236,6 +236,14 @@ export function haltOnCanary(standing: Standing, where: At): Standing {
 }
 
 /**
+ * The native host crashed, hung or answered something invalid: native play stops with a `mode` event of its own cause and the generation is played on
+ * Showdown. No game of the attempt was kept, so nothing is revoked or tainted. It lifts, as a canary's halt does, only by the owner's `setMode`.
+ */
+export function haltOnHostFailure(standing: Standing, where: At): Standing {
+  return { ...standing, mode: "showdown", events: append(standing.events, where, { kind: "mode", cause: "host_failure", backend_mode: "showdown" }) };
+}
+
+/**
  * A feature row the native probe answered differs from the pinned probe's. No row of the run says which other rows the same defect
  * reached, so every earlier generation with native games is tainted (one `taint` event, none when no generation is newly tainted) and
  * native play stops at once, as for a canary. Stricter than a difference of the battle shadow, which revokes entities and plays on.
