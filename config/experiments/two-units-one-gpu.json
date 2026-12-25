@@ -1,0 +1,40 @@
+{
+  "format": "two-units/1",
+  "question": "Does a second play process on the same GPU pay, and how many seconds of a generation's play do not shrink when it has fewer games?",
+  "steps": {
+    "single": { "expected_minutes": 15, "units": [{ "games": 768, "run_key": "two-units-whole" }] },
+    "pair": {
+      "expected_minutes": 14,
+      "units": [
+        { "games": 384, "run_key": "two-units-first" },
+        { "games": 384, "run_key": "two-units-second" }
+      ]
+    },
+    "half": { "expected_minutes": 12, "units": [{ "games": 384, "run_key": "two-units-first" }] },
+    "quarter": { "expected_minutes": 9, "units": [{ "games": 192, "run_key": "two-units-quarter" }] }
+  },
+  "order": ["single", "pair", "half", "quarter"],
+  "noise": {
+    "permille": 20,
+    "source": "Standard deviation of one warm generation's time, taken for every time measured here. Three warm native generations of 768 games in one earlier session on an L4 took 338, 348 and 354 seconds; for the same number of decisions they differ by less. It is not measured again in this session."
+  },
+  "gain": {
+    "limits_permille": [1200, 1600],
+    "readings": [
+      "One unit for each GPU.",
+      "Useful, but measure it on the machine meant for production before deciding.",
+      "Several units for each GPU are the first choice. Try more processors for each unit next."
+    ],
+    "note": "Decisions per second of two units together, divided by those of one unit with all processors. The limits are a judgement made before the run. Two units have half the processors each here, so a low gain does not rule out a gain with more processors."
+  },
+  "fixed_part": {
+    "widest_range_seconds": 100,
+    "units": 4,
+    "training_games": 2304,
+    "other_seconds": [130, 193],
+    "more_than_one_unit_seconds": 10,
+    "most_units": 8,
+    "full_check_every": 25,
+    "note": "A line through the times of 768, 384 and 192 games gives the seconds that stay when the games go to zero, with a 95% range. The shadow check, the audit floor and the re-score have smallest sizes that belong to a whole generation, so their time is taken off before the line is drawn and reported apart. The full start check of the inference service falls into the generation measured here, but into one of 25 in a long run: it is taken off too, and a 25th of it is added again. A generation of 2,304 games on N machines then takes the other seconds, the fixed seconds, and an N-th of the rest. A machine is added while 1% more money buys at least 1% less time. Four machines pay when the rule reaches four at both ends of the range, and do not pay when it stays below four at both ends. In every other case, and always when the range is wider than 100 seconds, the result is: not decided. 100 seconds is about half of the 190 seconds that lie between the two cases to be told apart."
+  }
+}
