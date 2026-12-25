@@ -33,7 +33,7 @@ from typing import Any
 
 from areneon_contracts.backend_admission import read_backend_admission_lines_hashed
 
-from scripts import learning_rate_pilot, native_profile, run_host, start_run
+from scripts import learning_rate_pilot, native_profile, run_host, run_status, start_run
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = "config/training/colab-speed-test-inputs.json"
@@ -52,8 +52,6 @@ TIMED = 2
 MAX_MOVES = 9
 #: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
 NATIVE_PLAY, MICRO_BATCH = "colab-l4-v3", 256
-#: USD an hour of the machine the trial is planned for, read on 2026-12-23.
-PRICE = 0.53
 #: The sizes that are open: games of a generation, generations of each run.
 SIZES = ((768, 40), (2304, 40), (768, 120))
 
@@ -362,7 +360,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     begin.add_argument("run", choices=RUNS)
     begin.add_argument("--learner-micro-batch", type=_count, default=MICRO_BATCH)
     last = commands.add_parser("result", help="what the experiment would cost")
-    last.add_argument("--price", type=_positive, default=PRICE, help="of the machine, an hour")
+    last.add_argument("--price", type=run_status.price, default="", help=run_status.PRICE_HELP)
     last.add_argument("--money", type=_positive, help="the most it may cost; without it no verdict")
     last.add_argument(
         "--size", type=size, action="append", help="GAMESxGENERATIONS in place of the three"
