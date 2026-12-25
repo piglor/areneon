@@ -549,8 +549,15 @@ def _add_owner_and_scripted_parsers(commands: Any) -> None:
     _add_best_response_parser(commands)
 
 
+class _WholeNames(argparse.ArgumentParser):
+    """A parser, and its commands' parsers, that take no shortened option for the whole one."""
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        super().__init__(*args, **{"allow_abbrev": False, **options})
+
+
 def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
-    parser = argparse.ArgumentParser(prog="areneon_ml.loop")
+    parser = _WholeNames(prog="areneon_ml.loop")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_run(commands)
     share = commands.add_parser(
