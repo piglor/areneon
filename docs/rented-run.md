@@ -243,6 +243,15 @@ bucket until you decide.
 
   Write down the manifest hash it prints. It is the only proof that the machine gets what you published.
 
+  To start the run with one command later, on this machine or on a new one ("With one command" in step 5), publish the way it is
+  started too: add this to the end of the command. After `--` come the start options of step 5 without `--config`, `--limits`, `--run-dir`
+  and `--generations`. `--declaration` is for a run of the sheet experiment only.
+
+  ```bash
+    --generations <GENERATIONS> --limits limits-<run_key>.json --declaration declaration.json \
+    -- --native-play <name> --learner-micro-batch <256 or 64>
+  ```
+
 ## 3. Rent and set up
 
 - [ ] **[owner]** Rent the machine. At once, set the provider's own limit on runtime or spending. Log in by ssh key only,
@@ -283,6 +292,9 @@ bucket until you decide.
   # AWS_DEFAULT_REGION='auto'          one to a line
   ```
 
+  Write nothing else into it, and no `export` before a name. The commands below refuse any other file. They name the line,
+  and never show what is in it.
+
 - [ ] In every shell from here on:
 
   ```bash
@@ -290,7 +302,7 @@ bucket until you decide.
   NODE_BIN=$(.venv/bin/python -c 'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])')
   export PATH="$NODE_BIN:$PATH"
   RUN=<run_key>
-  with() ( set -a; . "$1"; set +a; shift; "$@" )      # a credential for one command only
+  with() { python3 -m scripts.with_credentials "$@"; }      # a credential for one command only
   ```
 
 - [ ] Fetch the inputs, then delete that credential file:
@@ -346,7 +358,48 @@ bucket until you decide.
 - [ ] With K above 1, do the same for the next run. With K = 1, start the next run when this one has ended and step 7
   allows it. All runs stay on this machine: the final matches need them.
 
-A watchdog that dies is not started again by this. To have that done for you, start the same line as a systemd service or, in a
+### With one command
+
+When the inputs were published with the way the run is started (step 2), this does the fetch of step 4 and all of step 5. It
+needs the two credential files of step 4 and nothing else from there. Afterwards delete `~/inputs-<run_key>.env`:
+
+```bash
+cd ~/areneon
+RUN=<run_key>
+.venv/bin/python -m scripts.continue_run --run-key "$RUN" --manifest-hash <the hash of step 2> \
+  --inputs-bucket <inputs bucket> --results-bucket <results bucket>
+```
+
+It fetches the inputs if they are not here. If the results bucket holds a part of the run and this machine has none, it
+pulls it. Then it checks the start and starts the run and its push as two services, which start again after a crash and when the
+machine restarts. Give the same command
+
+- on the first machine;
+- **on a new machine, when the old one is gone** (after step 3, with new credentials);
+- after a restart, if the services did not come back.
+
+`--generations 12` ends the run earlier; give the command again without it to go on. `--no-service` starts nothing and prints the two
+commands, for a machine without systemd. When the results credential was renewed: `systemctl --user restart areneon-push-$RUN`.
+
+**To stop the run for good.** This ends the work, not the rent: the machine costs money until its owner destroys it at the
+provider. The same holds when the run stops at a limit or is finished.
+
+```bash
+.venv/bin/python -m scripts.stop_run --run-key "$RUN"
+```
+
+It ends the run and the push, stores what was finished, and says when that is done. Nothing starts again by itself then, also not when
+the machine restarts. The one command goes on with the run later.
+
+**Only one machine may play a run.** The command refuses to go on where the bucket is ahead of this machine, because another one then
+went on with the run. It cannot see a machine that plays but has stored nothing new yet, so end the old one first.
+
+After a stop of the watchdog it does not go on by itself: accept the stop first (step 6). This command has not run on a rented
+machine yet; try it on a trial run.
+
+### By hand
+
+These notes are for a run started with the steps above "With one command". A watchdog that dies is not started again then. To have that done for you, start the same line as a systemd service or, in a
 container, in a loop: "Run it under a supervisor" in `docs/run-watchdog.md`.
 
 To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only what the results bucket has
@@ -361,22 +414,25 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
   ```bash
   cat ".tmp/runs/$RUN.watch/watch.json"          # heartbeat_unix is fresh, push_silent is null, used_seconds
   tail -n 3 ".tmp/runs/$RUN.watch/watchdog.log" ".tmp/push-$RUN.log"
+  journalctl --user -u "areneon-push-$RUN" -n 3   # instead of push-$RUN.log, after the one command
   head -c 200 ".tmp/runs/$RUN.push/state.json"   # confirmed_generation goes up
   ```
 
-- [ ] **[owner]** Before the results credential ends, make a new one, put it into `~/results-$RUN.env`, end the push with
-  `kill <pid>` (in `.tmp/runs/$RUN.push/heartbeat.json`) and start it again.
+- [ ] **[owner]** Before the results credential ends, make a new one, put it into `~/results-$RUN.env` and start the
+  push again. After the one command: `systemctl --user restart areneon-push-$RUN`. By hand: end the push with `kill <pid>` (in
+  `.tmp/runs/$RUN.push/heartbeat.json`) and give its command again.
 
 | What you see | What to do |
 | --- | --- |
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on with the command that `.venv/bin/python -m scripts.run_status` prints, once the cause is dealt with, or go to step 7 |
-| `push_silent` has a reason | Read the push's log, start the push again |
-| The machine was restarted, also by the provider | Start the push again (step 5): it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
-| The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
-| The machine is gone | Rent another, do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
+| `push_silent` has a reason | Read what the push says (above) and start it again, as when a credential is renewed |
+| The machine was restarted, also by the provider | Started with the one command: both come back by themselves; if not, give it again. Started by hand: start the push again (step 5), it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
+| The heartbeat is older than five minutes | After the one command: `systemctl --user restart areneon-run-$RUN`. By hand: start the same watchdog command again. The run goes on from its last whole generation |
+| The machine is gone | Rent another, do step 3, make new credentials and give the one command of step 5. Without it: do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
-To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
-played is lost.
+To stop a run yourself: after the one command, `.venv/bin/python -m scripts.stop_run --run-key "$RUN"` (step 5). Started by hand:
+`kill <the watchdog's process number>` (`pid` in `watch.json`). If your own supervisor starts it again, end that first. At most the
+generation being played is lost.
 
 **Is a run that went on elsewhere still the same run?** Nothing is lost: it starts from the exact weights, optimiser state
 and random numbers of its last stored generation, and refuses to start when their hash is not the stored one. After that the
@@ -391,8 +447,10 @@ same.) The run is still valid, but the hashes of its later generations are no pr
 
 ## 7. End a run
 
-- [ ] After a stop by the watchdog or the last generation the push ends by itself. After you stopped the run yourself it
-  goes on waiting: end it with `kill <pid>`, the number in `.tmp/runs/$RUN.push/heartbeat.json`. Otherwise the next command
+**The end of a run is not the end of the rent.** The machine costs money until its owner destroys it at the provider.
+
+- [ ] After a stop by the watchdog, after the last generation and after `scripts.stop_run` the push has ended by itself. After
+  you stopped a run by hand it goes on waiting: end it with `kill <pid>`, the number in `.tmp/runs/$RUN.push/heartbeat.json`. Otherwise the next command
   says `push_running`.
 - [ ] The machine must say that it may go. `"release":true` with no losses is the only good answer:
 
@@ -503,7 +561,7 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
 
   ```bash
   RUN=<run_key>
-  with() ( set -a; . "$1"; set +a; shift; "$@" )
+  with() { python3 -m scripts.with_credentials "$@"; }
   with ~/home-$RUN.env node packages/team-dataset/scripts/run-archive.ts pull --run-key "$RUN" --out "runs/$RUN" --bucket <results bucket> --slim
   ```
 

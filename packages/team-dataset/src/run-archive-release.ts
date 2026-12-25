@@ -30,7 +30,7 @@ export interface ReleaseInput {
 }
 
 /** The processes the watchdog's state names: itself and the leader of the run. */
-function processes(run: ArchivedRun): number[] {
+export function processes(run: ArchivedRun): number[] {
   const path = join(watchDir(run.dir), "watch.json");
   if (!existsSync(path)) return [];
   try {
