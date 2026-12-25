@@ -86,6 +86,8 @@ const commandOf = (pid: number): string => {
 };
 const alive = (seen: readonly Seen[]): Seen[] => seen.filter(({ pid, command }) => command !== "" && commandOf(pid) === command);
 const isService = (seen: Seen): boolean => seen.command.includes("areneon_ml.native_play.service");
+/** A play process that another one started. */
+const isUnit = (seen: Seen): boolean => seen.command.includes("play-generation.ts") && !seen.command.includes("--native-units");
 const isPlayWorker = (seen: Seen): boolean => seen.command.startsWith(worker as string);
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
@@ -116,8 +118,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(code, stderr).toBe(0);
   };
   /** Starts a run and waits until its second generation is in play on the service; the processes of the driver then. */
-  const intoGenerationTwo = async (runDir: string): Promise<ReturnType<typeof start> & { seen: Seen[] }> => {
-    const started = start(runDir);
+  const intoGenerationTwo = async (runDir: string, ...extra: string[]): Promise<ReturnType<typeof start> & { seen: Seen[] }> => {
+    const started = start(runDir, extra);
     const deadline = Date.now() + 900_000;
     while (!existsSync(join(runDir, "generations", `.${gen(2)}.partial`))) {
       if (started.child.exitCode !== null) throw new Error(`the run ended before its second generation: ${(await started.ended).stderr}`);
@@ -247,6 +249,91 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     await run(killed);
     sameRun(killed);
     expect(gates(killed).slice(before)).toEqual(["2 full", "3 probe"]);
+  }, 1_800_000);
+
+  /** Waits until both shares of the second generation are in play, each unit's service reloaded; the units of the driver then. */
+  const intoSharesOfTwo = async (runDir: string): Promise<Awaited<ReturnType<typeof intoGenerationTwo>> & { units: Seen[] }> => {
+    const started = await intoGenerationTwo(runDir, "--native-units", "2");
+    const partial = join(runDir, "generations", `.${gen(2)}.partial`);
+    const given = (): number => {
+      try {
+        return readdirSync(partial, { recursive: true, encoding: "utf8" }).filter((name) => /units\/exchange\/shares\/2\/1\/\d+\/0\/files\/episodes$/.test(name)).length;
+      } catch {
+        return 0; // a file went while the tree was read
+      }
+    };
+    for (const deadline = Date.now() + 300_000; given() < 2; await pause(5)) {
+      if (started.child.exitCode !== null || Date.now() > deadline) throw new Error(`the shares were never played: ${started.child.exitCode === null ? "too slow" : (await started.ended).stderr}`);
+    }
+    const seen = below(started.child.pid as number);
+    return { ...started, seen, units: seen.filter(isUnit) };
+  };
+  interface PlayedByUnits {
+    committed_attempt: number;
+    events: { kind: string; cause: string; attempt: number }[];
+    units: { attempt: number; share: number; unit: number; issued: number; summary: unknown }[];
+  }
+  const summaryOf = (runDir: string, generation: number): PlayedByUnits => json<PlayedByUnits>(runDir, "native", `${gen(generation)}.json`);
+
+  it("gives the same bytes when several play units share every generation, and their number changes at a new start", async () => {
+    const shared = join(dir, "units");
+    const first = await start(shared, ["--native-units", "3"], service, 1).ended;
+    expect(first.code, first.stderr).toBe(0);
+    await run(shared, "--native-units", "2");
+    sameRun(shared);
+    for (const [g, units] of [[1, 3], [2, 2], [3, 2]] as const) {
+      const found = summaryOf(shared, g);
+      expect([found.committed_attempt, found.events], gen(g)).toEqual([1, []]);
+      expect(found.units.map(({ share, issued }) => [share, issued]).sort(), gen(g)).toEqual(Array.from({ length: units }, (_, share) => [share, 1]));
+    }
+    // Each unit has a service of its own for its whole life.
+    expect(new Set(serviceStarts(shared)).size).toBe(3 + 2);
+  }, 1_800_000);
+
+  it("gives the same bytes when a play unit is killed while it plays its share, and leaves no process behind", async () => {
+    const lost = join(dir, "lost-unit");
+    const { ended, seen, units } = await intoSharesOfTwo(lost);
+    expect(units).toHaveLength(2);
+    process.kill((units[0] as Seen).pid, "SIGKILL");
+    const { code, stderr } = await ended;
+    expect(code, stderr).toBe(0);
+    sameRun(lost);
+    const found = summaryOf(lost, 2);
+    expect(found.committed_attempt).toBe(1);
+    expect(found.units.map(({ issued }) => issued).sort()).toEqual([1, 2]);
+    await goneSoon(seen);
+  }, 1_800_000);
+
+  it("gives the same bytes when the process that started the units is killed: they end with it, and a new start plays the generation again", async () => {
+    const orphans = join(dir, "orphan-units");
+    const { ended, seen, units } = await intoSharesOfTwo(orphans);
+    const [launcher] = seen.filter(({ command }) => command.includes("play-generation.ts") && command.includes("--native-units"));
+    expect(units).toHaveLength(2);
+    process.kill((launcher as Seen).pid, "SIGKILL");
+    expect((await ended).code).toBe(4);
+    await goneSoon(seen);
+    await run(orphans, "--native-units", "2");
+    sameRun(orphans);
+  }, 1_800_000);
+
+  it("completes the generation on Showdown when the inference service of one unit dies in its share, says so and goes on", async () => {
+    const failed = join(dir, "failed-unit");
+    const { ended, seen, units } = await intoSharesOfTwo(failed);
+    const hosts = below((units[0] as Seen).pid).filter(isService);
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const { pid } of hosts) process.kill(pid, "SIGKILL");
+    const { code, stderr } = await ended;
+    expect(code, stderr).toBe(0);
+    const found = summaryOf(failed, 2);
+    expect(found.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
+    expect(found.committed_attempt).toBe(2);
+    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(failed, "generations", gen(g), "league-run.json").native.native_games);
+    expect(nativeGames[0]).toBeGreaterThan(0);
+    expect(nativeGames.slice(1)).toEqual([0, 0]);
+    // The generation before it is the one of the run that nothing happened to.
+    const [ours, theirs] = [persistent, failed].map((runDir) => filesOf(join(runDir, "generations", gen(1)))) as [Map<string, Buffer>, Map<string, Buffer>];
+    for (const [name, bytes] of ours) if (!SERVICE_FILES.includes(name)) expect(theirs.get(name)?.equals(bytes), name).toBe(true);
+    await goneSoon(seen);
   }, 1_800_000);
 
   it("plays nothing with a program that is not the worker, and leaves no process behind", async () => {
