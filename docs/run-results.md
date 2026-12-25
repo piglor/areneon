@@ -52,7 +52,9 @@ node packages/team-dataset/scripts/run-archive.ts claim --run-dir .tmp/inputs/my
 ```
 
 which a new machine gives before it pulls the run (`scripts/continue_run.py` does it for you). Only this command takes a run over from
-another machine: a `push` or `release` from a copy without a claim, such as a pulled run at home, stores nothing and says `not_claimed`. `--run-dir` is a directory with the
+another machine: a `push` or `release` from a copy without a claim, such as a pulled run at home, stores nothing and says `not_claimed`. So
+does `push-evaluations`: results stored from a copy would make the machine's own next results be refused. Leave such results at home, or, if no machine
+plays the run any more, give `claim` first. `--run-dir` is a directory with the
 run config, `--for` is where the run is or will be. The machine keeps its claim in `<run-dir>.claim.json`; the same command given
 again changes nothing.
 
@@ -110,7 +112,9 @@ node packages/team-dataset/scripts/run-archive.ts push-evaluations --run-dir .tm
 
 With `--follow` it goes on, and stores each result by itself about two minutes after its last change, until it is ended or
 another machine has claimed the run. The one command of `docs/rented-run.md` starts it as a service. The plateau matches wait until
-the run has ended. What it refuses it says once in its log, so `release` is still the question to ask before a machine goes.
+the run has ended. A battle campaign that is ended every hour (`docs/rented-run.md`) is stored early in its pauses of 300 seconds; an upload that is not
+through after 240 is cut off and tried again in the next one. A dataset that cannot be read yet is tried ten times, a minute
+apart, and again when it changes. What the command refuses it says once in its log, so `release` is still the question to ask before a machine goes.
 
 It stores `<run-dir>.progress/`, `<run-dir>.progress-<word>/` and `<run-dir>.plateau/`, each with its log of looks, and reads
 them back. **Results in any other directory are not found**, so give `--progress-dir` such a name. A second call stores

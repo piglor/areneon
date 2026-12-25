@@ -1,17 +1,19 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { InMemoryObjectStore } from "@areneon/object-store";
+import type { InMemoryObjectStore, ObjectStore } from "@areneon/object-store";
 import { jcs, type Json } from "@areneon/showdown-bridge";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUCKET, ENV_TOKEN } from "../../object-store/test/support.ts";
 import { PAIR_ACTOR_FORFEIT, QUEUED_SWITCH_OFFERED, UNPLAYABLE_ENGINE_ERROR } from "../src/native-campaign.ts";
 import { assertPairHealthReport, readPairCampaignState } from "../src/pair-campaign-files.ts";
-import { evaluationKey, openRun, RunArchiveError, sha256Of, walk } from "../src/run-archive.ts";
+import { evaluationKey, evaluationsPrefix, openRun, RunArchiveError, sha256Of, walk } from "../src/run-archive.ts";
+import { takeClaim } from "../src/run-archive-claim.ts";
 import { runArchiveCli } from "../src/run-archive-cli.ts";
 import { runArchiveDeleteCli } from "../src/run-archive-delete.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
 import type { CampaignPorts } from "../src/run-archive-campaign.ts";
 import { pushEvaluation, storedEvaluations } from "../src/run-archive-evaluation.ts";
+import { storeUntil } from "../src/run-archive-pause.ts";
 import { pullRun } from "../src/run-archive-pull.ts";
 import { lockFile, pushCommitted } from "../src/run-archive-push.ts";
 import { CONFIG_HASH, DATASET_HASH, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig, watchState } from "./run-archive-support.ts";
@@ -384,5 +386,99 @@ describe("storing the battle campaign of a run's pair", () => {
     const offered = changed(UNPLAYABLE, { unplayable: { phase: "record", engine_error: QUEUED_SWITCH_OFFERED } });
     campaign({ "shards/shard-0.jsonl": lines(BATTLE, forfeited, offered, different), "shards/shard-1.jsonl": lines(bare), "shards/shard-3.jsonl": lines(changed(BATTLE, { source: changed(SOURCE, { actor_mix: changed(SOURCE.actor_mix as Rec, { draws: "pair-campaign" }) }) })), "shards/shard-2.jsonl": "", "pair-tests.json": JSON.stringify({ format: "pair-tests/1", policy_id: IDENTITY.policy_id }) });
     expect(await code()).toBe("none");
+  });
+});
+
+describe("following a campaign that is ended every hour and goes on after a pause of 300 seconds", () => {
+  const list = (): string => join(at, "files.json");
+  /** As if the campaign had ended so many seconds ago. */
+  const endedAgo = (seconds: number): void => utimesSync(list(), Date.now() / 1000 - seconds, Date.now() / 1000 - seconds);
+  const stored = async (): Promise<number> => (await store.list(evaluationsPrefix(RUN_KEY))).length;
+  let said: string[];
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    said = [];
+    campaign({}, { state: "stopped" });
+    await takeClaim(store, await openRun(dir));
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  /** Look once for each function, called after the look; then end. */
+  async function follow(rounds: readonly (() => unknown)[], use: InMemoryObjectStore = store): Promise<void> {
+    let round = 0;
+    const sleep = async (): Promise<void> => {
+      await rounds[round]?.();
+      round += 1;
+      if (round === rounds.length) throw new Error("enough");
+    };
+    const unwanted = (): never => {
+      throw new Error("not used here");
+    };
+    await runArchiveCli(["push-evaluations", "--run-dir", dir, "--bucket", BUCKET, "--follow"], {
+      env: ENV_TOKEN, openStore: () => use, deleteIsDenied: () => Promise.resolve(true), provenance: unwanted, sheetConfig: unwanted, alive: () => false, sleep, syntheticDataset: unwanted,
+      syntheticTeams: () => new Set(TEAMS), out: (line) => said.push(line), err: (line) => said.push(line),
+    });
+    expect(round).toBe(rounds.length);
+  }
+
+  it("cuts an upload off while the pause still lasts, gives the campaign its lock back, and tries again in the next pause", async () => {
+    let hangs = true;
+    let tried = 0;
+    const slow = Object.assign(Object.create(store) as InMemoryObjectStore, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: (key: string, body: Uint8Array): Promise<void> => {
+        tried += 1;
+        if (!hangs) return store.putIfAbsent(key, body);
+        void Promise.resolve().then(() => vi.advanceTimersByTime(120_000)); // the network takes its time
+        return new Promise(() => undefined);
+      },
+    });
+    endedAgo(140);
+    const free = (): void => {
+      const unlock = lockFile(join(at, ".lock"));
+      expect(unlock).not.toBeNull();
+      unlock?.();
+    };
+    await follow([
+      () => undefined, // seen
+      () => (expect(tried).toBe(1), free(), expect(said.join()).toContain("was cut off, so that the campaign can go on")),
+      () => (expect(tried).toBe(1), (hangs = false)), // too late in this pause to begin again
+      () => (expect(tried).toBe(1), campaign({ "shards/shard-1.jsonl": lines(BATTLE) }, { state: "stopped" }), endedAgo(1)), // an hour later
+      () => undefined, // seen
+      async () => expect(await stored()).toBe(1),
+    ], slow);
+    expect(said.at(-2)).toContain("the evaluation results in campaign are in the bucket");
+  });
+
+  it("does not begin late in the pause, but does when the pause is over and nobody went on", async () => {
+    endedAgo(200);
+    await follow([
+      () => undefined,
+      async () => expect(await stored()).toBe(0),
+      async () => (expect(await stored()).toBe(0), vi.advanceTimersByTime(170_000)),
+      async () => expect(await stored()).toBe(1),
+    ]);
+  });
+
+  it("asks the store for nothing once the time is over, and passes everything on before", async () => {
+    const calls = (use: ObjectStore): Promise<unknown>[] => {
+      const key = evaluationKey(RUN_KEY, "campaign", 0);
+      return [use.putIfAbsent(key, Buffer.from("x")), use.get(key), use.head(key), use.list(evaluationsPrefix(RUN_KEY)), use.overwriteCurrent(Buffer.from("x"))];
+    };
+    const asked: string[] = [];
+    const answers = (name: string) => (): Promise<string> => (asked.push(name), Promise.resolve(name));
+    const all = ["putIfAbsent", "get", "head", "list", "overwriteCurrent"];
+    const counting = Object.fromEntries(all.map((name) => [name, answers(name)])) as unknown as ObjectStore;
+    expect(await Promise.all(calls(storeUntil(counting, Date.now() + 1000)))).toEqual(all);
+    asked.length = 0;
+    for (const { status } of await Promise.allSettled(calls(storeUntil(counting, Date.now())))) expect(status).toBe("rejected");
+    expect(asked).toEqual([]);
+  });
+
+  it("gives a campaign that will not go on by itself all the time it needs", async () => {
+    campaign({}, { state: "passed" });
+    endedAgo(200);
+    await follow([() => undefined, async () => expect(await stored()).toBe(1)]);
   });
 });
