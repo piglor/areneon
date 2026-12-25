@@ -17,9 +17,10 @@ import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
-import { forgetRoot, readRootOnce, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { forgetRoot, readRootOnce, unitDevices, unitsHost, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 import { activeFormatSample, battleBackendOf, type ShareOrder } from "@areneon/showdown-bridge";
 import { ownNativeOrder } from "../src/native-share.ts";
+import type { PlayUnits, UnitsGeneration } from "../src/native-units.ts";
 import { localExchange } from "../src/share-exchange.ts";
 
 const engine = loadEngine();
@@ -385,6 +386,43 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(ask("refused", "native", { native_wave: undefined })).rejects.toThrow("a play unit plays its native shares with --native-wave");
   }, 300_000);
 
+  it("leaves the games of a generation to the play units, and plays none itself", async () => {
+    stub();
+    const asked: UnitsGeneration[] = [];
+    const base = wave(withBackend, mkdtempSync(join(tmpdir(), "areneon-native-run-units-")));
+    dirs.push(base.out);
+    const handle = { generation: (play: UnitsGeneration) => (asked.push(play), { shares: 2, pair: play.pair, code_commit: play.code_commit, failures: () => Promise.resolve([]), order: () => Promise.reject(new Error("the order arrived")) }) };
+    const early = { handle, cancel: () => Promise.resolve() };
+    await expect(nativeRunnerWith({ audit: auditPort() })({ ...base, native_wave: { workers: 2, units: 2 }, early } as never)).rejects.toThrow("the order arrived");
+    expect(asked).toMatchObject([{ generation: 1, out: base.out, pair: { of_generation: 0, preview: PAIR.preview, battle: PAIR.battle }, state: { last_committed: 0 } }]);
+  }, 120_000);
+
+  it("starts the play units with a device, a part of the threads and the processors each", async () => {
+    const commands: string[][] = [];
+    const run = { run_dir: "/r", worker_python: "python3", unit_command: (kind: string, threads: number) => (commands.push([kind, String(threads)]), ["/nonexistent/program"]) };
+    const order = { generation: 1, attempt: 1, shares: 1, play: { kind: "native" } } as ShareOrder;
+    const lose = async (host: PlayUnits, writers?: number): Promise<void> => {
+      const out = mkdtempSync(join(tmpdir(), "areneon-native-run-units-"));
+      dirs.push(out);
+      const play = { generation: 1, out, pair: { of_generation: 0, ...PAIR }, policy_id: "p", routed_policy_id: "r", code_commit: "c", state: { last_committed: 0, writers } };
+      await expect(host.generation(play).collect(order, {} as never)).rejects.toThrow("lost 5 times");
+    };
+    const factory = nativeRunnerWith({}).run_host as NonNullable<ReturnType<typeof nativeRunnerWith>["run_host"]>;
+    await lose(factory({ workers: 2, units: 2, unit_threads: 60 }, run as never) as PlayUnits);
+    // A part that is too small for the writers and the routed processes is made as large as they need.
+    await lose(unitsHost({ workers: 2, units: 16, routed: 2 }, run as never, {}, []), 4);
+    expect(commands.map(([kind]) => kind)).toEqual(Array.from({ length: 10 }, () => "native"));
+    expect(commands[0]?.[1]).toBe("30");
+    expect(threadBudget({ writers: 4, routed: 2, total: Number(commands[5]?.[1]) }).rust).toBe(1);
+  }, 120_000);
+
+  it("gives every unit its own device of those the run may use", () => {
+    expect(unitDevices(2, {})).toEqual(["0", "1"]);
+    expect(unitDevices(2, { CUDA_VISIBLE_DEVICES: "" })).toEqual(["", ""]);
+    expect(unitDevices(2, { CUDA_VISIBLE_DEVICES: "3, GPU-ab,5" })).toEqual(["3", "GPU-ab"]);
+    expect(() => unitDevices(2, { CUDA_VISIBLE_DEVICES: "3" })).toThrow("fewer devices than the run has play units");
+  });
+
   it("names the host command it needs, and refuses one that is not a JSON list of strings", async () => {
     stub();
     vi.stubEnv("ARENEON_AUDIT_COMMAND", JSON.stringify(["audit-digest"]));
@@ -431,7 +469,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const ids = { preview: "a".repeat(64), battle: "b".repeat(64) };
     host.warm?.(ids);
     const began = await host.begin({ generation: 1, ...ids });
-    expect(began.served.preview).toMatch(/^[0-9a-f]{64}$/);
+    expect(began.served?.preview).toMatch(/^[0-9a-f]{64}$/);
     const kinds: string[] = [];
     for await (const event of (began.handle as { play(r: unknown): AsyncIterable<{ kind: string }> }).play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) kinds.push(event.kind);
     expect(kinds).toEqual(["record", "record", "done"]);

@@ -553,7 +553,9 @@ def test_early_loading_is_for_natively_played_games_and_off_by_default(
     native = ("--backend-ledger", str(ledger), UNAUDITED)
     main(run(config, tmp_path / "s", 1, *native))
     main(run(config, tmp_path / "t", 1, *native, "--early-load-workers", "4"))
-    assert seen == [(0, 4096), (4, 4096)]
+    file = str(ROOT / "config/learner/colab-l4-shared-v1.json")
+    main(run(config, tmp_path / "u", 1, *native, "--learner-profile", file))
+    assert seen == [(0, 4096), (4, 4096), (4, 4096)]
     assert (built[1]["early_load_workers"], built[1]["early_load_mb"]) == (4, 4096)
 
 
