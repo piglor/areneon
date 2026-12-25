@@ -251,19 +251,19 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(gates(killed).slice(before)).toEqual(["2 full", "3 probe"]);
   }, 1_800_000);
 
-  /** Waits until both shares of the second generation are given out; the units of the driver then. */
+  /** Waits until both shares of the second generation are in play, each unit's service reloaded; the units of the driver then. */
   const intoSharesOfTwo = async (runDir: string): Promise<Awaited<ReturnType<typeof intoGenerationTwo>> & { units: Seen[] }> => {
     const started = await intoGenerationTwo(runDir, "--native-units", "2");
     const partial = join(runDir, "generations", `.${gen(2)}.partial`);
     const given = (): number => {
       try {
-        return readdirSync(partial, { recursive: true, encoding: "utf8" }).filter((name) => /units\/exchange\/issues\/2\/1\/\d+\/0\.json$/.test(name)).length;
+        return readdirSync(partial, { recursive: true, encoding: "utf8" }).filter((name) => /units\/exchange\/shares\/2\/1\/\d+\/0\/files\/episodes$/.test(name)).length;
       } catch {
         return 0; // a file went while the tree was read
       }
     };
     for (const deadline = Date.now() + 300_000; given() < 2; await pause(5)) {
-      if (started.child.exitCode !== null || Date.now() > deadline) throw new Error(`the shares were never given out: ${started.child.exitCode === null ? "too slow" : (await started.ended).stderr}`);
+      if (started.child.exitCode !== null || Date.now() > deadline) throw new Error(`the shares were never played: ${started.child.exitCode === null ? "too slow" : (await started.ended).stderr}`);
     }
     const seen = below(started.child.pid as number);
     return { ...started, seen, units: seen.filter(isUnit) };
