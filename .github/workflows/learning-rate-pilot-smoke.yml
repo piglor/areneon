@@ -69,6 +69,7 @@ jobs:
           cat cut.log
           if grep -F 'stored generation 2,' cut.log; then echo "it was cut off too late to prove anything" >&2; exit 1; fi
           run=$(sudo find areneon/.tmp/learning-rate-pilot/smoke -mindepth 1 -maxdepth 1 -name 'rate-pilot-rising-6101-*')
+          test -n "$run"
           sudo test -d "$run/run"
           sudo rm -rf "$run"
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 "${notebook[@]}" 2>&1 | tee rising.log
