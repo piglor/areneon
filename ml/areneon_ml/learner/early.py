@@ -53,7 +53,8 @@ from areneon_ml.parent_death import set_pdeathsig
 
 #: The first line of a file the play side leaves names this format (``training-loader.ts``).
 SPOOL_FORMAT = "training-spool/2"
-#: How long a worker goes on before it looks for finished Episodes again. A look lists all of them:
+#: How long a worker that found nothing new waits before it looks for finished Episodes again (after
+#: one that did, it looks once more as soon as it is done with them). A look lists all of them:
 #: about 14 ms of processor time at 3,840 Episodes, 56 ms at 16,000.
 LOOK_SECONDS = 1.0
 #: A worker that has not answered after this long is ended and its Episodes are read as before.
