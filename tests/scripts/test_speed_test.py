@@ -550,6 +550,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "generation": 2,
         "sheet_blocks": sheets,
         "learner_passes": {"battle": {"store": "held"}},
+        "early_load": {"episodes": 9, "used": 8},
         "peak_accelerator_memory_bytes": 5,
         "peak_accelerator_reserved_bytes": 6,
         "device_memory_at_end": {"in_use": 7, "total": 8},
@@ -561,6 +562,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
     [facts, second] = st.learner_facts(tmp_path)["generations"]
     assert facts["audit"] is None and second["audit"]["checked"] == 50
     assert facts["passes"] is None and second["passes"] == {"battle": {"store": "held"}}
+    assert facts["early_load"] is None and second["early_load"]["used"] == 8
     assert second["memory"] == {
         "peak_accelerator_memory_bytes": 5,
         "peak_accelerator_reserved_bytes": 6,

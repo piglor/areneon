@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import torch
 from areneon_contracts.contracts import ContractError
+from areneon_ml.learner.early import REASONS, EarlyReport
 from areneon_ml.loop import driver, layout
 from areneon_ml.loop.driver import Loop
 from areneon_ml.loop.metrics import (
@@ -300,6 +301,27 @@ def test_what_the_learners_passes_held_is_recorded_when_given() -> None:
     smaller = {"battle": {**PASSES, "padded_candidates": 39}}
     with pytest.raises(MetricsError, match="padding cannot"):
         read_run_metrics({**record, "learner_passes": smaller}, tiny_config(), 1)
+
+
+def test_what_became_of_the_early_results_is_recorded_and_adds_up() -> None:
+    report = EarlyReport(9, 6, {"missing": 2, "worker": 1}, {}, 700, 4_000, 4, 80)
+    early = report.record()
+    assert set(early["loaded"]) == set(REASONS)
+    record = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(early_load=early))
+    assert record["early_load"] == early
+    assert read_run_metrics(record, tiny_config(), 1) == record
+    lost = {**record, "early_load": {**early, "used": 5}}
+    with pytest.raises(MetricsError, match="used early or loaded"):
+        read_run_metrics(lost, tiny_config(), 1)
+
+
+def test_the_line_of_the_early_results_names_every_reason() -> None:
+    assert EarlyReport(9, 9).words() == "early load: 9 of 9 Episodes were ready"
+    report = EarlyReport(9, 6, {"missing": 2, "refused": 1}, {"EncodingError": 1})
+    assert report.words() == (
+        "early load: 6 of 9 Episodes were ready; read as before: 2 missing, 1 refused"
+        " (refused by 1 EncodingError)"
+    )
 
 
 def test_the_driver_records_the_learners_passes(tmp_path: Path) -> None:

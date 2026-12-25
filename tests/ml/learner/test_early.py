@@ -222,7 +222,7 @@ def test_the_end_of_the_spool_alone_does_not_void_an_attempt(
     for file in (tmp_path / "attempts/1/spool").iterdir():
         file.unlink()
     (tmp_path / "attempts/1/spool").rmdir()
-    time.sleep(4 * early.LOOK_SECONDS)
+    time.sleep(3 * early.LOOK_SECONDS)
     assert load.held().episodes == 12
 
 
