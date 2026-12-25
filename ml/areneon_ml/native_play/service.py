@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import ctypes
 import hashlib
 import json
 import os
@@ -78,6 +77,7 @@ from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
 from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
+from areneon_ml.parent_death import set_pdeathsig as _set_pdeathsig
 from areneon_ml.phase_log import phase, started
 
 WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3 + 2i and 4 + 2i
@@ -94,7 +94,6 @@ RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reloa
 CONTROL_PROTOCOL = "service-control/1"
 CONTROL_POLL_SECONDS = 0.05  # how often an ``until_idle`` loop looks at the clock
 CONTROL_MAX_LINE = 1 << 20  # a request line longer than this ends the service
-PR_SET_PDEATHSIG = 1  # prctl(2) option: the signal the kernel sends when the parent thread dies
 
 
 SERVICE_EVIDENCE_PREFIX = "areneon inference service: evidence "
@@ -970,15 +969,6 @@ def parse_control(line: bytes) -> dict[str, Any]:
         if not all(isinstance(request[k], str) for k in ("preview", "battle")):
             raise ValueError("a reload's checkpoint ids are strings")
     return request
-
-
-def _set_pdeathsig(signum: int = signal.SIGKILL) -> None:
-    """Ask the kernel to send this process ``signum`` when its parent thread dies."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    if (
-        libc.prctl(PR_SET_PDEATHSIG, signum, 0, 0, 0) != 0
-    ):  # pragma: no cover (prctl cannot fail here)
-        raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
 
 
 def exit_on_signal(active: list[InferenceService]) -> Callable[[int, Any], None]:
