@@ -30,17 +30,25 @@ export interface ReleaseInput {
   readonly say: (line: string) => void;
 }
 
-/** The processes the watchdog's state names: itself and the leader of the run. */
-export function processes(run: ArchivedRun): number[] {
+/** What the watchdog's state says of its own run: how it ended, and the processes; null while there is none. */
+function watchdogState(run: ArchivedRun): { exit_code?: number | null; pid?: number; started?: { pid?: number } } | null {
   const path = join(watchDir(run.dir), "watch.json");
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) return null;
   try {
-    const { pid, started } = JSON.parse(readFileSync(path, "utf8")) as { pid?: number; started?: { pid?: number } };
-    return [pid, started?.pid].filter((found) => found !== undefined);
+    return JSON.parse(readFileSync(path, "utf8")) as object;
   } catch {
     throw new RunArchiveError("watch_invalid");
   }
 }
+
+/** The processes the watchdog's state names: itself and the leader of the run. */
+export function processes(run: ArchivedRun): number[] {
+  const state = watchdogState(run);
+  return [state?.pid, state?.started?.pid].filter((found) => found !== undefined);
+}
+
+/** Whether the watchdog has said how the run ended. While it watches, and after a crash of it, it has not. */
+export const watchEnded = (run: ArchivedRun): boolean => typeof watchdogState(run)?.exit_code === "number";
 
 /** Why something could not be stored, in the fixed words of its refusal. */
 const reason = (error: unknown): string => (error instanceof RunArchiveError || error instanceof ObjectStoreError ? error.message : "it could not be stored");

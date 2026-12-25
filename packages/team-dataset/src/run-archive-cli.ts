@@ -44,7 +44,7 @@ import type { CampaignPorts } from "./run-archive-campaign.ts";
 import { evaluationPath, evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
-import { processes, releaseLosses } from "./run-archive-release.ts";
+import { processes, releaseLosses, watchEnded } from "./run-archive-release.ts";
 import { checkFile } from "./run-archive-scan.ts";
 import { WatchLog } from "./run-archive-watch.ts";
 
@@ -129,7 +129,10 @@ async function pushOnce(store: ObjectStore, run: ArchivedRun, deps: RunArchiveDe
   return pushCommitted(store, run, { say: (line) => deps.err(`run-archive: ${line}`), recheck: true, final: watched.length > 0 && !watched.some(deps.alive), watch: watch.newest?.sequence ?? null, beforeIndex: () => holdClaim(store, run, claim) });
 }
 
-/** Push as the run goes on; a store failure waits for the next round, a refusal ends the command. */
+/**
+ * Push as the run goes on; a store failure waits for the next round, a refusal ends the command. The last generation's judgement
+ * comes some seconds after its files and may be a stop: the push waits for it, for a machine may vanish without a `release`.
+ */
 async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps: RunArchiveDeps): Promise<number | null> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
   let claim: RunClaim | null = null;
@@ -144,6 +147,7 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
       if (claim === null) claim = await takeClaim(store, run);
       else await holdClaim(store, run, claim);
       const held = claim;
+      const ended = watchEnded(run);
       watch ??= await WatchLog.open(store, run);
       await watch.push(); // small, and a stop or the hours used must not wait for a generation
       // A run that was ended just after a commit writes no metrics for it any more.
@@ -151,8 +155,9 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
       const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat, final, beforeIndex: () => holdClaim(store, run, held) });
       recheck = false;
       failing = null;
-      if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) {
-        await watch.push();
+      const judged = ended || watch.newest === null || watch.newest.judged_generation >= until;
+      if (((confirmed ?? -1) >= until && judged) || (stopped && confirmed === newestGeneration(run.dir))) {
+        await watch.push(true); // a stop is written before the state that calls its generation judged, so it is there now
         return confirmed;
       }
     } catch (error) {
