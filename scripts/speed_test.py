@@ -271,6 +271,8 @@ def identity(root: Path, commit: str) -> str:
 
 #: How much of a failed command's last output its reason holds, and of each file what is kept beside the results.
 REASON_CHARS = 1500
+#: How long a command that is told to end may take before it is killed.
+END_SECONDS = 120.0
 EVIDENCE_BYTES = 4 * 1024 * 1024
 #: What the loop's metrics of a generation say about the GPU: what PyTorch had allocated and reserved at most, and what
 #: every process on the card held when the training ended.
@@ -300,7 +302,7 @@ class CommandFailed(RuntimeError):
     """A command ended with another exit status than 0. The message begins with the last line it wrote, which says why."""
 
     def __init__(self, name: str, status: int, seconds: float, last: str) -> None:
-        self.status, self.seconds, self.last = status, seconds, last
+        self.name, self.status, self.seconds, self.last = name, status, seconds, last
         reason = last.rsplit("\n", 1)[-1] or "it wrote nothing"
         super().__init__(f"{shortened(reason)} (exit status {status} of: {name})")
 
@@ -316,8 +318,15 @@ def shortened(text: str) -> str:
     return f"{text[:200]} ... {text[-REASON_CHARS:]}"
 
 
-def logged(log: Path) -> Callable[[base.Step], str]:
+def last_words(text: str) -> str:
+    """The end of a command's output. Node writes an error's stack frames and its own version below the error: left out."""
+    lines = [line for line in text.splitlines() if not re.match(r"\s+at |Node\.js v\d", line)]
+    return "\n".join(lines).strip()[-REASON_CHARS:]
+
+
+def logged(log: Path, tick: Callable[[], None] | None = None) -> Callable[[base.Step], str]:
     """Runs a step with its output shown as it comes and added to `log`; a failure raises with the last of it.
+    `tick` is called again and again while it runs; when it raises, the command is ended.
 
     The command writes to the file itself, so its output is complete whatever becomes of this process, and a process it
     leaves behind keeps nothing waiting.
@@ -344,12 +353,17 @@ def logged(log: Path) -> Callable[[base.Step], str]:
                         ended = True
                     if new := back.read():
                         show(new.decode(errors="replace"))
+                    if tick is not None and not ended:
+                        tick()
             finally:
                 if done.poll() is None:
                     done.terminate()
+                    with suppress(subprocess.TimeoutExpired):
+                        done.wait(END_SECONDS)
+                    done.kill()  # nothing when it has ended
                     done.wait()
-            back.seek(max(begin, back.tell() - REASON_CHARS))
-            last = back.read().decode(errors="replace").strip()
+            back.seek(max(begin, back.tell() - 20 * REASON_CHARS))
+            last = last_words(back.read().decode(errors="replace"))
         if done.returncode != 0:
             raise CommandFailed(step.name, done.returncode, time.monotonic() - started, last)
         return ""
@@ -1040,6 +1054,7 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 "audit": metrics.get("tensor_audit"),
                 "sheet_blocks": metrics.get("sheet_blocks"),
                 "passes": metrics.get("learner_passes"),
+                "early_load": metrics.get("early_load"),
                 "micro_batch": metrics.get("learner_micro_batch"),
                 "memory": {key: metrics[key] for key in MEMORY_METRICS if key in metrics},
             }

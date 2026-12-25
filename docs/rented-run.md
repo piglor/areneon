@@ -566,7 +566,8 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
   ```
 
   **On a Spot machine** the battles are safe only when the command ends, so end it every hour and go on. This has not been
-  tried on a rented machine. The pause gives the service time to store what there is:
+  tried on a rented machine. The pause gives the service time to store what there is.
+  Do not shorten it, and give `release` or `push-evaluations` by hand only when the loop has ended:
 
   ```bash
   ( trap '' HUP; while timeout 1h "${CAMPAIGN[@]}" --max-hours <hours>; [ $? = 124 ]; do sleep 300; done ) \

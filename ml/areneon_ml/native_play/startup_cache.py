@@ -12,7 +12,7 @@ key, and a missing, unreadable, malformed or failed entry is a miss (R-inv then 
 What the key covers: the cache format and the source and data files of the whole ``areneon_ml`` and
 ``areneon_contracts`` package trees (``code_digest``: a change anywhere is another key, no hand-
 kept list to go stale); the engine data's hash and attribute digest; the environment fingerprint
-without its R-inv entry (GPU, drivers, torch, TF32 and workspace settings, and the graph
+without its R-inv entry (GPU, drivers, processor, torch, TF32 and workspace settings, and the graph
 configuration hash: buckets, row counts, token rows, model configs, temperature); the fillers;
 the pool's identity (the views, the seed and each role's encoder version); the number of checks
 and the seed; and the runtime (``runtime_inputs``): the device actually used with its index and

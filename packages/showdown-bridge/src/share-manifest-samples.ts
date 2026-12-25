@@ -62,6 +62,7 @@ export function shareManifestSamples(): { valid: Cases; invalid: Cases; readerIn
   const valid: Cases = {
     "share-manifest/native": native,
     "share-manifest/native-with-an-extra-audit": change((copy) => (copy.play.extra_audit = { checked: 170, mismatched: 0 })),
+    "share-manifest/native-with-the-torch-capability": change((copy) => (copy.environment.processor.torch_capability = "AVX2")),
     "share-manifest/showdown-on-a-cpu": change((copy) => {
       copy.play = { kind: "showdown" };
       copy.environment.device = { kind: "cpu" };
@@ -82,6 +83,7 @@ export function shareManifestSamples(): { valid: Cases; invalid: Cases; readerIn
     "share-manifest/fractional-size": change((copy) => (copy.parts[0].size = 1.5)),
     "share-manifest/no-processor": change((copy) => delete copy.environment.processor),
     "share-manifest/no-instruction-sets": change((copy) => (copy.environment.processor.instruction_sets = [])),
+    "share-manifest/torch-capability-null": change((copy) => (copy.environment.processor.torch_capability = null)),
     "share-manifest/gpu-without-cublas": change((copy) => delete copy.environment.device.cublas_version),
     "share-manifest/cpu-with-a-gpu-name": change((copy) => (copy.environment.device = { kind: "cpu", gpu_name: "Example GPU" })),
     "share-manifest/native-without-an-audit": change((copy) => delete copy.play.audit),

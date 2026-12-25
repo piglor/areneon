@@ -153,6 +153,7 @@ const FORMATS: Record<string, { records: (text: string) => string[]; labelled: (
   // The first line, and only that, is the header.
   [SPOOL]: { records: lines, labelled: (record, at) => (at === 0 ? record.format === SPOOL : record.observation?.data_class === "synthetic") },
   "game-rows/1": { records: lines, labelled: () => true }, // seeds, policy ids and results: no team, no label
+  "tensor-digests/1": { records: lines, labelled: () => true }, // request numbers and hashes
 };
 interface Labelled {
   format?: unknown;
@@ -177,7 +178,7 @@ async function checkFiles(parts: ShareManifest["parts"], dir: string): Promise<v
 }
 
 /** Every file under a directory by its relative path. What is neither a file nor a directory (a link) is refused. */
-function filesUnder(dir: string, prefix = ""): string[] {
+export function filesUnder(dir: string, prefix = ""): string[] {
   return readdirSync(join(dir, prefix), { withFileTypes: true }).flatMap((entry) => {
     const path = `${prefix}${entry.name}`;
     if (entry.isDirectory()) return filesUnder(dir, `${path}/`);
@@ -186,7 +187,7 @@ function filesUnder(dir: string, prefix = ""): string[] {
   });
 }
 
-async function digest(file: string): Promise<{ size: number; sha256: string }> {
+export async function digest(file: string): Promise<{ size: number; sha256: string }> {
   const hash = createHash("sha256");
   let size = 0;
   for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) {
