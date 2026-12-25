@@ -8,6 +8,7 @@
 // the campaign set them). The tensor audit's encoder runs in Python: on the wave path (the loop records each decision's whole-query digest) the writers recompute
 // it through the digest port (`native-audit-port.ts`, the process of ARENEON_AUDIT_COMMAND), full by default or sampled (ARENEON_NATIVE_AUDIT), and a mismatch voids
 // the attempt. The other native paths record no digest here: their audit stays off, and the summary says so (`tensor_audit.mode` "off").
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,8 @@ import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-p
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
+import { priorsDir } from "./native-rescore-priors.ts";
+import { playUnitTask, unitTaskOf } from "./native-unit.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
 import { sheetBuild } from "./sheet-pool.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
@@ -273,6 +276,11 @@ export const waveSampling = (config: TrainingRunConfig): WaveSampling => {
 const commandsOf = (config: TrainingRunConfig, command: (format: string) => ReturnType<typeof nativeServerCommand>): Map<string, ReturnType<typeof nativeServerCommand>> =>
   new Map([config.format_id, ...(config.sheet_regimes === undefined ? [] : [config.sheet_regimes.open_format])].map((format) => [format, command(format)]));
 
+/** The commit of this repository that plays. */
+const headOf = (dir: string): string => execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+/** A share on Showdown recomputes no tensor. */
+const noDigest = (): Promise<string> => Promise.reject(new NativeRunError("games on Showdown have no tensor audit"));
+
 async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost, audit_port?: () => DigestPort): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
@@ -280,10 +288,12 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
   if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string };
-  const root = readRootOnce(state.ledger, engine.commit);
+  // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
+  const task = unitTaskOf(state);
+  const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
   const ledger = state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
-  const standing = resumeStanding({ ...state, ledger });
+  const standing = task === undefined ? resumeStanding({ ...state, ledger }) : { ...task.standing, ledger };
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
   const command = (format: string = config.format_id): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format, threads: state.threads });
@@ -327,7 +337,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             counters,
           });
     const sheet = sheetRouteData(config);
-    const ran = await playNativeGeneration({
+    const common = {
       options: {
         engine,
         config,
@@ -347,19 +357,29 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(waveHost === undefined ? {} : { native_actors: [...NATIVE_ACTOR_PREFIXES, DAMAGE_AWARE_POLICY_ID] }),
       // A run whose encoder reads `opponent_sheet`: the router also screens the entities the blocks can ask about.
       ...(sheet === undefined ? {} : { sheet }),
-      out,
       standing,
-      root_ledger: root,
       backend: host,
       forms,
       classes,
       writers,
       // As many threads build sheet blocks as writers wait for them; a session keeps them for its later generations.
       ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(config, writers, generation) }),
+    };
+    const audited = auditedSeat(context.policy_id, context.routed_policy_id);
+    if (task !== undefined) {
+      const { order } = task;
+      if (order.play.kind === "native" && auditPort === undefined) throw new NativeRunError("a play unit plays its native shares with --native-wave");
+      await playUnitTask({ ...common, task: { ...task, standing }, pair: { of_generation: generation - 1, preview: context.pair.preview, battle: context.pair.battle }, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
+      return { training_set_hash: "", examples: 0, summary: {} };
+    }
+    const ran = await playNativeGeneration({
+      ...common,
+      out,
+      root_ledger: root,
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.
-      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: auditedSeat(context.policy_id, context.routed_policy_id) } }),
+      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: audited } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
       ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> } }),

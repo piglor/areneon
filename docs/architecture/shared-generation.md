@@ -95,6 +95,25 @@ It returns the lists of games, the audit counts and the shadow comparison, with 
 
 `playShowdownShare` plays a share of an attempt on Showdown; it leaves the Episodes and the rows. `shareFailure` makes the failure of a share that could not be finished well.
 
+## A play unit and the exchange directory
+
+A **play unit** is a play process that is given one share at a time (`playUnitTask` in `packages/team-dataset/src/native-unit.ts`). It is asked through the field `unit` of the state file of a native play: the order, the share, which time the share is given out, the run's standing in that attempt, and the exchange directory. A unit plays native shares with its own inference service, and a share on Showdown without one; then `python -m areneon_ml.native_play.machine` says what the machine is.
+
+The first native share of a process is audited in full, whatever the order asks for; what goes beyond the order is reported in `extra_audit`.
+
+The **exchange** (`localExchange` in `share-exchange.ts`) is a directory. Every record in it is written whole and only where nothing is stored:
+
+| Path | Content |
+| --- | --- |
+| `orders/<generation>/<attempt>.json` | The share order. |
+| `issues/<generation>/<attempt>/<share>/<n>.json` | The share was given out for the `n`-th time, counted from 0, and why. |
+| `shares/<generation>/<attempt>/<share>/<n>/files/` | The files of that copy. |
+| `shares/<generation>/<attempt>/<share>/<n>/manifest.json` | Its manifest, written last: the share is finished. |
+| `failed/<generation>/<attempt>/<share>.json` | The share failed. |
+| `replays/<generation>/<attempt>/<share>/<n>.json` | Games replayed for the shadow after their share was finished. |
+
+A unit that fails stores the failure before it ends. A unit that ends and left neither a share nor a failure is lost. When a share has two copies they must agree (`sameShare`), or the run stops.
+
 ## Putting the shares together
 
 `playNativeGeneration` in `native-generation.ts` takes a `ShareSource` as `shares`. It then plays no game itself: for each attempt it stores the order, waits until every share is finished or has failed, checks the finished ones and moves their files into the attempt's directory (`share-gather.ts`). Everything after that is the code of a generation played in one process, so the committed files are the same bytes for any number of shares and any order of arrival.
