@@ -108,6 +108,10 @@ finished:
 node packages/team-dataset/scripts/run-archive.ts push-evaluations --run-dir .tmp/runs/my-run --bucket <results bucket>
 ```
 
+With `--follow` it goes on, and stores each result by itself about two minutes after its last change, until it is ended or
+another machine has claimed the run. The one command of `docs/rented-run.md` starts it as a service. The plateau matches wait until
+the run has ended. What it refuses it says once in its log, so `release` is still the question to ask before a machine goes.
+
 It stores `<run-dir>.progress/`, `<run-dir>.progress-<word>/` and `<run-dir>.plateau/`, each with its log of looks, and reads
 them back. **Results in any other directory are not found**, so give `--progress-dir` such a name. A second call stores
 only what is new. It is refused while an evaluation is running, when one was begun and did not finish, or when results

@@ -67,7 +67,7 @@ def main(
     if not cr.RUN_KEY.fullmatch(key):
         say("refused: this is not a run key")
         return 2
-    names = [cr.unit_name(what, key) for what in ("run", "push")]
+    names = [cr.unit_name(what, key) for what in ("run", "push", "evaluations")]
     if not (folder / names[0]).is_file():
         say(
             "refused: no service of this run is here. One started by hand is ended by `kill` with the `pid` of its watch.json"

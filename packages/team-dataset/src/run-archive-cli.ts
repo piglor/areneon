@@ -4,7 +4,7 @@
 //   run-archive.ts push --run-dir DIR --bucket NAME [--follow --until-generation N]
 //       the machine: put every committed generation that is not in the bucket yet; with --follow, keep going as the
 //       run commits more, until generation N is there or the watchdog has stopped the run
-//   run-archive.ts push-evaluations --run-dir DIR --bucket NAME [--evaluation-dataset DIR]...
+//   run-archive.ts push-evaluations --run-dir DIR --bucket NAME [--follow] [--evaluation-dataset DIR]...
 //       the machine: put the finished evaluations and the battle campaign, however it ended, beside the run in the bucket (release does it too, with the
 //       same option); a team dataset other than the run's own must be given, and is read to see that it is synthetic
 //   run-archive.ts check --run-dir DIR --bucket NAME
@@ -32,16 +32,16 @@
 // error, 3 for `superseded`: another machine went on with the run. With --follow a store failure is reported and tried again.
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, type RunClaim, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { assertPairHealthReport, readPairCampaignState } from "./pair-campaign-files.ts";
-import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, parse, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
-import { holdClaim, takeClaim } from "./run-archive-claim.ts";
+import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, parse, RunArchiveError, runArchiveLayout, walk } from "./run-archive.ts";
+import { claimFile, holdClaim, takeClaim } from "./run-archive-claim.ts";
 import type { CampaignPorts } from "./run-archive-campaign.ts";
-import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
+import { evaluationPath, evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
 import { processes, releaseLosses } from "./run-archive-release.ts";
@@ -68,6 +68,7 @@ export interface RunArchiveDeps {
 }
 
 const POLL_MS = 15_000;
+const EVALUATION_POLL_MS = 60_000;
 
 class UsageError extends Error {}
 
@@ -101,14 +102,14 @@ function pullOptions(argv: readonly string[]): { runKey: string; out: string; py
   return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, toGoOn: toGoOn === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
-function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean; giveUp: boolean; datasets: string[] } {
+function options(argv: readonly string[], releasing: boolean, evaluations: boolean): { dir: string; bucket: string; follows: boolean; until: number | null; anyway: boolean; giveUp: boolean; datasets: string[] } {
   const values = parsed(() => parseArgs({ args: [...argv], options: OPTIONS, strict: true, allowPositionals: false }).values);
   const { "run-dir": dir, bucket, follow, "until-generation": until, anyway, "give-up-campaign": giveUp, "evaluation-dataset": datasets } = values;
   if (releasing ? follow === true || until !== undefined : anyway === true || giveUp === true) throw new UsageError("--anyway and --give-up-campaign are for release, --follow and --until-generation are for push");
   if (dir === undefined || bucket === undefined) throw new UsageError("--run-dir and --bucket are required");
-  if ((follow === true) !== (until !== undefined)) throw new UsageError("--follow and --until-generation go together");
+  if (!evaluations && (follow === true) !== (until !== undefined)) throw new UsageError("--follow and --until-generation go together");
   if (until !== undefined && !GENERATION.test(until)) throw new UsageError("--until-generation is a generation number");
-  return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until), anyway: anyway === true, giveUp: giveUp === true, datasets: datasets ?? [] };
+  return { dir: resolve(dir), bucket, follows: follow === true, until: until === undefined ? null : Number(until), anyway: anyway === true, giveUp: giveUp === true, datasets: datasets ?? [] };
 }
 
 const report = (error: unknown, deps: RunArchiveDeps): void => {
@@ -203,6 +204,52 @@ function verifiedDatasets(dir: string, datasets: readonly string[], deps: RunArc
 /** What a battle campaign beside the run is checked with; the dataset is read only when there is one. */
 const campaignPorts = (dir: string, deps: RunArchiveDeps): CampaignPorts => ({ teams: () => deps.syntheticTeams(parse(join(dir, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig), readers: { "campaign.json": readPairCampaignState, "pair-tests.health.json": assertPairHealthReport } });
 
+/** What a root holds now, by name, size and time: enough to see that it changed, without reading it. */
+function lookOf(dir: string, root: string): string {
+  const at = evaluationPath(dir, root);
+  const looks = `${at}.looks.jsonl`;
+  const files = [...walk(at, ".").filter((path) => path !== "./.lock").map((path) => join(at, path)), ...(existsSync(looks) ? [looks] : [])];
+  return files.map((path) => [path, statSync(path)] as const).map(([path, { size, mtimeMs }]) => `${path} ${size} ${mtimeMs}`).join("\n");
+}
+
+/**
+ * Store every evaluation once it has finished, until this machine is replaced or the command is ended. A root is taken when it is as
+ * it was a round before, so one that is being written is left alone. A plateau match needs its lock when it starts, and one that
+ * does not get it counts against the run: they wait until the run has ended.
+ */
+async function followEvaluations(store: ObjectStore, run: ArchivedRun, datasets: readonly string[], deps: RunArchiveDeps): Promise<never> {
+  const seen = new Map<string, string>();
+  const done = new Map<string, string>();
+  const stored = new Map<string, number>();
+  for (;;) {
+    for (const root of evaluationRoots(run.dir)) {
+      if (!existsSync(claimFile(run.dir)) || (root === "plateau" && processes(run).some(deps.alive))) continue;
+      const there = datasets.filter((dataset) => existsSync(dataset));
+      let look: string | null = null;
+      try {
+        look = [...there, lookOf(run.dir, root)].join("\n");
+        if (done.get(root) === look) continue;
+        if (seen.get(root) !== look) {
+          seen.set(root, look);
+          continue;
+        }
+        await takeClaim(store, run); // it has one: only whether it still holds
+        const sequence = await pushEvaluation(store, run, root, verifiedDatasets(run.dir, there, deps), undefined, campaignPorts(run.dir, deps));
+        if (stored.get(root) !== sequence) deps.err(`run-archive: the evaluation results in ${root} are in the bucket`);
+        stored.set(root, sequence);
+        done.set(root, look);
+      } catch (error) {
+        const code = error instanceof RunArchiveError ? error.code : null;
+        if (code === "superseded" || code === "claim_invalid") throw error;
+        if (look === null || code === "evaluation_running") continue; // it goes on: a file went while it was looked at, or its lock is held
+        report(error, deps);
+        if (!(error instanceof ObjectStoreError)) done.set(root, look); // the same files would be refused again
+      }
+    }
+    await deps.sleep(EVALUATION_POLL_MS);
+  }
+}
+
 /**
  * Whether the machine may be given up; with `anyway`, what goes with it. An expired credential is a likely reason to ask, so
  * a store failure is no refusal: it is tried once more, and then nothing is stored with a credential that was not checked.
@@ -268,9 +315,9 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: run.runKey, claim }));
       return 0;
     }
-    const { dir, until, anyway, giveUp, datasets } = options(rest, command === "release");
+    const { dir, follows, until, anyway, giveUp, datasets } = options(rest, command === "release", command === "push-evaluations");
     if (datasets.length > 0 && command !== "release" && command !== "push-evaluations") throw new UsageError("--evaluation-dataset is for release and push-evaluations");
-    if (command !== "push" && until !== null) throw new UsageError("--follow is for push");
+    if (command !== "push" && (until !== null || (follows && command !== "push-evaluations"))) throw new UsageError("--until-generation is for push, --follow for push and push-evaluations");
     const run = await openRun(dir);
     checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
     const store = deps.openStore(settings, runArchiveLayout(run.runKey));
@@ -286,11 +333,14 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: run.runKey, generations, delete_denied: true }));
       return 0;
     }
+    // No push lock: the push of the run goes on beside it, and every root has a lock of its own.
+    if (command === "push-evaluations" && follows) return await followEvaluations(store, run, datasets.map((dataset) => resolve(dataset)), deps);
     const unlock = lockPush(dir);
     try {
       if (command === "push-evaluations") {
+        const verified = verifiedDatasets(dir, datasets, deps); // first: with a private dataset not even a claim is stored
+        await takeClaim(store, run); // a machine that was replaced stores nothing more
         const stored: Record<string, number> = {};
-        const verified = verifiedDatasets(dir, datasets, deps);
         for (const root of evaluationRoots(dir)) stored[root] = await pushEvaluation(store, run, root, verified, undefined, campaignPorts(dir, deps));
         deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
         return 0;

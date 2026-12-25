@@ -12,7 +12,9 @@ from scripts import continue_run as cr
 from scripts import run_status, stop_run
 
 KEY = "a-run"
-RUN, PUSH, LAST = (f"areneon-{what}-{KEY}.service" for what in ("run", "push", "last-push"))
+RUN, PUSH, RESULTS, LAST = (
+    f"areneon-{what}-{KEY}.service" for what in ("run", "push", "evaluations", "last-push")
+)
 
 
 class Systemd:
@@ -42,7 +44,10 @@ def test_the_run_ends_for_good_before_the_rest_is_stored(
 ) -> None:
     systemd = Systemd(tmp_path)
     assert systemd.stop() == 0
-    assert systemd.ran[:2] == [["disable", RUN, PUSH], ["stop", RUN, PUSH]]
+    assert systemd.ran[:2] == [
+        ["disable", RUN, PUSH, RESULTS],
+        ["stop", RUN, PUSH, RESULTS],
+    ]
     assert systemd.ran[-1] == ["start", LAST]
     said = capsys.readouterr().err.splitlines()
     assert "every finished generation is in the bucket" in said[-2]
