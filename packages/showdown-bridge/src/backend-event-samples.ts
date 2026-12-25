@@ -28,6 +28,7 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/mode-showdown": mode(),
       "backend-event/mode-arm-single-difference": change(mode, (e) => (e.cause = "arm_single_difference")),
       "backend-event/mode-canary-failure": change(mode, (e) => (e.cause = "canary_failure")),
+      "backend-event/mode-host-failure": change(mode, (e) => (e.cause = "host_failure")),
       "backend-event/check-declared": check(),
       "backend-event/check-dropped": change(check, (e) => (e.cause = "dropped")),
       "backend-event/check-recorded": change(check, (e) => (e.cause = "recorded")),
