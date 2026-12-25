@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:share-failure",
+  "title": "ShareFailure",
+  "description": "A machine says that its share of a ShareOrder failed. It is stored once for the share and attempt, only where nothing is stored, and it is final: no copy of the share played later in the same attempt replaces it, and it counts also when it arrives after its attempt was voided. A machine that vanishes writes none; its share is played again. Stored as JCS bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "data_class",
+    "run_key",
+    "generation",
+    "attempt",
+    "share",
+    "order_hash",
+    "rule"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "data_class": {
+      "description": "Always synthetic: a run with private teams or a private lineage is played on one machine.",
+      "const": "synthetic"
+    },
+    "run_key": {
+      "description": "The run (TrainingRunConfig.seeds.run_key).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "generation": {
+      "description": "The generation that was played.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999999
+    },
+    "attempt": {
+      "description": "The attempt at the generation.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "share": {
+      "description": "Which share of the order failed, from 0.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4095
+    },
+    "order_hash": {
+      "description": "The hash of the ShareOrder that was followed: SHA-256 of its JCS bytes without the claim.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rule": {
+      "description": "What failed; never a value, a game or a message. shadow_difference: Showdown's replay of a game differs (the share's manifest and files say where). tensor_difference: a recomputed tensor is another. canary_failure: a privacy canary or invariance check failed. rows_difference: a damage row is not the pinned probe's. host_failure: the native host crashed, hung, or answered something invalid. other: anything else; the owner looks before the run goes on.",
+      "enum": [
+        "shadow_difference",
+        "tensor_difference",
+        "canary_failure",
+        "rows_difference",
+        "host_failure",
+        "other"
+      ]
+    }
+  }
+}

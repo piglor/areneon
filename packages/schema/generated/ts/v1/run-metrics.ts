@@ -39,6 +39,10 @@ export interface RunMetrics {
    */
   learner_micro_batch?: number;
   /**
+   * Optional, written only when the run was started with --learner-shared-parts (operational, not a config field): the learner scored real candidates alone and computed each different slot action of a decision once, which rounds the weights differently. Absent: every padded candidate in full. A run that goes on refuses to change this silently.
+   */
+  learner_shared_parts?: true;
+  /**
    * The learner's device, as the run config names it.
    */
   device: "cpu" | "cuda";
@@ -49,6 +53,8 @@ export interface RunMetrics {
   tensor_audit?: TensorAudit;
   sheet_blocks?: SheetBlocks;
   device_memory_at_end?: DeviceMemory;
+  learner_passes?: LearnerPasses;
+  early_load?: EarlyLoad;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.
@@ -252,4 +258,56 @@ export interface SheetBlocks {
 export interface DeviceMemory {
   in_use: Count;
   total: Count;
+}
+/**
+ * Optional, a diagnostic outside every hash: what the learner's minibatches held, one entry for each network that trained. A pass is what goes through the network at once: a minibatch, or a chunk of one with learner_micro_batch. store says whether the role's decisions were held on the learner's device: off (not asked for), held, or too_big (asked for, but over the budget, so they were copied for each pass). candidates is the sum over the passes of their decisions' own candidates, and padded_candidates the same after every decision of a pass is padded to its widest. width is the widest decision of a pass, mean the candidates of a pass over its decisions, rounded down; each with its median (the lower of two) and its largest over the passes.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "LearnerPasses".
+ */
+export interface LearnerPasses {
+  battle?: RolePasses;
+  preview?: RolePasses;
+}
+/**
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "RolePasses".
+ */
+export interface RolePasses {
+  store: "off" | "held" | "too_big";
+  passes: Count;
+  candidates: Count;
+  padded_candidates: Count;
+  width_median: Count;
+  width_max: Count;
+  mean_median: Count;
+  mean_max: Count;
+}
+/**
+ * Optional, written only by a run with --early-load-workers; a diagnostic outside every hash. What became of the generation's Episodes that worker processes encoded while other games were still played. used of the stream's episodes were taken from those results; loaded says why each of the others was read in the load phase as without the option: missing (no worker saw it finished), unfinished (seen, not encoded in time), changed (encoded from other bytes than the stream's), refused (it did not pass the checks), limit (the memory limit was reached), worker (its worker ended or did not answer), apart (the stream does not list its Episodes together). held_bytes is what the workers held at the end of play, limit_bytes the most they may hold, cpu_ms the processor time they used beside the play.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "EarlyLoad".
+ */
+export interface EarlyLoad {
+  episodes: Count;
+  used: Count;
+  loaded: LoadedAsBefore;
+  held_bytes: Count;
+  limit_bytes: Count;
+  workers: Count;
+  cpu_ms: Count;
+}
+/**
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "LoadedAsBefore".
+ */
+export interface LoadedAsBefore {
+  missing: Count;
+  unfinished: Count;
+  changed: Count;
+  refused: Count;
+  limit: Count;
+  worker: Count;
+  apart: Count;
 }

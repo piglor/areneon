@@ -50,7 +50,8 @@ Nothing below has to be filled in, except the learning rate and the address of y
 a GPU with 24 GB or more.
 
 - [ ] **[owner]** Rent the machine and set the provider's own limit on runtime or spending to the most the trial may take. Log in by
-  ssh key.
+  ssh key. Nothing in this project ends the rent. On Google Cloud set every line of the table in `docs/run-host.md`: the driver, the
+  login name and the date at which the machine is deleted.
 - [ ] Set it up, about half an hour: paste the block that `--ready` printed (above). If it refuses the machine, give the machine back
   now.
 - [ ] Make the runs' files. `trial-sheet` reads the opponent's sheet, and plays open and closed games from the start: a real
@@ -116,7 +117,8 @@ a GPU with 24 GB or more.
 
   `"estimated": true` marks a size with another number of games than the trial played: its time is calculated from the two it played. The
   costs are for one seed, which is a run of either kind; `second_seed_adds` is what a second seed costs on top. The
-  price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69`. For another size add it, as in `--size 1536x40`.
+  price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12` (the names are in
+  `config/run-host/prices.json`, each with the day it was read). For another size add it, as in `--size 1536x40`.
 - [ ] **[owner]** Choose the size, or none, from these costs. With a limit, as in `--money 40`, it says `go` or `stop` for each size:
   `verdict` for one seed, `verdict_with_two_seeds` for two.
   **Do not start the real runs on this machine** after a trial run that ended without a second generation, or a kill step that left
@@ -167,7 +169,7 @@ little cheaper than the timed one.
 | `K` | Runs side by side. 1 means one after the other |
 | Hours | The most hours one run may take (`max_hours`), and the most the whole rental may take: the runs, the final matches and the 50,000 battles of step 9, whose hours are known only after a sample |
 | Money | The most the whole rental may cost: hours times the hourly price, storage and traffic included |
-| Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted |
+| Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted. For Google Cloud see `docs/run-host.md` |
 
 **What to rent:** Linux x86-64, glibc 2.35 or newer (Ubuntu 22.04 or later), an NVIDIA GPU with driver 580 or newer installed.
 
@@ -243,10 +245,20 @@ bucket until you decide.
 
   Write down the manifest hash it prints. It is the only proof that the machine gets what you published.
 
+  To start the run with one command later, on this machine or on a new one ("With one command" in step 5), publish the way it is
+  started too: add this to the end of the command. After `--` come the start options of step 5 without `--config`, `--limits`, `--run-dir`
+  and `--generations`. `--declaration` is for a run of the sheet experiment only.
+
+  ```bash
+    --generations <GENERATIONS> --limits limits-<run_key>.json --declaration declaration.json \
+    -- --native-play <name> --learner-micro-batch <256 or 64>
+  ```
+
 ## 3. Rent and set up
 
 - [ ] **[owner]** Rent the machine. At once, set the provider's own limit on runtime or spending. Log in by ssh key only,
-  and open no other port.
+  and open no other port. Nothing in this project ends the rent, so without that limit only you do. On Google Cloud set every line
+  of the table in `docs/run-host.md`; its time limit is by date.
 - [ ] Use a normal account like `ubuntu`; `root` only if the provider gives nothing else. With your own name as the
   account name the push refuses to work wherever a file names it.
 - [ ] Check the machine, then install:
@@ -283,6 +295,9 @@ bucket until you decide.
   # AWS_DEFAULT_REGION='auto'          one to a line
   ```
 
+  Write nothing else into it, and no `export` before a name. The commands below refuse any other file. They name the line,
+  and never show what is in it.
+
 - [ ] In every shell from here on:
 
   ```bash
@@ -290,7 +305,7 @@ bucket until you decide.
   NODE_BIN=$(.venv/bin/python -c 'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])')
   export PATH="$NODE_BIN:$PATH"
   RUN=<run_key>
-  with() ( set -a; . "$1"; set +a; shift; "$@" )      # a credential for one command only
+  with() { python3 -m scripts.with_credentials "$@"; }      # a credential for one command only
   ```
 
 - [ ] Fetch the inputs, then delete that credential file:
@@ -343,10 +358,59 @@ bucket until you decide.
     --bucket <results bucket> --follow --until-generation <GENERATIONS> > ".tmp/push-$RUN.log" 2>&1 &
   ```
 
+  The first push also claims the run for this machine.
+
 - [ ] With K above 1, do the same for the next run. With K = 1, start the next run when this one has ended and step 7
   allows it. All runs stay on this machine: the final matches need them.
 
-A watchdog that dies is not started again by this. To have that done for you, start the same line as a systemd service or, in a
+### With one command
+
+When the inputs were published with the way the run is started (step 2), this does the fetch of step 4 and all of step 5. It
+needs the two credential files of step 4 and nothing else from there. Afterwards delete `~/inputs-<run_key>.env`:
+
+```bash
+cd ~/areneon
+RUN=<run_key>
+.venv/bin/python -m scripts.continue_run --run-key "$RUN" --manifest-hash <the hash of step 2> \
+  --inputs-bucket <inputs bucket> --results-bucket <results bucket>
+```
+
+It fetches the inputs if they are not here and claims the run for this machine. If the results bucket holds a part of the run and this machine has none, it
+pulls it. Then it checks the start and starts three services, which start again after a crash and when the
+machine restarts: the run, its push, and one that stores the results of evaluations. Give the same command
+
+- on the first machine;
+- **on a new machine, when the old one is gone** (after step 3, with new credentials);
+- after a restart, if the services did not come back.
+
+`--generations 12` ends the run earlier; give the command again without it to go on. `--no-service` starts nothing and prints the three
+commands, for a machine without systemd. When the results credential was renewed:
+`systemctl --user restart areneon-push-$RUN areneon-evaluations-$RUN`.
+
+Evaluations with their own teams (step 8): add `--evaluation-dataset .tmp/evaluation-teams/eval-sheet-policy-1` and the same with
+`-2`, as the sets of step 8 are named. They may be made later. Without them the results of such evaluations are not stored by themselves.
+
+**To stop the run for good.** This ends the work, not the rent: the machine costs money until its owner destroys it at the
+provider. The same holds when the run stops at a limit or is finished.
+
+```bash
+.venv/bin/python -m scripts.stop_run --run-key "$RUN"
+```
+
+It ends the run and the push, stores what was finished, and says when that is done. Nothing starts again by itself then, also not when
+the machine restarts. The one command goes on with the run later.
+
+**Only one machine may play a run, the one that claimed it last.** If the old machine is still there or comes back, its push sees the
+new claim within a minute, stores nothing more and ends. Its watchdog then stops the run with the cause `superseded`. The new machine is
+not disturbed. The old one goes on costing money until you destroy it. The command also refuses to go on where the bucket is
+ahead of this machine.
+
+After a stop of the watchdog it does not go on by itself: accept the stop first (step 6). This command has not run on a rented
+machine yet; try it on a trial run.
+
+### By hand
+
+These notes are for a run started with the steps above "With one command". A watchdog that dies is not started again then. To have that done for you, start the same line as a systemd service or, in a
 container, in a loop: "Run it under a supervisor" in `docs/run-watchdog.md`.
 
 To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only what the results bucket has
@@ -361,26 +425,45 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
   ```bash
   cat ".tmp/runs/$RUN.watch/watch.json"          # heartbeat_unix is fresh, push_silent is null, used_seconds
   tail -n 3 ".tmp/runs/$RUN.watch/watchdog.log" ".tmp/push-$RUN.log"
+  journalctl --user -u "areneon-push-$RUN" -n 3   # instead of push-$RUN.log, after the one command
   head -c 200 ".tmp/runs/$RUN.push/state.json"   # confirmed_generation goes up
   ```
 
-- [ ] **[owner]** Before the results credential ends, make a new one, put it into `~/results-$RUN.env`, end the push with
-  `kill <pid>` (in `.tmp/runs/$RUN.push/heartbeat.json`) and start it again.
+- [ ] **[owner]** Before the results credential ends, make a new one, put it into `~/results-$RUN.env` and start the
+  push again. After the one command: `systemctl --user restart areneon-push-$RUN`. By hand: end the push with `kill <pid>` (in
+  `.tmp/runs/$RUN.push/heartbeat.json`) and give its command again.
 
 | What you see | What to do |
 | --- | --- |
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on with the command that `.venv/bin/python -m scripts.run_status` prints, once the cause is dealt with, or go to step 7 |
-| `push_silent` has a reason | Read the push's log, start the push again |
-| The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
-| The machine is gone | Rent another, do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
+| The stop's cause is `superseded` | Another machine went on with the run. Destroy this one; nothing on it is needed. If that was a mistake, see "Two machines" in `docs/run-results.md` |
+| `push_silent` has a reason | Read what the push says (above) and start it again, as when a credential is renewed |
+| The machine was restarted, also by the provider | Started with the one command: both come back by themselves; if not, give it again. Started by hand: start the push again (step 5), it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
+| The heartbeat is older than five minutes | After the one command: `systemctl --user restart areneon-run-$RUN`. By hand: start the same watchdog command again. The run goes on from its last whole generation |
+| The machine is gone | Rent another, do step 3, make new credentials and give the one command of step 5. Without it: do steps 3 and 4, pull the run there: the command of step 10 with `--to-go-on` in place of `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
-To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
-played is lost.
+To stop a run yourself: after the one command, `.venv/bin/python -m scripts.stop_run --run-key "$RUN"` (step 5). Started by hand:
+`kill <the watchdog's process number>` (`pid` in `watch.json`). If your own supervisor starts it again, end that first. At most the
+generation being played is lost.
+
+**Is a run that went on elsewhere still the same run?** Nothing is lost: it starts from the exact weights, optimiser state
+and random numbers of its last stored generation, and refuses to start when their hash is not the stored one. After that the
+numbers need not be the same to the last bit: another machine, and also the same GPU at another time, may round a little
+differently. (Only on the same kind of machine with the same software, and with everything on the processor, are they the
+same.) The run is still valid, but the hashes of its later generations are no proof of anything. Compare these instead:
+
+- the run config's hash and the hash of the state it went on from: equal;
+- the next generation's seeds and teams: equal. What happens in the games may differ;
+- the losses, KL and game lengths in the train reports and metrics: about as far apart as those of two runs that went on from
+  the same state.
 
 ## 7. End a run
 
-- [ ] After a stop by the watchdog or the last generation the push ends by itself. After you stopped the run yourself it
-  goes on waiting: end it with `kill <pid>`, the number in `.tmp/runs/$RUN.push/heartbeat.json`. Otherwise the next command
+**The end of a run is not the end of the rent.** The machine costs money until its owner destroys it at the provider, or until the
+limit set there in step 3 does.
+
+- [ ] After a stop by the watchdog, after the last generation and after `scripts.stop_run` the push has ended by itself. After
+  you stopped a run by hand it goes on waiting: end it with `kill <pid>`, the number in `.tmp/runs/$RUN.push/heartbeat.json`. Otherwise the next command
   says `push_running`.
 - [ ] The machine must say that it may go. `"release":true` with no losses is the only good answer:
 
@@ -432,7 +515,9 @@ They are too heavy for the PC at home, so they are played here, before the machi
   It also plays sampled matches and matches against scripted players, so it takes longer than the games asked for.
 - [ ] Look at the result by the recorded rule. A fault, or more forfeits than the rule allows, means playing the whole set
   again, and that needs the machine: with `--progress-dir ".tmp/runs/<first run>.progress-again"`.
-- [ ] Store the results in the bucket, for the first run of **each** pair:
+- [ ] The results are stored by themselves about two minutes after the match has ended, if the run was started with the one command
+  and its `--evaluation-dataset`: `journalctl --user -u areneon-evaluations-$RUN -n 20` says so. A match that was cut off
+  starts again from its beginning on a new machine. If they were not stored, do it by hand, for the first run of **each** pair:
 
   ```bash
   RUN=<first run>
@@ -480,9 +565,20 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
   tail -f ".tmp/campaign-$RUN.log"       # Ctrl-C ends only the looking
   ```
 
+  **On a Spot machine** the battles are safe only when the command ends, so end it every hour and go on. This has not been
+  tried on a rented machine. The pause gives the service time to store what there is.
+  Do not shorten it, and give `release` or `push-evaluations` by hand only when the loop has ended:
+
+  ```bash
+  ( trap '' HUP; while timeout 1h "${CAMPAIGN[@]}" --max-hours <hours>; [ $? = 124 ]; do sleep 300; done ) \
+    > ".tmp/campaign-$RUN.log" 2>&1 < /dev/null &
+  ```
+
+  A new machine gets them back with the one command, and the same campaign command goes on.
+
   When the log says that it is not finished, or the machine restarted, give the same command again: it goes on. When the pair
   did not pass or the engines differ, more hours do not help. That is a result as well, and it is stored like any other.
-- [ ] Store it, and ask `release` once more for this run, with the two commands of step 8. `release` refuses while the campaign
+- [ ] It is stored like the matches, or by hand with the command of step 8. Ask `release` once more for this run. `release` refuses while the campaign
   is playing. If it could still go on and you want to end it here, add `--give-up-campaign`: what there is stays in the bucket.
 
 ## 10. Pull slim copies, at home
@@ -491,7 +587,7 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
 
   ```bash
   RUN=<run_key>
-  with() ( set -a; . "$1"; set +a; shift; "$@" )
+  with() { python3 -m scripts.with_credentials "$@"; }
   with ~/home-$RUN.env node packages/team-dataset/scripts/run-archive.ts pull --run-key "$RUN" --out "runs/$RUN" --bucket <results bucket> --slim
   ```
 

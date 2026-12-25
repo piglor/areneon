@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -124,14 +126,18 @@ def test_a_state_that_cannot_be_read_is_not_a_running_run(tmp_path: Path) -> Non
 
 
 def test_a_process_counts_only_when_it_is_a_watchdog() -> None:
-    words = [sys.executable, "-c", "input()", "-m", "areneon_ml.loop.watchdog"]
-    with subprocess.Popen(words, stdin=subprocess.PIPE) as child:
-        assert rs.watching(child.pid)
-        child.communicate(b"\n")
-    words = [sys.executable, "-c", "input()", "look-for=areneon_ml.loop.watchdog"]
-    with subprocess.Popen(words, stdin=subprocess.PIPE) as child:
-        assert not rs.watching(child.pid)
-        child.communicate(b"\n")
+    def watched(*words: str) -> bool:
+        # it says a line first: a process that is just starting has no command line for a moment
+        argv = [sys.executable, "-c", "print(flush=True); input()", *words]
+        with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            assert child.stdout is not None
+            child.stdout.readline()
+            found = rs.watching(child.pid)
+            child.communicate(b"\n")
+        return found
+
+    assert watched("-m", "areneon_ml.loop.watchdog")
+    assert not watched("look-for=areneon_ml.loop.watchdog")
     assert not rs.watching(None)
 
 
@@ -143,3 +149,15 @@ def test_the_command_reads_and_writes_nothing(
     assert rs.main([], root=tmp_path) == 1
     assert "a: NOT RUNNING" in capsys.readouterr().out
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_price_is_a_number_or_a_machine_that_was_looked_at() -> None:
+    known = json.loads(rs.PRICES.read_text())
+    for name, machine in known["machines"].items():
+        assert rs.price(name) == machine["usd_per_hour"]
+        assert date.fromisoformat(machine["read"])
+    assert rs.price("") == known["machines"][known["default"]]["usd_per_hour"]
+    assert rs.price("0.69") == 0.69
+    for wrong in ("0", "-1", "inf", "nan", "a-machine"):
+        with pytest.raises(argparse.ArgumentTypeError, match="google-g2-standard-12"):
+            rs.price(wrong)

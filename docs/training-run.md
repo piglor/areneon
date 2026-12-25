@@ -145,9 +145,14 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--generation-timeout-minutes M` | wall-clock limit of a generation's play phase; past it the driver kills the Node process tree and the generation fails, nothing committed | 180 |
 | `--per-generation-process` | start one play process per generation instead of one play session for the run (see "One play session for the run"); the files are the same bytes | one session |
 | `--load-processes N\|auto` | worker processes that check and encode the stream in the load phase (and that encode the teacher draw of `ppo.imitation` in the train phase); `auto` sizes them at each load phase from the usable cores (half, at most 16) and the `MemAvailable` read at that moment (400 MB each above a 2 GB reserve; an estimate, not a guarantee), capped by `--load-memory-mb` | 1 |
+| `--learner-shared-parts` | in the learner, score a Battle minibatch's real candidates alone and compute each different slot action of a decision once. The function is the same, but the weights round differently, as with another micro-batch, and after a few hundred steps they are clearly different weights: compare two such runs by their playing strength. Not together with `--learner-cuda-graphs`. **Its speed and memory on a GPU have not been measured.** To measure them on your card, on a played generation, with nothing else using the card: `python scripts/learner_path_check.py --run-dir RUN --engine-data FILE --micro-batches 64,128,256`. Recorded as `learner_shared_parts` in `metrics/g*.json` | off |
+| `--switch-learner-path` | a run that goes on refuses to change `--learner-shared-parts`; this allows it. Do not use it in the middle of a run that you compare with another one | off |
+| `--early-load-workers N` | for a run with natively played games: `N` worker processes (start with 4) check and encode each finished game while others are still played, so the load phase finds it ready. The trajectories and every hash are the same. `metrics/g*.json` counts in `early_load` how many Episodes were ready and why the others were read as before, and the run prints one line a generation | off |
+| `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to 400 MB for each worker beside it | 4096 |
 | `--no-teacher-prefetch` | with `ppo.imitation`, fetch the teacher draw in the train phase instead of while the generation plays. By default the draw's first indices (a quarter more than the previous generation's K, from the learner's own seed) are read and encoded in forked workers during the play and found in memory by the update, which reads only a shortfall; every file is the same bytes either way. The prefetch holds that draw, for every member of a population, in memory from the play on and runs its workers beside the play | off |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
 | `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
+| `--keep-records` | before each generation, copy the native event log and the run's records in `native/` to `<run-dir>.records/<generation>/`, for a results push that starts late ([run-results.md](run-results.md)). The push deletes the copies it has stored; without a push they stay | off |
 | `--learner-resident-mb N` | hold a role's decisions on the learner's device when they fit `N` MB and gather each minibatch there, cut to the width `collate` would pad it to, instead of collating and copying it; byte-neutral (gradients, checkpoints and reports equal the default path's bit for bit, proven on the CPU twin) | none (collate and copy) |
 | `--learner-cuda-graphs` | replay the learner's micro-batch steps and no-gradient scoring passes as CUDA graphs, captured once per input shape; bit-identical to the eager path (weights, checkpoints and reports are the same bytes), so a run in progress may turn it on. The same as `learner.cuda_graphs: true` in the run config, which is part of the run's identity, where this flag is not. Needs `learner.device` `cuda` and `--learner-micro-batch`; refused for a population run. A capture that fails stops new captures and that step runs eagerly; one that runs out of device memory also drops every captured graph and frees its memory, and the run goes on eagerly | off (eager) |
 
@@ -248,6 +253,9 @@ accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run repor
 `device_memory_at_end` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
 process counted, and the device's total. With `--native-workers` the inference service stays on the device while the
 learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
+`learner_passes` says what the learner's minibatches held, for each network: `padded_candidates` over `candidates` is what
+padding costs (every decision of a pass is padded to the widest one), and `store` says whether `--learner-resident-mb`
+was used (`held`), not asked for (`off`) or over its budget (`too_big`).
 The driver's figure is the process's high-water mark so far, not the generation's.
 
 ## 4. Look at a generation: the progress evaluation
@@ -1562,7 +1570,7 @@ A full audit costs up to about 3 ms of CPU per decision (measured on one PC for 
 it, more on a slower machine) and a sampled one about a thirteenth of that, so each start of the
 driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions, spread over as many audit processes as
 the profile has writers. A start on another
-commit costs five of them, unless only tests or documents changed. Restart a run when you need to, not as a routine.
+commit costs five of them, unless only tests or documents changed. So does a start on another processor model, GPU or driver. Restart a run when you need to, not as a routine.
 
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in

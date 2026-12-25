@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AdmissionError, addItem, admissionHash, readBackendAdmission, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, newTally } from "@areneon/differential";
 import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMIT, featureSetup, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
+import { execFileSync } from "node:child_process";
+import { resumeStanding } from "@areneon/native-engine-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
@@ -16,7 +18,9 @@ import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
 import { forgetRoot, readRootOnce, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
-import { activeFormatSample } from "@areneon/showdown-bridge";
+import { activeFormatSample, battleBackendOf, type ShareOrder } from "@areneon/showdown-bridge";
+import { ownNativeOrder } from "../src/native-share.ts";
+import { localExchange } from "../src/share-exchange.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -320,7 +324,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
   /** A batch-1 worker that is never started by the stand-in host, which plays no game. */
   const idleBatch1 = () => ({ start: () => Promise.resolve(), close: () => Promise.resolve(), ask: () => Promise.reject(new Error("no decision to score")), evaluate: () => Promise.reject(new Error("no decision to score")) });
-  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
+  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; unit_threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
   /** A digest port of the tensor audit that is never asked (the stand-in host plays no game) and counts its closes. */
   const closes: number[] = [];
   const auditPort = (): (() => DigestPort) => () => ({ digest: () => Promise.reject(new Error("no decision to audit")), close: () => (closes.push(1), Promise.resolve()) });
@@ -347,6 +351,39 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const both = { ...wave(withBackend, "x"), native_probe: { ledger: "ledger.jsonl" } };
     await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost() })(both)).rejects.toThrow(/native probe router/);
   });
+
+  it("plays one share instead of the generation when the state asks for it, on Showdown without a wave host and natively only with one", async () => {
+    stub();
+    const environment = JSON.parse(readFileSync(root("fixtures/native-loop/inference-env-in-process.json"), "utf8")) as object;
+    const home = mkdtempSync(join(tmpdir(), "areneon-native-run-unit-"));
+    dirs.push(home);
+    const python = join(home, "python");
+    writeFileSync(python, `#!/bin/sh\ncat <<'END'\n${JSON.stringify(environment)}\nEND\n`, { mode: 0o755 });
+    const base = wave(withBackend, home);
+    const standing = resumeStanding(base.state as never);
+    const { play, ...own } = await ownNativeOrder({
+      options: { engine, config: withBackend, generation: 1, policy_id: base.policy_id, client, pool: base.pool }, standing, backend: { backend_commit: battleBackendOf(withBackend)?.backend_commit } as never, forms: { forms: [] } as never,
+      attempt: 1, pair: { of_generation: 0, preview: PAIR.preview, battle: PAIR.battle }, code_commit: execFileSync("git", ["-C", root("."), "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+      route: () => new Set(), entities: () => [],
+    });
+    const ask = async (name: string, kind: "native" | "showdown", context: object = base): Promise<{ order: ShareOrder; found: ReturnType<ReturnType<typeof localExchange>["finished"]>; ran: unknown }> => {
+      const { native_games: _none, ...native } = play;
+      const order = { schema_version: 1, data_class: "synthetic", ...own, shares: 2, play: kind === "showdown" ? { kind } : { ...native, audit: { kind: "full" }, shadow_games: [] } } as ShareOrder;
+      const exchange = join(home, name);
+      const out = join(home, `${name}-out`);
+      const unit = { exchange, order, share: 1, n: 0, standing: kind === "showdown" ? { ...standing, mode: "showdown" } : standing, worker_python: python };
+      const ran = await nativeRunnerWith({ audit: auditPort(), wave_host: () => ({ ...fakeHost(), environment: () => environment }) })({ ...base, ...context, out, state: { unit, last_committed: 0, writers: 1 } } as never);
+      return { order, found: localExchange(exchange).finished(order), ran };
+    };
+    const showdown = await ask("showdown", "showdown", { native_wave: undefined });
+    expect(showdown.ran).toEqual({ training_set_hash: "", examples: 0, summary: {} });
+    expect([...showdown.found.keys()]).toEqual([1]);
+    expect(showdown.found.get(1)?.manifest).toMatchObject({ play: { kind: "showdown" }, games: { played: [1, 3, 5] } });
+    // No game of the share is played natively, so the host wrote nothing down: it is asked.
+    const native = await ask("native", "native");
+    expect(native.found.get(1)?.manifest).toMatchObject({ play: { kind: "native", audit: { checked: 0 } }, environment: { r_inv: { queries: expect.any(Number) } } });
+    await expect(ask("refused", "native", { native_wave: undefined })).rejects.toThrow("a play unit plays its native shares with --native-wave");
+  }, 300_000);
 
   it("names the host command it needs, and refuses one that is not a JSON list of strings", async () => {
     stub();
@@ -594,14 +631,18 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   it("--native-threads replaces the Rust share of the budget handed to the host and the summary, and moves no identity", async () => {
     stub();
     const seen: number[] = [];
-    const run = async (threads?: number) => {
+    const run = async (threads?: number, unit_threads?: number) => {
       const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
       dirs.push(out);
-      return nativeRunnerWith({ audit: auditPort(), wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, threads === undefined ? { routed: 2 } : { routed: 2, threads }));
+      return nativeRunnerWith({ audit: auditPort(), wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, { routed: 2, ...(threads === undefined ? {} : { threads }), ...(unit_threads === undefined ? {} : { unit_threads }) }));
     };
     const base = await run();
     const over = await run(5);
-    expect(seen).toEqual([24 - 2 - 2 - 3, 5]);
+    // One of two units on a machine of 24 threads: the same formula over its own 12.
+    const half = await run(undefined, 12);
+    expect(seen).toEqual([24 - 2 - 2 - 3, 5, 12 - 2 - 2 - 3]);
+    expect(half.training_set_hash).toBe(base.training_set_hash);
+    await expect(run(undefined, 7)).rejects.toThrow("leave the Rust pool no thread");
     expect((over.summary as { wave: { threads: { rust: number; routed_cores: number } } }).wave.threads).toMatchObject({ rust: 5, routed_cores: 3 });
     expect(over.training_set_hash).toBe(base.training_set_hash);
     expect(over.examples).toBe(base.examples);

@@ -6,6 +6,7 @@ export class WaveBudgetError extends Error {
   override name = "WaveBudgetError";
 }
 
+/** The threads a play process counts on when it is not told its own (`--native-unit-threads`). */
 export const TOTAL_THREADS = 24;
 export const PYTHON_THREADS = 2;
 export const MAX_ROUTED = 8;

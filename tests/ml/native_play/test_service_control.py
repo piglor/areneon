@@ -20,6 +20,7 @@ import pytest
 from areneon_ml.native_play import service as service_module
 from areneon_ml.native_play.service import InferenceService, ServiceError
 from areneon_ml.native_play.startup_cache import weights_digest
+from areneon_ml.parent_death import set_pdeathsig
 
 from tests.ml.native_play.support import is_ring_fd, new_run_id
 from tests.ml.native_play.test_service import (
@@ -353,9 +354,9 @@ def test_control_and_parent_pid_go_together(
 
 
 def test_the_parent_signal_call_succeeds_and_can_be_cleared() -> None:
-    service_module._set_pdeathsig(0)  # signal 0: the same call, nothing delivered
+    set_pdeathsig(0)  # signal 0: the same call, nothing delivered
     service_module.bind_to_parent(os.getppid())  # the right parent passes
-    service_module._set_pdeathsig(0)  # and leave this process as it was
+    set_pdeathsig(0)  # and leave this process as it was
 
 
 def test_control_needs_a_run_dir(capsys: pytest.CaptureFixture[str]) -> None:

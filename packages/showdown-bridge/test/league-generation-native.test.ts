@@ -230,6 +230,17 @@ describe("a native game the backend skipped for a reader capacity refusal", () =
     expect(existsSync(join(dir, "over-cap", "episodes"))).toBe(false);
   }, 300_000);
 
+  it("is held to the cap of the whole generation when this process plays a part of it", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const all = new Set(plan.map((e) => e.game));
+    const two = new Set([(plan[0] as GamePlan).game, (plan[1] as GamePlan).game]);
+    const native = { route: () => all, play: skipping(two), writers: 2 };
+    const played = await playEntries(opts("whole-cap", { routed_policy_id: ROUTED, native, skips_of: { planned: 200, native: 101 } }));
+    expect(played.filter((e) => e.row.outcome === "skipped")).toHaveLength(2);
+    await expect(playEntries(opts("native-cap", { routed_policy_id: ROUTED, native, skips_of: { planned: 200, native: 100 } }))).rejects.toThrow(/more games than the attempt's cap/);
+    await expect(playEntries(opts("planned-cap", { routed_policy_id: ROUTED, native, skips_of: { planned: 100, native: 101 } }))).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
+  }, 300_000);
+
   it("of a damage-aware game still counts as a game of that baseline, so the run record stays whole", async () => {
     const raw = sample("tiny") as { generation: Record<string, unknown> };
     const withDamage = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 2 }] } });
