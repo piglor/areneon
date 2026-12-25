@@ -117,7 +117,10 @@ CODE_REFUSED = 3
 #: stop's number.
 GO_ON = "ARENEON_GO_ON"
 #: The stops a run cannot go on after: its limits do not change, and its hours are used up.
-FINAL = ("max_hours",)
+FINAL = {
+    "max_hours": "this run cannot go on: its hours are used up",
+    "superseded": "another machine went on with this run: it cannot go on here",
+}
 #: How much of the run's last line the log and the state repeat.
 FAULT_CHARS = 300
 WATCH = "watch.json"
@@ -248,6 +251,15 @@ def unpushed_generations(run_dir: Path, newest: int) -> int:
         return newest + 1  # a state that says nothing sure confirms nothing
 
 
+def superseded(run_dir: Path) -> bool:
+    """Whether the results push ended because another machine has claimed the run."""
+    try:
+        beat = _finite_json(run_dir.with_name(f"{run_dir.name}.push") / "heartbeat.json")
+        return bool(beat["failing"] == "superseded")
+    except UNREADABLE:
+        return False
+
+
 def push_silence(run_dir: Path, now: float) -> str | None:
     """Why nothing is taking the run's results away right now, or None while the push goes on.
 
@@ -356,6 +368,8 @@ class Watch:
 
     def _find(self) -> Stop | None:
         limits, judge = self.judge.limits, self.judge
+        if superseded(judge.run_dir):
+            return Stop("superseded", judge.newest())
         if self.seconds() >= limits.max_hours * 3600:
             return Stop("max_hours", judge.newest())
         if self.disk(judge.run_dir.parent) >= limits.disk_used_permille:
@@ -453,9 +467,11 @@ def go_on_words(env: Mapping[str, str], run_dir: Path, stops: int) -> str:
 def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None]) -> None:
     say(f"watchdog: the run ended after {stop.cause}")
     if stop.cause in FINAL:
-        say("watchdog: this run cannot go on: its hours are used up")
+        say(f"watchdog: {FINAL[stop.cause]}")
     else:
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
+    if stop.cause == "superseded":
+        return  # the run is with the other machine: nothing here has to be taken off
     if (why := push_silence(run_dir, time.time())) is not None:
         say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
         say("watchdog: a rented machine goes on costing money: start the push,")

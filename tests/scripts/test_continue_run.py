@@ -79,7 +79,7 @@ class Machine:
 
     def did(self) -> list[str]:
         """The steps by one word each."""
-        names = ("fetch", "check", "pull", "--check-only", "enable-linger", "restart")
+        names = ("fetch", "check", "claim", "pull", "--check-only", "enable-linger", "restart")
         return [name for words in self.ran for name in names if name in words]
 
 
@@ -88,18 +88,26 @@ def test_the_first_machine_a_new_one_and_a_restarted_one_take_the_same_command(
 ) -> None:
     first = Machine(tmp_path / "first")
     assert first.go() == 0
-    assert first.did() == ["fetch", "check", "--check-only", "enable-linger", "restart"]
+    assert first.did() == ["fetch", "check", "claim", "--check-only", "enable-linger", "restart"]
 
     new = Machine(tmp_path / "new", stored=3)
     assert new.go() == 0
-    assert new.did() == ["fetch", "check", "pull", "--check-only", "enable-linger", "restart"]
+    assert new.did() == [
+        "fetch",
+        "check",
+        "claim",
+        "pull",
+        "--check-only",
+        "enable-linger",
+        "restart",
+    ]
     pull = next(words for words in new.ran if "pull" in words)
     assert pull[pull.index("--out") + 1] == str(new.run_dir)
 
     new.ran.clear()
     new.commit(3)  # one more, not stored yet
     assert new.go() == 0
-    assert new.did() == ["check", "--check-only", "enable-linger", "restart"]
+    assert new.did() == ["check", "claim", "--check-only", "enable-linger", "restart"]
     assert "with 4 generations (3 of them in the bucket)" in capsys.readouterr().err
 
 
@@ -108,7 +116,7 @@ def test_the_two_commands_are_those_that_were_published(
 ) -> None:
     machine = Machine(tmp_path)
     assert machine.go("--no-service", "--generations", "12") == 0
-    assert machine.did() == ["fetch", "check", "--check-only"]
+    assert machine.did() == ["fetch", "check", "claim", "--check-only"]
     said = capsys.readouterr()
     made = json.loads(said.out)
     assert made["run"][1:3] == ["-m", "scripts.start_run"]
@@ -162,10 +170,10 @@ def test_an_older_machine_that_comes_back_does_not_play_on(
     machine.commit(0, 1, 2)
     assert machine.go() == 2
     assert "another machine went on with it" in capsys.readouterr().err
-    assert "--check-only" not in machine.did()
+    assert machine.did() == ["fetch", "check"]  # it does not claim the run either
 
 
-@pytest.mark.parametrize("step", ["fetch", "check", "pull", "--check-only", "restart"])
+@pytest.mark.parametrize("step", ["fetch", "check", "claim", "pull", "--check-only", "restart"])
 def test_a_step_that_fails_ends_the_command(tmp_path: Path, step: str) -> None:
     machine = Machine(tmp_path, stored=2)
     machine.fails = step

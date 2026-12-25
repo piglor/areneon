@@ -337,6 +337,20 @@ def test_a_run_whose_results_are_not_leaving_the_machine_is_stopped(tmp_path: Pa
     assert (stop_record(tmp_path)["cause"], stop_record(tmp_path)["generation"]) == ("backlog", 4)
 
 
+def test_the_run_of_a_machine_that_was_replaced_is_stopped(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1)
+    beat = tmp_path / "run.push/heartbeat.json"
+    write(beat, {"heartbeat_unix": time.time(), "failing": "unavailable"})
+    found, _ = watch(tmp_path, FakeChild(ends_after=0))
+    assert found.run() == 0
+    write(beat, {"heartbeat_unix": time.time() - 3600, "failing": "superseded"})
+    found, said = watch(tmp_path, FakeChild())
+    assert found.run() == watchdog.EXIT_STOPPED
+    assert stop_record(tmp_path)["cause"] == "superseded"
+    assert any("another machine went on with this run" in line for line in said)
+    assert not any("NO PUSH" in line for line in said)
+
+
 def test_a_run_that_has_gone_flat_is_stopped(tmp_path: Path) -> None:
     commit(tmp_path / "run", 1)
     child = FakeChild()

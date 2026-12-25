@@ -15,7 +15,9 @@ names:
    slim pull elsewhere gives back the same records;
 7. a second run is published with the way it is started, and ``scripts/continue_run.py`` starts it.
    Its machine is lost: everything of it is killed and deleted. The same command goes on from the
-   stand-in bucket to the last generation. Then the first machine comes back, and is refused.
+   stand-in bucket to the last generation. Then the first machine comes back: the command refuses
+   to go on there, and its old push and run, started again as a restart would, end themselves
+   without a change to the bucket.
 
 No GPU, no native engine and no credential: the bucket is a directory. It is for a machine that
 plays nothing else: only its own run is killed, but "nothing is left" looks at every process.
@@ -411,6 +413,10 @@ def stored() -> int:
 
 def moved(services: bool) -> None:
     machine = Machine(publish(), services)
+    machine.argv.append("--no-service")
+    old = json.loads(machine.ask().stdout)
+    if services:
+        machine.argv.pop()
     assert "starts from the beginning" in machine.go()
     until("two generations are in the bucket", lambda: stored() > 1 or machine.ended())
     machine.lose()
@@ -427,7 +433,23 @@ def moved(services: bool) -> None:
     late = machine.ask()
     if late.returncode != 2 or "another machine went on with it" not in late.stderr:
         raise SystemExit("rehearsal: the first machine was not refused when it came back")
-    say("a new machine ended the run, and the first one was refused when it came back")
+    comes_back(old, {**os.environ, **machine.bucket})
+    say("a new machine ended the run, and the first one ended itself when it came back")
+
+
+def comes_back(old: dict[str, list[str]], env: dict[str, str]) -> None:
+    """The first machine's own two commands, as a restart of it would give them."""
+    before = sorted((FILES / "bucket").rglob("*"))
+    push = subprocess.run(old["push"], check=False, env=env, capture_output=True, text=True)
+    if push.returncode != 3 or "superseded" not in push.stderr:
+        raise SystemExit(f"rehearsal: the old push did not end itself: {push.stderr}")
+    run = subprocess.run(old["run"], check=False, env=env, capture_output=True, text=True)
+    say(f"the old run ended with {run.returncode}:\n{run.stderr[-500:]}")
+    stop = json.loads(Path(f"{MOVED_RUN}.watch/stop.json").read_text())
+    if run.returncode == 0 or stop["cause"] != "superseded":
+        raise SystemExit("rehearsal: the old run did not end itself")
+    until("nothing of the old run is left", lambda: processes(LEFT) == [], 60)
+    assert sorted((FILES / "bucket").rglob("*")) == before
 
 
 def main() -> int:

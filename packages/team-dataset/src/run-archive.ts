@@ -37,6 +37,8 @@ export const RUN_ARCHIVE_REFUSALS = [
   "record_too_large",
   "record_personal",
   "watch_invalid",
+  "claim_invalid",
+  "superseded",
   "part_mismatch",
   "index_invalid",
   "index_mismatch",
@@ -76,6 +78,8 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   record_too_large: "a JSON record in the run's native/ directory, or a line of another file, is larger than any should be",
   record_personal: "a file of the run names a home directory or this machine's user",
   watch_invalid: "the watchdog's state of this run, or a stored record of it, cannot be read or is not this run's",
+  claim_invalid: "a claim on this run, in the bucket or on this machine, cannot be read, is not this run's or is missing",
+  superseded: "another machine went on with this run, so this one ends it here; nothing in the bucket is harmed",
   part_mismatch: "a stored part is not the bytes its name states",
   index_invalid: "a stored index is not a valid RunArchiveIndex of its generation",
   index_mismatch: "the bucket holds another archive of this generation",
@@ -135,22 +139,25 @@ export const stopsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}
 export const stopKey = (runKey: string, sequence: number): string => `${stopsPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
 export const partKey = (runKey: string, hash: string): string => `${partsPrefix(runKey)}${hash}`;
 export const indexKey = (runKey: string, generation: number): string => `${indexesPrefix(runKey)}${generationName(generation)}.json`;
+export const claimsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}claims/`;
+export const claimKey = (runKey: string, claim: number): string => `${claimsPrefix(runKey)}${String(claim).padStart(6, "0")}.json`;
 /** A key no archive ever holds: what the check of the machine's credential asks to delete. */
 export const deleteProbeKey = (runKey: string): string => `${resultsPrefix(runKey)}delete-probe`;
 
-/** What a run's archive admits through the shared client: its parts, indexes and watch records, their listing prefixes, no overwrite. */
+/** What a run's archive admits through the shared client: its parts, indexes, watch records and claims, their listing prefixes, no overwrite. */
 export function runArchiveLayout(runKey: string): ObjectLayout {
   const parts = partsPrefix(runKey);
   const indexes = indexesPrefix(runKey);
   const watch = watchPrefix(runKey);
   const stops = stopsPrefix(runKey);
+  const claims = claimsPrefix(runKey);
   const evaluations = evaluationsPrefix(runKey);
   return {
     allowsKey: (key) =>
-      [watch, stops].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
+      [watch, stops, claims].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
       (key.startsWith(evaluations) && EVALUATION_NAME.test(key.slice(evaluations.length))) ||
       (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
-    allowsListPrefix: (prefix) => [parts, indexes, watch, stops, evaluations].includes(prefix),
+    allowsListPrefix: (prefix) => [parts, indexes, watch, stops, claims, evaluations].includes(prefix),
     overwriteKey: null,
   };
 }
