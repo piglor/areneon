@@ -10,6 +10,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
@@ -517,6 +518,36 @@ def test_with_copies_a_lost_machine_costs_one_generation(stage: lp.Stage, loop: 
     second.wait()
     assert len(second.rows(STEADY)) == 3
     assert lp.complete(second, STEADY)
+
+
+@pytest.mark.parametrize("cpu", [True, False])
+def test_without_a_gpu_a_match_left_from_before_ends_before_the_loop_starts(
+    stage: lp.Stage, loop: Loop, cpu: bool
+) -> None:
+    stage = replace(stage, cpu=cpu)
+    late = iter([0.0, 0.0, 11.0])
+    first = session(stage, loop, deadline=10.0, clock=lambda: next(late))
+    with pytest.raises(lp.Refused, match="the time limit"):
+        first.play(RISING)
+    first.pool.shutdown()
+    (stage.root / f"drive/match-{RISING.key}-g1.json").unlink()  # it was cut off during the match
+
+    started = threading.Event()
+    before: list[bool] = []
+
+    def popen(argv: list[str], **given: Any) -> Any:
+        started.set()
+        return loop(argv, **given)
+
+    def match(_: lp.Stage, _run_dir: Path, generation: int, games: int) -> dict[str, Any]:
+        if generation == 1:
+            # Beside the loop this ends at once; before it, nothing starts however long the match takes.
+            before.append(not started.wait(timeout=0.3 if cpu else 30))
+        return match_of([1] * (games // 2))
+
+    second = session(stage, loop, popen=popen, match=match)
+    assert played(second, RISING)["finished"]
+    assert before == [cpu]
 
 
 def test_what_is_known_of_other_weights_is_forgotten(stage: lp.Stage, loop: Loop) -> None:

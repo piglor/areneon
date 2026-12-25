@@ -584,6 +584,10 @@ class Session:
                     f"{run.key}: {STARTS} starts brought no generation. The last one: {why}"
                 )
             before = newest
+            if self.stage.cpu:
+                # A machine without a GPU has little memory. The matches an earlier session left would begin together with
+                # the loop, whose memory guard then refuses to start.
+                self.wait()
             why = self._train(run, run_dir)
 
     def _drop_unknown(self, run: Run, run_dir: Path) -> None:
