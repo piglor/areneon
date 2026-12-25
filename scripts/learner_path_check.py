@@ -7,7 +7,9 @@ Each learner starts from the run's first weights. The answer holds:
 - `agreement`: the loss and each parameter's gradient of the first Battle step of both paths, on the generation's widest
   decisions and on its narrowest ones (decisions with a single candidate, when there are enough);
 - `repeat`: whether the same step twice, and the same whole update twice, gives the same bits;
-- `updates`: seconds and peak memory of whole updates, in the order they ran, and how far apart the weights ended;
+- `updates`: seconds and peak memory of whole updates, in the order they ran, and how far apart the weights ended. Each
+  learner takes two on the same games, as a run's learner lives on: the second one is the lasting speed. On a GPU today's
+  learner is also timed with CUDA graphs, its fastest setting, or the answer says why it cannot have them;
 - `not_repeatable`: the operations PyTorch warned about because it has no repeatable form of them.
 
 It writes nothing to the run.
@@ -29,7 +31,7 @@ import torch
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.learner.data import Trajectory, trajectories
 from areneon_ml.learner.ppo import LossParts
-from areneon_ml.learner.trainer import Learner, configure_learner
+from areneon_ml.learner.trainer import Learner, LearnerError, configure_learner
 from areneon_ml.loop import layout
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
@@ -67,7 +69,9 @@ class Setting:
     micro_batch: int
     resident_mb: int | None
 
-    def learner(self, kind: type[Learner], shared: bool, micro_batch: int | None = None) -> Learner:
+    def learner(
+        self, kind: type[Learner], path: str = "today", micro_batch: int | None = None
+    ) -> Learner:
         seeds = {"preview": self.config.init_preview, "battle": self.config.init_battle}
         return kind(
             self.config,
@@ -75,7 +79,8 @@ class Setting:
             self.device,
             micro_batch=micro_batch or self.micro_batch,
             resident_bytes=None if self.resident_mb is None else self.resident_mb * MIB,
-            shared_parts=shared,
+            shared_parts=path == "shared",
+            cuda_graphs=path == "graphs",
         )
 
 
@@ -87,9 +92,9 @@ def by_width(found: Sequence[Trajectory], size: int, widest: bool) -> list[Traje
 
 
 def first_step(
-    setting: Setting, games: Sequence[Trajectory], shared: bool
+    setting: Setting, games: Sequence[Trajectory], path: str
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-    learner = setting.learner(Watched, shared)
+    learner = setting.learner(Watched, path)
     assert isinstance(learner, Watched)
     try:
         learner.train(games)
@@ -100,7 +105,7 @@ def first_step(
 
 def agreement(setting: Setting, games: Sequence[Trajectory]) -> dict[str, Any]:
     """The first step of both paths on `games`, and of today's in other micro-batches as the measure of plain rounding."""
-    loss, grads = first_step(setting, games, False)
+    loss, grads = first_step(setting, games, "today")
     other = dataclasses.replace(setting, micro_batch=max(1, setting.micro_batch // 2))
     widths = [t.steps[0].query.pending.shape[0] for t in games]
     facts: dict[str, Any] = {
@@ -109,8 +114,8 @@ def agreement(setting: Setting, games: Sequence[Trajectory]) -> dict[str, Any]:
         "loss": float(loss),
     }
     for name, (loss_b, grads_b) in (
-        ("shared", first_step(setting, games, True)),
-        ("other_micro_batch", first_step(other, games, False)),
+        ("shared", first_step(setting, games, "shared")),
+        ("other_micro_batch", first_step(other, games, "today")),
     ):
         if grads.keys() != grads_b.keys():
             raise SystemExit(f"{name}: another set of parameters has a gradient")
@@ -140,21 +145,24 @@ def weights(learner: Learner) -> torch.Tensor:
 
 
 def update(
-    setting: Setting, games: Sequence[Trajectory], shared: bool, micro_batch: int | None = None
+    setting: Setting, games: Sequence[Trajectory], path: str, micro_batch: int | None = None
 ) -> tuple[dict[str, Any], torch.Tensor]:
-    """One whole update, timed, with its peak memory; and the weights it ends with."""
-    learner = setting.learner(Learner, shared, micro_batch)
+    """Two whole updates of one learner, timed, with their peak memory; and the weights they end with."""
+    learner = setting.learner(Learner, path, micro_batch)
     cuda = setting.device.type == "cuda"
     if cuda:  # pragma: no cover - needs a GPU
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats(setting.device)
-    started = time.monotonic()
-    learner.train(games)
-    after = weights(learner).cpu()  # waits for the device
+    seconds = []
+    for _ in range(2):
+        started = time.monotonic()
+        learner.train(games)
+        after = weights(learner).cpu()  # waits for the device
+        seconds.append(round(time.monotonic() - started, 3))
     facts: dict[str, Any] = {
-        "path": "shared" if shared else "today",
+        "path": path,
         "micro_batch": learner.micro_batch,
-        "seconds": round(time.monotonic() - started, 3),
+        "seconds": seconds,
         "passes": learner.last_passes(),
     }
     if cuda:  # pragma: no cover - needs a GPU
@@ -175,31 +183,33 @@ def compare(setting: Setting, games: Sequence[Trajectory]) -> dict[str, Any]:
             "narrowest": agreement(setting, narrow),
         },
     }
-    (loss, grads), (loss_b, grads_b) = (first_step(setting, wide, True) for _ in range(2))
+    (loss, grads), (loss_b, grads_b) = (first_step(setting, wide, "shared") for _ in range(2))
     same_step = torch.equal(loss, loss_b) and all(
         torch.equal(g, grads_b[n]) for n, g in grads.items()
     )
-    before = weights(setting.learner(Learner, False)).cpu()
-    # each path once before it is timed, then today and shared in turns, so that a machine that slows down slows both
-    update(setting, wide, False)
-    update(setting, wide, True)
-    order = [
-        (False, None),
-        (True, None),
-        (True, None),
-        (False, None),
-        (False, setting.micro_batch // 2 or 1),
-    ]
-    ran = [update(setting, games, shared, micro) for shared, micro in order]
-    today, one, two, again, other = (after for _, after in ran)
+    before = weights(setting.learner(Learner)).cpu()
+    graphs: dict[str, Any] = {"used": True}
+    try:
+        setting.learner(Learner, "graphs")
+    except LearnerError as error:
+        graphs = {"used": False, "reason": str(error)}
+    fastest = ["graphs"] if graphs["used"] else []
+    # each path once before it is timed, then in turns and back, so that a machine that slows down slows all of them
+    turn = ["today", *fastest, "shared"]
+    for path in turn:
+        update(setting, wide, path)
+    ran = [update(setting, games, path) for path in (*turn, *reversed(turn))]
+    after = {path: [w for facts_, w in ran if facts_["path"] == path] for path in turn}
+    today, one = after["today"][0], after["shared"][0]
+    halved, other = update(setting, games, "today", setting.micro_batch // 2 or 1)
     moved = float((today - before).norm())
     facts["repeat"] = {
         "step": same_step,
-        "update_shared": torch.equal(one, two),
-        "update_today": torch.equal(today, again),
+        **{f"update_{path}": torch.equal(*pair) for path, pair in after.items()},
     }
     facts["updates"] = {
-        "ran": [found for found, _ in ran],
+        "ran": [*(found for found, _ in ran), halved],
+        "graphs": graphs,
         "weights_moved": moved,
         "apart_shared": float((one - today).norm()) / moved,
         "apart_other_micro_batch": float((other - today).norm()) / moved,

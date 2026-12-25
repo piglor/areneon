@@ -7,12 +7,14 @@ from pathlib import Path
 
 import pytest
 import torch
+from areneon_ml.learner import graphs
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_path_check as check
 from tests.ml.learner.support import tiny_config
 from tests.ml.learner.test_anchor import anchored
+from tests.ml.learner.test_cuda_graphs import EagerBackend
 from tests.ml.loop.support import make_loop
 from tests.ml.model.support import game
 
@@ -44,11 +46,27 @@ def test_the_two_paths_agree_and_each_repeats_itself(
     assert widest["candidates"][1] > narrowest["candidates"][0]
     assert facts["repeat"] == {"step": True, "update_shared": True, "update_today": True}
     ran = facts["updates"]["ran"]
+    assert facts["updates"]["graphs"] == {
+        "used": False,
+        "reason": "cuda_graphs needs a CUDA device",
+    }
+    assert all(len(u["seconds"]) == 2 for u in ran)
     assert [u["path"] for u in ran] == ["today", "shared", "shared", "today", "today"]
     assert [u["micro_batch"] for u in ran] == [4, 4, 4, 4, 2]
     assert ran[1]["passes"]["battle"]["store"] == "held"
     assert facts["updates"]["apart_shared"] < 0.5
     assert facts["not_repeatable"] == []
+
+
+def test_the_fastest_setting_of_today_is_timed_where_it_can_run(
+    run_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
+    facts = check.main(arguments(run_dir))
+    assert facts["updates"]["graphs"] == {"used": True}
+    paths = [u["path"] for u in facts["updates"]["ran"]]
+    assert paths == ["today", "graphs", "shared", "shared", "graphs", "today", "today"]
+    assert facts["repeat"]["update_graphs"]
 
 
 def test_a_difference_would_be_seen(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,7 +80,7 @@ def test_a_difference_would_be_seen(run_dir: Path, monkeypatch: pytest.MonkeyPat
 def test_a_generation_without_battle_decisions_ends_with_a_reason() -> None:
     setting = check.Setting(tiny_config(), game(), torch.device("cpu"), 4, None)
     with pytest.raises(SystemExit, match="no Battle decision"):
-        check.first_step(setting, [], False)
+        check.first_step(setting, [], "today")
 
 
 def test_a_run_with_an_anchor_is_refused(tmp_path: Path) -> None:
