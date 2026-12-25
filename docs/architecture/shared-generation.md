@@ -109,10 +109,21 @@ The **exchange** (`localExchange` in `share-exchange.ts`) is a directory. Every 
 | `issues/<generation>/<attempt>/<share>/<n>.json` | The share was given out for the `n`-th time, counted from 0, and why. |
 | `shares/<generation>/<attempt>/<share>/<n>/files/` | The files of that copy. |
 | `shares/<generation>/<attempt>/<share>/<n>/manifest.json` | Its manifest, written last: the share is finished. |
-| `failed/<generation>/<attempt>/<share>.json` | The share failed. |
+| `failed/<generation>/<attempt>/<share>/<rule>.json` | The share failed, and by which rule. |
 | `replays/<generation>/<attempt>/<share>/<n>.json` | Games replayed for the shadow after their share was finished. |
 
 A unit that fails stores the failure before it ends. A unit that ends and left neither a share nor a failure is lost. When a share has two copies they must agree (`sameShare`), or the run stops.
+
+## Several play units on one machine
+
+A play process with `--session`, `--native-wave` and `--native-workers W` takes `--native-units N` (1 to 16; 1, the default, plays as before). It then plays no game itself. It starts N play units, gives them the shares of each attempt and puts the shares together (`playUnits` in `native-units.ts`). The committed files are the same bytes as without the flag, and N can be another number for every start of a run.
+
+- **Processes.** A unit is the same command with its own inference service, which lives as long as the run. `--native-threads` and `--native-workers` are for each unit; `--native-unit-threads` is for all of them and is divided.
+- **Devices.** Unit `i` sees the GPU `i`. When `CUDA_VISIBLE_DEVICES` is a list, it sees the `i`-th of the list, and a list that is too short is refused. An empty value means that no unit has a GPU.
+- **Processors** are divided evenly and a core is not shared by two units, when there is at least one processor for each.
+- **A lost unit** is started again and its share is given out again. The fifth loss of one share in an attempt stops the run.
+- **A unit that fails** has the whole attempt voided, after all shares of it are settled. When the generation goes on with Showdown, the units are started again without an inference service.
+- **Files.** The exchange is in `<out>/units` while the generation is played and is removed with success. `inference-env.json` and `served-weights.json` are those of the lowest share that has them; units that served different weights stop the run. The native summary lists under `units` which unit played which share, how often it was given out and how long it took.
 
 ## Putting the shares together
 
@@ -126,7 +137,7 @@ Settled there, over all games of the generation:
 - the sample of damage rows compared with the pinned probe, and the sample scored again at batch 1;
 - the shadow: its sample is drawn after play, as in one process. When a sampled game was forfeited or skipped, another takes its place; if no share replayed that one, the source has it replayed (`replayShadowGames`). The report is joined from the shares' evidence, so a difference gives the same revised ledger for any number of shares.
 
-**The source** (`ShareSource`) says how shares travel: it stores an order only where none is stored and hands back the stored one, collects the shares, lists the stored failures and has single games replayed. There is no source yet that starts processes or uses a bucket.
+**The source** (`ShareSource`) says how shares travel: it stores an order only where none is stored and hands back the stored one, collects the shares, lists the stored failures and has single games replayed. `playUnits` is the source for one machine. There is none yet that uses a bucket.
 
 **Failures** are read before an order, after the shares have arrived and before the attempt can commit. Which of them still ask for something is worked out from the run's event log (`nextFollowUp`), so a machine that takes the run over comes to the same answer. A shadow difference is decided first, from its evidence; a halt that is also due follows at the next attempt number, before anything is played.
 

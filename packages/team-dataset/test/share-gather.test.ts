@@ -13,7 +13,7 @@ import type { NativeBackend } from "../src/native-host.ts";
 import type { RescoreWorker } from "../src/native-rescore.ts";
 import { priorsDir, writePriors } from "../src/native-rescore-priors.ts";
 import { type NativeShare, type NativeShareInput, playNativeShare, playShowdownShare, replayShadowGames, shareFailure } from "../src/native-share.ts";
-import { type Gathered, gatheredShadow, nextFollowUp, type ShareSource } from "../src/share-gather.ts";
+import { type Gathered, gatheredShadow, nextFollowUp, replayMissing, type ShareSource } from "../src/share-gather.ts";
 import { issueShare, type ShareIssue, type IssueStore } from "../src/share-issues.ts";
 import { nativeShareManifest, playEnvironment } from "../src/share-manifest-writer.ts";
 import { client, code_commit, common, digest, even, featured, ledger, pair, root, ROUTED, standIn, TEAM } from "./native-share-support.ts";
@@ -487,12 +487,20 @@ describe("the generation's one shadow sample", () => {
     const source = (episodes: string[]) => ({ replay: (_order: ShareOrder, wanted: readonly number[]) => (asked.push([...wanted]), Promise.resolve(wanted.map((game) => ({ evidence: evidence(`game-${game}`), episodes })))) }) as unknown as ShareSource;
     const start = [...had.map((id) => evidence(id)), evidence(beyond[0]), evidence(beyond[1], true)];
     const game = Number(missing.slice(5));
-    const report = await gatheredShadow(input(), gathered(start), source([`h${game}`]), all as never, backend);
+    const put = gathered(start);
+    const replay = (into: Gathered, from: ShareSource) => replayMissing(into, games, newStanding(ledger), from, all as never, backend);
+    expect(() => gatheredShadow(input(), put)).toThrow("a game of the shadow's sample was not replayed");
+    await replay(put, source([`h${game}`]));
+    const report = gatheredShadow(input(), put);
     expect(asked).toEqual([[game]]);
     expect(report?.sample.toSorted()).toEqual([...sample, beyond[1]].toSorted());
     expect(report?.differences.map(({ battle_id }) => battle_id)).toEqual([beyond[1]]);
-    await expect(gatheredShadow(input(), gathered(start), source(["another"]), all as never, backend)).rejects.toThrow("gave other Episodes");
-    expect(await gatheredShadow(input(), { ...gathered([]), native: null }, source([]), all as never, backend)).toBeNull();
+    await replay(put, source(["never asked again"]));
+    expect(asked).toHaveLength(1);
+    await expect(replay(gathered(start), source(["another"]))).rejects.toThrow("gave other Episodes");
+    const showdown = { ...gathered([]), native: null };
+    await replay(showdown, source([]));
+    expect(gatheredShadow(input(), showdown)).toBeNull();
   });
 
   it("can have a game replayed by a machine that plays its share again, which leaves no file", async () => {
