@@ -66,6 +66,9 @@ SHADOW_SHARE, RESCORE_SHARE = (50, 64), (10, 256)
 Z95, CHI95 = 1.96, 3.84
 POLL_SECONDS = 0.5
 CUT = "cut off at the time limit"
+#: The name under which the check of the service's memory is saved, and what makes the service use the smaller order.
+SERVICE = "service-memory"
+LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
 
 
 # ---- configs and plans ----
@@ -495,6 +498,34 @@ def play_units(
     return result
 
 
+# ---- the memory of the inference service ----
+
+
+def measure_service(root: Path, config: Path, out: Path, *, largest_first: bool, cpu: bool) -> Any:
+    """What the service's batches need on this GPU when they are set up in one of the two orders."""
+    argv = [str(root / ".tmp/gpu-venv/bin/python"), "-m", "scripts.service_memory", str(out)]
+    argv += ["--config", str(config), "--engine-data", str(base.engine_data(root))]
+    argv += ["--largest-first"] if largest_first else []
+    argv += ["--device", "cpu", "--rows", "1"] if cpu else []
+    paths = (root, root / "ml", root / "packages/schema/python", root / ".tmp/loop-py/python")
+    env = {"PYTHONPATH": ":".join(map(str, paths))}
+    step = base.Step(f"the service's memory: {out.stem} order", tuple(argv), str(root), env)
+    st.logged(out.with_name(st.SERVICE_LOG))(step)
+    return st.read_json(out)
+
+
+def service_reading(usual: Mapping[str, Any], largest: Mapping[str, Any]) -> dict[str, Any]:
+    """Whether the largest batches go first here, and whether two services fit on the card even when both start at once."""
+    same = usual["answers"] == largest["answers"] and usual["repeats"] and largest["repeats"]
+    measured = "peak_mib" in usual and "peak_mib" in largest
+    taken = same and (not measured or largest["peak_mib"] < usual["peak_mib"])
+    out: dict[str, Any] = {"same_answers": same, "largest_first": taken, "two_fit": None}
+    if measured:
+        peak, total = (largest if taken else usual)["peak_mib"], usual["total_mib"]
+        out |= {"peak_mib": peak, "total_mib": total, "two_fit": 2 * peak <= total}
+    return out
+
+
 # ---- the steps of a session ----
 
 
@@ -511,6 +542,7 @@ class Session:
     small: bool = False
     clock: Callable[[], float] = time.monotonic
     play: Callable[..., dict[str, Any]] = play_units
+    measure: Callable[..., Any] = measure_service
 
     def _stage(self, name: str, config: Mapping[str, Any]) -> st.Stage:
         if self.installed is None:
@@ -518,7 +550,37 @@ class Session:
         plan = launcher_plan(st.read_json(self.root / st.PLAN), config, small=self.small)
         stage = st.make_stage(self.root, name, config, plan, self.installed, cpu=self.cpu)
         stage.ctx.env = {**stage.ctx.env, st.REGIMES_ENV: self.regimes}
+        if self.service().get("largest_first"):
+            stage.ctx.env[LARGEST_FIRST_ENV] = "1"
         return stage
+
+    def service(self) -> dict[str, Any]:
+        """What the check of the service's memory found; empty when there is none."""
+        found: dict[str, Any] = (self.store.load(SERVICE) or {}).get("reading", {})
+        return found
+
+    def check_service(self) -> None:
+        """Measures the service in both orders, before the first step: all steps then play in the same one. Without an
+        answer they play in the usual order."""
+        if self.installed is None or self.store.load(SERVICE) is not None:
+            return
+        directory = self.root / f".tmp/speed-test-{PREFIX}{SERVICE}"
+        directory.mkdir(parents=True, exist_ok=True)
+        config = directory / "config.json"
+        config.write_text(json.dumps(self._config()))
+        done: dict[str, Any]
+        try:
+            usual, largest = (
+                self.measure(
+                    self.root, config, directory / f"{name}.json", largest_first=first, cpu=self.cpu
+                )
+                for name, first in (("usual", False), ("largest", True))
+            )
+            done = {"usual": usual, "largest": largest, "reading": service_reading(usual, largest)}
+        except (OSError, LookupError, TypeError, ValueError, RuntimeError) as error:
+            done = {"void": f"{type(error).__name__}: {st.shortened(str(error))}", "reading": {}}
+        self.store.save(SERVICE, done)
+        print("the service's memory:", done.get("void") or json.dumps(done["reading"]), flush=True)
 
     def _config(self) -> Mapping[str, Any]:
         if self.config is None:
@@ -571,6 +633,12 @@ class Session:
                 self.store.save(f"void-{name}", {"void": "left out: it would pass the time limit"})
             print(f"{name}: left out, it would pass the time limit")
             return
+        found = self.service()
+        if len(self.declared["steps"][step]["units"]) > 1 and found.get("two_fit") is False:
+            why = f"left out: two services may need 2 x {found['peak_mib']} MiB, and the card has {found['total_mib']}"
+            self.store.save(f"void-{name}", {"void": why})
+            print(f"{name}: {why}", flush=True)
+            return
         print(f"{name}: about {math.ceil(needed / 60)} minutes", flush=True)
         started = self.clock()
         done = self.play(self.units(step), self.deadline, self.clock)
@@ -578,6 +646,8 @@ class Session:
         if "void" in done:
             self.store.save(f"void-{name}", done)
             print(f"{name}: NO RESULT, {done['void']}", flush=True)
+            with suppress(OSError):  # the logs come back with the results
+                st.keep_evidence(self.root, self.store.directory / f"void-{name}-logs")
             return
         (self.store.directory / f"void-{name}.json").unlink(missing_ok=True)
         self.store.save(name, done)
@@ -586,6 +656,7 @@ class Session:
     def run_all(self) -> None:
         """Every step in its order; one without a result does not stop the others. The pair is played once more when its
         gain lies too close to a limit to be read and there is time."""
+        self.check_service()
         for step in self.declared["order"]:
             self.run(step)
         found = gain(self)
@@ -857,6 +928,7 @@ def block(session: Session) -> dict[str, Any]:
     """Everything the notebook prints, from what the results directory holds."""
     return kept_steps(session) | {
         "format": FORMAT,
+        "service_memory": session.store.load(SERVICE),
         "second_unit": gain(session),
         "fixed_part": fixed_part(session),
         "same_games": same_games(session),
