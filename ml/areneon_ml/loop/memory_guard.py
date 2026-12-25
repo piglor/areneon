@@ -71,10 +71,35 @@ class NativePlay:
     #: The workers of ``--early-load-workers`` and, in MB, the limit of what they hold.
     early_load_workers: int = 0
     early_load_mb: int = 0
+    #: The play units (``--native-units``): each has the service, threads and audit processes
+    #: above for itself, and is a game process with this many policy workers. The process stays
+    #: with the session (``units_up``); its policy workers are new ones in every generation.
+    units: int = 1
+    unit_policy_workers: int = 0
+    units_up: bool = False
 
     @property
     def parts(self) -> dict[str, int]:
         """The estimated bytes of each part that is started, by its name in a message."""
+        found = self._of_a_unit
+        if self.units > 1:
+            found = {
+                f"{self.units} times {name}": size * self.units for name, size in found.items()
+            }
+            workers = DEFAULT_POLICY_WORKER_BYTES * self.unit_policy_workers
+            found[f"{self.units} times {self.unit_policy_workers} policy workers"] = (
+                self.units * workers
+            )
+            if not self.units_up:
+                found[f"{self.units} play units"] = self.units * DEFAULT_GAME_PROCESS_BYTES
+        if self.early_load_workers > 0:
+            found[f"{self.early_load_workers} early load workers and what they hold"] = (
+                WORKER_MB * self.early_load_workers + self.early_load_mb
+            ) << 20
+        return found
+
+    @property
+    def _of_a_unit(self) -> dict[str, int]:
         found = {}
         if self.service_workers is not None:
             found[f"the inference service and its {self.service_workers} game workers"] = (
@@ -88,10 +113,6 @@ class NativePlay:
             found[f"{self.audit_processes} audit processes"] = (
                 AUDIT_PROCESS_BYTES * self.audit_processes
             )
-        if self.early_load_workers > 0:
-            found[f"{self.early_load_workers} early load workers and what they hold"] = (
-                WORKER_MB * self.early_load_workers + self.early_load_mb
-            ) << 20
         return found
 
 

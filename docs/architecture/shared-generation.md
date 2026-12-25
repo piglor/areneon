@@ -118,6 +118,8 @@ A unit that fails stores the failure before it ends. A unit that ends and left n
 
 A play process with `--session`, `--native-wave` and `--native-workers W` takes `--native-units N` (1 to 16; 1, the default, plays as before). It then plays no game itself. It starts N play units, gives them the shares of each attempt and puts the shares together (`playUnits` in `native-units.ts`). The committed files are the same bytes as without the flag, and N can be another number for every start of a run.
 
+The training driver takes the same flag (`python -m areneon_ml.loop run --native-workers W --native-units N`) and passes it on. It refuses a machine with fewer GPUs than units, unless the service runs on the CPU, and its memory guard counts every unit.
+
 - **Processes.** A unit is the same command with its own inference service, which lives as long as the run. `--native-threads` and `--native-workers` are for each unit; `--native-unit-threads` is for all of them and is divided.
 - **Devices.** Unit `i` sees the GPU `i`. When `CUDA_VISIBLE_DEVICES` is a list, it sees the `i`-th of the list, and a list that is too short is refused. An empty value means that no unit has a GPU.
 - **Processors** are divided evenly and a core is not shared by two units, when there is at least one processor for each.

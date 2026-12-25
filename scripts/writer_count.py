@@ -3,7 +3,8 @@
 Finished games are written while the others still play, and each writer has a thread that rebuilds the opponent sheet blocks.
 When the writers fall behind, a generation waits for them after its last game. This plays the same games with the numbers of
 writers that `config/experiments/writer-count.json` names, and reads the wait and the processor time by the rule in that file,
-which was fixed before any run.
+which was fixed before any run. Last it plays a generation of twice the games with the number that was taken, to see what a
+decision costs in a larger generation.
 
 It is played and kept as `scripts/two_units.py` plays and keeps its steps, and has the same names for a notebook to call.
 """
@@ -11,8 +12,10 @@ It is played and kept as `scripts/two_units.py` plays and keeps its steps, and h
 # ruff: noqa: E501  (prose comments and rule messages read better unwrapped)
 from __future__ import annotations
 
+import math
 import statistics
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +26,8 @@ FORMAT = "writer-count-result/1"
 DECLARATION = "config/experiments/writer-count.json"
 #: The step the others are compared with.
 FIRST = "writers-2"
+#: The step with twice the games.
+LARGER = "larger"
 BEGIN, END, WEIGHTS = tu.BEGIN, tu.END, tu.WEIGHTS
 smoke, clean = tu.smoke, tu.clean
 
@@ -35,7 +40,25 @@ class Session(tu.Session):
     def run_all(self) -> None:
         """Every step in its order; one without a result does not stop the others."""
         for step in self.declared["order"]:
+            if step == LARGER and self.store.load(FIRST) is None:
+                print(f"{step}: left out, there is nothing to compare it with")
+                continue
             self.run(step)
+
+    def units(self, step: str) -> list[tu.Unit]:
+        """The larger generation plays with the number of writers that was taken, or with the first one."""
+        units = super().units(step)
+        if step == LARGER:
+            found = reading(self)
+            taken = f"writers-{found['taken']}" if found and found["taken"] else FIRST
+            [asked] = self.declared["steps"][taken]["units"]
+            units = [replace(unit, profile=asked["profile"]) for unit in units]
+        return units
+
+
+def numbers(session: tu.Session) -> list[str]:
+    """The steps that differ in the number of writers."""
+    return [name for name in session.declared["order"] if name != LARGER]
 
 
 def writers(step: str) -> int:
@@ -65,9 +88,7 @@ def reading(session: tu.Session) -> dict[str, Any] | None:
     """Each number of writers against the first, and what the rule says; None without the first and one more."""
     rule = session.declared["rule"]
     steps = {
-        name: done
-        for name in session.declared["order"]
-        if (done := session.store.load(name)) is not None
+        name: done for name in numbers(session) if (done := session.store.load(name)) is not None
     }
     if FIRST not in steps or len(steps) == 1:
         return None
@@ -105,13 +126,59 @@ def reading(session: tu.Session) -> dict[str, Any] | None:
         "settings": rows,
         "taken": writers(taken) if taken else None,
         "reading": answer,
-        "not_measured": [writers(n) for n in session.declared["order"] if n not in steps],
+        "not_measured": [writers(n) for n in numbers(session) if n not in steps],
+    }
+
+
+def larger(session: tu.Session) -> dict[str, Any] | None:
+    """What each further decision costs from the usual to the larger generation, at the same settings; None without both.
+
+    The checks with a smallest size are taken off both times, as for the seconds that do not shrink."""
+    done = session.store.load(LARGER)
+    if done is None:
+        return None
+    [big] = done["units"]
+    alike = (session.store.load(name) for name in numbers(session))
+    pairs = [
+        (step, unit)
+        for step in alike
+        if step
+        for unit in step["units"]
+        if unit["settings"] == big["settings"]
+    ]
+    if not pairs:
+        return None
+    [(step, usual)] = pairs
+    more = big["decisions"] - usual["decisions"]
+    noise = session.declared["larger"]["noise_permille"] / 1000
+    each = (tu.left_over_seconds(big) - tu.left_over_seconds(usual)) / more
+    half = tu.Z95 * noise * math.hypot(big["wall_ms"], usual["wall_ms"]) / 1000 / more
+    waits = big["writing_after_the_games"]
+    lost = step["bad_phase_lines"] + done["bad_phase_lines"]
+    checked = all(unit["check"]["passed"] is True for unit in (usual, big))
+    one_environment = usual["check"]["environment"] == big["check"]["environment"]
+    whole = all(len(found) >= big["games"] for found in big["episodes"].values())
+    sound = (
+        checked and one_environment and whole and not lost and len(waits) == len(big["episodes"])
+    )
+    behind = sound and waits[-1] >= session.declared["larger"]["writers_wait_seconds"]
+    return {
+        "settings": big["settings"],
+        "games": [usual["games"], big["games"]],
+        "generation_seconds": [round(unit["wall_ms"] / 1000, 1) for unit in (usual, big)],
+        "ms_per_further_decision": [round(1000 * x, 2) for x in (each - half, each, each + half)],
+        "wait_seconds": waits,
+        "limited_by": ("the writers" if behind else "the games") if sound else None,
     }
 
 
 def block(session: tu.Session) -> dict[str, Any]:
     """Everything the notebook prints, from what the results directory holds."""
-    return tu.kept_steps(session) | {"format": FORMAT, "writers": reading(session)}
+    return tu.kept_steps(session) | {
+        "format": FORMAT,
+        "writers": reading(session),
+        "larger": larger(session),
+    }
 
 
 def headline(result: Mapping[str, Any]) -> str:
@@ -131,6 +198,16 @@ def headline(result: Mapping[str, Any]) -> str:
         lines.append(f"   {found['reading']}")
         if found["not_measured"]:
             lines.append(f"   Without a result: {', '.join(map(str, found['not_measured']))}.")
+    if (big := result["larger"]) is not None:
+        low, each, high = big["ms_per_further_decision"]
+        limit = big["limited_by"]
+        lines.append(
+            f"A GENERATION OF {big['games'][1]} GAMES, settings {big['settings']}: {big['generation_seconds'][1]:g} s, "
+            f"{each:g} ms for each decision more than with {big['games'][0]} games ({low:g} to {high:g}, with an assumed noise of 2%)."
+        )
+        lines.append(
+            f"   Its length was set by {limit}." if limit else "   Not sound: do not use it."
+        )
     if result["smoke"]:
         lines.append("THIS WAS A SMOKE: its few games say nothing about the number of writers.")
     return "\n".join(lines)

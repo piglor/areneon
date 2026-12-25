@@ -648,6 +648,15 @@ def test_the_open_format_export_is_handed_to_every_worker(tmp_path: Path) -> Non
     ]  # fmt: skip
 
 
+def test_the_largest_graphs_come_first_only_when_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    monkeypatch.delenv(service_module.LARGEST_FIRST_ENV, raising=False)
+    assert service_module.parse_args(base).largest_first is False
+    assert service_module.parse_args([*base, "--largest-first"]).largest_first is True
+    monkeypatch.setenv(service_module.LARGEST_FIRST_ENV, "1")
+    assert service_module.parse_args(base).largest_first is True
+
+
 def test_how_the_two_sheet_regimes_are_played_comes_from_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
