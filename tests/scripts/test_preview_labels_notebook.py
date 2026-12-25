@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from scripts import native_profile as base
 from scripts import preview_labels as pl
 from scripts import preview_labels_gates as gates
 from scripts import preview_practice as pp
@@ -70,10 +71,10 @@ def test_it_is_a_clean_notebook_that_checks_everything_before_the_install() -> N
         "pl.unpack(",
         "pp.fetch_code(",
         "pp.install(",
-        "pl.place_driver(",
+        "pp.place_driver(",
         "pl.install_trainer(",
         "experiment.judge()",
-        "=== RESULT JSON BEGIN ===",
+        "pp.print_result(result)",
         "experiment.forget()",
         "output.eval_js(ASK",
         "ending.cancel()\n        if unsaved",
@@ -97,7 +98,7 @@ def test_every_name_it_uses_exists_here_and_in_the_pinned_commit() -> None:
     assert found is not None
     if _git("cat-file", "-e", f"{found[1]}^{{commit}}").returncode != 0:
         pytest.skip("the pinned commit is not fetched in this checkout")
-    for path in (pl.DESIGN, pp.DESIGN, pp.SCRIPT, pl.TRAINER, *pl.SOURCES):
+    for path in (pl.DESIGN, pp.DESIGN, pl.TRAINER, *pp.driver_files(ROOT).own):
         assert _git("cat-file", "-e", f"{found[1]}:{path}").returncode == 0, path
     for alias, name in uses:
         source = _git("show", f"{found[1]}:{MODULES[alias]}").stdout
@@ -185,8 +186,69 @@ class _Timer:
         self.cancelled = True
 
 
-@pytest.mark.parametrize("broken", ["install", "judge", "time", "copy", "unmount", None])
-def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
+#: Stands in for Node: the driver fails as the real one does, with its error above the stack and the version.
+FAILING_NODE = f"""#!{sys.executable}
+import sys
+print("100 of 900 done")
+sys.stdout.flush()
+sys.exit("PracticeError: a game process ended (null)\\n    at x (file:///x.ts:1:1)\\n\\nNode.js v24.11.0")
+"""
+
+
+def _failing_node(folder: Path) -> Path:
+    folder.mkdir()
+    (folder / "node").write_text(FAILING_NODE)
+    (folder / "node").chmod(0o755)
+    return folder
+
+
+def _block(said: str) -> dict[str, Any]:
+    [text] = re.findall(r"=== RESULT JSON BEGIN ===\n(.*)\n=== RESULT JSON END ===", said)
+    block: dict[str, Any] = json.loads(text)
+    return block
+
+
+def test_a_commit_that_cannot_be_fetched_is_told_with_gits_own_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    git = tmp_path / "bin/git"
+    git.parent.mkdir()
+    git.write_text(f"#!/bin/sh\necho 'fatal: no such commit in {tmp_path}/x' >&2\nexit 128\n")
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{git.parent}:/usr/bin:/bin")
+    monkeypatch.chdir(tmp_path)
+    names: dict[str, Any] = {"HERE": tmp_path}
+    exec(_code()[0], names)
+    with pytest.raises(RuntimeError, match="the reason is above"):
+        exec(_code()[1], names)
+    said = capfd.readouterr().out
+    failure = _block(said)["failure"]
+    assert list(failure) == ["last_output", "exit_status", "minutes", "step"]
+    assert (
+        failure["last_output"] == "fatal: no such commit in ./x" and failure["exit_status"] == 128
+    )
+    assert str(tmp_path) not in said
+
+
+def _check_the_reason(broken: str | None, said: str, folder: Path) -> None:
+    has_result = broken in {None, "unmount"}
+    if broken == "time":
+        assert "the time is up" in said and "RESULT JSON" not in said
+    elif broken == "trainer":
+        failure = _block(said)["failure"]
+        assert failure["step"] == "the trainer's interpreter" and failure["exit_status"] == 1
+        assert failure["last_output"].endswith("PracticeError: a game process ended (null)")
+        assert "Node.js v24.11.0" in (folder / failure["log"]).read_text()
+    elif not has_result:
+        assert _block(said)["failure"] == {
+            "error": f"RuntimeError: broken {broken}",
+            "step": "the install" if broken == "install" else "the experiment",
+            "log": None,
+        }
+
+
+@pytest.mark.parametrize("broken", ["install", "trainer", "judge", "time", "copy", "unmount", None])
+def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(  # noqa: PLR0915  (one story from the first cell to the last)
     broken: str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -212,9 +274,16 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
         )
 
     monkeypatch.setattr(pp, "fetch_code", lambda *_a: tmp_path)
-    monkeypatch.setattr(pp, "install", fail if broken == "install" else lambda _code: tmp_path)
-    monkeypatch.setattr(pl, "place_driver", lambda *_a: None)
-    monkeypatch.setattr(pl, "install_trainer", lambda _code: (tmp_path / "python", "cuda"))
+    monkeypatch.setattr(pp, "install", fail if broken == "install" else lambda *_a: tmp_path)
+    monkeypatch.setattr(pp, "place_driver", lambda *_a: None)
+    node = str(_failing_node(tmp_path / "bin") / "node")
+
+    def install_trainer(_code: Path, steps: pp.Steps) -> tuple[Path, str]:
+        if broken == "trainer":
+            steps.run(base.Step("the trainer's interpreter", (node,)))
+        return tmp_path / "python", "cuda"
+
+    monkeypatch.setattr(pl, "install_trainer", install_trainer)
     monkeypatch.setattr(pl.Experiment, "judge", judge)
     monkeypatch.setattr(time, "sleep", waited.append)
     monkeypatch.setattr(threading, "Timer", _Timer)
@@ -247,6 +316,7 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
         "session": "s",
         "STARTED": time.monotonic(),
         "drive": colab.modules["drive"],
+        "steps": pp.Steps(tmp_path / "work/session.log", {".": tmp_path}),
     }
     for source in (_code()[0], *_code()[2:]):
         exec(source, names)
@@ -256,8 +326,7 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     assert ("STOP AT G1: No." in said and "=== RESULT JSON BEGIN ===" in said) is has_result
     # The trained networks and the uploads go only when there is a verdict.
     assert (folder / "run/trained").exists() is (folder / pp.PACK_NAME).exists() is not has_result
-    if not has_result:
-        assert ("the time is up" if broken == "time" else f"broken {broken}") in said
+    _check_the_reason(broken, said, folder)
     if broken == "install":
         assert pp.Results(folder / "run").sessions()  # the hours of a failed install are counted
     # The cell never sleeps for long, and whatever hangs in it, a timer ends the runtime after 45 minutes.

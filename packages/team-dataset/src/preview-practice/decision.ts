@@ -3,7 +3,7 @@
 // sets, the real game's seed or its result, and this file imports nothing that holds them (tests check both). The guessed opponents
 // come from the belief over the shown Pokemon, so each has the species, forme, level and gender our player sees.
 
-import { decodeRequest, withoutTurnChoice, mapWorld, policyActor, type PokemonSet, type PolicyQueryInput, readPreviewChannel, resolveFormat, stampTeam, type TeamVocabulary, validateTeam } from "@areneon/showdown-bridge";
+import { decodeRequest, mapWorld, policyActor, type PokemonSet, type PolicyQueryInput, readPreviewChannel, resolveFormat, stampTeam, type TeamVocabulary, validateTeam } from "@areneon/showdown-bridge";
 import type { OpponentTeamPort } from "../opponent-teams.ts";
 import { type PreviewChoice, pickChoices } from "./choices.ts";
 import { type PracticeDesign, PracticeError, type Seat } from "./design.ts";
@@ -59,7 +59,9 @@ export async function previewQuery(chooser: Pick<Chooser, "engine" | "format_id"
     },
   });
   await client.beginGame();
-  await actor(withoutTurnChoice({ ...decodeRequest(line.slice(REQUEST.length)), request_seq: 1 }), { player: view.seat, channel: view.channel });
+  // Team Preview has no turn choice before it. Said by the type alone: the older checkout this driver runs in has no function for it.
+  const request = { ...decodeRequest(line.slice(REQUEST.length)), request_seq: 1 } as Parameters<typeof actor>[0];
+  await actor(request, { player: view.seat, channel: view.channel });
   return asked as PolicyQueryInput;
 }
 
