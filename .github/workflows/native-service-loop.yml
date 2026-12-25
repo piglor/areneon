@@ -124,7 +124,7 @@ jobs:
           - part: same bytes
             cases: plays native games in every generation|gives the bytes of the run|plays nothing with a program
           - part: stops and starts
-            cases: gives the same bytes after a kill|goes on when its play is moved|fails the generation when the service dies
+            cases: gives the same bytes after a kill|goes on when its play is moved|moves to Showdown when the run
           - part: sheets
             cases: audits a sheet run|does the same for a pair
           - part: units

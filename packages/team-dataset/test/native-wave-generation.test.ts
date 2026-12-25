@@ -16,7 +16,7 @@ import { auditFloor, type AuditFloorSeen } from "../src/native-audit-floor.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import type { NativeBackend } from "../src/native-host.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
-import { type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { type WaveEvent, type WaveHost, WaveHostError, WaveSkipCapError, waveBackend } from "../src/native-wave-host.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
@@ -179,14 +179,40 @@ describe("a generation whose native games are played by a wave host", () => {
     await backend.close();
   }, 300_000);
 
-  it("commits nothing when the host dies before its games are all in: no Episode of an unfinished game", async () => {
-    const out = join(dir, "crash");
-    mkdirSync(out, { recursive: true });
-    const { backend } = wave(() => false, 0);
-    await expect(playNativeGeneration(input(out, newStanding(ledger), backend))).rejects.toThrow(/exited with code 9/);
-    expect(existsSync(join(out, "generation.json"))).toBe(false);
-    expect(existsSync(join(out, "training-set.json"))).toBe(false);
-    await backend.close();
+  it("plays the generation again on Showdown when the host dies, before its first game or among them, and says so", async () => {
+    const plain = join(dir, "crash-plain");
+    mkdirSync(plain, { recursive: true });
+    const never = wave(() => false);
+    const showdown = await playNativeGeneration(input(plain, { ...newStanding(ledger), mode: "showdown" }, never.backend));
+    await never.backend.close();
+    for (const after of [0, 1]) {
+      const out = join(dir, `crash-${after}`);
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false, after);
+      const run = await playNativeGeneration(input(out, newStanding(ledger), backend));
+      expect(run.summary.events).toMatchObject([{ kind: "mode", cause: "host_failure", backend_mode: "showdown", attempt: 1 }]);
+      expect(run.summary.host_failures).toEqual([{ attempt: 1, message: "the wave host exited with code 9" }]);
+      expect(run.standing.mode).toBe("showdown");
+      expect(run.summary).toMatchObject({ committed_attempt: 2, history: null, native: { native_games: 0 } });
+      // Nothing of the failed attempt is left: the files are those of a generation that was on Showdown from the start.
+      expect(existsSync(join(out, "attempts"))).toBe(false);
+      expect(readdirSync(join(out, "episodes")).sort()).toEqual(readdirSync(join(plain, "episodes")).sort());
+      expect(readFileSync(join(out, "stream.jsonl"), "utf8")).toBe(readFileSync(join(plain, "stream.jsonl"), "utf8"));
+      await backend.close();
+    }
+    expect(showdown.summary).not.toHaveProperty("host_failures");
+  }, 300_000);
+
+  it("still ends the generation when the host skipped more games than the cap allows, or when something else broke", async () => {
+    for (const [name, error] of [["skips", new WaveSkipCapError("too many skips")], ["other", new Error("no space left")]] as const) {
+      const out = join(dir, `ends-${name}`);
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false);
+      const failing: NativeBackend = { ...backend, play: () => { throw error; } };
+      await expect(playNativeGeneration(input(out, newStanding(ledger), failing))).rejects.toThrow(error.message);
+      expect(existsSync(join(out, "generation.json"))).toBe(false);
+      await backend.close();
+    }
   }, 300_000);
 
   it("commits a generation whose every game goes to Showdown, audited in full, without asking the host for anything", async () => {

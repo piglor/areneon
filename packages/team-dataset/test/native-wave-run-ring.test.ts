@@ -259,7 +259,9 @@ describe("runRingHost", () => {
   it("fails closed when the service says it failed without being asked, and when it dies between generations or in a wave", async () => {
     const failed = made("unasked-failed-at-1");
     await failed.host.begin({ generation: 1, ...pair(1) });
+    expect(failed.host.lost_in_play).toBe(false); // nobody was playing on it
     await vi.waitFor(async () => expect((await codeOf(events(failed.host, request(2)))).code).toBe("service_failed"));
+    expect(failed.host.lost_in_play).toBe(true); // but this wave was
     expect((await codeOf(events(failed.host, request(2)))).message).toContain("a forward failed");
     await gone(failed);
 
@@ -270,6 +272,7 @@ describe("runRingHost", () => {
     const error = await codeOf((async () => { for await (const event of died.host.wave.play(request(4, 2))) got.push(event); })());
     expect(error.code).toBe("service_died");
     expect(got).toEqual([]);
+    expect(died.host.lost_in_play).toBe(true);
     await gone(died);
   });
 

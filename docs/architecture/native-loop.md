@@ -341,7 +341,12 @@ drops in later. `packages/team-dataset/src`:
   holds the cases both languages must agree on.
 
 Tests: `test/native-wave-*.test.ts`, on a fake host (`test/support/fake-wave-host.ts`), a fake host process, and one generation through
-`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host commits nothing).
+`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host moves the generation to Showdown).
+
+**A host that fails in play** (it dies or answers something invalid) voids the attempt: none of its files stay, a `mode` event with cause
+`host_failure` goes into the run's event log, and the generation is played again on Showdown at once. The run stays on Showdown, which is slow, until the owner moves it back
+(`areneon_ml.loop switch-backend`), and a service that was lost is not asked again. The training loop says it on stderr, the report and the watchdog show it, and `native/g<N>.json` keeps
+the host's own words in `host_failures`. A service that fails at its start or at a reload between two generations ends the run instead, and so do too many skipped games.
 
 ### L5a-2: `--native-wave` through the play script and the driver
 

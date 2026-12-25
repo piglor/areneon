@@ -86,6 +86,9 @@ const countMap = (value: unknown): boolean => isObject(value) && Object.values(v
 const seatReportOk = (r: unknown): boolean =>
   isObject(r) && isCount(r.plan_index) && isSeat(r.seat) && countMap(r.counts) && countMap(r.shadow) && isObject(r.routing) && isCount(r.routing.native) && isCount(r.routing.unadmitted) && countMap(r.routing.abstained);
 
+/** Whether an attempt ended because its host crashed, hung or answered something invalid: it is played again on Showdown. Too many skipped games is a rule of its own. */
+export const isHostFailure = (error: unknown): error is WaveHostError => error instanceof WaveHostError && !(error instanceof WaveSkipCapError);
+
 /** The checked form of one line of a host's answer, or a `WaveHostError`. */
 export function parseWaveEvent(value: unknown): WaveEvent {
   if (!isObject(value)) throw new WaveHostError("a wave host line is not an object");

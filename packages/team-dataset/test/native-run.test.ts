@@ -386,6 +386,23 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(ask("refused", "native", { native_wave: undefined })).rejects.toThrow("a play unit plays its native shares with --native-wave");
   }, 300_000);
 
+  it("asks a service that was lost in play for no reload: the run goes on without it", async () => {
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, fileURLToPath(new URL("./support/fake-run-ring-service.ts", import.meta.url))]));
+    vi.stubEnv("MODE", "die-at-2");
+    const host = defaultRunHost(2, { run_dir: "/r" });
+    const ids = { preview: "a".repeat(64), battle: "b".repeat(64) };
+    await host.begin({ generation: 1, ...ids });
+    const { handle } = await host.begin({ generation: 2, ...ids });
+    const ask = async (): Promise<void> => {
+      for await (const _ of (handle as { play(r: unknown): AsyncIterable<unknown> }).play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) void _;
+    };
+    await expect(ask()).rejects.toThrow(/the inference service/);
+    const next = await host.begin({ generation: 3, ...ids });
+    expect(next).toEqual({ handle });
+    await expect(ask()).rejects.toThrow(/the inference service/);
+    await host.close();
+  }, 60_000);
+
   it("leaves the games of a generation to the play units, and plays none itself", async () => {
     stub();
     const asked: UnitsGeneration[] = [];

@@ -65,6 +65,8 @@ export interface RunRingHost {
   begin(next: { generation: number; preview: string; battle: string }): Promise<ServedDigests>;
   /** The wave host of the run: every `play` is one wave on the run's workers; its `close` ends nothing. */
   readonly wave: WaveHost;
+  /** Whether the service was lost while it played: that attempt failed and said so, and the run goes on without the service. */
+  readonly lost_in_play: boolean;
   /** Ends the service and its workers and removes what they made; safe to call again. */
   close(): Promise<void>;
 }
@@ -132,6 +134,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   const grace = options.stop_grace_ms ?? 8000;
   let live: Live | undefined;
   let broken: RunHostError | undefined;
+  let lostInPlay = false;
   let closed = false;
   let playing = false;
   let reloading = false;
@@ -174,6 +177,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   const fail = (error: RunHostError): RunHostError => {
     if (broken === undefined && !closed) {
       broken = error;
+      lostInPlay = playing;
       for (const watcher of [...watchers]) watcher(error);
       failWave?.(error);
       void dispose();
@@ -289,7 +293,12 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
 
   const wave: WaveHost = {
     async *play(request: WaveRequest): AsyncGenerator<WaveEvent> {
-      usable();
+      try {
+        usable();
+      } catch (error) {
+        lostInPlay = true; // it went between its reload and this wave: the attempt that asked for it fails
+        throw error;
+      }
       const running = live;
       if (running === undefined || reloading || playing) throw new RunHostError("busy", "a wave is played on the run's workers only after a reload and one at a time");
       const arrived: WaveEvent[] = [];
@@ -364,6 +373,9 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
 
   return {
     wave,
+    get lost_in_play() {
+      return lostInPlay;
+    },
     warm(first): void {
       if (live !== undefined || broken !== undefined || closed) return;
       try {

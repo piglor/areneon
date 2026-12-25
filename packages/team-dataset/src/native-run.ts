@@ -104,7 +104,8 @@ export function defaultRunHost(workers: number, run: { run_dir: string }, env: N
   const host = runRingHost({ command: list[0] as string, args: [...list.slice(1), ...rinvCacheArguments(list, env)], workers, run_dir: run.run_dir });
   return {
     warm: (first) => host.warm(first),
-    begin: async (next) => ({ handle: host.wave, served: await host.begin(next) }),
+    // After a service that was lost in play the run is on Showdown: there is nothing to reload. If it were asked for a game all the same, that attempt fails again.
+    begin: async (next) => (host.lost_in_play ? { handle: host.wave } : { handle: host.wave, served: await host.begin(next) }),
     close: () => host.close(),
   };
 }
