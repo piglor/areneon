@@ -125,6 +125,12 @@ class Processor(BaseModel):
     """
     The instruction set extensions it reports, sorted, each once (reader-checked).
     """
+    torch_capability: Annotated[
+        StrictStr | MISSING, Field(max_length=64, min_length=1)
+    ] = MISSING
+    """
+    The instruction set torch chose for its own kernels; absent when it was not reported.
+    """
 
 
 class CudaDevice(BaseModel):

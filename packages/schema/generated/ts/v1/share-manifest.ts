@@ -165,6 +165,10 @@ export interface Processor {
    * @maxItems 1024
    */
   instruction_sets: [string, ...string[]];
+  /**
+   * The instruction set torch chose for its own kernels; absent when it was not reported.
+   */
+  torch_capability?: string;
 }
 /**
  * An NVIDIA GPU with the libraries that decide its results.
