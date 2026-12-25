@@ -168,6 +168,24 @@ describe("the results archive command", () => {
     expect(await cli(args("push", dir, "--follow", "--until-generation", "1"))).toBe(0);
   });
 
+  it("waits until a judged run has ended, so that the same push given again stores nothing more", async () => {
+    const dir = makeRun(root, 2);
+    const state = (change: object): string => put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 }, judged_generation: 1, ...change }));
+    state({ exit_code: null, used_seconds: 60 }); // judged, while the loop is still ending
+    let alive = true;
+    const sleep = (): Promise<void> => {
+      state({ exit_code: 0, used_seconds: 75 });
+      alive = false;
+      return Promise.resolve();
+    };
+    const push = (): Promise<number> => cli(args("push", dir, "--follow", "--until-generation", "1"), { sleep, alive: () => alive });
+    expect(await push()).toBe(0);
+    const held = store.keys();
+    expect(await push()).toBe(0);
+    expect(store.keys()).toEqual(held);
+    expect(alive).toBe(false);
+  });
+
   it("does not wait for the metrics of a stopped run's last generation once nothing of the run lives", async () => {
     const dir = makeRun(root, 2);
     commit(dir, 2, { metrics: false });

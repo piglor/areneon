@@ -132,7 +132,7 @@ async function pushOnce(store: ObjectStore, run: ArchivedRun, deps: RunArchiveDe
 
 /**
  * Push as the run goes on; a store failure waits for the next round, a refusal ends the command. The last generation's judgement
- * comes some seconds after its files and may be a stop: the push waits for it, for a machine may vanish without a `release`.
+ * comes some seconds after its files and may be a stop: the push waits for it and for the run's end, for a machine may vanish without a `release`.
  */
 async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps: RunArchiveDeps): Promise<number | null> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
@@ -156,7 +156,8 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
       const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat, final, beforeIndex: () => holdClaim(store, run, held) });
       recheck = false;
       failing = null;
-      const judged = ended || watch.newest === null || watch.newest.judged_generation >= until;
+      // Judged is not ended: the time used grows until the watchdog has seen the loop end.
+      const judged = ended || watch.newest === null || (watch.newest.judged_generation >= until && !processes(run).some(deps.alive));
       if (((confirmed ?? -1) >= until && judged) || (stopped && confirmed === newestGeneration(run.dir))) {
         await watch.push(true); // a stop is written before the state that calls its generation judged, so it is there now
         return confirmed;

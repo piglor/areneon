@@ -33,7 +33,7 @@ node packages/team-dataset/scripts/run-archive.ts push --run-dir .tmp/runs/my-ru
   --follow --until-generation 200
 ```
 
-It ends when that generation is in the bucket and the watchdog's judgement of it too, or when the watchdog has stopped the run and everything committed is
+Give the run's last generation: it ends when that is in the bucket with the watchdog's judgement of it and the run has ended, or when the watchdog has stopped the run and everything committed is
 there. While it follows a run it writes `<run-dir>.push/heartbeat.json` with the time and what is failing, if anything.
 A failed upload is reported and tried again; it never touches the run. Without `--follow` it pushes what is
 committed now and ends. It can be stopped and started at any time; a second one beside it is refused (`push_running`).
