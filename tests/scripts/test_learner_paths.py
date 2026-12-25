@@ -288,6 +288,19 @@ def test_what_was_not_measured_is_not_decided() -> None:
     assert lp.read_paths(DECLARED, only)["holds"]["faster"] is None
 
 
+def test_there_is_no_yes_when_todays_learner_was_not_tried_in_every_setting(tmp_path: Path) -> None:
+    assert lp.read_paths(DECLARED, _check(left_out=["screening shared at 256"]))["answer"] == "yes"
+    short = _check(left_out=["screening shared at 256", "screening graphs at 256"])
+    found = lp.read_paths(DECLARED, short)
+    assert found["answer"] == "not decided" and set(found["holds"].values()) == {True}
+    assert found["not_tried_for_today"] == ["screening graphs at 256"]
+    one = lp.Session(ROOT, DECLARED, st.Store(tmp_path))
+    one.store.save("paths", short)
+    assert "not tried in every setting" in lp.headline(lp.block(one))
+    short["repeat"]["step"] = False
+    assert lp.read_paths(DECLARED, short)["answer"] == "no"
+
+
 def test_the_answer_of_the_real_check_can_be_read(tmp_path: Path) -> None:
     """The check's own answer for a tiny run on the CPU, not an invented one."""
     make_loop(tmp_path).run(1)

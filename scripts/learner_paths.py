@@ -250,9 +250,13 @@ def read_paths(declared: Mapping[str, Any], check: Mapping[str, Any]) -> dict[st
             <= rule["gradient_times"] * found["other_micro_batch"]["gradient_apart"]
             for found in check["agreement"].values()
         )
+    # today's learner may have a faster setting than the ones there was time for
+    untried = [name for name in check.get("left_out", []) if "shared" not in name]
+    if untried:
+        out["not_tried_for_today"] = untried
     if False in holds.values():
         out["answer"] = NO
-    elif None not in holds.values():
+    elif None not in holds.values() and not untried:
         out["answer"] = YES
     return out
 
@@ -342,6 +346,10 @@ def headline(result: Mapping[str, Any]) -> str:
         f"   {name}: {'not measured' if held is None else 'holds' if held else 'DOES NOT HOLD'}"
         for name, held in shared.get("holds", {}).items()
     ]
+    if "not_tried_for_today" in shared:
+        lines.append(
+            f"   Today's learner was not tried in every setting, for want of time: {', '.join(shared['not_tried_for_today'])}."
+        )
     lines.append(f"2. {early['question']} {early['answer'].upper()}.")
     if "play_permille" in early:
         lines.append(
