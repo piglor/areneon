@@ -73,6 +73,10 @@ def test_the_loop_runs_to_its_end_and_leaves_what_each_size_needed(
     assert [size for _, size, _ in updates] == [4, 64, 64, 128, 128, 256, 256, 4]
     assert [wide == 530 for _, _, wide in updates] == [False, *[False, True] * 3, False]
     assert updates[0][0] == 0 and updates[-1][0] == 1, "the generation is counted once"
+    metrics = json.loads((tmp_path / "run/metrics/g000001.json").read_text())
+    passes = metrics["learner_passes"]["battle"]
+    assert metrics["learner_micro_batch"] == 4
+    assert passes["width_max"] == updates[0][2] < 530, "the run's own minibatches, not the check's"
     newest = layout.latest_complete(tmp_path / "run")
     assert newest is not None and newest.generation == 2
 
