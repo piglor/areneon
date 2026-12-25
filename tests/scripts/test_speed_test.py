@@ -565,8 +565,11 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
     assert facts["passes"] is None and second["passes"] == {"battle": {"store": "held"}}
     assert facts["early_load"] is None and second["early_load"]["used"] == 8
     assert (facts["shared_parts"], second["shared_parts"]) == (False, True)
-    at_end = {"in_use": 7, "total": 8}
-    assert second["gpu_memory"] == {"allocated": 5, "reserved": 6, "at_end": at_end}
+    assert second["memory"] == {
+        "peak_accelerator_memory_bytes": 5,
+        "peak_accelerator_reserved_bytes": 6,
+        "device_memory_at_end": {"in_use": 7, "total": 8},
+    }
     assert facts["sheet_blocks"] is None and second["sheet_blocks"] == sheets
     assert (second["seconds"]["wall"], second["seconds"]["waiting"]) == (100.0, 12.9)
     assert facts["seconds"] == {"load": 2.0, "play": 9.0, "train": 76.1}
@@ -1330,3 +1333,288 @@ def test_the_headline_of_one_pair_and_of_none_claims_no_interval(tmp_path: Path)
     Player().play(made, store, "h", pairs=[1])
     text = st.headline(st.summarise(store, made.plan, "c"))
     assert "1 of 3 pairs, no interval" in text and "does not cover" not in text
+
+
+# ---- why a step failed ----
+
+
+#: A loop that fails as the real one does: progress, more output than is kept, its reason last, exit status 5.
+FAILING_LOOP = """
+import sys
+print("generation 1 played", flush=True)
+for n in range(200):
+    print("noise", n, "x" * 40)
+print("areneon_ml.loop: the learner ran out of GPU memory: 9 MiB were its own", file=sys.stderr)
+sys.exit(5)
+"""
+REASON = "areneon_ml.loop: the learner ran out of GPU memory: 9 MiB were its own"
+
+
+def failing_step(tmp_path: Path) -> base.Step:
+    argv = (sys.executable, "-u", "-c", FAILING_LOOP)
+    return base.Step("the loop", argv, str(tmp_path), {"A": "b"})
+
+
+def test_a_failing_command_says_its_exit_status_and_its_last_lines(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "logs/loop.log"
+    with pytest.raises(st.CommandFailed) as caught:
+        st.logged(log)(failing_step(tmp_path))
+    error = caught.value
+    assert str(error) == f"{REASON} (exit status 5 of: the loop)", "the reason first"
+    assert error.status == 5 and 0 < error.seconds < 60
+    assert error.last.endswith(REASON) and len(error.last) <= st.REASON_CHARS
+    shown = capfd.readouterr().out
+    assert "generation 1 played" in shown and REASON in shown, "the output is shown in the cell"
+    assert "generation 1 played" in log.read_text() and REASON in log.read_text()
+
+
+def test_a_command_that_works_is_shown_and_its_log_is_added_to(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    log = tmp_path / "loop.log"
+    program = "import os; print('fine', os.environ['A'], os.getcwd())"
+    step = base.Step("fine", (sys.executable, "-c", program), str(tmp_path), {"A": "b"})
+    assert st.logged(log)(step) == st.logged(log)(step) == ""
+    line = f"fine b {tmp_path}"
+    assert capfd.readouterr().out.count(line) == log.read_text().count(line) == 2
+
+
+def test_a_command_is_shown_while_it_runs_and_a_process_it_leaves_is_not_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[tuple[float, str]] = []
+    monkeypatch.setattr(st, "show", lambda text: shown.append((time.monotonic(), text)))
+    left = "import time; time.sleep(8)"
+    program = (
+        "import subprocess, sys, time\n"
+        "print('early', flush=True); time.sleep(1.5)\n"
+        f"subprocess.Popen([sys.executable, '-c', {left!r}])\nprint('late')"
+    )
+    started = time.monotonic()
+    st.logged(tmp_path / "x.log")(base.Step("s", (sys.executable, "-c", program)))
+    ended = time.monotonic()
+    assert ended - started < 6
+    assert "early" in shown[0][1] and ended - shown[0][0] > 0.5
+    assert "late" in "".join(text for _, text in shown)
+
+
+def test_a_command_that_is_interrupted_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop(_text: str) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(st, "show", stop)
+    program = "import os, time; print(os.getpid(), flush=True); time.sleep(60)"
+    with pytest.raises(KeyboardInterrupt):
+        st.logged(tmp_path / "x.log")(base.Step("s", (sys.executable, "-c", program)))
+    pid = int((tmp_path / "x.log").read_text().split()[-1])
+    assert not Path(f"/proc/{pid}").exists()
+
+
+def test_the_training_loops_output_is_kept_beside_its_phase_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = base.Context(
+        tmp_path, tmp_path / "full/out", tmp_path / "c", tmp_path / "p", tmp_path / "full/run",
+        tmp_path, tmp_path, {}, 1, 2,
+    )  # fmt: skip
+    (tmp_path / "full").mkdir()
+    monkeypatch.setattr(st, "checkpoint_step", lambda _stage: failing_step(tmp_path))
+    with pytest.raises(st.CommandFailed, match="ran out of GPU memory"):
+        st.train(st.Stage(ctx, {}))
+    assert REASON in (tmp_path / "full" / st.TRAINING_LOG).read_text()
+
+
+def test_what_shows_why_a_step_failed_is_copied_and_nothing_else(tmp_path: Path) -> None:
+    root, to = tmp_path / "root", tmp_path / "drive"
+    kept = {
+        "speed-test-install.log": "i",
+        "speed-test-full/training.log": "x" * st.EVIDENCE_BYTES + REASON,
+        "speed-test-full/training-phases.jsonl": "p",
+        "speed-test-full/training-gpu.csv": "g",
+        "speed-test-full/run/metrics/g000001.json": "{}",
+        "speed-test-full/out/native-1/launcher.log": "l",
+        "speed-test-full/out/native-1/generation-void.json": "{}",
+        "speed-test-full/out/native-1/phases.jsonl": "p",
+    }
+    left = {
+        "speed-test-full/run/checkpoints/a.safetensors": "weights",
+        "speed-test-full/run/generations/g000001/stream.jsonl": "games",
+        "speed-test-full/out/work/native-1/play/g3/episodes/a.json": "a game",
+        "speed-test-full/config.json": "{}",
+    }
+    for name, text in (kept | left).items():
+        (root / ".tmp" / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / ".tmp" / name).write_text(text)
+    beside = tmp_path / "gpu-use.csv"
+    beside.write_text("90, 22156")
+    names = st.keep_evidence(root, to, also=[beside, tmp_path / "missing"])
+    assert names == sorted([*kept, "gpu-use.csv"])
+    found = {str(p.relative_to(to)) for p in to.rglob("*") if p.is_file()}
+    assert found == set(names)
+    assert (to / "speed-test-full/training.log").stat().st_size == st.EVIDENCE_BYTES
+    assert (to / "speed-test-full/training.log").read_text().endswith(REASON), "its end is kept"
+
+
+def test_a_long_reason_keeps_its_beginning_and_its_end() -> None:
+    assert st.shortened("a short one") == "a short one"
+    said = st.shortened("the loop failed: " + "n" * 9000 + REASON)
+    assert said.startswith("the loop failed: ") and said.endswith(REASON)
+    assert len(said) <= st.REASON_CHARS + 210
+
+
+def test_what_a_program_said_earlier_does_not_come_after_its_reason(tmp_path: Path) -> None:
+    program = f"import sys; print('playing'); print({REASON!r}, file=sys.stderr); sys.exit(5)"
+    with pytest.raises(st.CommandFailed) as caught:
+        st.logged(tmp_path / "x.log")(base.Step("s", (sys.executable, "-c", program)))
+    assert caught.value.last == f"playing\n{REASON}"
+
+
+def test_a_command_that_fails_without_a_word_says_so(tmp_path: Path) -> None:
+    step = base.Step("s", (sys.executable, "-c", "raise SystemExit(3)"))
+    with pytest.raises(st.CommandFailed, match=r"^it wrote nothing \(exit status 3 of: s\)$"):
+        st.logged(tmp_path / "x.log")(step)
+
+
+def phase_log(path: Path, *phases: str) -> None:
+    lines = [json.dumps({"process": "loop", "phase": name, "wall_ms": 1}) for name in phases]
+    path.write_text("\n".join([json.dumps({"process": "play", "phase": "wave"}), *lines, '{"cut']))
+
+
+@pytest.mark.parametrize(
+    ("phases", "generation", "last"),
+    [
+        ((), 1, None),
+        (("play", "load", "train"), 1, "train"),
+        (("play", "load", "train", "write", "seal"), 1, "seal"),
+        (("play", "load", "train", "write", "seal", "play", "load"), 2, "load"),
+    ],
+)
+def test_the_phase_log_says_how_far_the_loop_came(
+    tmp_path: Path, phases: tuple[str, ...], generation: int, last: str | None
+) -> None:
+    phase_log(tmp_path / "x", *phases)
+    assert st.loop_reached(tmp_path / "x") == {"generation": generation, "last_phase": last}
+    assert st.loop_reached(tmp_path / "none") == {"generation": 1, "last_phase": None}
+
+
+def test_the_facts_of_a_failed_loop_name_all_that_a_reader_needs(tmp_path: Path) -> None:
+    folder = tmp_path / ".tmp/speed-test-full"
+    (folder / "run/metrics").mkdir(parents=True)
+    came = ("play", "load", "train", "seal", "play", "load", "train")
+    phase_log(folder / "training-phases.jsonl", *came)
+    memory = {
+        "peak_accelerator_memory_bytes": 5,
+        "peak_accelerator_reserved_bytes": 7,
+        "device_memory_at_end": {"in_use": 8, "total": 9},
+    }
+    for generation in (0, 1):
+        found = {"generation": generation, "phase_ms": {}, **(memory if generation else {})}
+        (folder / f"run/metrics/g00000{generation}.json").write_text(json.dumps(found))
+    (tmp_path / "gpu.csv").write_text("90, 22156\n[N/A], 5\n12, 10288\n3, [N/A]\n")
+    error = st.CommandFailed("the loop", 5, 90, f"in {tmp_path}/.tmp/x\n{REASON}")
+    facts = st.failure_facts(tmp_path, "full", tmp_path / "gpu.csv", error)
+    assert facts.pop("disk_free_gib") > 0 and facts.pop("ram_available_gib") > 0
+    assert facts == {
+        "error": "CommandFailed",
+        "reason": f"{REASON} (exit status 5 of: the loop)",
+        "exit_status": 5,
+        "minutes": 1.5,
+        "last_output": f"in ./.tmp/x\n{REASON}",
+        "training_loop": {"generation": 2, "last_phase": "train"},
+        "gpu_memory": {"last_used_mib": 10288, "most_used_mib": 22156},
+        "last_whole_generation": {"generation": 1, **memory},
+    }
+
+
+def test_the_facts_of_a_step_that_ran_no_command_are_still_given(tmp_path: Path) -> None:
+    facts = st.failure_facts(tmp_path, "full", tmp_path / "none.csv", ValueError("no luck"))
+    assert facts["error"] == "ValueError" and facts["reason"] == "no luck"
+    assert facts["gpu_memory"] == {} and "exit_status" not in facts and "training_loop" not in facts
+
+
+def test_the_learner_takes_small_parts_and_the_result_says_what_that_means() -> None:
+    assert st.LEARNER_MICRO_BATCH == 64 and "parts of 64 decisions" in st.micro_batch_note()
+    assert "not directly comparable" in st.micro_batch_note()
+
+
+# ---- the learner's memory ----
+
+GPU_FACTS = {
+    "micro_batch": 64,
+    "minibatch": 256,
+    "candidates": 530,
+    "store_mib": 4096,
+    "fits": True,
+    "allocated_mib": 6_000,
+    "reserved_mib": 6_500,
+    "free_mib": 5_000,
+    "total_mib": 23_034,
+    "others_mib": 9_000,
+}
+
+
+def test_the_check_runs_the_loops_own_command_with_the_same_arguments() -> None:
+    step = base.Step("s", ("python", "-m", "areneon_ml.loop", "run", "--config", "c"))
+    found = st.checked_step(step, Path("/x/memory.json")).argv
+    assert found == ("python", st.MEMORY_CHECK, "/x/memory.json", "run", "--config", "c")
+    assert (ROOT / st.MEMORY_CHECK).is_file()
+
+
+def test_what_is_left_counts_the_most_the_service_was_ever_seen_to_hold() -> None:
+    small = st.memory_verdict(GPU_FACTS)
+    assert small["left_mib"] == 23_034 - 10_288 - 6_000 and small["enough"] is True
+    more = st.memory_verdict({**GPU_FACTS, "others_mib": 15_000})
+    assert more["left_mib"] == 2_034 and more["enough"] is False
+    assert "2034 MiB of the card's 23034 left (at least 2048" in st.memory_line(more)
+    none = st.memory_verdict({**GPU_FACTS, "fits": False})
+    assert (none["left_mib"], none["enough"]) == (0, False)
+
+
+def test_the_test_starts_only_when_the_size_it_trains_with_leaves_enough(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fits = st.memory_verdict(GPU_FACTS)
+    whole = st.memory_verdict({**GPU_FACTS, "micro_batch": 256, "fits": False})
+    st.require_memory([fits, whole])
+    said = capsys.readouterr().out
+    assert "parts of 64: 6000 MiB in use" in said
+    assert "parts of 256: the GPU's memory did not suffice" in said
+    short = st.memory_verdict({**GPU_FACTS, "allocated_mib": 11_000})
+    with pytest.raises(st.Refused, match=r"does not start.*parts of 64: 11000 MiB in use"):
+        st.require_memory([short, whole])
+
+
+def test_without_a_gpu_the_check_says_that_nothing_was_measured(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    st.require_memory([st.memory_verdict({"micro_batch": 64, "fits": True})])
+    assert "its memory was not measured" in capsys.readouterr().out
+
+
+def test_the_smokes_training_step_holds_what_the_check_found(tmp_path: Path) -> None:
+    ctx = base.Context(
+        tmp_path, tmp_path / "s/out", tmp_path / "c", tmp_path / "p", tmp_path / "s/run",
+        tmp_path, tmp_path, {}, 1, 2,
+    )  # fmt: skip
+    (tmp_path / "s").mkdir()
+    shutil.copytree(ROOT / "config/native-play", tmp_path / "config/native-play")
+    (tmp_path / "config/regulation").mkdir()
+    for name in ("active.json", "engine-data.json"):
+        shutil.copy(ROOT / "config/regulation" / name, tmp_path / "config/regulation" / name)
+    asked: list[tuple[str, ...]] = []
+
+    def loop(step: base.Step) -> str:
+        asked.append(step.argv)
+        (tmp_path / "s/memory.json").write_text(json.dumps([GPU_FACTS]))
+        return ""
+
+    facts = st.train(st.Stage(ctx, {}), loop, check_memory=True)
+    assert facts["memory_check"] == [st.memory_verdict(GPU_FACTS)]
+    assert st.MEMORY_CHECK in asked[0] and "-m" not in asked[0]
+    at = asked[0].index("--learner-micro-batch")
+    assert asked[0][at + 1] == "64"
+    assert "memory_check" not in st.train(st.Stage(ctx, {}), loop)

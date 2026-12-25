@@ -819,9 +819,12 @@ class Loop:
         """What the operator can do about a learner that did not fit on the GPU."""
         mib = 1 << 20
         free, total = torch.cuda.mem_get_info(self.device)
+        most = torch.cuda.max_memory_allocated(self.device) // mib
+        reserved = torch.cuda.max_memory_reserved(self.device) // mib
         words = (
             f"the learner ran out of GPU memory: {torch.cuda.memory_allocated(self.device) // mib} "
-            f"MiB were its own, {free // mib} of {total // mib} MiB are free. Nothing of the "
+            f"MiB were its own, {free // mib} of {total // mib} MiB are free; at most it had "
+            f"{most} MiB in use and {reserved} MiB reserved. Nothing of the "
             "generation is committed; a resume plays it again."
         )
         if self.native is not None and self.native.workers is not None:

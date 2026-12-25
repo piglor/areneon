@@ -36,6 +36,63 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
 const args = (command: string, dir: string, ...more: string[]): string[] => [command, "--run-dir", dir, "--bucket", BUCKET, ...more];
 
 describe("the results archive command", () => {
+  it("ends the push of a machine that was replaced, before it stores anything more", async () => {
+    const dir = makeRun(root, 1);
+    expect(await cli(args("push", dir))).toBe(0);
+    const inputs = join(root, "inputs");
+    put(inputs, "run-config.json", JSON.stringify(tinyConfig()));
+    const claim = ["claim", "--run-dir", inputs, "--for", join(root, "elsewhere"), "--bucket", BUCKET];
+    expect(await cli(claim)).toBe(0);
+    expect(await cli(claim)).toBe(0); // again on the same machine: the claim it has
+    expect(said.slice(-2)).toEqual([`{"run_key":"${RUN_KEY}","claim":2}`, `{"run_key":"${RUN_KEY}","claim":2}`]);
+    const held = store.keys();
+    commit(dir, 1);
+    put(`${dir}.watch`, "watch.json", watchState({ used_seconds: 7200 }));
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "5"))).toBe(3);
+    expect(said.at(-1)).toContain("superseded: run archive refused: another machine went on with this run");
+    expect(await cli(args("push", dir))).toBe(3);
+    expect(await cli(args("release", dir, "--anyway"))).toBe(3);
+    expect(store.keys()).toEqual(held);
+    expect((JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { failing: string }).failing).toBe("superseded");
+    expect(await cli(["claim", "--run-dir", inputs, "--bucket", BUCKET])).toBe(2);
+  });
+
+  it("still says what would be lost when the bucket takes no claim either", async () => {
+    const dir = makeRun(root, 1);
+    const denied = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), putIfAbsent: () => Promise.reject(new ObjectStoreError("denied")) });
+    expect(await cli(args("release", dir, "--anyway"), { openStore: () => denied })).toBe(0);
+    expect((JSON.parse(said.at(-1) as string) as { losses: string[] }).losses.join()).toContain("generation 0");
+    expect(store.keys()).toEqual([]);
+  });
+
+  it("notices between two rounds that it was replaced, also while it uploads", async () => {
+    const dir = makeRun(root, 1);
+    const inputs = join(root, "inputs");
+    put(inputs, "run-config.json", JSON.stringify(tinyConfig()));
+    const replaced = async (): Promise<void> => {
+      expect(await cli(["claim", "--run-dir", inputs, "--for", join(root, "elsewhere"), "--bucket", BUCKET])).toBe(0);
+    };
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "5"), { sleep: replaced })).toBe(3);
+    commit(dir, 1);
+    rmSync(`${dir}.claim.json`);
+    for (const command of ["push", "release"]) {
+      expect(await cli(args(command, dir))).toBe(1); // a copy of the run that nobody claimed for
+      expect(said.at(-1)).toContain("not_claimed");
+    }
+    expect(await cli(["claim", "--run-dir", inputs, "--for", dir, "--bucket", BUCKET])).toBe(0); // a third machine, replaced while a part of generation 1 is on its way
+    removeDir(join(root, "elsewhere.claim.json"));
+    const busy = Object.assign(Object.create(store) as InMemoryObjectStore, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: async (key: string, body: Uint8Array) => {
+        await store.putIfAbsent(key, body);
+        if (key.includes("/parts/") && !existsSync(join(root, "elsewhere.claim.json"))) await replaced();
+      },
+    });
+    expect(await cli(args("push", dir), { openStore: () => busy })).toBe(3);
+    expect(store.keys()).not.toContain(indexKey(RUN_KEY, 1));
+  });
+
   it("pushes what is committed and says how far the bucket goes", async () => {
     expect(await cli(args("push", makeRun(root, 2)))).toBe(0);
     expect(said).toEqual(["run-archive: generation 0 is in the bucket", "run-archive: generation 1 is in the bucket", `{"run_key":"${RUN_KEY}","confirmed_generation":1}`]);
@@ -69,6 +126,30 @@ describe("the results archive command", () => {
     expect(said.at(-1)).toContain('"confirmed_generation":1');
     const record = JSON.parse(Buffer.from((await store.get(watchKey(RUN_KEY, 0))) as Uint8Array).toString()) as { stop: object };
     expect(record.stop).toEqual({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 });
+  });
+
+  it("does not wait for the metrics of a stopped run's last generation once nothing of the run lives", async () => {
+    const dir = makeRun(root, 2);
+    commit(dir, 2, { metrics: false });
+    put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 }, judged_generation: 1 }));
+    put(`${dir}.watch`, "stop.json", stopRecord());
+    let ending = 2; // the watchdog is still ending the run, which may write them yet
+    const sleep = (): Promise<void> => Promise.resolve(void (ending -= 1));
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "50"), { sleep, alive: () => ending > 0 })).toBe(0);
+    expect(ending).toBe(0);
+    expect(said.at(-1)).toContain('"confirmed_generation":2');
+  });
+
+  it("stores a last generation without metrics in one push only when the watched run has ended", async () => {
+    const dir = makeRun(root, 1);
+    commit(dir, 1, { metrics: false });
+    expect(await cli(args("push", dir))).toBe(0); // nobody knows whether this run has ended
+    expect(said.at(-1)).toContain('"confirmed_generation":0');
+    put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 } }));
+    expect(await cli(args("push", dir), { alive: (pid) => pid === 12 })).toBe(0);
+    expect(said.at(-1)).toContain('"confirmed_generation":0');
+    expect(await cli(args("push", dir))).toBe(0);
+    expect(said.at(-1)).toContain('"confirmed_generation":1');
   });
 
   it("tries again while the run's records are being changed", async () => {

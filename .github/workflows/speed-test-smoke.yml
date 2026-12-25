@@ -2,7 +2,8 @@ name: speed-test-smoke
 
 # Runs notebooks/speed-test.ipynb from its first cell to its last on a runner with no GPU, in its smoke mode: the pinned commit is
 # fetched, everything is installed as on a rented machine, a few games go through the checkpoints and both arms on the CPU with a
-# tiny network, and the result is printed. Then it runs once more, to prove that a rerun plays nothing again. The notebook's own
+# tiny network, and the result is printed. Then it runs once more, to prove that a rerun plays nothing again, and a third time with
+# a training loop that fails on purpose, to prove that the printed result says why. The notebook's own
 # tests run first with the whole history, so the check that its pin is in the history of this commit is never skipped here.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
@@ -14,6 +15,7 @@ on:
       - notebooks/speed-test.ipynb
       - packages/team-dataset/src/opponent-sheet-source.ts
       - packages/team-dataset/src/throughput/generation-launcher.ts
+      - scripts/learner_memory_check.py
       - scripts/native_profile.py
       - scripts/speed_test.py
       - tests/scripts/run_notebook.py
@@ -64,6 +66,8 @@ jobs:
           # the time of every phase was read, in the training loop and in the native run, and no line of the phase log was lost
           jq -e '[.learner[] | .phases, .play_phases, .load_seconds | length] == [2, 2, 2] and ([.learner[].load_seconds[] | keys == ["encode", "reduce", "validate"]] | all)' first.json
           jq -e '.native_phases.wave.seconds > 0 and .bad_phase_lines == 0 and ([.learner[].bad_phase_lines] | add) == 0' first.json
+          # the check of the learner's memory ran for every size; there is no GPU here, so it measured none
+          jq -e '[.memory_check.sizes[] | .micro_batch, .fits, .left_mib] == [64, true, null, 128, true, null, 256, true, null]' first.json
           # both ways of playing the sheet regimes were played and their batches counted; with one row per batch neither sends
           # fewer, so they are not compared here
           jq -e '[.runs[] | select(.arm != "showdown") | .policy_requests] | length == 2 and all(.[]; length == 2 and all(.[]; . > 0))' first.json
@@ -78,6 +82,26 @@ jobs:
           grep -F 'pair 1: already finished' second.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 > second.json
           diff <(jq -S .runs first.json) <(jq -S .runs second.json)
+      - name: a training loop that fails says why in the printed result, and its logs are kept
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/runtime"
+          # the real loop refuses to go on in a run directory with a generation it does not know, with exit status 5
+          sudo rm -r speed-test-smoke
+          sudo mkdir -p areneon/.tmp/speed-test-smoke/run/generations/unknown
+          if sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 300 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
+            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false \
+            st.NATIVE_PROFILE="\"$RUNNER_TEMP/runner-profile.json\"" > third.log 2>&1; then
+            echo "the notebook should have failed" && exit 1
+          fi
+          cat third.log
+          grep -A1 -F '=== RESULT JSON BEGIN ===' third.log | tail -1 > third.json
+          reason="areneon_ml.loop: generations/unknown is not a generation of this run"
+          jq -e --arg why "$reason" '.stopped_by | startswith("the smoke: CommandFailed: " + $why)' third.json
+          jq -e --arg why "$reason" '.failure | .exit_status == 5 and (.last_output | endswith($why)) and .disk_free_gib > 0 and (.files_kept | length) > 0' third.json
+          # the reason is in the kept log too, after the last cell deleted the folder of the run
+          test ! -e areneon/.tmp/speed-test-smoke
+          sudo grep -rF "$reason" speed-test-results/*/failed-*/speed-test-smoke/training.log
       - name: what the launcher said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +
