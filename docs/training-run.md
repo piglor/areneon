@@ -130,8 +130,8 @@ and lists the SHA-256 of each metrics file among its inputs.
 
 ### Sizing a run to a machine
 
-Ten operational flags of the driver change how much memory and how many cores a generation
-uses and, but for `--learner-micro-batch` (below the table), nothing it writes: the plan, the seeds, every Episode, the stream, the tensors and the
+The operational flags below change how much memory and how many cores a generation
+uses and, but for `--learner-micro-batch` and `--learner-shared-parts` (which round the weights differently), nothing it writes: the plan, the seeds, every Episode, the stream, the tensors and the
 learner-state hashes are the same for any value (each flag has a test; the play flags were compared on a full-size generation with `diff -r`,
 the load flags by a digest over every tensor). None is in the run config.
 
@@ -145,7 +145,8 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--generation-timeout-minutes M` | wall-clock limit of a generation's play phase; past it the driver kills the Node process tree and the generation fails, nothing committed | 180 |
 | `--per-generation-process` | start one play process per generation instead of one play session for the run (see "One play session for the run"); the files are the same bytes | one session |
 | `--load-processes N\|auto` | worker processes that check and encode the stream in the load phase (and that encode the teacher draw of `ppo.imitation` in the train phase); `auto` sizes them at each load phase from the usable cores (half, at most 16) and the `MemAvailable` read at that moment (400 MB each above a 2 GB reserve; an estimate, not a guarantee), capped by `--load-memory-mb` | 1 |
-| `--learner-shared-parts` | in the learner, score a Battle minibatch's real candidates alone and compute each different slot action of a decision once. The function is the same, but the weights round differently, as with another micro-batch, and after a few hundred steps they are clearly different weights: compare two such runs by their playing strength. Not together with `--learner-cuda-graphs`. **Its speed and memory on a GPU have not been measured.** To measure them on your card, on a played generation, with nothing else using the card: `python scripts/learner_path_check.py --run-dir RUN --engine-data FILE --micro-batches 64,128,256`. Recorded as `learner_shared_parts` in `metrics/g*.json` | off |
+| `--learner-profile FILE` | the next four learner settings from one file of `config/learner/`: `--learner-micro-batch`, `--learner-resident-mb`, `--learner-shared-parts` and `--early-load-workers` (see "The learner's settings in one file" below) | none |
+| `--learner-shared-parts` | in the learner, score a Battle minibatch's real candidates alone and compute each different slot action of a decision once. The function is the same, but the weights round differently, as with another micro-batch, and after a few hundred steps they are clearly different weights: compare two such runs by their playing strength. Not together with `--learner-cuda-graphs`. On an L4 an update took a third of the time (see "The learner's settings in one file" below). To measure it on your card, on a played generation, with nothing else using the card: `python scripts/learner_path_check.py --run-dir RUN --engine-data FILE --micro-batches 64,128,256`. Recorded as `learner_shared_parts` in `metrics/g*.json` | off |
 | `--switch-learner-path` | a run that goes on refuses to change `--learner-shared-parts`; this allows it. Do not use it in the middle of a run that you compare with another one | off |
 | `--early-load-workers N` | for a run with natively played games: `N` worker processes (start with 4) check and encode each finished game while others are still played, so the load phase finds it ready. The trajectories and every hash are the same. `metrics/g*.json` counts in `early_load` how many Episodes were ready and why the others were read as before, and the run prints one line a generation | off |
 | `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to 400 MB for each worker beside it | 4096 |
@@ -160,7 +161,7 @@ the load flags by a digest over every tensor). None is in the run config.
 or the hashes of anything but the learner's weights, and the chunked gradients equal the single pass's
 only up to float32 rounding (the sums are taken in another order), so a run is reproducible only for
 the same value (and, as ever, the same machine and software). Absent, the learner is the single pass of
-every earlier release, byte for byte. **Use it on a card with 24 GB or more: `--learner-micro-batch 256`**
+every earlier release, byte for byte. **Without shared parts, use it on a card with 24 GB or more and nothing else on it: `--learner-micro-batch 256`. Beside the inference service of a native run on an L4 use 64: a minibatch of the widest decisions did not fit there in one chunk**
 (the whole 256-decision minibatch in one chunk; measured on an L4 with the encoded teacher cache, a
 generation's learner step ran 825 decisions a second against 427 at 64, and the two updates agree: mean
 policy KL 6e-8, top-1 agreement 1.0). The learner stays in float32 with TF32 off: TF32 gave 7 % more
@@ -174,6 +175,43 @@ same generation trained in 53.1 s at a peak of 4.18 GB allocated and 8.09 GB res
 at 8.03 GB allocated and 15.88 GB reserved (at the edge). The no-gradient passes (frozen log-probabilities,
 anchor scores, the imitation and label evaluations) are chunked by the same size, which can change their
 padding and so their values at float rounding.
+
+#### The learner's settings in one file
+
+**On an L4, start a new run with `--learner-profile config/learner/colab-l4-shared-v1.json`.** It takes the whole minibatch of 256 at
+once with shared parts, keeps up to 4096 MB of decisions on the card, and encodes finished games early with 4 workers. An option
+typed beside the file has to agree with it. On another machine the run warns and goes on. The early loader needs natively
+played games, so a run without them refuses the file. A file that a run has used is never edited: other settings are a new file.
+
+Measured on one L4 (12 CPUs), 384 games a generation, minibatches of 256, the learner alone on the card:
+
+| learner | seconds for an update | allocated | reserved |
+| --- | --- | --- | --- |
+| shared parts, 256 at once | 14.6 | 4,069 MiB | 5,098 MiB |
+| without shared parts, the fastest setting (CUDA graphs, parts of 128) | 45.2 to 45.4 | 4,922 MiB | 12,658 MiB |
+
+In the training loop, without shared parts and in parts of 64, the train phase of the second generation took 43.7 to 44.2 s. Early loading cut the load phase
+from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. The training loop has not
+yet run with shared parts on a GPU.
+
+**The memory beside the running inference service was not measured, only added up**: about 10,300 MiB for the service and 4,069 MiB
+for the learner of a card with 22,563 MiB. A larger generation fills more of the 4096 MB store, and wider decisions need more. So
+before a long run, start the run's own command once through the memory check, with a run directory to throw away:
+
+```bash
+python scripts/learner_memory_check.py memory.json run --run-dir .tmp/memory-check --generations 1 <the run's other options>
+```
+
+It plays and trains one generation with the service on the card, then takes minibatches as wide as a decision can be beside a full
+store. In `memory.json` the entry with `micro_batch` 256 has to say `fits: true`, and `total_mib` less
+`allocated_mib` less the larger of `others_mib` and 10,288 (the service at its fullest) has to leave at least 2,048. If it does not, use smaller parts, in a new file.
+
+**A run that is already going should keep its learner.** The file changes no format, encoder version, config hash or other
+identity, and checkpoints stay readable either way. But the weights are not the same bits: after two updates on a quarter of
+the games they were apart by 6e-5 of the way those updates had moved them, about as far as with parts of another size, and that
+grows with every update. A run that started without shared parts therefore refuses the file. `--switch-learner-path` allows it from the next
+generation on; do not use it in a run that you compare with another one. A generation trained with shared parts holds one more
+file, `learner-path.json`, which its manifest lists.
 
 What a process holds, measured on the 28-core, 24 GB, 16 GB GPU machine with the 20,000 team
 `train-v1` pool, 768 games per generation (`S` = 4, `K` = 2):

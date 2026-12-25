@@ -397,6 +397,34 @@ def test_the_command_is_the_speed_tests_on_the_units_processors(
     assert "--native-profile" in tu.unit_command(held)
 
 
+def test_a_unit_plays_with_its_own_settings_file_and_that_has_to_be_on_record(
+    make_unit: Callable[..., tu.Unit],
+) -> None:
+    made = make_unit("single")
+    root, other = made.stage.ctx.root, "config/native-play/colab-l4-4-writers-v3.json"
+    (root / other).write_text((ROOT / other).read_text())
+    unit = tu.Unit("single", st.Stage(made.stage.ctx, made.stage.plan), made.config, None, other)
+    assert tu.unit_command(unit)[-3] == str(root / other)
+    [found] = tu.play_units([unit])["units"]
+    assert "not recorded that it played with the settings colab-l4-4-writers-v3" in found["void"]
+    for name, void in (("colab-l4-v3", True), ("colab-l4-4-writers-v3", False)):
+        (unit.out / "native-profile.json").write_text(json.dumps({"name": name}))
+        [found] = tu.play_units([unit])["units"]
+        assert ("void" in found) is void
+
+
+def test_the_wait_for_the_last_games_is_read_for_each_generation() -> None:
+    spans = [
+        st.Span("play", "wave", 0.0, 80.0),
+        st.Span("service", "wave", 0.0, 81.0),
+        st.Span("play", "writing", 5.0, 96.04),
+        st.Span("play", "wave", 200.0, 290.0),
+        st.Span("play", "writing", 203.0, 290.0),
+    ]
+    assert tu.writing_after_the_games(spans) == [16.0, 0.0]
+    assert tu.writing_after_the_games(spans[:-1]) == [], "a line was lost"
+
+
 # ---- what is watched meanwhile ----
 
 

@@ -207,6 +207,8 @@ class Unit:
     config: Mapping[str, Any]
     #: The processors it may use; None for all of them.
     cpus: tuple[int, ...] | None = None
+    #: The settings file it plays with.
+    profile: str = st.NATIVE_PROFILE
 
     @property
     def out(self) -> Path:
@@ -219,7 +221,7 @@ class Unit:
 
 def unit_command(unit: Unit) -> list[str]:
     ctx = unit.stage.ctx
-    profile = str(ctx.root / st.NATIVE_PROFILE)
+    profile = str(ctx.root / unit.profile)
     threads = st.read_json(Path(profile))["native_threads"]
     spec = base.RunSpec(unit.name, st.NATIVE, threads, "A", 1, False)
     pinned = ["taskset", "-c", ",".join(map(str, unit.cpus))] if unit.cpus else []
@@ -337,6 +339,19 @@ def environment_facts(generation: Path) -> dict[str, Any]:
     }
 
 
+def writing_after_the_games(spans: Sequence[st.Span]) -> list[float]:
+    """For each generation, the seconds from the end of its last game until every finished game was written. Nothing when a
+    line of the log was lost, because the ends could then belong to different generations."""
+    ends = {
+        phase: [s.end for s in spans if (s.process, s.phase) == ("play", phase)]
+        for phase in ("wave", "writing")
+    }
+    if len(ends["wave"]) != len(ends["writing"]):
+        return []
+    pairs = zip(ends["wave"], ends["writing"], strict=True)
+    return [round(max(0.0, written - played), 1) for played, written in pairs]
+
+
 def read_unit(
     unit: Unit, watch: st.PhaseWatch, thread: PlayThread, code: int | None
 ) -> dict[str, Any]:
@@ -355,6 +370,10 @@ def read_unit(
     ends = [s.end for s in watch.spans if (s.process, s.phase) == st.PLAY_PHASES]
     if not len(generations) == len(phases) == len(record["generations"]):
         problems.append("the phase log or the games' files do not cover every generation")
+    asked = st.read_json(unit.stage.ctx.root / unit.profile)["name"]
+    used = unit.out / "native-profile.json"
+    if unit.stage.held and (not used.is_file() or st.read_json(used)["name"] != asked):
+        problems.append(f"it was not recorded that it played with the settings {asked}")
     if problems:
         return {"name": unit.name, "void": "; ".join(problems)[:600]}
     cold, warm = record["generations"]
@@ -370,6 +389,7 @@ def read_unit(
         **{key: warm[key] for key in ("shadow_games", "audit_checked", "audit_eligible")},
         "window": [round(start, 1), round(end, 1)],
         "phases": phases[-1],
+        "writing_after_the_games": writing_after_the_games(watch.spans),
         "full_check_seconds": round(in_warm, 1),
         "full_check_of_the_run_seconds": round(sum(s.end - s.start for s in checked), 1),
         "play_thread_busy_percent": thread.busy_percent(start, end),
@@ -527,7 +547,8 @@ class Session:
             config = with_games(self._config(), unit, cpu=self.cpu)
             stage = self._stage(f"{PREFIX}{name}", config)
             copy_weights(source, stage.ctx.run_dir, config)
-            out.append(Unit(name, stage, config, cpus))
+            profile = unit.get("profile", st.NATIVE_PROFILE)
+            out.append(Unit(name, stage, config, cpus, profile))
         return out
 
     def expected_seconds(self, step: str) -> float:
@@ -812,8 +833,8 @@ def _compact(step: Mapping[str, Any]) -> dict[str, Any]:
     return {**step, "units": units} if units else dict(step)
 
 
-def block(session: Session) -> dict[str, Any]:
-    """Everything the notebook prints, from what the results directory holds."""
+def kept_steps(session: Session) -> dict[str, Any]:
+    """The part of the block that is the same for every declared question: the steps, and those without a result."""
     names = [*session.declared["order"], "pair-again"]
     steps = {name: done for name in names if (done := session.store.load(name)) is not None}
     without = {
@@ -822,17 +843,23 @@ def block(session: Session) -> dict[str, Any]:
         if name not in steps and (done := session.store.load(f"void-{name}")) is not None
     }
     return {
-        "format": FORMAT,
         "smoke": session.small,
         "finished": session.finished,
         "regimes": session.regimes,
-        "second_unit": gain(session),
-        "fixed_part": fixed_part(session),
-        "same_games": same_games(session),
         "steps": {name: _compact(done) for name, done in steps.items()},
         "without_result": without,
         "networks": "Made in two small generations of this session. Each size plays with a copy whose records were changed "
         "to name that size's config; the copies serve this measurement only and are deleted with it.",
+    }
+
+
+def block(session: Session) -> dict[str, Any]:
+    """Everything the notebook prints, from what the results directory holds."""
+    return kept_steps(session) | {
+        "format": FORMAT,
+        "second_unit": gain(session),
+        "fixed_part": fixed_part(session),
+        "same_games": same_games(session),
     }
 
 
