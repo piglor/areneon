@@ -381,14 +381,15 @@ machine restarts. Give the same command
 `--generations 12` ends the run earlier; give the command again without it to go on. `--no-service` starts nothing and prints the two
 commands, for a machine without systemd. When the results credential was renewed: `systemctl --user restart areneon-push-$RUN`.
 
-**To stop the run for good:**
+**To stop the run for good.** This ends the work, not the rent: the machine costs money until its owner destroys it at the
+provider. The same holds when the run stops at a limit or is finished.
 
 ```bash
 .venv/bin/python -m scripts.stop_run --run-key "$RUN"
 ```
 
 It ends the run and the push, stores what was finished, and says when that is done. Nothing starts again by itself then, also not when
-the machine restarts. The one command goes on with the run later. The machine costs money until you destroy it.
+the machine restarts. The one command goes on with the run later.
 
 **Only one machine may play a run.** The command refuses to go on where the bucket is ahead of this machine, because another one then
 went on with the run. It cannot see a machine that plays but has stored nothing new yet, so end the old one first.
@@ -426,7 +427,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on with the command that `.venv/bin/python -m scripts.run_status` prints, once the cause is dealt with, or go to step 7 |
 | `push_silent` has a reason | Read what the push says (above) and start it again, as when a credential is renewed |
 | The machine was restarted, also by the provider | Started with the one command: both come back by themselves; if not, give it again. Started by hand: start the push again (step 5), it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
-| The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
+| The heartbeat is older than five minutes | After the one command: `systemctl --user restart areneon-run-$RUN`. By hand: start the same watchdog command again. The run goes on from its last whole generation |
 | The machine is gone | Rent another, do step 3, make new credentials and give the one command of step 5. Without it: do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
 To stop a run yourself: after the one command, `.venv/bin/python -m scripts.stop_run --run-key "$RUN"` (step 5). Started by hand:
@@ -445,6 +446,8 @@ same.) The run is still valid, but the hashes of its later generations are no pr
   the same state.
 
 ## 7. End a run
+
+**The end of a run is not the end of the rent.** The machine costs money until its owner destroys it at the provider.
 
 - [ ] After a stop by the watchdog, after the last generation and after `scripts.stop_run` the push has ended by itself. After
   you stopped a run by hand it goes on waiting: end it with `kill <pid>`, the number in `.tmp/runs/$RUN.push/heartbeat.json`. Otherwise the next command

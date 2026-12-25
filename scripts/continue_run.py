@@ -198,8 +198,8 @@ def unit(place: Place, what: str, lines: Sequence[str], *, starts: bool = True) 
 
 
 def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[str, str]:
-    # Every end that somebody or something decided is final: finished (0), ended by `kill` (143), and what the
-    # watchdog says is never tried again. A crash and a restart of the machine are not.
+    # No end that was meant is taken for a crash: finished (0), ended by `kill` (143), and what the watchdog says is
+    # never tried again. After a restart of the machine the service starts all the same, unless stop_run.py was given.
     exits = ["RestartPreventExitStatus=2 3 20 21", "SuccessExitStatus=143"]
     waits = f"until [ -e {shlex.quote(str(place.run / 'run-config.json'))} ]; do sleep 5; done"
     run_lines = [f"ExecStart={quoted(begin)}", "Restart=on-failure", "RestartSec=30", *exits]

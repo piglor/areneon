@@ -19,6 +19,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from scripts import continue_run as cr
+from scripts import run_status
+
+RENT = "THE MACHINE STILL COSTS MONEY until its owner destroys it at the provider"
 
 
 def say(line: str) -> None:
@@ -26,7 +29,11 @@ def say(line: str) -> None:
 
 
 def main(
-    argv: Sequence[str] | None = None, *, home: Path | None = None, run: cr.Run = cr.shell
+    argv: Sequence[str] | None = None,
+    *,
+    root: Path = cr.ROOT,
+    home: Path | None = None,
+    run: cr.Run = cr.shell,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.stop_run", allow_abbrev=False)
     parser.add_argument("--run-key", required=True)
@@ -51,6 +58,13 @@ def main(
         say(
             "THE RUN MAY STILL PLAY. Give the command again; if that does not help, destroy the machine"
         )
+        say(RENT)
+        return 1
+    pid = run_status.read(root / run_status.RUNS / f"{key}.watch" / "watch.json").get("pid")
+    if run_status.watching(pid):  # the services are at rest, so somebody started this one by hand
+        say(f"THE RUN STILL PLAYS: it was also started by hand. End it with: kill {pid}")
+        say("Then give the command again")
+        say(RENT)
         return 1
     say("the run and its push have ended, and nothing starts them again")
     last = cr.unit_name("last-push", key)
@@ -59,8 +73,10 @@ def main(
     except cr.Failed:
         say(f"BUT NOT EVERYTHING IS IN THE BUCKET: journalctl --user -u {last} -n 20 says why.")
         say("Give the command again once that is dealt with, and keep the machine until then")
+        say(RENT)
         return 1
-    say("every finished generation is in the bucket. The machine goes on costing money")
+    say("every finished generation is in the bucket")
+    say(RENT)
     return 0
 
 
