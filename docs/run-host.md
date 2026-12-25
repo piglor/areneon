@@ -13,6 +13,23 @@ renting a machine to giving it back is in `docs/rented-run.md`.
 - `git`, `curl`, `make`, `tar` and `xz` (Ubuntu: `sudo apt-get update && sudo apt-get install -y ca-certificates git curl make xz-utils`).
 - For one run: 12 vCPUs, 20 GiB of memory and a 16 GB GPU, plus free disk for the plan (below). `config/run-host/requirements.json` holds the numbers.
 
+Only the first GPU is used. A machine with two or four GPUs costs more and is not faster.
+
+### On Google Cloud
+
+The type `g2-standard-12` (one L4, 12 vCPUs, 48 GB) fits one run. Nobody has tried it yet. Set these when you make the machine:
+
+| Setting | Value |
+| --- | --- |
+| Image | Plain Ubuntu 24.04 LTS. Google does not support its Deep Learning images, nor its "Accelerated" ones, [on G2](https://docs.cloud.google.com/compute/docs/images/os-details) |
+| Driver | Not in that image. Install it with [Google's installer](https://docs.cloud.google.com/compute/docs/gpus/install-drivers-gpu) before the setup script, until `nvidia-smi` shows CUDA 13.0 or newer |
+| Disk | Balanced persistent disk, in the size of your plan (below), deleted with the machine. No backups: they outlive it |
+| Login | OS Login off, and your public ssh key added by hand with `ubuntu` as its last word. OS Login and the browser's SSH button make an account with your own name |
+| Service account | None: the machine needs no access to your Google account |
+| Time limit | [By date, with "Delete" at the end](https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime). A limit in hours starts again after each stop, and a stopped machine has no limit. What is not in the results bucket by then is lost |
+
+A budget alert only sends a mail, and late: it stops nothing.
+
 ## Set it up
 
 The commit needs a published native module Release (`docs/colab-native-profile.md`, "One-time per commit"). Any checkout

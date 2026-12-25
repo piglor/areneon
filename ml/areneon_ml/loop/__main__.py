@@ -63,6 +63,7 @@ from areneon_ml.inspector.resimulate_command import parse_target, resimulate_gam
 from areneon_ml.learner.__main__ import MAX_MICRO_BATCH
 from areneon_ml.learner.config import RunConfig, RunConfigError, read_run_config
 from areneon_ml.learner.data import LearnerDataError
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
@@ -363,6 +364,23 @@ def _add_run(commands: Any) -> None:
         "adds its piece's tensors to memory while it runs, see docs/training-run.md)",
     )
     run.add_argument(
+        "--early-load-workers",
+        type=_positive,
+        default=0,
+        help="encode finished games in this many worker processes while others are still played, "
+        "so that the load phase finds them ready (default: off; for a run with natively played "
+        "games; operational: the trajectories and every hash are the same; metrics/g*.json "
+        "counts what was used and why the rest was not)",
+    )
+    run.add_argument(
+        "--early-load-mb",
+        type=_positive,
+        default=DEFAULT_LIMIT_MB,
+        help="the memory the results of --early-load-workers may take in all, in MB (each worker "
+        "takes up to 400 MB beside it); above it the rest is read in the load phase "
+        "(default %(default)s)",
+    )
+    run.add_argument(
         "--no-teacher-prefetch",
         action="store_true",
         help="fetch the teacher draw of ppo.imitation in the train phase, not while the "
@@ -379,6 +397,13 @@ def _add_run(commands: Any) -> None:
         "activation memory, e.g. 64 on a 16 GB card; the gradients equal the single pass's up "
         "to float rounding, so a run is reproducible only for the same value; default: one "
         "pass; recorded in metrics/g*.json)",
+    )
+    run.add_argument(
+        "--keep-records",
+        action="store_true",
+        help="before each generation, copy the native event log and the run's native records to "
+        "<run-dir>.records/, so that a results push that starts late still finds them as they were "
+        "(operational: no file of the run changes; the push deletes the copies it has stored)",
     )
     run.add_argument(
         "--learner-cuda-graphs",
@@ -1255,6 +1280,26 @@ def _cuda_graphs_flag(flag: bool, config: RunConfig) -> bool:
     return flag
 
 
+def _single_run_flags(args: argparse.Namespace) -> None:
+    """Refuse the flags a population run would ignore."""
+    for flag, given in (
+        ("--profile", args.profile),
+        ("--early-load-workers", args.early_load_workers),
+        ("--keep-records", args.keep_records),
+        ("--batch-seam", args.batch_seam),
+    ):
+        if given:
+            raise ConfigRefusedError(f"population: {flag} does not apply to a population run")
+
+
+def _early_load_flag(args: argparse.Namespace, declared: bool) -> None:
+    if args.early_load_workers and not declared:
+        raise ConfigRefusedError(
+            "--early-load-workers: the run config declares no native battle backend, and only "
+            "natively played games are written while others are still played"
+        )
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
     if config.run_key.startswith("CHANGE-ME"):
@@ -1271,6 +1316,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         raise ConfigRefusedError(
             "the config declares generation.backends: give its root --backend-ledger"
         )
+    _early_load_flag(args, declared)
     if args.journaled_heads is not None and not declared:
         raise ConfigRefusedError(
             "--journaled-heads: the run config declares no native battle backend"
@@ -1318,6 +1364,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         node_heap_mb=args.node_heap_mb,
         max_concurrent_starts=args.max_concurrent_starts,
         memory_guard=not args.no_memory_guard,
+        early_load_workers=args.early_load_workers,
+        early_load_mb=args.early_load_mb,
         profile=args.profile,
         batch_seam=args.batch_seam,
         session=not args.per_generation_process,
@@ -1338,10 +1386,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     load_processes = 1 if auto else args.load_processes
     cuda_graphs = _cuda_graphs_flag(args.learner_cuda_graphs, config)
     if config.population:
-        if args.profile:
-            raise ConfigRefusedError("population: --profile does not apply to a population run")
-        if args.batch_seam:
-            raise ConfigRefusedError("population: --batch-seam does not apply to a population run")
+        _single_run_flags(args)
         pop = PopulationLoop(config, args.run_dir.resolve(), game, player)
         pop.load_processes = load_processes
         pop.load_auto = auto
@@ -1354,10 +1399,12 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.load_processes = load_processes
     loop.load_auto = auto
     loop.load_memory_mb = args.load_memory_mb
+    loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
     loop.prefetch_teacher = not args.no_teacher_prefetch
     loop.learner_micro_batch = args.learner_micro_batch
     loop.learner_resident_mb = args.learner_resident_mb
     loop.learner_cuda_graphs = cuda_graphs
+    loop.keep_records = args.keep_records
     loop.profile = args.profile
     loop.native = native
     result = loop.run(args.generations)

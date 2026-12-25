@@ -94,6 +94,12 @@
     },
     "device_memory_at_end": {
       "$ref": "#/$defs/DeviceMemory"
+    },
+    "learner_passes": {
+      "$ref": "#/$defs/LearnerPasses"
+    },
+    "early_load": {
+      "$ref": "#/$defs/EarlyLoad"
     }
   },
   "$defs": {
@@ -494,6 +500,136 @@
           "$ref": "#/$defs/Count"
         },
         "total": {
+          "$ref": "#/$defs/Count"
+        }
+      }
+    },
+    "LearnerPasses": {
+      "description": "Optional, a diagnostic outside every hash: what the learner's minibatches held, one entry for each network that trained. A pass is what goes through the network at once: a minibatch, or a chunk of one with learner_micro_batch. store says whether the role's decisions were held on the learner's device: off (not asked for), held, or too_big (asked for, but over the budget, so they were copied for each pass). candidates is the sum over the passes of their decisions' own candidates, and padded_candidates the same after every decision of a pass is padded to its widest. width is the widest decision of a pass, mean the candidates of a pass over its decisions, rounded down; each with its median (the lower of two) and its largest over the passes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "battle": {
+          "$ref": "#/$defs/RolePasses"
+        },
+        "preview": {
+          "$ref": "#/$defs/RolePasses"
+        }
+      }
+    },
+    "RolePasses": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "store",
+        "passes",
+        "candidates",
+        "padded_candidates",
+        "width_median",
+        "width_max",
+        "mean_median",
+        "mean_max"
+      ],
+      "properties": {
+        "store": {
+          "enum": [
+            "off",
+            "held",
+            "too_big"
+          ]
+        },
+        "passes": {
+          "$ref": "#/$defs/Count"
+        },
+        "candidates": {
+          "$ref": "#/$defs/Count"
+        },
+        "padded_candidates": {
+          "$ref": "#/$defs/Count"
+        },
+        "width_median": {
+          "$ref": "#/$defs/Count"
+        },
+        "width_max": {
+          "$ref": "#/$defs/Count"
+        },
+        "mean_median": {
+          "$ref": "#/$defs/Count"
+        },
+        "mean_max": {
+          "$ref": "#/$defs/Count"
+        }
+      }
+    },
+    "EarlyLoad": {
+      "description": "Optional, written only by a run with --early-load-workers; a diagnostic outside every hash. What became of the generation's Episodes that worker processes encoded while other games were still played. used of the stream's episodes were taken from those results; loaded says why each of the others was read in the load phase as without the option: missing (no worker saw it finished), unfinished (seen, not encoded in time), changed (encoded from other bytes than the stream's), refused (it did not pass the checks), limit (the memory limit was reached), worker (its worker ended or did not answer), apart (the stream does not list its Episodes together). held_bytes is what the workers held at the end of play, limit_bytes the most they may hold, cpu_ms the processor time they used beside the play.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "episodes",
+        "used",
+        "loaded",
+        "held_bytes",
+        "limit_bytes",
+        "workers",
+        "cpu_ms"
+      ],
+      "properties": {
+        "episodes": {
+          "$ref": "#/$defs/Count"
+        },
+        "used": {
+          "$ref": "#/$defs/Count"
+        },
+        "loaded": {
+          "$ref": "#/$defs/LoadedAsBefore"
+        },
+        "held_bytes": {
+          "$ref": "#/$defs/Count"
+        },
+        "limit_bytes": {
+          "$ref": "#/$defs/Count"
+        },
+        "workers": {
+          "$ref": "#/$defs/Count"
+        },
+        "cpu_ms": {
+          "$ref": "#/$defs/Count"
+        }
+      }
+    },
+    "LoadedAsBefore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "missing",
+        "unfinished",
+        "changed",
+        "refused",
+        "limit",
+        "worker",
+        "apart"
+      ],
+      "properties": {
+        "missing": {
+          "$ref": "#/$defs/Count"
+        },
+        "unfinished": {
+          "$ref": "#/$defs/Count"
+        },
+        "changed": {
+          "$ref": "#/$defs/Count"
+        },
+        "refused": {
+          "$ref": "#/$defs/Count"
+        },
+        "limit": {
+          "$ref": "#/$defs/Count"
+        },
+        "worker": {
+          "$ref": "#/$defs/Count"
+        },
+        "apart": {
           "$ref": "#/$defs/Count"
         }
       }

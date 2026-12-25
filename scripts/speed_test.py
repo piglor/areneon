@@ -818,6 +818,13 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 | {key: round(seconds, 1) for key, seconds in wall.items()},
                 "audit": metrics.get("tensor_audit"),
                 "sheet_blocks": metrics.get("sheet_blocks"),
+                "passes": metrics.get("learner_passes"),
+                "early_load": metrics.get("early_load"),
+                "gpu_memory": {
+                    "allocated": metrics.get("peak_accelerator_memory_bytes"),
+                    "reserved": metrics.get("peak_accelerator_reserved_bytes"),
+                    "at_end": metrics.get("device_memory_at_end"),
+                },
             }
         )
     return {"generations": out}

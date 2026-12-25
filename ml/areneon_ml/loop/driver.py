@@ -41,6 +41,7 @@ from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig, oldest_labels
 from areneon_ml.learner.data import LearnerDataError, trajectories
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB, EarlyLoad, SpoolDirectory
 from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
@@ -57,6 +58,7 @@ from areneon_ml.loop.backend_events import (
     reconcile_run,
     stage_events,
 )
+from areneon_ml.loop.kept_records import keep_records
 from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
 from areneon_ml.loop.league import (
     LeagueRecordError,
@@ -250,6 +252,10 @@ class Timing:
         self.sheet_blocks: dict[str, Any] | None = None
         #: What the learner's device held at the end of the training phase, every process counted.
         self.device_memory_at_end: dict[str, int] | None = None
+        #: What the learner's minibatches held (``Learner.last_passes``).
+        self.passes: dict[str, Any] | None = None
+        #: What became of the Episodes encoded during play (``--early-load-workers``).
+        self.early_load: dict[str, Any] | None = None
 
     @contextmanager
     def phase(self, name: str) -> Iterator[None]:
@@ -325,6 +331,9 @@ class Loop:
         #: as CUDA graphs, as the run config's ``learner.cuda_graphs`` does; bit-identical to the
         #: eager path, so it leaves every hash as it is.
         self.learner_cuda_graphs = False
+        #: ``--keep-records`` (operational): keep a copy of the run's changing records beside the
+        #: run before each generation, for the results push (``loop.kept_records``).
+        self.keep_records = False
         self._on_stage = on_stage or (lambda _generation, _stage: None)
         #: Wall-clock source for the run-metrics record; a test replaces it.
         self.clock: Clock = time.monotonic
@@ -336,6 +345,11 @@ class Loop:
         self._learner: Learner | None = None
         self._frozen: Frozen | None = None
         self._teacher: TeacherSet | None = None
+        #: ``--early-load-workers`` and ``--early-load-mb`` (operational: every file is the same
+        #: bytes): workers that encode finished Episodes while the generation plays, and the
+        #: memory their results may take in all. 0 reads everything in the load phase.
+        self.early_load_workers = 0
+        self.early_load_mb = DEFAULT_LIMIT_MB
         #: Fetch the teacher draw (``ppo.imitation``) while the generation plays instead of in the
         #: train phase (operational: every file is the same bytes; off keeps the fetch in train).
         self.prefetch_teacher = True
@@ -588,6 +602,8 @@ class Loop:
     def _generation(self, previous: Frozen, result: RunResult) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
+        if self.keep_records:
+            keep_records(self.run_dir, previous.generation)
         teacher = self._teacher_set() if self.prefetch_teacher else None
         pending = None
         if teacher is not None:
@@ -608,13 +624,45 @@ class Loop:
                     )
                 ],
             )
+        early = None
         try:
-            return self._play_and_train(previous, result, pending)
+            early = self._early_load(previous.generation + 1)
+            return self._play_and_train(previous, result, pending, early)
         finally:
+            if early is not None:
+                early.close()
             teacher_prefetch.finish(teacher, pending)
 
+    def _label_options(self) -> dict[str, Any]:
+        """What the config asks the loader to read beside the tensors."""
+        ppo = self.config.ppo
+        return {
+            "shaping": ppo.shaping is not None,
+            "aux_moves": ppo.aux_moves is not None,
+            "aux_opponent": ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
+        }
+
+    def _early_load(self, generation: int) -> EarlyLoad | None:
+        """The workers that encode this generation's Episodes while it plays, when asked for."""
+        if not self.early_load_workers:
+            return None
+        found = EarlyLoad.start(
+            SpoolDirectory(layout.partial_dir(self.run_dir, generation)),
+            self._encoders,
+            workers=self.early_load_workers,
+            limit_mb=self.early_load_mb,
+            **self._label_options(),
+        )
+        if found is None:
+            raise LoopError("early loading needs a platform with fork")
+        return found
+
     def _play_and_train(  # noqa: PLR0915
-        self, previous: Frozen, result: RunResult, pending: PendingFetch | None
+        self,
+        previous: Frozen,
+        result: RunResult,
+        pending: PendingFetch | None,
+        early: EarlyLoad | None = None,
     ) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
@@ -657,12 +705,12 @@ class Loop:
                     routed_behaviour_policy_id=(
                         None if self.native is None else routed_policy_id_of(pair)
                     ),
-                    shaping=self.config.ppo.shaping is not None,
-                    aux_moves=self.config.ppo.aux_moves is not None,
-                    aux_opponent=self.config.ppo.aux_opponent.heads
-                    if self.config.ppo.aux_opponent is not None
-                    else (),
+                    early=early,
+                    **self._label_options(),
                 )
+                if early is not None and early.report is not None:
+                    timing.early_load = early.report.record()
+                    print(f"generation {generation}: {early.report.words()}", file=sys.stderr)
                 labels, label_sets = self._load_labels(generation, work, summary, pair)
                 teacher, label_sets = self._load_teacher(label_sets)
                 if pending is not None:
@@ -696,6 +744,7 @@ class Loop:
             # give the allocator's cache back, so the next phase and any other process on the
             # device start from what is in use (#1069). It changes no value.
             torch.cuda.empty_cache()
+        timing.passes = learner.last_passes()
         roles = report.roles.values()
         timing.counts = Counts(
             league.games, sum(r.steps for r in roles), sum(r.optimiser_steps for r in roles)
@@ -1139,6 +1188,8 @@ class Loop:
                     timing.tensor_audit,
                     timing.sheet_blocks,
                     timing.device_memory_at_end,
+                    timing.passes,
+                    timing.early_load,
                 ),
             ),
         )
