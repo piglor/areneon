@@ -138,6 +138,38 @@ def test_the_processor_is_named_with_the_instruction_sets_that_change_results(
     }
 
 
+def machine(mhz: str, microcode: str, cores: int, kernel_flags: str) -> str:
+    """/proc/cpuinfo of a machine with ``cores`` processors of one model."""
+    return "\n".join(
+        f"processor\t: {n}\n"
+        "model name\t: Example CPU @ 2.00GHz\n"
+        f"microcode\t: {microcode}\n"
+        f"cpu MHz\t\t: {mhz}\n"
+        f"siblings\t: {cores}\n"
+        f"cpu cores\t: {cores // 2}\n"
+        f"flags\t\t: fpu sse4_2 avx2 fma {kernel_flags}\n"
+        f"bogomips\t: {mhz}\n"
+        for n in range(cores)
+    )
+
+
+def test_two_machines_with_one_processor_are_one_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock, the microcode, the number of cores, the kernel's flags and the host's name are
+    not compared: a run that moves between equal machines keeps its environment."""
+    path = tmp_path / "cpuinfo"
+    path.write_text(machine("2200.152", "0x1", 12, "hypervisor md_clear"))
+    first = {**fp.fingerprint(HASH, PASSED), "processor": fp.processor(path)}
+    path.write_text(machine("3700.004", "0xffffffff", 4, "ibrs"))
+    monkeypatch.setattr("platform.node", lambda: "another-host")
+    monkeypatch.setattr("socket.gethostname", lambda: "another-host")
+    monkeypatch.setattr("os.cpu_count", lambda: 4)
+    second = {**fp.fingerprint(HASH, PASSED), "processor": fp.processor(path)}
+    assert first["processor"]["model"] == "Example CPU @ 2.00GHz"  # the test did read the file
+    assert fp.same_environment(first, second)
+
+
 def test_another_processor_is_another_environment() -> None:
     a = fp.fingerprint(HASH, PASSED)
     assert a["processor"] == fp.processor()
