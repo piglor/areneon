@@ -71,6 +71,8 @@ from areneon_ml.loop.adoption import adoptable, export_run
 from areneon_ml.loop.audit_schedule import ProgramFiles, worker_program
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError, population_learner_steps
+from areneon_ml.loop.learner_profile import LearnerProfileError, warn_of_another_machine
+from areneon_ml.loop.learner_profile import read_profile as read_learner_profile
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
@@ -373,6 +375,14 @@ def _add_run(commands: Any) -> None:
         "memory available at that moment (an estimate), capped by --load-memory-mb (default 1; "
         "operational: the trajectories and every hash are the same for any number; each worker "
         "adds its piece's tensors to memory while it runs, see docs/training-run.md)",
+    )
+    run.add_argument(
+        "--learner-profile",
+        type=Path,
+        default=None,
+        help="train with the settings of this file (config/learner/<name>.json), instead of "
+        "--learner-micro-batch, --learner-resident-mb, --learner-shared-parts and "
+        "--early-load-workers",
     )
     run.add_argument(
         "--learner-shared-parts",
@@ -1341,7 +1351,30 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
 
 
-def _early_load_flag(args: argparse.Namespace, declared: bool) -> None:
+def _learner_profile(args: argparse.Namespace) -> None:
+    """``--learner-profile``: its settings, as if typed; what was typed beside it has to agree."""
+    if args.learner_profile is None:
+        return
+    try:
+        profile = read_learner_profile(args.learner_profile)
+    except LearnerProfileError as error:
+        raise ConfigRefusedError(f"--learner-profile: {error}") from error
+    for flag, name, value in (
+        ("--learner-micro-batch", "learner_micro_batch", profile.micro_batch),
+        ("--learner-resident-mb", "learner_resident_mb", profile.resident_mb),
+        ("--learner-shared-parts", "learner_shared_parts", profile.shared_parts),
+        ("--early-load-workers", "early_load_workers", profile.early_load_workers),
+    ):
+        given = getattr(args, name)
+        if given and given != value:
+            raise ConfigRefusedError(f"{flag}: the learner profile {profile.name} says otherwise")
+        setattr(args, name, value)
+    warn_of_another_machine(profile)
+
+
+def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
+    """The learner's options, typed or from ``--learner-profile``, held to the run config."""
+    _learner_profile(args)
     if args.early_load_workers and not declared:
         raise ConfigRefusedError(
             "--early-load-workers: the run config declares no native battle backend, and only "
@@ -1365,7 +1398,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         raise ConfigRefusedError(
             "the config declares generation.backends: give its root --backend-ledger"
         )
-    _early_load_flag(args, declared)
+    _learner_settings(args, declared)
     if args.journaled_heads is not None and not declared:
         raise ConfigRefusedError(
             "--journaled-heads: the run config declares no native battle backend"
