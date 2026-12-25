@@ -68,6 +68,8 @@ export interface WaveHost {
   /** Starts the host's start-up work early, so the first `play` finds it done or under way; optional, and `close` ends it if no `play` takes it. */
   warm?(): void;
   play(request: WaveRequest): AsyncIterable<WaveEvent>;
+  /** What the host runs on, as `inference-env.json` says it, also when it has played nothing; only a host that lives for the run knows it. */
+  environment?(): unknown;
   close(): Promise<void>;
 }
 
