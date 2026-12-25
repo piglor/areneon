@@ -7,7 +7,7 @@
 import { admissionHash, type BackendAdmission, type BackendEvent, checkClearHeads, readBackendAdmission, readBackendEvents, type RoutingPolicy } from "@areneon/differential";
 import { classifyDifferences, type DifferenceClass, type ForcedOutcome } from "./classify.ts";
 import { type ShadowInput, type ShadowReport, runShadow } from "./shadow.ts";
-import { afterShadow, type Decision, haltOnCanary, haltOnRowsDifference, type Mode, newStanding, nextAttempt, restoreHistory, type Standing, StandingError } from "./standing.ts";
+import { afterShadow, type Decision, haltOnCanary, haltOnHostFailure, haltOnRowsDifference, type Mode, newStanding, nextAttempt, restoreHistory, type Standing, StandingError } from "./standing.ts";
 
 /** What one attempt's play hands the machine: the native games and what the shadow check replays them with. */
 export interface AttemptPlay extends Omit<ShadowInput, "generation" | "attempt" | "ledger" | "routing_format"> {
@@ -15,6 +15,8 @@ export interface AttemptPlay extends Omit<ShadowInput, "generation" | "attempt" 
   canary_failed?: boolean;
   /** With `canary_failed`: what failed is a feature row that differs from the pinned probe's, so the earlier native generations are tainted too. */
   rows_differ?: boolean;
+  /** The native host failed on this attempt (a crash, a hang, an invalid answer): the generation is played on Showdown. A port that throws ends the generation instead. */
+  host_failed?: boolean;
 }
 
 export interface GenerationPorts {
@@ -36,6 +38,8 @@ export interface AttemptRecord {
   classes: { game: string; class: DifferenceClass }[];
   decision: Decision;
   canary_failed: boolean;
+  /** Only on an attempt the native host failed. */
+  host_failed?: true;
 }
 
 export interface GenerationResult {
@@ -102,11 +106,14 @@ export async function runGeneration(start: Standing, generation: number, ports: 
   for (;;) {
     const attempt = nextAttempt(standing, generation);
     try {
-      const { canary_failed = false, rows_differ = false, ...input } = await ports.play({ generation, attempt, standing });
+      const { canary_failed = false, rows_differ = false, host_failed = false, ...input } = await ports.play({ generation, attempt, standing });
       if (standing.mode !== "native" && input.games.length > 0) throw new StandingError("the attempt played native games in showdown mode");
       if (canary_failed) {
         standing = (rows_differ ? haltOnRowsDifference : haltOnCanary)(standing, { generation, attempt, at: stamp(ports, standing) });
         attempts.push({ attempt, classes: [], decision: { kind: "rerun", attempt: attempt + 1 }, canary_failed: true });
+      } else if (host_failed) {
+        standing = haltOnHostFailure(standing, { generation, attempt, at: stamp(ports, standing) });
+        attempts.push({ attempt, classes: [], decision: { kind: "rerun", attempt: attempt + 1 }, canary_failed: false, host_failed: true });
       } else {
         const report = await shadow({ ...input, generation, attempt, ledger: standing.ledger, routing_format: standing.routing.routing_format });
         const classes = report === null || (report.differences.length === 0 && report.reference_limit.length === 0) ? [] : await classifyDifferences(report, (game) => ports.forced(game));
