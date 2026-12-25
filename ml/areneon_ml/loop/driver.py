@@ -54,6 +54,7 @@ from areneon_ml.loop.backend_events import (
     assert_run_lock_held,
     cut_torn_line,
     known_events,
+    on_showdown,
     read_run_log,
     reconcile_run,
     stage_events,
@@ -943,6 +944,20 @@ class Loop:
         )
         sys.stderr.flush()
 
+    def _say_on_showdown(self, summary: dict[str, Any]) -> None:
+        """A generation that moved the run to Showdown says so, with the native host's own words
+        when it was the host that failed."""
+        moved = any(
+            event["kind"] == "mode" and event["backend_mode"] == "showdown"
+            for event in summary["events"]
+        )
+        found = on_showdown(read_run_log(self.run_dir)) if moved else None
+        if found is None:
+            return
+        words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
+        sys.stderr.write(f"areneon loop: WARNING: {found.text()}{words}\n")
+        sys.stderr.flush()
+
     def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:
         """Read what the play script says it did, and stage the generation's part of it: the
         whole event chain so far (the contract's reader needs a chain from seq 0) and the native
@@ -978,6 +993,7 @@ class Loop:
         if summary is None:
             return frozen
         append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
+        self._say_on_showdown(summary)
         directory = summary_dir(self.run_dir)
         if self._programs is not None:
             audit: dict[str, Any] = {"setting": self._audit, **asdict(self._programs)}

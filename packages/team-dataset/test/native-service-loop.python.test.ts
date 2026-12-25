@@ -355,6 +355,12 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     // Also when no look met it: nothing with its number is a service any more.
     expect(recorded.filter((pid) => isService({ pid, command: commandOf(pid) }))).toEqual([]);
     expect(existsSync(join(wrong, "generations", gen(1)))).toBe(false);
+    // The same with a service for each generation: a wrong set-up never turns into a run on Showdown.
+    const each = join(dir, "wrong-worker-each");
+    const again = await start(each, ["--per-generation-process"], command).ended;
+    expect(again.code, again.stderr).toBe(4);
+    expect(again.stderr).toContain("the native host did not start");
+    expect(existsSync(join(each, "generations", gen(1)))).toBe(false);
   }, 1_800_000);
 
   it("goes on when its play is moved to Showdown: later generations play no native game on the service and still train and commit", async () => {
@@ -420,18 +426,33 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(new Set(gateEvents(read).map((event) => event.pid)).size).toBe(1);
   }, 1_800_000);
 
-  it("fails the generation when the service dies, leaves no process behind, and plays it again on a new start", async () => {
+  it("moves to Showdown when the run's own service dies in play: the generation completes, the run says so and goes on", async () => {
     const broken = join(dir, "broken");
-    const { ended, seen } = await intoGenerationTwo(broken);
+    const { child, ended, seen } = await intoGenerationTwo(broken);
+    // From here on the service is asked for games: before, its end is a failed reload, which ends the run.
+    const playing = (): boolean => {
+      try {
+        return readdirSync(join(broken, "generations", `.${gen(2)}.partial`), { recursive: true, encoding: "utf8" }).some((name) => /attempts\/1$/.test(name));
+      } catch {
+        return false; // a file went while the tree was read
+      }
+    };
+    for (const deadline = Date.now() + 300_000; !playing(); await pause(5)) {
+      if (child.exitCode !== null || Date.now() > deadline) throw new Error("the second generation was never played");
+    }
     const found = seen.filter(isService);
     expect(found.length).toBeGreaterThan(0);
     for (const { pid } of found) process.kill(pid, "SIGKILL");
     const { code, stderr } = await ended;
-    expect(code).toBe(4); // the loop's exit code of a play that failed
-    expect(stderr).toMatch(/the inference service ended|a worker/);
+    expect(code, stderr).toBe(0);
+    expect(stderr).toMatch(/WARNING: the run plays on Showdown, which is slow, since generation 2 .*: the native engine's host crashed, hung or answered something invalid/);
+    const summary = json<{ committed_attempt: number; events: { kind: string; cause: string; attempt: number }[]; host_failures: { attempt: number; message: string }[] }>(broken, "native", `${gen(2)}.json`);
+    expect(summary.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
+    expect(summary.committed_attempt).toBe(2);
+    expect(summary.host_failures).toEqual([{ attempt: 1, message: expect.stringMatching(/the inference service|a worker/) }]);
+    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(broken, "generations", gen(g), "league-run.json").native.native_games);
+    expect(nativeGames[0]).toBeGreaterThan(0);
+    expect(nativeGames.slice(1)).toEqual([0, 0]);
     await goneSoon(seen);
-    expect(existsSync(join(broken, "generations", gen(3)))).toBe(false);
-    await run(broken);
-    sameRun(broken);
   }, 1_800_000);
 });
