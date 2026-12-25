@@ -3,7 +3,8 @@ name: learning-rate-pilot-smoke
 # Runs notebooks/learning-rate-pilot.ipynb from its first cell to its last on a runner with no GPU, in its smoke mode: the pinned
 # commit is fetched, everything is installed as on a rented machine, and each setting is trained for two generations with a small
 # network, checked, copied and matched on the CPU. One of them is cut off and goes on from its stored
-# copy. A last run proves that a finished setting is not trained again.
+# copy. A last run proves that a finished setting is not trained again. The first and the last run are those of a program that
+# has no browser and fetches the files.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
   pull_request:
@@ -44,10 +45,11 @@ jobs:
           cd "$RUNNER_TEMP/runtime"
           df -h . && nproc && free -g
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true 2>&1 | tee steady.log
+            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true WITHOUT_BROWSER=true 2>&1 | tee steady.log
           grep -F 'THE SMOKE IS FINISHED.' steady.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' steady.log | tail -1 > steady.json
-          jq -e '.smoke and .finished and .setting == "steady" and (has("stopped_by") | not)' steady.json
+          jq -e '.smoke and .finished and .setting == "steady" and .failed_starts == [] and (has("stopped_by") | not)' steady.json
+          diff <(jq -S . steady.json) <(jq -S . learning-rate-pilot.json)
       # Like a runtime that is taken away: every process dies at once, and only the stored copy is left.
       - name: the other setting is cut off after generation 1 and goes on from its copy
         run: |
@@ -82,7 +84,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/runtime"
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 300 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true 2>&1 | tee again.log
+            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true WITHOUT_BROWSER=true 2>&1 | tee again.log
           grep -F 'already finished' again.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' again.log | tail -1 > again.json
           diff <(jq -S 'del(.machine)' steady.json) <(jq -S 'del(.machine)' again.json)

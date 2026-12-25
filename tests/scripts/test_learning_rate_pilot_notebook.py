@@ -76,6 +76,8 @@ def test_the_defaults_train_one_setting_and_send_nothing_to_drive() -> None:
     assert _parameter("SETTING") in DECLARATION["variants"]
     for name in ("SECOND_SEED", "SMOKE_ONLY", "KEEP_PROGRESS_IN_DRIVE", "KEEP_RUNTIME"):
         assert _parameter(name) is False, name
+    assert _parameter("WITHOUT_BROWSER") is False
+    assert f"| `MICRO_BATCH` | `{_parameter('MICRO_BATCH')}` |" in DOC.read_text()
     assert _parameter("REPO") == "piglor/areneon"
     assert (_parameter("MAX_HOURS") + 1) * 60 == LAST_RESORT
     assert f"areneon/{lp.FILES}" in _code()[1], "where the logs are"
@@ -518,6 +520,53 @@ def test_outside_colab_a_stop_is_a_failure_of_the_program(
     with pytest.raises(SystemExit) as stop:
         _run_all(colab, SMOKE_ONLY=True)
     assert stop.value.code == 1 and colab.did == [] and colab.waiting() == []
+
+
+@pytest.mark.parametrize("in_colab", [True, False])
+def test_a_program_gets_files_and_an_exit_status_and_ends_the_machine_itself(
+    colab: Colab,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    in_colab: bool,
+) -> None:
+    if not in_colab:
+        monkeypatch.setitem(sys.modules, "google.colab", None)
+    colab.stop = lp.Refused("3 starts brought no generation")
+    with pytest.raises(SystemExit) as stop:
+        _run_all(colab, WITHOUT_BROWSER=True, MICRO_BATCH=256)
+    assert stop.value.code == 1
+    text, block = _said(capsys)
+    assert json.loads((tmp_path / "learning-rate-pilot.json").read_text()) == block
+    assert block["micro_batch"] == 256 and block["files_kept"] == [f"pilot/{RUN}/loop.log"]
+    assert (tmp_path / "pilot-results/evidence/pilot" / RUN / "loop.log").is_file()
+    assert "download" not in colab.did and "end" not in colab.did and colab.waiting() == []
+    assert IN_AN_HOUR not in text
+    colab.stop = None
+    _run_all(colab, WITHOUT_BROWSER=True)  # another number does not go on with those results
+    assert colab.did == ["install", "smoke", f"play {RUN}"] and colab.waiting() == []
+    assert _said(capsys)[1]["finished"] is True
+
+
+def test_without_a_browser_a_hanging_training_still_gives_its_block(
+    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    colab.stop = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        _run_all(colab, WITHOUT_BROWSER=True)
+    assert colab.waiting() == [LAST_RESORT]
+    colab.fire()
+    assert "hours have passed" in _said(capsys)[1]["stopped_by"]
+    assert (tmp_path / "learning-rate-pilot.json").is_file() and colab.waiting() == []
+
+
+def test_drive_is_refused_without_a_browser(
+    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        _run_all(colab, WITHOUT_BROWSER=True, KEEP_PROGRESS_IN_DRIVE=True)
+    assert "Drive asks a person" in _said(capsys)[1]["stopped_by"]
+    assert colab.did == [] and not (tmp_path / "drive").exists()
 
 
 def test_ending_the_runtime_is_the_speed_tests_own_code() -> None:
