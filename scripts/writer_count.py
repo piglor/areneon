@@ -156,8 +156,11 @@ def larger(session: tu.Session) -> dict[str, Any] | None:
     waits = big["writing_after_the_games"]
     lost = step["bad_phase_lines"] + done["bad_phase_lines"]
     checked = all(unit["check"]["passed"] is True for unit in (usual, big))
+    one_environment = usual["check"]["environment"] == big["check"]["environment"]
     whole = all(len(found) >= big["games"] for found in big["episodes"].values())
-    sound = checked and whole and not lost and len(waits) == len(big["episodes"])
+    sound = (
+        checked and one_environment and whole and not lost and len(waits) == len(big["episodes"])
+    )
     behind = sound and waits[-1] >= session.declared["larger"]["writers_wait_seconds"]
     return {
         "settings": big["settings"],
@@ -200,7 +203,7 @@ def headline(result: Mapping[str, Any]) -> str:
         limit = big["limited_by"]
         lines.append(
             f"A GENERATION OF {big['games'][1]} GAMES, settings {big['settings']}: {big['generation_seconds'][1]:g} s, "
-            f"{each:g} ms for each decision more than with {big['games'][0]} games ({low:g} to {high:g})."
+            f"{each:g} ms for each decision more than with {big['games'][0]} games ({low:g} to {high:g}, with an assumed noise of 2%)."
         )
         lines.append(
             f"   Its length was set by {limit}." if limit else "   Not sound: do not use it."

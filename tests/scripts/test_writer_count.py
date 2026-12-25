@@ -211,6 +211,7 @@ def test_the_larger_generation_gives_the_cost_of_each_further_decision(
     "changed",
     [
         {"check": {"passed": False, "environment": "e"}},
+        {"check": {"passed": True, "environment": "f"}},  # played on another runtime
         {"episodes": {"g3": {"a": "x"}, "g4": {"a": "x"}}},
         {"writing_after_the_games": [1.0]},
     ],
