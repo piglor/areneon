@@ -120,11 +120,13 @@ const report = (error: unknown, deps: RunArchiveDeps): void => {
 };
 
 /** Push what there is now. */
-async function pushOnce(store: ObjectStore, run: ArchivedRun, say: (line: string) => void): Promise<number | null> {
+async function pushOnce(store: ObjectStore, run: ArchivedRun, deps: RunArchiveDeps): Promise<number | null> {
+  // A run that was ended just after a commit writes no metrics for it any more.
+  const watched = processes(run);
   const claim = await takeClaim(store, run);
   const watch = await WatchLog.open(store, run);
   await watch.push();
-  return pushCommitted(store, run, { say, recheck: true, watch: watch.newest?.sequence ?? null, beforeIndex: () => holdClaim(store, run, claim) });
+  return pushCommitted(store, run, { say: (line) => deps.err(`run-archive: ${line}`), recheck: true, final: watched.length > 0 && !watched.some(deps.alive), watch: watch.newest?.sequence ?? null, beforeIndex: () => holdClaim(store, run, claim) });
 }
 
 /** Push as the run goes on; a store failure waits for the next round, a refusal ends the command. */
@@ -343,7 +345,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
         deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
         return 0;
       }
-      const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
+      const confirmed = until === null ? await pushOnce(store, run, deps) : await follow(store, run, until, deps);
       deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     } finally {
       unlock();
