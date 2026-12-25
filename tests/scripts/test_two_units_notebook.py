@@ -277,4 +277,6 @@ def test_the_rehearsal_covers_both_settings_a_failing_pair_and_the_time_limit() 
         "tests/scripts/run_notebook.py",
     ):
         assert needed in runs, needed
+    whole = next(line for line in runs.splitlines() if "tee first.log" in line)
+    assert 'REGIMES="together"' in whole  # as a training run plays
     assert workflow["permissions"] == {"contents": "read"}
