@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
+from areneon_ml.native_play.fingerprint import r_inv_entry
 
 from scripts import native_profile as base
 from scripts import speed_test as st
@@ -209,9 +210,11 @@ for g in (3, 4):
     (played / "episodes").mkdir(parents=True)
     (played / "episodes/a.json").write_text(f"game of {g}")
     (played / "league-run.json").write_text("{}")
-    env = {"gpu_name": "L4", "batching": "mixed", "r_inv": {"passed": True, "queries": 5, "report_sha256": "0"}}
+    env = {"gpu_name": "L4", "batching": "mixed", "r_inv": R_INV}
     (played / "inference-env.json").write_text(json.dumps(env))
     time.sleep(0.7)
+if mode == "unreadable":
+    (played / "inference-env.json").write_text("{}")
 if mode == "short":
     (played / "league-run.json").unlink()
 row = {"games": 1, "native_games": 1 - (mode == "routed"), "decisions": 30, "cpu_ms": 900, "wall_ms": 2000,
@@ -225,7 +228,8 @@ roles = [{"role": "play", "warm_cpu_ms": 500}]
 @pytest.fixture
 def make_unit(tmp_path: Path) -> Callable[..., tu.Unit]:
     launcher = tmp_path / "launcher.py"
-    launcher.write_text(LAUNCHER)
+    # the service's own form of the entry
+    launcher.write_text(LAUNCHER.replace("R_INV", repr(r_inv_entry(True, 5, "0"))))
     _trained(tmp_path / "source")
     (tmp_path / st.NATIVE_PROFILE).parent.mkdir(parents=True)
     (tmp_path / st.NATIVE_PROFILE).write_text((ROOT / st.NATIVE_PROFILE).read_text())
@@ -280,6 +284,9 @@ def test_two_units_play_at_the_same_time_each_with_its_own_processors_and_cache(
         assert unit["check"]["passed"] is True and unit["check"]["batching"] == "mixed"
         assert unit["episodes"].keys() == {"g3", "g4"} and unit["role_cpu_ms"] == {"play": 500}
     assert not any(unit.work.exists() for unit in units), "the games are deleted once they are read"
+    for unit in units:
+        kept = {path.name for path in unit.out.iterdir()}
+        assert {"phases.jsonl", "g3-inference-env.json", "g4-inference-env.json"} <= kept
 
 
 @pytest.mark.parametrize(
@@ -289,6 +296,7 @@ def test_two_units_play_at_the_same_time_each_with_its_own_processors_and_cache(
         ("die", "the launcher left no record"),
         ("routed", "games were routed to Showdown"),
         ("short", "do not cover every generation"),
+        ("unreadable", "could not be read: KeyError: 'r_inv'"),
     ],
 )
 def test_a_unit_that_fails_says_why(
@@ -644,6 +652,15 @@ def test_a_range_that_is_too_wide_decides_nothing(session: Callable[..., tu.Sess
     assert "do not lie on one line" in tu.headline(_read(session, steps))
 
 
+def test_a_lost_line_of_the_phase_log_decides_nothing(session: Callable[..., tu.Session]) -> None:
+    steps = _steps(0, 1038 / 2304 / 24)
+    assert _read(session, steps)["fixed_part"]["decision"] == "4 machines pay"
+    steps["half"]["bad_phase_lines"] = 1
+    result = _read(session, steps)
+    assert result["fixed_part"]["decision"] == "not decided"
+    assert "Lines of the phase log were lost" in tu.headline(result)
+
+
 def test_two_sizes_give_a_wider_range_and_one_gives_none(
     session: Callable[..., tu.Session],
 ) -> None:
@@ -708,6 +725,7 @@ def test_the_same_games_must_leave_the_same_bytes(session: Callable[..., tu.Sess
         result = _read(session, steps)
         assert result["same_games"]["units_may_share_a_gpu"] is False
         assert "Units MAY NOT share a GPU" in tu.headline(result)
+        assert "The second one is not played alone" in tu.headline(result)
 
 
 def test_the_block_is_small_and_says_what_the_networks_are(
