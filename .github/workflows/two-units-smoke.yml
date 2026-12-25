@@ -1,8 +1,8 @@
 name: two-units-smoke
 
 # Runs notebooks/two-units-one-gpu.ipynb from its first cell to its last on a runner with no GPU, with an eighth of the games and a
-# tiny network: once as it is, once with the other way of batching the sheet regimes and a pair of which one unit is killed, and
-# once with a time limit that falls into a step. Each time the result must be printed. It measures nothing.
+# tiny network: once with the open and the closed games batched together, once as it is with a pair of which one unit is killed,
+# and once with a time limit that falls into a step. Each time the result must be printed. It measures nothing.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
   pull_request:
@@ -51,7 +51,7 @@ jobs:
           exec sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" "\$NOTEBOOK" \
             SMOKE_ONLY=true USE_DRIVE=false 'st.NATIVE_PROFILE="$RUNNER_TEMP/runner-profile.json"' "\$@"
           EOF
-      - name: every step is played and the three questions are answered
+      - name: every step is played and the three questions are answered, with the regimes batched together
         run: |
           set -euo pipefail
           # one more cell before the last one, which deletes everything: it keeps the records the figures were read from
@@ -61,9 +61,9 @@ jobs:
             "    if not {\"episodes\", \"work\"} & set(name.parts) and tu.WEIGHTS not in name.parts[0]:\n",
             "        (HERE / \"records\" / name).parent.mkdir(parents=True, exist_ok=True)\n",
             "        (HERE / \"records\" / name).write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
-          NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
+          NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 'REGIMES="together"' 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
-          jq -e '.smoke and .finished and .regimes == "apart" and .without_result == {} and (has("stopped_by") | not)' first.json
+          jq -e '.smoke and .finished and .regimes == "together" and .without_result == {} and (has("stopped_by") | not)' first.json
           jq -e '.second_unit.pairs >= 1 and .fixed_part.sizes == [24, 48, 96]' first.json
           # the unit that plays beside another one plays the same games
           jq -e '.same_games | .records_compared > 0 and .different == 0 and .every_game_has_a_record and .checks_passed' first.json
@@ -77,11 +77,11 @@ jobs:
           jq -e '[.steps[].units[]] | all(.[]; .full_check_of_the_run_seconds > 0 and .full_check_seconds == 0)' first.json
           jq -e '[.steps[].units[].phases] | all(.[]; .wave.seconds > 0 and .shadow.seconds > 0 and has("rescore") and has("audit_floor"))' first.json
           test -z "$(sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-two-units-*' -name '*.safetensors')"
-      - name: one unit of the pair is killed, with the regimes batched together
+      - name: one unit of the pair is killed, with the regimes batched apart
         run: |
           set -euo pipefail
           sudo rm -r "$RUNNER_TEMP/runtime/two-units-smoke"
-          bash "$RUNNER_TEMP/run.sh" 'REGIMES="together"' > second.log 2>&1 &
+          bash "$RUNNER_TEMP/run.sh" > second.log 2>&1 &
           run=$!
           while ! grep -q '^pair-2: started as process' second.log; do [ -e "/proc/$run" ] || { cat second.log; exit 1; }; sleep 1; done
           sleep 5
@@ -89,7 +89,7 @@ jobs:
           wait $run || { cat second.log; exit 1; }
           cat second.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 > second.json
-          jq -e '.regimes == "together" and (.finished | not) and (.steps | keys) == ["half", "quarter", "single"]' second.json
+          jq -e '.regimes == "apart" and (.finished | not) and (.steps | keys) == ["half", "quarter", "single"]' second.json
           jq -e '.without_result.pair.void | contains("pair-2") and contains("because the other unit failed")' second.json
           jq -e '.second_unit == null and .fixed_part.sizes == [24, 48, 96]' second.json
       - name: the time limit falls into a step
