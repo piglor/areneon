@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import torch
 from areneon_contracts.contracts import ContractError
+from areneon_ml.learner.early import REASONS, EarlyReport
 from areneon_ml.loop import driver, layout
 from areneon_ml.loop.driver import Loop
 from areneon_ml.loop.metrics import (
@@ -274,6 +275,61 @@ def test_the_devices_memory_is_recorded_for_a_cuda_learner() -> None:
     assert "device_memory_at_end" not in cpu
     with pytest.raises(MetricsError, match="device memory is recorded for a CUDA learner only"):
         read_run_metrics({**cpu, "device_memory_at_end": found}, tiny_config(), 1)
+
+
+PASSES = {
+    "store": "held",
+    "passes": 4,
+    "candidates": 40,
+    "padded_candidates": 90,
+    "width_median": 9,
+    "width_max": 20,
+    "mean_median": 7,
+    "mean_max": 8,
+}
+
+
+def test_what_the_learners_passes_held_is_recorded_when_given() -> None:
+    record = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(passes={"battle": PASSES}))
+    assert record["learner_passes"] == {"battle": PASSES}
+    assert read_run_metrics(record, tiny_config(), 1) == record
+    nothing: tuple[dict[str, Any] | None, ...] = (None, {})  # generation 0 trains nothing
+    for passes in nothing:
+        plain = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(passes=passes))
+        assert plain == build_metrics(tiny_config(), 1, {}, Counts(), Peaks())
+        assert "learner_passes" not in plain
+    smaller = {"battle": {**PASSES, "padded_candidates": 39}}
+    with pytest.raises(MetricsError, match="padding cannot"):
+        read_run_metrics({**record, "learner_passes": smaller}, tiny_config(), 1)
+
+
+def test_what_became_of_the_early_results_is_recorded_and_adds_up() -> None:
+    report = EarlyReport(9, 6, {"missing": 2, "worker": 1}, {}, 700, 4_000, 4, 80)
+    early = report.record()
+    assert set(early["loaded"]) == set(REASONS)
+    record = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(early_load=early))
+    assert record["early_load"] == early
+    assert read_run_metrics(record, tiny_config(), 1) == record
+    lost = {**record, "early_load": {**early, "used": 5}}
+    with pytest.raises(MetricsError, match="used early or loaded"):
+        read_run_metrics(lost, tiny_config(), 1)
+
+
+def test_the_line_of_the_early_results_names_every_reason() -> None:
+    assert EarlyReport(9, 9).words() == "early load: 9 of 9 Episodes were ready"
+    report = EarlyReport(9, 6, {"missing": 2, "refused": 1}, {"EncodingError": 1})
+    assert report.words() == (
+        "early load: 6 of 9 Episodes were ready; read as before: 2 missing, 1 refused"
+        " (refused by 1 EncodingError)"
+    )
+
+
+def test_the_driver_records_the_learners_passes(tmp_path: Path) -> None:
+    timed_loop(tmp_path).run(1)
+    metrics = [layout.read_json(p) for p in sorted((tmp_path / "metrics").glob("g*.json"))]
+    assert "learner_passes" not in metrics[0]
+    assert metrics[1]["learner_passes"]["battle"]["store"] == "off"
+    read_run_metrics(metrics[1], tiny_config(), 1)
 
 
 def test_the_driver_records_the_resident_sets_the_simulator_side_reports(tmp_path: Path) -> None:

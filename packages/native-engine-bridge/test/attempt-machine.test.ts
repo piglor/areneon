@@ -56,7 +56,7 @@ interface Game {
   kind: Kind;
   trace: BattleTrace;
 }
-type Script = Kind | "canary" | "throws" | { games: Game[] };
+type Script = Kind | "canary" | "host" | "throws" | { games: Game[] };
 interface Log {
   events: string[];
   calls: { generation: number; attempt: number; mode: string; ledger: string; native: number }[];
@@ -74,7 +74,7 @@ function tracks(script: (attempt: number, generation: number, standing: Standing
       const id = `g${generation}`;
       const which = variant(generation);
       const trace = which === "team" ? traceNamed(id) : which === "other" ? otherTrace(id) : otherTrace(id, "y");
-      const wanted: Game[] = typeof kind === "object" ? kind.games : kind === "none" || kind === "canary" ? [] : [{ id, kind, trace }];
+      const wanted: Game[] = typeof kind === "object" ? kind.games : kind === "none" || kind === "canary" || kind === "host" ? [] : [{ id, kind, trace }];
       const games = wanted.filter((g) => routeGame(standing, entitiesOf(g.trace)).route === "native");
       log.calls.push({ generation, attempt, mode: standing.mode, ledger: admissionHash(standing.ledger), native: games.length });
       const byId = new Map(games.map((g) => [g.id, g]));
@@ -91,6 +91,7 @@ function tracks(script: (attempt: number, generation: number, standing: Standing
           return steps;
         },
         canary_failed: kind === "canary",
+        host_failed: kind === "host",
       };
     },
     async forced(game) {
@@ -362,6 +363,22 @@ describe("a privacy canary failure", () => {
     const out = await runGeneration(off, 4, tracks((attempt) => (attempt === 1 ? "canary" : "equal")));
     expect(out.standing.events.map((e) => e.cause)).toEqual(["operator_off", "canary_failure"]);
     expect(out.committed_attempt).toBe(2);
+  });
+});
+
+describe("a native host that failed", () => {
+  it("voids the attempt with an event of its own and plays the generation again on Showdown, where the run stays", async () => {
+    const log: Log = { events: [], calls: [] };
+    const out = await runGeneration(newStanding(ledger), 4, tracks((attempt) => (attempt === 1 ? "host" : "equal"), log));
+    expect(trail(log)).toEqual(["play1", "discard1", "play2"]);
+    expect(log.calls.map((c) => c.mode)).toEqual(["native", "showdown"]);
+    expect(out.attempts[0]).toEqual({ attempt: 1, classes: [], canary_failed: false, host_failed: true, decision: { kind: "rerun", attempt: 2 } });
+    expect(out.standing.events.map((e) => [e.kind, e.cause, e.attempt])).toEqual([["mode", "host_failure", 1]]);
+    expect(out.standing.tainted).toEqual([]);
+    const next = await runGeneration(out.standing, 5, tracks(() => "equal", log));
+    expect(log.calls.at(-1)?.mode).toBe("showdown");
+    expect(next.standing.events).toHaveLength(1);
+    expect(resumeStanding({ ledger: next.standing.ledger, routing: next.standing.routing, events: next.standing.events, committed: next.standing.history, journaled: [] }).mode).toBe("showdown");
   });
 });
 

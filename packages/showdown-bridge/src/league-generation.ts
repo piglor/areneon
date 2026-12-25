@@ -490,6 +490,13 @@ export interface GenerationOptions {
   peers?: readonly (PolicyClient & { beginGame?: () => Promise<void> })[];
   /** The games this process plays (default all). The rest come from `others`. */
   shard?: Shard;
+  /**
+   * The games the cap on skipped games is a share of, when this process plays a part of a generation: all its games, and all its native ones.
+   * Absent, the games this process plays. A part cannot see the other parts' skips, so whoever joins them counts all of them again.
+   */
+  skips_of?: { planned: number; native: number };
+  /** Every game's entry, when all of them were played elsewhere and their files are already in this generation's directories: nothing is played here. */
+  played?: readonly PlayedEntry[];
   /** The entries of the games of the other shards, played by other game processes. */
   others?: Promise<readonly PlayedEntry[]>;
   pool: TrainingPool;
@@ -998,7 +1005,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   // The native wave and writer start first (the writer clears the episodes directory before any routed game writes to it), and the routed
   // games play beside them: both end before this returns, and a failure of either discards the attempt's Episodes.
   const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal).catch(fail);
-  const routedRun = playRouted({ options: withRecords, original: options, mine, planned: shardGames.length, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
+  const routedRun = playRouted({ options: withRecords, original: options, mine, planned: options.skips_of?.planned ?? shardGames.length, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
   const settled = await Promise.allSettled([nativeRun, routedRun]);
   // The caller's signal outlives this generation (a run reuses one for every generation): nothing of this one stays attached to it.
   options.signal?.removeEventListener("abort", onStop);
@@ -1009,7 +1016,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   }
   entries.push(...settled.flatMap((result) => (result.status === "fulfilled" ? result.value : [])));
   try {
-    checkSkips(entries, shardGames.length);
+    checkSkips(entries, options.skips_of?.planned ?? shardGames.length);
   } catch (error) {
     if (options.native !== undefined && options.episodes_dir !== undefined) rmSync(options.episodes_dir, { recursive: true, force: true });
     throw error;
@@ -1378,7 +1385,7 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
       yield Object.keys(rows).length === 0 ? record : { ...record, decisions: [...record.decisions, ...decisionsWithRows(record, rows)] };
     }
     // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
-    if (skipped.size > skipCap(plan.length)) throw new GenerationError("the native backend skipped more games than the attempt's cap allows");
+    if (skipped.size > skipCap(options.skips_of?.native ?? plan.length)) throw new GenerationError("the native backend skipped more games than the attempt's cap allows");
     if (finished.size + forfeited.size + skipped.size !== plan.length) throw new GenerationError(`the native backend played ${finished.size + forfeited.size + skipped.size} of the ${plan.length} games it was given`);
   }
   // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
@@ -1486,7 +1493,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   const regimes = checkRegimes(options, plan);
   const stop = new AbortController();
   const activity = options.activity ?? { busy: 0 };
-  const here = playEntries({ ...options, signal: stop.signal, activity }, options.shard);
+  const here = options.played === undefined ? playEntries({ ...options, signal: stop.signal, activity }, options.shard) : Promise.resolve([...options.played]);
   const there = options.others ?? Promise.resolve([]);
   here.catch(() => stop.abort()); // a failure of either side ends the other's games at once (#1100)
   there.catch(() => stop.abort());

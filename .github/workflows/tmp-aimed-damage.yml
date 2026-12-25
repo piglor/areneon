@@ -94,6 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        script: [wide, triple]
         part: [0, 1, 2]
     runs-on: ubuntu-22.04
     timeout-minutes: 350
@@ -155,14 +156,15 @@ jobs:
       - name: queries drawn evenly over the rare states, four processes
         env:
           PART: ${{ matrix.part }}
+          SCRIPT: ${{ matrix.script }}
         run: |
           set -uo pipefail
           mkdir -p out
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=14000 COUNT=500000 SEED=even-search-3
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=14000 COUNT=$([ "$SCRIPT" = wide ] && echo 500000 || echo 2000000) SEED=even-search-4
           pids=()
           for k in 0 1 2 3; do
             n=$((PART * 4 + k))
-            node --max-old-space-size=3000 spike-aim/aimwide.mjs $n 12 out/wide-$n.json > out/wide-$n.log 2>&1 & pids+=($!)
+            node --max-old-space-size=3000 spike-aim/aim$SCRIPT.mjs $n 12 out/$SCRIPT-$n.json > out/$SCRIPT-$n.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
           grep -h "^END\|DIFF" out/*.log || true
@@ -170,7 +172,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wide-${{ matrix.part }}
+          name: ${{ matrix.script }}-${{ matrix.part }}
           path: out
           retention-days: 30
   check:
@@ -242,7 +244,7 @@ jobs:
           set -uo pipefail
           mkdir -p out
           chmod +x "$RUNNER_TEMP/old/ninjask/target/release/ninjask-probe"
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=15000 COUNT=40000000 SEED=self-check-2
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=15000 COUNT=40000000 SEED=self-check-3
           OLD="$RUNNER_TEMP/old/ninjask" node --max-old-space-size=3000 spike-aim/aimtime.mjs | tee out/time.log
           pids=()
           for n in 0 1 2 3; do

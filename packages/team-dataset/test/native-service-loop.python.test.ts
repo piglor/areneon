@@ -76,14 +76,15 @@ function below(root: number): Seen[] {
   }
   return found;
 }
-const alive = (seen: readonly Seen[]): Seen[] =>
-  seen.filter(({ pid, command }) => {
-    try {
-      return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ") === command && command !== "";
-    } catch {
-      return false;
-    }
-  });
+/** What a process runs; empty once it has ended. */
+const commandOf = (pid: number): string => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+  } catch {
+    return "";
+  }
+};
+const alive = (seen: readonly Seen[]): Seen[] => seen.filter(({ pid, command }) => command !== "" && commandOf(pid) === command);
 const isService = (seen: Seen): boolean => seen.command.includes("areneon_ml.native_play.service");
 const isPlayWorker = (seen: Seen): boolean => seen.command.startsWith(worker as string);
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
@@ -254,13 +255,18 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     const { child, ended } = start(wrong, [], command);
     const seen = new Map<number, Seen>();
     while (child.exitCode === null && child.signalCode === null) {
-      for (const found of below(child.pid as number)) seen.set(found.pid, found);
+      // A process that is ending has no command line for a moment before it is a zombie: that look must not replace what the process was.
+      for (const found of below(child.pid as number)) if (found.command !== "") seen.set(found.pid, found);
       await pause(200);
     }
     const { code, stderr } = await ended;
     expect(code, stderr).toBe(4);
-    expect([...seen.values()].some(isService)).toBe(true);
+    // The service was started: it records its environment check before it starts its workers, so this does not depend on a look at the right moment.
+    const recorded = serviceStarts(wrong);
+    expect(recorded, stderr).toHaveLength(1);
     await goneSoon([...seen.values()]);
+    // Also when no look met it: nothing with its number is a service any more.
+    expect(recorded.filter((pid) => isService({ pid, command: commandOf(pid) }))).toEqual([]);
     expect(existsSync(join(wrong, "generations", gen(1)))).toBe(false);
   }, 1_800_000);
 

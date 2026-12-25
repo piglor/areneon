@@ -26,6 +26,7 @@ const served = (preview: string, battle: string): { preview: string; battle: str
 const servedFile = `${value("--environment-dir")}/served.json`;
 const publish = (now: { preview: string; battle: string }): void => writeFileSync(servedFile, JSON.stringify(now));
 const count = Number(value("--workers"));
+writeFileSync(`${value("--environment-dir")}/inference-env.json`, JSON.stringify({ workers: count }));
 publish(served(value("--preview"), value("--battle")));
 process.stderr.write(`dir ${value("--environment-dir")}\n`);
 const control = argv.includes("--control");

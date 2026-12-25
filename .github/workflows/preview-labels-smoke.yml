@@ -18,6 +18,7 @@ on:
       - scripts/preview_labels_gates.py
       - scripts/preview_labels_train.py
       - scripts/preview_practice.py
+      - scripts/speed_test.py
       - tests/scripts/run_notebook.py
   workflow_dispatch:
 

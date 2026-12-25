@@ -1,5 +1,5 @@
 // The targeted battles of the native campaign: each is built to reach one combination of a move that hits more than once and something a
-// hit can change (`config/differential/targeted-interactions.v4.json`). Battle `i` takes combination `i mod N`, and a combination is played until
+// hit can change (`config/differential/targeted-interactions.v5.json`). Battle `i` takes combination `i mod N`, and a combination is played until
 // `MIN_REACHED` of its battles have reached it: one that is reached rarely gets more battles, and the others no more than they need. Both teams are put together
 // from whole sets of the campaign's own pool, so no set is edited and the engine's validator judges every team; only the battles for a changed
 // source, and for two handlers that Speed alone would order, lead with sets built for them (`differential-changed-source.ts`,
@@ -183,6 +183,8 @@ interface Parts {
 export interface TargetedPool {
   possible: ({ combination: Combination; immune?: string } & ({ parts: Parts } | { source: SourceParts } | { equal: EqualParts }))[];
   impossible: string[];
+  /** The pairs of handlers no battle showed together (`EqualPairs.apart`); that is no proof that they cannot meet. */
+  not_shown: string[];
   members: Member[][];
   /** The sets that take a second place no combination asks for: they can wait beside the battle's own two. */
   partners: Member[];
@@ -232,7 +234,8 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
   const holding = (reactor: Reactor): Member[] => ("ability" in reactor ? withAbility(reactor.ability) : having(`item:${reactor.item}`, (m) => m.item === reactor.item));
   const known = new Map<string, boolean>();
   const possible: TargetedPool["possible"] = [];
-  const impossible: string[] = Object.keys(list.equal_handlers.apart);
+  const impossible: string[] = [];
+  const not_shown = Object.keys(list.equal_handlers.apart);
   const entries = entriesOf(dex, loadRoster(engine), loadItems(engine));
   for (const combination of combinations(list)) {
     if (combination.equal !== undefined) {
@@ -297,7 +300,7 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
     if (Object.values(parts).some((list) => (list as Member[]).length === 0)) impossible.push(combinationName(combination));
     else possible.push({ combination, parts, ...(immune === undefined ? {} : { immune }) });
   }
-  return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex, list };
+  return { possible, impossible, not_shown, members, partners: having("partner", (m) => m.guards && m.waits), dex, list };
 }
 
 /** A stream of draws from one seed. */
@@ -586,7 +589,7 @@ export function reachedOf(engine: Engine, pool: TargetedPool, spec: TraceSpec, t
 export const MIN_REACHED = 5;
 
 /** Why a combination may be reached fewer than `MIN_REACHED` times, found by looking at its battles: a reviewed file, hashed into the corpus's identity in a ledger. */
-export const TARGETED_REASONS_FILE = join(import.meta.dirname, "../../../config/differential/targeted-reasons.v1.json");
+export const TARGETED_REASONS_FILE = join(import.meta.dirname, "../../../config/differential/targeted-reasons.v2.json");
 
 /** The reviewed reasons by combination name; one for a combination the list does not have, or without a text, is an error. */
 export function loadTargetedReasons(list: TargetedList, file: string = TARGETED_REASONS_FILE): { reasons: Record<string, string>; sha256: string } {
@@ -630,6 +633,8 @@ export interface TargetedCoverage {
   short: { name: string; reached: number; reason?: string }[];
   /** Combinations no two teams of the pool's sets can form. */
   impossible: string[];
+  /** The pairs of handlers no battle showed together (`EqualPairs.apart`); that is no proof that they cannot meet. */
+  not_shown: string[];
   rows: [string, number, number, number | null][];
 }
 
@@ -654,7 +659,7 @@ export function targetedCoverage(pool: TargetedPool, tried: readonly Tried[], ba
     const reason = pool.possible[at]?.immune ?? reasons[name];
     return reached >= MIN_REACHED ? [] : [{ name, reached, ...(reason === undefined ? {} : { reason }) }];
   });
-  return { combinations: n, covered: n - short.length, min_reached: MIN_REACHED, short, impossible: pool.impossible, rows };
+  return { combinations: n, covered: n - short.length, min_reached: MIN_REACHED, short, impossible: pool.impossible, not_shown: pool.not_shown, rows };
 }
 
 /** Whether each wanted set of a combination needs its Mega Evolution for the ability the combination names. */
