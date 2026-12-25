@@ -16,7 +16,7 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +38,13 @@ jobs:
           jq -e '(has("failed") or has("left_out") | not) and .same_answers and .order_to_use == "not measured"
             and ([.orders[] | .exit] == [0, 0]) and all(.orders[]; [.sizes[] | .micro_batch, .fits] == [64, true, 128, true, 256, true])' \
             two-units-results/learner-memory.json
+          jq -e 'all(.orders[]; .generations == 2 and .generations_trained == 2 and .service_ready
+            and ([.service_by_phase | keys[]] | (any(startswith("batch set-up, ")) and index("networks") and index("environment")
+              and index("serving, the loop: play") and index("serving, the loop: train"))))' two-units-results/learner-memory.json
+          for order in usual largest; do
+            jq -e '([.loop[] | select(.[0] == "play" or .[0] == "train") | .[0]] == ["play", "train", "play", "train"])
+              and (.service | length) > 60 and (.learner | length) > 60' "two-units-results/learner-memory-$order-seconds.json"
+          done
           grep -A1 -F '=== RESULT JSON BEGIN ===' units.log | tail -1 | jq -e '.smoke and .finished and (has("stopped_by") | not)'
           test -z "$(sudo find . -path '*speed-test-two-units-*' -name '*.safetensors')"
       - name: what was said, when a step failed
