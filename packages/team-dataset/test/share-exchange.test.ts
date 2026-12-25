@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readShareFailure, readShareManifest, readShareOrder } from "@areneon/showdown-bridge";
@@ -26,6 +26,14 @@ describe("the exchange directory", () => {
     expect(localExchange(root).order({ ...order, shares: order.shares + 1 })).toEqual(order);
     const next = { ...order, attempt: order.attempt + 1 };
     expect(exchange.order(next)).toEqual(next);
+  });
+
+  it("leaves a stored record alone when a killed writer left it a second name", () => {
+    const order = readShareOrder(sample("share-order/valid/native-full-audit"));
+    exchange.order(order);
+    const stored = join(root, "orders", String(order.generation), `${order.attempt}.json`);
+    linkSync(stored, `${stored}.${process.pid}.partial`);
+    expect(exchange.order({ ...order, shares: order.shares + 1 })).toEqual(order);
   });
 
   it("counts how often a share was given out, also for a launcher that starts again", async () => {

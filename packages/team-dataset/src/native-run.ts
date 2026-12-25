@@ -292,7 +292,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const task = unitTaskOf(state);
   const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
-  const ledger = state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
+  const ledger = task !== undefined || state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
   const standing = task === undefined ? resumeStanding({ ...state, ledger }) : { ...task.standing, ledger };
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));

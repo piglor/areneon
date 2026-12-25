@@ -45,6 +45,7 @@ const numbersIn = (dir: string): number[] => namesIn(dir).map((name) => Number(n
 function store(path: string, value: unknown): boolean {
   mkdirSync(dirname(path), { recursive: true });
   const partial = `${path}.${process.pid}.partial`;
+  rmSync(partial, { force: true }); // a killed writer's: it can be the stored record under a second name
   writeFileSync(partial, `${jcs(value as Json)}\n`, { flush: true });
   try {
     linkSync(partial, path);
