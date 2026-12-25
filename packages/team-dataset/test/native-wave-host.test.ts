@@ -250,6 +250,10 @@ describe("a game the host skipped for a reader capacity refusal", () => {
     expect(items).toHaveLength(200);
     const three: WaveEvent[] = [...many.slice(3).map((e) => record(e)), ...many.slice(0, 3).map((e) => skipped(e)), done(200)];
     await expect(collect(scriptedHost(three), many)).rejects.toThrow(/more games than the attempt's cap/);
+    // A part of a generation is held to the cap of all its native games.
+    const part = [];
+    for await (const item of backendOf(scriptedHost(three)).play(many, null as never, { ...CTX, skips_of: 201 })) part.push(item);
+    expect(part).toHaveLength(200);
   });
 
   it("fails closed on a skip for a game the plan did not ask for, a game skipped twice, or a game that also has a record", async () => {

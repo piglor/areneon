@@ -290,7 +290,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const writers = state.writers ?? 2;
   const wave = context.native_wave;
   // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
-  const computed = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED });
+  const computed = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED, ...(wave.unit_threads === undefined ? {} : { total: wave.unit_threads }) });
   // `--native-threads` replaces the Rust pool's share of the budget. Operational: no hashed record or identity reads it (the budget enters the summary's wave block only).
   const budget = computed === undefined || wave?.threads === undefined ? computed : { ...computed, rust: wave.threads };
   const counters = new WaveCounters();

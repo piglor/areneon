@@ -39,7 +39,7 @@ const MESSAGES: Record<string, string> = {
 describe("the ShareManifest reader", () => {
   it("reads every valid sample, hands back a copy and hashes it as the corpus says", async () => {
     const hashes = JSON.parse(readFileSync(join(SAMPLES_DIR, SAMPLE_HASHES), "utf8")) as Record<string, string>;
-    expect(names("valid")).toEqual(["native", "native-with-an-extra-audit", "showdown-on-a-cpu"]);
+    expect(names("valid")).toEqual(["native", "native-with-an-extra-audit", "native-with-the-torch-capability", "showdown-on-a-cpu"]);
     for (const name of names("valid")) {
       const raw = load("valid", name);
       const manifest = readShareManifest(raw);

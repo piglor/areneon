@@ -292,6 +292,12 @@
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
           }
+        },
+        "torch_capability": {
+          "description": "The instruction set torch chose for its own kernels; absent when it was not reported.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         }
       }
     },
