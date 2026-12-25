@@ -140,6 +140,13 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     assert found is not None
     assert (found.wave, found.routed, found.workers, found.threads) == (True, 1, 3, 2)
     assert player.states[0]["threads"] == 2
+    # The two checks after the play run one after the other unless the run asks for them at once.
+    assert "parallel_checks" not in player.states[0]
+    beside = NativePlayer()
+    made = make_loop(tmp_path / "beside", player=beside)
+    made.native = NativeRun({}, {}, wave=True, parallel_checks=True)
+    made.run(1)
+    assert beside.states[0]["parallel_checks"] is True
 
 
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(

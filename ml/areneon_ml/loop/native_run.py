@@ -77,6 +77,10 @@ class NativeRun:
     switch_profile: bool = False
     #: The machine and the environment of this start, for the profile's record.
     start: Start | None = None
+    #: The shadow check and the re-score of a generation run at the same time
+    #: (``--parallel-checks``) and not one after the other. Both must still pass before anything of
+    #: the generation is kept, so it enters no hash.
+    parallel_checks: bool = False
 
 
 #: The writers of finished games when nothing names another number, as in the play script.

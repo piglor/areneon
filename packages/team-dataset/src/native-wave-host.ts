@@ -15,7 +15,7 @@ import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/diff
 import { compareBattles } from "@areneon/differential/battle";
 import type { ForcedOutcome } from "@areneon/native-engine-bridge";
 import { playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
+import { type Actor, declareReadsLegal, type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
 import { buildWaveRequest, SEAT_DAMAGE_AWARE, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
@@ -148,6 +148,8 @@ export interface WaveBackendOptions {
   open_format?: string;
   /** The G-c and G-d counters this attempt feeds (the samples the host reports, the time the writers hold each record). */
   counters?: WaveCounters;
+  /** The shadow's replays give the event loop a turn before each choice, so that work beside them (the re-score's worker, answered one query at a time) is not held up for a whole game. The replayed games are the same. */
+  yields?: boolean;
   /** Test seam: a microsecond clock. */
   now_us?: () => number;
 }
@@ -199,11 +201,17 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     return game;
   };
   const teamsOf = (entry: GamePlan): { p1: PokemonSet[]; p2: PokemonSet[] } => ({ p1: options.teams[entry.teams.p1] as PokemonSet[], p2: options.teams[entry.teams.p2] as PokemonSet[] });
+  const actorsOf = (record: NativeGameRecord): { p1: Actor; p2: Actor } => {
+    const seat = (player: "p1" | "p2"): Actor => {
+      const actor = replayActor(record.choices as never, player);
+      return options.yields === true ? declareReadsLegal(async (request) => (await new Promise<void>((resolve) => setImmediate(resolve)), actor(request)), false) : actor;
+    };
+    return { p1: seat("p1"), p2: seat("p2") };
+  };
   const traceOf = async (name: string): Promise<BattleTrace> => {
     const game = known(name);
     if (game.trace === undefined) {
-      const actors = { p1: replayActor(game.record.choices as never, "p1"), p2: replayActor(game.record.choices as never, "p2") };
-      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors, max_turns: options.max_turns, unjudged_runner: true })).trace as unknown as BattleTrace;
+      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors: actorsOf(game.record), max_turns: options.max_turns, unjudged_runner: true })).trace as unknown as BattleTrace;
     }
     return game.trace;
   };
@@ -221,7 +229,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       format_id: game.entry.format_id ?? options.format_id,
       seed: game.entry.seed,
       teams: teamsOf(game.entry),
-      actors: { p1: replayActor(game.record.choices as never, "p1"), p2: replayActor(game.record.choices as never, "p2") },
+      actors: actorsOf(record),
       plan_index: record.plan_index,
       team_indices: { p1: record.team_indices.p1, p2: record.team_indices.p2 },
       attempt: record.attempt,

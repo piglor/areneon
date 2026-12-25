@@ -19,6 +19,9 @@ export interface AttemptPlay extends Omit<ShadowInput, "generation" | "attempt" 
   host_failed?: boolean;
 }
 
+/** What the shadow check of an attempt is given: the attempt's native games, and the ledger and routing format it was played under. */
+export const shadowInputOf = (games: Omit<ShadowInput, "generation" | "attempt" | "ledger" | "routing_format">, { generation, attempt, standing }: { generation: number; attempt: number; standing: Standing }): ShadowInput => ({ ...games, generation, attempt, ledger: standing.ledger, routing_format: standing.routing.routing_format });
+
 export interface GenerationPorts {
   /** UTC seconds, read when each event is written (an event's time never goes back before the log's last). */
   now(): number;
@@ -115,7 +118,7 @@ export async function runGeneration(start: Standing, generation: number, ports: 
         standing = haltOnHostFailure(standing, { generation, attempt, at: stamp(ports, standing) });
         attempts.push({ attempt, classes: [], decision: { kind: "rerun", attempt: attempt + 1 }, canary_failed: false, host_failed: true });
       } else {
-        const report = await shadow({ ...input, generation, attempt, ledger: standing.ledger, routing_format: standing.routing.routing_format });
+        const report = await shadow(shadowInputOf(input, { generation, attempt, standing }));
         const classes = report === null || (report.differences.length === 0 && report.reference_limit.length === 0) ? [] : await classifyDifferences(report, (game) => ports.forced(game));
         const out = afterShadow(standing, { generation, attempt, get at() { return stamp(ports, standing); }, report, entities: entitiesOfGames(input.games), classes });
         standing = out.standing;

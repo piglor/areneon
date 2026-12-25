@@ -287,7 +287,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
   // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
   if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean };
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
   const task = unitTaskOf(state);
   const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
@@ -335,6 +335,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             natural: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(commandsOf(config, command)),
             forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
+            yields: state.parallel_checks === true,
           });
     const sheet = sheetRouteData(config);
     const common = {
@@ -382,7 +383,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: audited } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
-      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> } }),
+      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> }, parallel_checks: state.parallel_checks === true }),
     });
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };
   } finally {

@@ -635,6 +635,28 @@ def test_a_native_wave_needs_the_backend_and_a_routed_count_in_range(
     assert built == []
 
 
+def test_parallel_checks_are_asked_for_and_only_with_the_native_wave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    with_ledger = ("--backend-ledger", str(ledger))
+    assert main(run(config, tmp_path / "r", 1, *with_ledger, "--parallel-checks")) != 0
+    assert "--parallel-checks is for a --native-wave run" in capsys.readouterr().err
+    assert built == []
+    made: list[NativeRun] = []
+    real = NativeRun
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(real(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    main(run(config, tmp_path / "r1", 1, *with_ledger, "--native-wave"))
+    main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--parallel-checks"))
+    assert [native.parallel_checks for native in made] == [False, True]
+
+
 def test_a_native_wave_run_refused_by_the_predicate_never_builds_a_player(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -656,9 +678,9 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     made: list[Any] = []
     real = NativeRun
 
-    def record(*args: Any) -> Any:
+    def record(*args: Any, **named: Any) -> Any:
         made.append(args)
-        return real(*args)
+        return real(*args, **named)
 
     monkeypatch.setattr(module, "NativeRun", record)
     main(run(config, tmp_path / "r", 1, *wave))
