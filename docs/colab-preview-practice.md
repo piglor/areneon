@@ -94,8 +94,8 @@ few minutes are lost. No score is shown before every game is played.
 
 | what fails | what the notebook does | the runtime |
 | --- | --- | --- |
-| a check in the first two cells | stops there with the reason | **keeps costing units until you end it** (Runtime > Disconnect and delete runtime) |
-| the install, a game process or the result step | prints the reason, makes a last copy to Drive, skips the rest | ends by itself |
+| fetching the commit or a check in the first two cells | stops there with the reason; nothing goes to Drive yet | **keeps costing units until you end it** (Runtime > Disconnect and delete runtime) |
+| the install, a game process or the result step | prints the last lines of what failed, copies the finished games and the log to Drive, skips the rest | ends by itself |
 | one copy to Drive | says so, plays on and tries again two minutes later | goes on |
 | 15 copies in a row (half an hour), or the last copy | stops the games, tries the last copy for 5 more minutes, then offers the complete file as a download | waits 20 minutes for the download, then ends by itself. **Check that it did,** or end it by hand |
 | you stop a cell yourself | makes a last copy; later cells do not run | **keeps costing units until you end it** |
@@ -103,6 +103,11 @@ few minutes are lost. No score is shown before every game is played.
 Drive gets at most 10 minutes to finish at the end, and the last cell never keeps the runtime longer than 45 minutes. "Ends by
 itself" needs `DISCONNECT_AT_END = True`, the default. What was printed stays in the browser tab. Run all goes on from the
 finished games.
+
+After a failure the result cell prints a block too, between the same two marker lines: `failure` with the last lines of the command
+that failed, its exit status, its minutes and the step's name, and `finished_units_kept`, the finished units counted in the Drive
+folder. It holds no score. **Copy it back.** The whole log is `failed-DATE-TIME/session.log` in the run's Drive folder. The smoke has
+no Drive folder, so its log stays on the runtime, in `preview-practice/session.log`.
 
 A single game that cannot be played to its end does not stop the run. It is counted, and `docs/preview-practice-plan.md` says what it
 means for the result.

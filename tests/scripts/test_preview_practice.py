@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,6 +20,7 @@ from areneon_ml.regulation import engine_data_path, engine_data_versions
 
 from scripts import native_profile as base
 from scripts import preview_practice as pp
+from scripts import speed_test as st
 
 ROOT = Path(__file__).resolve().parents[2]
 Json = dict[str, Any]
@@ -195,12 +197,13 @@ def test_the_install_runs_once_and_the_driver_is_the_only_change(
     ran: list[str] = []
     code = tmp_path / "code"
 
-    def run_step(step: base.Step) -> str:
-        ran.append(step.name)
-        return ""
+    class Noted(pp.Steps):
+        def run(self, step: base.Step, _tick: Any = None) -> str:
+            ran.append(step.name)
+            return ""
 
     for _ in range(2):
-        assert pp.install(code, run_step) == tmp_path / "node/bin"
+        assert pp.install(code, Noted(tmp_path / "log")) == tmp_path / "node/bin"
     assert (
         len(ran) == len(pp.install_steps(code, tmp_path)) and ran[-1] == "the pinned Showdown build"
     )
@@ -272,10 +275,10 @@ def test_the_driver_is_started_with_the_stage_and_its_lines_are_kept_as_it_runs(
 ) -> None:
     stage = _stage(
         tmp_path,
-        "import json, sys, time\nopen('argv', 'w').write(json.dumps(sys.argv[1:]))\ntime.sleep(0.4)\n",
+        "import json, sys, time\nopen('argv', 'w').write(json.dumps(sys.argv[1:]))\ntime.sleep(1.4)\n",
     )
     ticks: list[int] = []
-    assert pp.play(stage, 12.345, lambda: ticks.append(1), every=0.1)
+    assert pp.play(stage, 12.345, lambda: ticks.append(1), _steps(tmp_path), every=0.1)
     assert ticks
     argv = json.loads((tmp_path / "argv").read_text())
     options = dict(zip(argv[1::2], argv[2::2], strict=True))
@@ -288,15 +291,28 @@ def test_a_stop_is_not_an_end_and_an_error_is_said(tmp_path: Path) -> None:
     ticks: list[int] = []
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    assert not pp.play(_stage(tmp_path / "a", "raise SystemExit(75)"), 1, lambda: ticks.append(1))
-    with pytest.raises(pp.Refused, match=r"error \(1\).*are kept"):
-        pp.play(_stage(tmp_path / "b", "raise SystemExit(1)"), 1, lambda: ticks.append(1))
+    assert not pp.play(
+        _stage(tmp_path / "a", "raise SystemExit(75)"), 1, lambda: ticks.append(1), _steps(tmp_path)
+    )
+    with pytest.raises(st.CommandFailed, match=r"no luck \(exit status 1 of: games: practice"):
+        pp.play(
+            _stage(tmp_path / "b", "raise SystemExit('no luck')"),
+            1,
+            lambda: ticks.append(1),
+            _steps(tmp_path),
+        )
+
+
+def _steps(tmp_path: Path) -> pp.Steps:
+    return pp.Steps(tmp_path / "logs/session.log")
 
 
 def _keeper(tmp_path: Path) -> pp.Keeper:
     local = tmp_path / "lines.jsonl"
     local.write_text("one\n")
-    return pp.Keeper(pp.Results(tmp_path / "drive"), local, "s", 0.0, 5.0)
+    keeper = pp.Keeper(pp.Results(tmp_path / "drive"), local, "s", 0.0, 5.0)
+    keeper.pause = 0
+    return keeper
 
 
 def _break_copies(monkeypatch: pytest.MonkeyPatch, times: int) -> list[int]:
@@ -317,9 +333,9 @@ def _break_copies(monkeypatch: pytest.MonkeyPatch, times: int) -> list[int]:
 def test_a_failed_copy_is_said_and_the_games_go_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stage, keeper = _stage(tmp_path, "import time\ntime.sleep(0.5)\n"), _keeper(tmp_path)
+    stage, keeper = _stage(tmp_path, "import time\ntime.sleep(1.4)\n"), _keeper(tmp_path)
     _break_copies(monkeypatch, 2)
-    assert pp.play_session(stage, 1, keeper, every=0.1, pause=0) is None
+    assert pp.play_session(stage, 1, keeper, _steps(tmp_path), every=0.1) is None
     assert "No space left" in capsys.readouterr().out
     assert (
         keeper.results.folder / "lines.jsonl"
@@ -327,16 +343,16 @@ def test_a_failed_copy_is_said_and_the_games_go_on(
 
 
 def test_many_failed_copies_in_a_row_stop_the_games_and_the_reason_is_returned(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     script = "import os, time\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
     stage, keeper = _stage(tmp_path, script), _keeper(tmp_path)
     calls = _break_copies(monkeypatch, 10_000)
     # The first tick waits until the driver has written its number.
-    trouble = pp.play_session(stage, 1, keeper, every=0.1, pause=0)
+    trouble = pp.play_session(stage, 1, keeper, _steps(tmp_path), every=0.1)
     assert trouble is not None
-    assert "15 copies to the results folder failed in a row" in trouble
-    assert "the last games could not be copied" in trouble
+    assert "15 copies to the results folder failed in a row" in str(trouble)
+    assert "the last games could not be copied" in capsys.readouterr().out
     assert len(calls) == pp.MOST_FAILED_COPIES + 10
     assert keeper.local.read_text() == "one\n"  # the local file is untouched
     with pytest.raises(ProcessLookupError):
@@ -345,8 +361,8 @@ def test_many_failed_copies_in_a_row_stop_the_games_and_the_reason_is_returned(
 
 def test_a_failed_driver_still_gets_its_last_copy(tmp_path: Path) -> None:
     stage, keeper = _stage(tmp_path, "raise SystemExit(1)"), _keeper(tmp_path)
-    trouble = pp.play_session(stage, 1, keeper, pause=0)
-    assert trouble is not None and "error (1)" in trouble
+    trouble = pp.play_session(stage, 1, keeper, _steps(tmp_path))
+    assert isinstance(trouble, st.CommandFailed) and trouble.status == 1
     assert (keeper.results.folder / "lines.jsonl").read_text() == "one\n" and len(
         keeper.results.sessions()
     ) == 1
@@ -363,7 +379,7 @@ def test_an_interrupted_cell_ends_the_driver_and_makes_the_last_copy(
 
     monkeypatch.setattr(keeper, "tick_while_playing", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        pp.play_session(stage, 1, keeper, every=1)
+        pp.play_session(stage, 1, keeper, _steps(tmp_path), every=0.1)
     assert (keeper.results.folder / "lines.jsonl").read_text() == "one\n"
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "pid").read_text()), 0)
@@ -442,3 +458,109 @@ def test_the_policy_id_is_computed_as_the_project_does() -> None:
     mine = pp.sample_policy_id(pair["preview"], pair["battle"], features)
     assert mine == pair["sample_policy_id"]
     assert mine == policy_id(pair["preview"], pair["battle"], features=features)
+
+
+# ---- what is said and kept when a command fails ----
+
+
+def test_a_failure_is_told_reason_first_without_this_machines_paths_and_its_log_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    results = pp.Results(tmp_path / "home/drive/run-1")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    places = {".": tmp_path / "work", "RESULTS": results.folder}
+    steps = pp.Steps(tmp_path / "work/session.log", places, results)
+    said = f"no room in {tmp_path}/work/x, {results.folder}/y or {tmp_path}/home/z"
+    program = f"import sys; print('step 1', flush=True); sys.exit({said!r})"
+    with pytest.raises(st.CommandFailed) as caught:
+        steps.run(base.Step("node packages", (sys.executable, "-c", program)))
+    capsys.readouterr()
+    facts = pp.keep_failure("the install", caught.value, steps, pause=0)
+    assert list(facts) == ["last_output", "exit_status", "minutes", "step", "log"]
+    assert facts["last_output"] == "step 1\nno room in ./x, RESULTS/y or ~/z"
+    assert (facts["exit_status"], facts["minutes"], facts["step"]) == (1, 0.0, "node packages")
+    log = (results.folder.parent / facts["log"]).read_text()
+    assert log.startswith("== node packages\n") and said in log
+    pp.print_result({"failure": facts})
+    out = capsys.readouterr().out
+    assert str(tmp_path) not in out
+    words = [
+        "no room in",
+        "exit status 1",
+        "node packages",
+        "RESULT JSON BEGIN",
+        "last_output",
+        "exit_status",
+        "minutes",
+        "step",
+    ]
+    places_found = [out.index(words[0])]
+    for word in words[1:]:
+        places_found.append(out.index(word, places_found[-1]))
+    assert places_found == sorted(places_found)
+
+
+def test_a_log_that_drive_refuses_does_not_hide_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(*_args: Any) -> list[str]:
+        raise OSError(28, "No space left on device", str(tmp_path))
+
+    monkeypatch.setattr(st, "keep_evidence", refuse)
+    steps = pp.Steps(tmp_path / "log", {}, pp.Results(tmp_path / "drive"))
+    facts = pp.keep_failure("the games", pp.Refused("why"), steps, pause=0)
+    assert facts == {"error": "Refused: why", "step": "the games", "log": None}
+    out = capsys.readouterr().out
+    assert "Refused: why" in out and "attempt 4 of 4" in out and str(tmp_path) not in out
+
+
+def test_a_command_that_answers_gives_only_its_answer_and_its_errors_are_logged(
+    tmp_path: Path,
+) -> None:
+    steps = pp.Steps(tmp_path / "log")
+    program = "import sys; print('answer'); print('a warning', file=sys.stderr); sys.exit(len(sys.argv) - 2)"
+    ask = steps.shell("a question")
+    assert ask([sys.executable, "-c", program, "it's $HOME"]) == "answer\n"
+    with pytest.raises(st.CommandFailed, match=r"^a warning \(exit status 1 of: a question"):
+        ask([sys.executable, "-c", program, "a", "b"])
+    assert "a warning" in steps.log.read_text() and "answer" not in steps.log.read_text()
+
+
+def test_games_finished_before_a_failure_are_kept_and_a_new_machine_goes_on_from_them(
+    tmp_path: Path,
+) -> None:
+    driver = """
+import sys
+out = sys.argv[sys.argv.index("--out") + 1]
+have = open(out, "a+")
+have.seek(0)
+done = have.read().count("\\n")
+for n in range(done, 10):
+    have.write(f"line {n}\\n"); have.flush()
+    if n == 6 and done == 0:
+        have.write("half a li"); have.flush()
+        sys.exit("PracticeError: a game process ended (null)")
+"""
+    stage = _stage(tmp_path, driver)
+    results = pp.Results(tmp_path / "drive")
+
+    def session(name: str) -> Exception | None:
+        keeper = pp.Keeper(results, stage.out, name, time.monotonic(), 5.0)
+        keeper.pause = 0
+        return pp.play_session(stage, 1, keeper, _steps(tmp_path))  # it fails before the first copy
+
+    assert "a game process ended" in str(session("one"))
+    kept = (results.folder / stage.out.name).read_text()
+    assert kept.splitlines()[:7] == [f"line {n}" for n in range(7)]
+    stage.out.unlink()  # another machine
+    results.restore(stage.out)
+    assert stage.out.read_text() == kept
+
+
+def test_the_finished_units_are_counted_in_the_folder_itself(tmp_path: Path) -> None:
+    results = pp.Results(tmp_path / "drive")
+    (results.folder / "lines.jsonl").write_text("design\na\nb\nhalf")
+    (results.folder / "new.jsonl").write_text("")
+    assert pp.kept_units(results) == {"lines.jsonl": 2, "new.jsonl": 0}
+    (results.folder / "gone.jsonl").symlink_to(tmp_path / "nothing")
+    assert pp.kept_units(results) is None
