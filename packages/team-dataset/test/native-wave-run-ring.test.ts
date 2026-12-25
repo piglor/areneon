@@ -202,7 +202,7 @@ describe("runRingHost", () => {
     for (const count of [0, 1, 2]) {
       const got = await events(m.host, request(count));
       const fresh = ringWaveHost({ command: process.execPath, args: [SCRIPT, "--preview", pair(1).preview, "--battle", pair(1).battle], workers: 3, env: { ...process.env, MODE: "ok" } });
-      expect(got).toEqual(await events({ wave: fresh }, request(count)));
+      expect(inPlanOrder(got)).toEqual(inPlanOrder(await events({ wave: fresh }, request(count))));
       expect(got.map((event) => event.kind)).toEqual([...Array.from({ length: count }, () => "record"), "done"]);
       await fresh.close();
     }

@@ -306,6 +306,24 @@ def test_two_units_play_at_the_same_time_each_with_its_own_processors_and_cache(
         assert {"phases.jsonl", "g3-inference-env.json", "g4-inference-env.json"} <= kept
 
 
+def test_the_check_of_each_new_pair_of_checkpoints_stays_in_the_generations_time(
+    make_unit: Callable[..., tu.Unit],
+) -> None:
+    unit, watch = make_unit("single"), st.PhaseWatch(Path("none"), Path("none"))
+    tu.play_units([unit])
+    for generation in (3, 4):
+        (unit.work / f"play/g{generation}/episodes").mkdir(parents=True)
+        (unit.work / f"play/g{generation}/league-run.json").write_text("{}")
+        (unit.work / f"play/g{generation}/inference-env.json").write_bytes(
+            (REAL / "inference-env.json").read_bytes()
+        )
+    marks = [("play", "native_generation", 0.0, 10.0), ("service", "gate_rinv", 10.0, 13.0)]
+    marks += [("service", "gate_cross", 13.0, 15.0), ("play", "native_generation", 10.0, 90.0)]
+    watch.spans = [st.Span(*mark) for mark in marks]
+    found = tu.read_unit(unit, watch, tu.PlayThread(unit.stage.ctx.config), 0)
+    assert found["full_check_seconds"] == found["full_check_of_the_run_seconds"] == 3
+
+
 @pytest.mark.parametrize(
     ("mode", "says"),
     [

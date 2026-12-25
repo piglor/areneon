@@ -251,6 +251,8 @@ class Timing:
         self.sheet_blocks: dict[str, Any] | None = None
         #: What the learner's device held at the end of the training phase, every process counted.
         self.device_memory_at_end: dict[str, int] | None = None
+        #: What the learner's minibatches held (``Learner.last_passes``).
+        self.passes: dict[str, Any] | None = None
 
     @contextmanager
     def phase(self, name: str) -> Iterator[None]:
@@ -702,6 +704,7 @@ class Loop:
             # give the allocator's cache back, so the next phase and any other process on the
             # device start from what is in use (#1069). It changes no value.
             torch.cuda.empty_cache()
+        timing.passes = learner.last_passes()
         roles = report.roles.values()
         timing.counts = Counts(
             league.games, sum(r.steps for r in roles), sum(r.optimiser_steps for r in roles)
@@ -1148,6 +1151,7 @@ class Loop:
                     timing.tensor_audit,
                     timing.sheet_blocks,
                     timing.device_memory_at_end,
+                    timing.passes,
                 ),
             ),
         )

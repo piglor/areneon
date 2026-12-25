@@ -9,13 +9,18 @@
 //       same option); a team dataset other than the run's own must be given, and is read to see that it is synthetic
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
+//   run-archive.ts claim --run-dir DIR --for RUN --bucket NAME
+//       a machine that goes on with a run, before it pulls it: DIR holds the run config, RUN is where the run will be. The machine that had
+//       the run ends its own part when it sees the claim. Given again on the same machine it changes nothing
 //   run-archive.ts release --run-dir DIR --bucket NAME [--anyway] [--give-up-campaign]
 //       the machine, after the run: push what is left and say whether the machine may be given up; refused, with what
 //       would be lost, until everything is stored and read back, or until --anyway;
-//       a battle campaign that could still go on is given up only with --give-up-campaign
-//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only | --slim] [--to-generation N]
+//       a battle campaign that could still go on is given up only with --give-up-campaign. A machine that was replaced gets
+//       the answer superseded: another one has the run, and nothing more is stored from here
+//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only | --slim | --to-go-on] [--to-generation N]
 //       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
-//       --read-only only to look at it (the watchdog refuses to start it), with --slim also without the bulk files; with --to-generation to go back to an older generation
+//       --read-only only to look at it (the watchdog refuses to start it), with --slim also without the bulk files; with --to-go-on for a new
+//       machine: without the bulk files of generations the run will not read again, and without the export that needs them; with --to-generation to go back to an older generation
 //
 // `push` makes the same check first; `pull` needs a credential that may only read. The credentials come from this command's
 // environment only (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL,
@@ -24,16 +29,17 @@
 //
 // Exit codes: 0 done (one JSON line on stdout), 1 a refusal or a store failure
 // (`run-archive: <code>: <fixed message>` on stderr), 2 a usage or credential
-// error. With --follow a store failure is reported and tried again.
+// error, 3 for `superseded`: another machine went on with the run. With --follow a store failure is reported and tried again.
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
-import { ARCHIVED_RUN_CONFIG, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, type RunClaim, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { assertPairHealthReport, readPairCampaignState } from "./pair-campaign-files.ts";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, parse, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
+import { holdClaim, takeClaim } from "./run-archive-claim.ts";
 import type { CampaignPorts } from "./run-archive-campaign.ts";
 import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
@@ -76,7 +82,8 @@ const OPTIONS = {
   "give-up-campaign": { type: "boolean" },
   "evaluation-dataset": { type: "string", multiple: true },
 } as const;
-const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, slim: { type: "boolean" }, "to-generation": { type: "string" } } as const;
+const CLAIM_OPTIONS = { "run-dir": { type: "string" }, for: { type: "string" }, bucket: { type: "string" } } as const;
+const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, slim: { type: "boolean" }, "to-go-on": { type: "boolean" }, "to-generation": { type: "string" } } as const;
 
 function parsed<T>(parse: () => T): T {
   try {
@@ -86,11 +93,12 @@ function parsed<T>(parse: () => T): T {
   }
 }
 
-function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string; readOnly: boolean; slim: boolean; toGeneration?: number } {
-  const { "run-key": runKey, out, bucket, python, "read-only": readOnly, slim, "to-generation": to } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
+function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string; readOnly: boolean; slim: boolean; toGoOn: boolean; toGeneration?: number } {
+  const { "run-key": runKey, out, bucket, python, "read-only": readOnly, slim, "to-go-on": toGoOn, "to-generation": to } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
   if (runKey === undefined || out === undefined || bucket === undefined) throw new UsageError("--run-key, --out and --bucket are required");
+  if (toGoOn === true && (readOnly === true || slim === true)) throw new UsageError("--to-go-on is for a run that goes on, --read-only and --slim are only to look at one");
   if (to !== undefined && !GENERATION.test(to)) throw new UsageError("--to-generation is a generation number");
-  return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
+  return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, toGoOn: toGoOn === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
 function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean; giveUp: boolean; datasets: string[] } {
@@ -114,14 +122,16 @@ const report = (error: unknown, deps: RunArchiveDeps): void => {
 async function pushOnce(store: ObjectStore, run: ArchivedRun, deps: RunArchiveDeps): Promise<number | null> {
   // A run that was ended just after a commit writes no metrics for it any more.
   const watched = processes(run);
+  const claim = await takeClaim(store, run);
   const watch = await WatchLog.open(store, run);
   await watch.push();
-  return pushCommitted(store, run, { say: (line) => deps.err(`run-archive: ${line}`), recheck: true, final: watched.length > 0 && !watched.some(deps.alive), watch: watch.newest?.sequence ?? null });
+  return pushCommitted(store, run, { say: (line) => deps.err(`run-archive: ${line}`), recheck: true, final: watched.length > 0 && !watched.some(deps.alive), watch: watch.newest?.sequence ?? null, beforeIndex: () => holdClaim(store, run, claim) });
 }
 
 /** Push as the run goes on; a store failure waits for the next round, a refusal ends the command. */
 async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps: RunArchiveDeps): Promise<number | null> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
+  let claim: RunClaim | null = null;
   let watch: WatchLog | null = null;
   let failing: string | null = "not_checked_yet"; // until this push has seen that the bucket holds what the last one stored
   const beat = (): void => writePushHeartbeat(run.dir, failing);
@@ -130,11 +140,14 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
     const stopped = existsSync(join(`${run.dir}.watch`, "stop.json"));
     beat();
     try {
+      if (claim === null) claim = await takeClaim(store, run);
+      else await holdClaim(store, run, claim);
+      const held = claim;
       watch ??= await WatchLog.open(store, run);
       await watch.push(); // small, and a stop or the hours used must not wait for a generation
       // A run that was ended just after a commit writes no metrics for it any more.
       const final = stopped && !processes(run).some(deps.alive);
-      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat, final });
+      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat, final, beforeIndex: () => holdClaim(store, run, held) });
       recheck = false;
       failing = null;
       if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) {
@@ -142,7 +155,12 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
         return confirmed;
       }
     } catch (error) {
-      if (!(error instanceof ObjectStoreError || (error instanceof RunArchiveError && error.code === "run_busy"))) throw error;
+      if (!(error instanceof ObjectStoreError || (error instanceof RunArchiveError && error.code === "run_busy"))) {
+        // The push ends: its last heartbeat says why, and the watchdog stops the run of a machine that was replaced.
+        failing = error instanceof RunArchiveError ? error.code : "failed";
+        beat();
+        throw error;
+      }
       report(error, deps);
       failing = error.code;
     }
@@ -229,7 +247,7 @@ async function release(store: ObjectStore, run: ArchivedRun, { anyway, giveUp }:
 export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDeps): Promise<number> {
   try {
     const [command, ...rest] = argv;
-    if (command !== "push" && command !== "check" && command !== "pull" && command !== "release" && command !== "push-evaluations") throw new UsageError("usage: run-archive push|push-evaluations|check|release|pull ...");
+    if (command !== "push" && command !== "check" && command !== "pull" && command !== "release" && command !== "push-evaluations" && command !== "claim") throw new UsageError("usage: run-archive push|push-evaluations|check|claim|release|pull ...");
     const bucketAt = rest.indexOf("--bucket");
     // The credential rule comes first: an option that names one is reported as that, not as an unknown option.
     const settings = R2Settings.fromEnvironment(deps.env, argv, rest[bucketAt + 1] ?? "");
@@ -240,6 +258,14 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       const store = deps.openStore(settings, runArchiveLayout(runKey));
       const receipt = await pullRun({ store, ...asked, provenance: (runDir, outDir) => deps.provenance(python, runDir, outDir), sheetConfig: deps.sheetConfig, say });
       deps.out(JSON.stringify({ run_key: runKey, generations: receipt.index_hashes.length, objects: receipt.objects.length, slim: receipt.slim }));
+      return 0;
+    }
+    if (command === "claim") {
+      const { "run-dir": from, for: to, bucket } = parsed(() => parseArgs({ args: rest, options: CLAIM_OPTIONS, strict: true, allowPositionals: false }).values);
+      if (from === undefined || to === undefined || bucket === undefined) throw new UsageError("--run-dir, --for and --bucket are required");
+      const run = await openRun(resolve(from));
+      const { claim } = await takeClaim(deps.openStore(settings, runArchiveLayout(run.runKey)), run, resolve(to));
+      deps.out(JSON.stringify({ run_key: run.runKey, claim }));
       return 0;
     }
     const { dir, until, anyway, giveUp, datasets } = options(rest, command === "release");
@@ -277,6 +303,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     return 0;
   } catch (error) {
     report(error, deps);
+    if (error instanceof RunArchiveError && error.code === "superseded") return 3;
     return error instanceof UsageError || error instanceof CredentialError ? 2 : 1;
   }
 }

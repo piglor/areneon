@@ -42,6 +42,27 @@ committed now and ends. It can be stopped and started at any time; a second one 
 it were read back from the bucket with the right hashes. If a confirmed index later is gone from the bucket or is
 another one, the push says `confirmed_lost`, removes the file and ends: nothing counts as confirmed any more.
 
+## Two machines
+
+A run belongs to the machine that claimed it last. A claim is a small numbered file in the bucket, written once. The first `push`
+on a machine makes one, and so does
+
+```bash
+node packages/team-dataset/scripts/run-archive.ts claim --run-dir .tmp/inputs/my-run --for .tmp/runs/my-run --bucket <results bucket>
+```
+
+which a new machine gives before it pulls the run (`scripts/continue_run.py` does it for you). Only this command takes a run over from
+another machine: a `push` or `release` from a copy without a claim, such as a pulled run at home, stores nothing and says `not_claimed`. `--run-dir` is a directory with the
+run config, `--for` is where the run is or will be. The machine keeps its claim in `<run-dir>.claim.json`; the same command given
+again changes nothing.
+
+The push looks for a higher claim in every round and before every index. When there is one, it stores nothing more, says `superseded`
+and ends with exit code 3. The watchdog then stops the run on that machine. What the bucket holds stays good either way: a
+generation is stored once, and the next one names it.
+
+To take a run back to a machine that was replaced, move everything named `<run-dir>*` on it away and give the one command of
+`docs/rented-run.md` there, or `claim`, the pull and the start. The other machine then stops.
+
 ## What is stored
 
 Under `results/<run_key>/`, every object written once:
@@ -54,6 +75,7 @@ Under `results/<run_key>/`, every object written once:
 - `stops/000003.json`: the first record with a stop, a second time. When both were read back, the push says so in
   `<run-dir>.push/stop-stored.json`.
 - `evaluations/progress-000000.json`: the results of the run's evaluations, see below.
+- `claims/000002.json`: which machine goes on with the run, see "Two machines".
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
 
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
@@ -120,7 +142,7 @@ When the run has ended, in this order:
    It pushes what is left and then reads it back: the stop, every committed generation, the results of the
    evaluations and the newest record of the hours used. If anything is missing it says what would be lost and ends with exit code 1. Then keep the machine, look
    at why the push fails (an expired credential, for example), and ask again. `--anyway` gives the machine up with the
-   losses it lists. It also names every other directory `<run-dir>.*` beside the run: `not stored: ...`. The generation that was still being played is always lost.
+   losses it lists. On a machine that was replaced it stores nothing and says `superseded` ("Two machines" above). It also names every other directory `<run-dir>.*` beside the run: `not stored: ...`. The generation that was still being played is always lost.
 2. At home, pull the run and look at it.
 3. Destroy the machine and its disks at the provider, and look that no snapshot is left. **Nothing technical stops you
    from doing this earlier**: the provider knows nothing of step 1.
@@ -155,6 +177,7 @@ pull is refused (`watch_missing`, `watch_invalid`).
 | --- | --- |
 | `--read-only` | Only to look at the run: the watchdog's records are not needed, and the watchdog refuses to start the run. The loop's own command does not look at this: do not start it there |
 | `--slim` | Only what is worth keeping at home: records, reports, metrics, the event log and the last generation's two checkpoints, without learner states, streams, Episodes and older checkpoints. For 40 generations of 2,304 games an estimated 180 MB instead of 100 GB |
+| `--to-go-on` | For a new machine that goes on with the run: older generations come without learner states, streams and Episodes, which the run does not read again. Every file that comes is checked as always. The export in `<out>.pull/` is not made, and such a copy is no ground to adopt from or to delete the bucket's copy: those need a pull without it |
 | `--to-generation N` | Go back to generation N. Needed when the newest one was archived without the run's records (`records_missing`); the message names the newest generation that has them |
 
 A slim copy is only to keep and to read. Its receipt says `"slim": true`, no resume, evaluation, adoption, push or delete accepts it, and
@@ -162,8 +185,8 @@ A slim copy is only to keep and to read. Its receipt says `"slim": true`, no res
 the bucket for as long as it may still be needed.
 
 To go on with the run on a new machine, set the machine up at the same commit (`docs/run-host.md`), fetch the inputs,
-pull, and start the run again with the same options and the same limits file. `push` then goes on from the next
-generation. After `--to-generation` push to another, empty results bucket: the generations after N are already in this
+`claim` the run ("Two machines" above), pull, and start the run again with the same options and the same limits file. `push` then goes on from the next
+generation. With `--to-generation` do not claim it, and push to another, empty results bucket: the generations after N are already in this
 one, and nothing there is ever replaced.
 
 ## Deleting the results from the bucket

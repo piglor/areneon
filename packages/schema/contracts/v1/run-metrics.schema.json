@@ -94,6 +94,9 @@
     },
     "device_memory_at_end": {
       "$ref": "#/$defs/DeviceMemory"
+    },
+    "learner_passes": {
+      "$ref": "#/$defs/LearnerPasses"
     }
   },
   "$defs": {
@@ -494,6 +497,63 @@
           "$ref": "#/$defs/Count"
         },
         "total": {
+          "$ref": "#/$defs/Count"
+        }
+      }
+    },
+    "LearnerPasses": {
+      "description": "Optional, a diagnostic outside every hash: what the learner's minibatches held, one entry for each network that trained. A pass is what goes through the network at once: a minibatch, or a chunk of one with learner_micro_batch. store says whether the role's decisions were held on the learner's device: off (not asked for), held, or too_big (asked for, but over the budget, so they were copied for each pass). candidates is the sum over the passes of their decisions' own candidates, and padded_candidates the same after every decision of a pass is padded to its widest. width is the widest decision of a pass, mean the candidates of a pass over its decisions, rounded down; each with its median (the lower of two) and its largest over the passes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "battle": {
+          "$ref": "#/$defs/RolePasses"
+        },
+        "preview": {
+          "$ref": "#/$defs/RolePasses"
+        }
+      }
+    },
+    "RolePasses": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "store",
+        "passes",
+        "candidates",
+        "padded_candidates",
+        "width_median",
+        "width_max",
+        "mean_median",
+        "mean_max"
+      ],
+      "properties": {
+        "store": {
+          "enum": [
+            "off",
+            "held",
+            "too_big"
+          ]
+        },
+        "passes": {
+          "$ref": "#/$defs/Count"
+        },
+        "candidates": {
+          "$ref": "#/$defs/Count"
+        },
+        "padded_candidates": {
+          "$ref": "#/$defs/Count"
+        },
+        "width_median": {
+          "$ref": "#/$defs/Count"
+        },
+        "width_max": {
+          "$ref": "#/$defs/Count"
+        },
+        "mean_median": {
+          "$ref": "#/$defs/Count"
+        },
+        "mean_max": {
           "$ref": "#/$defs/Count"
         }
       }

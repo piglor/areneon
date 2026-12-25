@@ -249,6 +249,9 @@ accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run repor
 `device_memory_at_end` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
 process counted, and the device's total. With `--native-workers` the inference service stays on the device while the
 learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
+`learner_passes` says what the learner's minibatches held, for each network: `padded_candidates` over `candidates` is what
+padding costs (every decision of a pass is padded to the widest one), and `store` says whether `--learner-resident-mb`
+was used (`held`), not asked for (`off`) or over its budget (`too_big`).
 The driver's figure is the process's high-water mark so far, not the generation's.
 
 ## 4. Look at a generation: the progress evaluation

@@ -58,7 +58,8 @@ WEIGHTS_SECONDS = 10 * 60
 RINV_CACHE_ENV = "ARENEON_RINV_CACHE"
 #: The phases with a smallest size that belongs to a whole generation, and the service's full start check.
 FLOORS = ("audit_floor", "rescore", "shadow")
-FULL_CHECK = ("gate_rinv_pool", "gate_rinv", "gate_cross")
+#: `gate_cross` is not one of them: a long run makes that check for each new pair of checkpoints, so for each generation.
+FULL_CHECK = ("gate_rinv_pool", "gate_rinv")
 #: The smallest samples: a share in parts per thousand of the games or decisions, and a least number.
 SHADOW_SHARE, RESCORE_SHARE = (50, 64), (10, 256)
 #: Two-sided 95% of a normal distribution, and of chi-square with one degree of freedom.
