@@ -251,7 +251,7 @@ bucket until you decide.
 
   ```bash
     --generations <GENERATIONS> --limits limits-<run_key>.json --declaration declaration.json \
-    -- --native-play <name> --learner-micro-batch <256 or 64>
+    -- --native-play <name> --learner-micro-batch 64
   ```
 
 ## 3. Rent and set up
@@ -335,14 +335,16 @@ bucket until you decide.
 
   ```bash
   START=(.venv/bin/python -m scripts.start_run --config ".tmp/inputs/$RUN/run-config.json" --native-play <name>
-    --limits "limits-$RUN.json" --run-dir ".tmp/runs/$RUN" --generations <GENERATIONS> --learner-micro-batch <256 or 64>)
+    --limits "limits-$RUN.json" --run-dir ".tmp/runs/$RUN" --generations <GENERATIONS> --learner-micro-batch 64)
   "${START[@]}" --check-only
   nohup setsid "${START[@]}" > ".tmp/start-$RUN.log" 2>&1 &
   ```
 
   `--native-play` names a settings file of `config/native-play/`, which makes the native games fast. One made for another
-  machine can be used; the run then warns that its speed was not measured here. `--learner-micro-batch` is 256 on a card with
-  24 GB or more and 64 on one with 16 GB, and stays the same for the whole run. Everything else, `start_run` finds by itself.
+  machine can be used; the run then warns that its speed was not measured here. `--learner-micro-batch` is 64 beside the
+  inference service of a native run; 256 only where the memory check showed that it fits. On an L4 give `--learner-profile config/learner/colab-l4-shared-v1.json` in its place, after the
+  memory check of `docs/training-run.md` ("The learner's settings in one file"). What you choose stays the same for the whole
+  run. Everything else, `start_run` finds by itself.
 - [ ] See that it started. This waits two minutes at most and shows what the start said; `refused` there means that nothing
   runs, so stop here and read why:
 
