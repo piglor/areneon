@@ -565,7 +565,8 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
   tried on a rented machine. The pause gives the service time to store what there is:
 
   ```bash
-  { while timeout 1h "${CAMPAIGN[@]}" --max-hours <hours>; [ $? = 124 ]; do sleep 300; done; } > ".tmp/campaign-$RUN.log" 2>&1 &
+  ( trap '' HUP; while timeout 1h "${CAMPAIGN[@]}" --max-hours <hours>; [ $? = 124 ]; do sleep 300; done ) \
+    > ".tmp/campaign-$RUN.log" 2>&1 < /dev/null &
   ```
 
   A new machine gets them back with the one command, and the same campaign command goes on.
