@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import shutil
 import subprocess
@@ -17,7 +18,8 @@ from scripts import run_status, start_run
 
 KEY = "a-run"
 MARKER = "do-not-print-me"
-SECRET = f"""AWS_ACCESS_KEY_ID='id'
+#: A sample credential file; nothing in it is real.
+EXAMPLE_FILE = f"""AWS_ACCESS_KEY_ID='id'
 AWS_SECRET_ACCESS_KEY='{MARKER}'
 AWS_ENDPOINT_URL='https://a.b'
 AWS_DEFAULT_REGION='auto'
@@ -46,7 +48,7 @@ class Machine:
         }
         write(self.root / ".tmp/run-host/installed.json", json.dumps({"node_bin": "/n"}))
         for which in ("inputs", "results"):
-            secret = write(self.home / f"{which}-{KEY}.env", SECRET)
+            secret = write(self.home / f"{which}-{KEY}.env", EXAMPLE_FILE)
             secret.chmod(0o600)
 
     @property
@@ -89,6 +91,7 @@ def test_the_first_machine_a_new_one_and_a_restarted_one_take_the_same_command(
     first = Machine(tmp_path / "first")
     assert first.go() == 0
     assert first.did() == ["fetch", "check", "claim", "--check-only", "enable-linger", "restart"]
+    assert ["loginctl", "enable-linger", getpass.getuser()] in first.ran  # works without a session
 
     new = Machine(tmp_path / "new", stored=3)
     assert new.go() == 0
@@ -225,7 +228,7 @@ def test_a_credential_file_of_another_form_is_refused_before_anything_starts(
 ) -> None:
     machine = Machine(tmp_path)
     secret = machine.home / f"{which}-{KEY}.env"
-    secret.write_text(SECRET.replace("AWS_SECRET", "export AWS_SECRET"))
+    secret.write_text(EXAMPLE_FILE.replace("AWS_SECRET", "export AWS_SECRET"))
     assert machine.go() == 2
     said = capfd.readouterr()
     assert f"line 2 of {secret} begins with `export`" in said.err
@@ -235,7 +238,7 @@ def test_a_credential_file_of_another_form_is_refused_before_anything_starts(
 
 
 def test_a_command_gets_the_credentials_of_its_file_alone(tmp_path: Path) -> None:
-    secret = write(tmp_path / "a file.env", SECRET)
+    secret = write(tmp_path / "a file.env", EXAMPLE_FILE)
     secret.chmod(0o600)
     name = "AWS_SECRET_ACCESS_KEY"
     begin = [sys.executable, "-m", "scripts.with_credentials", str(secret)]

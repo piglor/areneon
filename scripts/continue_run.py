@@ -23,6 +23,7 @@ Exit code 0: started, or printed; 1: a step failed, its own message is above; 2:
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import re
 import shlex
@@ -221,7 +222,8 @@ def serve(home: Path, made: Mapping[str, str], run: Run) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in made.items():
         (folder / name).write_text(text, encoding="utf-8")
-    run(["loginctl", "enable-linger"])  # they go on without a login, and after a restart
+    # They go on without a login, and after a restart. By name: else it asks for a session, and there may be none.
+    run(["loginctl", "enable-linger", getpass.getuser()])
     run(["systemctl", "--user", "daemon-reload"])
     run(["systemctl", "--user", "enable", *made])
     run(["systemctl", "--user", "restart", "--no-block", *made])

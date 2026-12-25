@@ -167,7 +167,7 @@ little cheaper than the timed one.
 | `K` | Runs side by side. 1 means one after the other |
 | Hours | The most hours one run may take (`max_hours`), and the most the whole rental may take: the runs, the final matches and the 50,000 battles of step 9, whose hours are known only after a sample |
 | Money | The most the whole rental may cost: hours times the hourly price, storage and traffic included |
-| Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted |
+| Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted. For Google Cloud see `docs/run-host.md` |
 
 **What to rent:** Linux x86-64, glibc 2.35 or newer (Ubuntu 22.04 or later), an NVIDIA GPU with driver 580 or newer installed.
 
@@ -414,11 +414,23 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | --- | --- |
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on with the command that `.venv/bin/python -m scripts.run_status` prints, once the cause is dealt with, or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
+| The machine was restarted, also by the provider | Started with the one command: both come back by themselves; if not, give it again. Started by hand: start the push again (step 5), it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
 | The machine is gone | Rent another, do step 3, make new credentials and give the one command of step 5. Without it: do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
+
+**Is a run that went on elsewhere still the same run?** Nothing is lost: it starts from the exact weights, optimiser state
+and random numbers of its last stored generation, and refuses to start when their hash is not the stored one. After that the
+numbers need not be the same to the last bit: another machine, and also the same GPU at another time, may round a little
+differently. (Only on the same kind of machine with the same software, and with everything on the processor, are they the
+same.) The run is still valid, but the hashes of its later generations are no proof of anything. Compare these instead:
+
+- the run config's hash and the hash of the state it went on from: equal;
+- the next generation's seeds and teams: equal. What happens in the games may differ;
+- the losses, KL and game lengths in the train reports and metrics: about as far apart as those of two runs that went on from
+  the same state.
 
 ## 7. End a run
 
