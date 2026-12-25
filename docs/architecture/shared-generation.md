@@ -1,0 +1,60 @@
+# Playing one generation on several machines: the records
+
+A generation's games can be split into shares that different machines play. This page describes the records those machines exchange. So far only the formats and their readers exist: no command writes or reads them yet, and a run on one machine writes none.
+
+## The share order
+
+A `ShareOrder` says what one attempt at one generation must play and check. There is one order for each generation and attempt. It is meant to be stored before any share is given out, only where nothing is stored; the stored order then holds, also for a machine that takes the run over.
+
+| Field | Meaning |
+| --- | --- |
+| `run_key`, `run_config_hash` | The run. |
+| `generation`, `attempt` | What is played. Both count from 1: generation 0 plays no game. |
+| `pair` | The two checkpoints that play, and the committed generation they come from. |
+| `plan_hash`, `games` | The generation's plan and how many games it has. A machine computes the plan itself. |
+| `shares` | Into how many shares the games are split. |
+| `code_commit` | The commit of this repository that plays and checks. |
+| `play` | `native` or `showdown`, below. |
+| `claim` | Optional: the number of the run's claim under which the order was written. For the record only. |
+
+`play` of kind `native` names the backend's commit, the hash of the admission ledger as it stands for this attempt, the tensor audit (`full`, or `sampled` with a `stride`: the games whose index is a multiple of it) and `shadow_games`, the games to replay on Showdown. That sample is drawn once for the whole generation, so it does not depend on the number of shares. `play` of kind `showdown` holds nothing else.
+
+**Shares.** Share `i` is every game whose index leaves `i` when divided by `shares` (`gamesOfShare`, `games_of_share`).
+
+**Hash.** An order is stored as RFC 8785 (JCS) bytes. Its hash is the SHA-256 of those bytes without `claim`, so a new claim does not change it (`shareOrderHash`, `share_order_hash`).
+
+**Not in it:** machine names, the number of machines, and which share a machine plays. `shares` enters no config hash, policy id, Episode or training stream.
+
+## The share manifest
+
+A `ShareManifest` is one finished share. The machine that played it writes the manifest last, so a manifest means that its share is complete. A share that failed has none.
+
+| Field | Meaning |
+| --- | --- |
+| `run_key`, `generation`, `attempt`, `share` | Which share this is; `share` counts from 0. |
+| `order_hash` | The hash of the order that was followed. |
+| `pair` | The two checkpoints the machine loaded. |
+| `games` | The plan indices of the games `played` to an end, `forfeited` and `skipped`. |
+| `parts` | Every file of the share but the manifest, with kind, format, path, size and SHA-256. |
+| `environment` | What the numbers may depend on: processor model and instruction sets, the GPU with its driver and libraries (or `cpu`), torch and its settings. For native play also the graph configuration's hash and the passed row-invariance check. |
+| `play` | `showdown`, or `native` with the tensor audit and the shadow replay. |
+
+**Parts.** A part of kind `games` holds Episodes, game rows or training examples: bytes that two copies of a share must have in common. A part of kind `report` holds times, memory and other details that are never compared.
+
+**Audit.** `audit` counts only what the order asked for: the decisions that could be compared (`eligible`), those that were (`checked`) and those that differed. A machine that compares more, for example all decisions in its first generation, gives those in `extra_audit`. Two copies need not agree on `extra_audit`, but a difference found there is still a failure.
+
+**Shadow replay.** `replayed` lists the games that were compared, `reference_limit` those Showdown could not replay, `differing` those with a difference. A sampled game that was forfeited or skipped is in none of them.
+
+## Reading them
+
+| | TypeScript (`packages/showdown-bridge/src/`) | Python (`packages/schema/python/areneon_contracts/`) |
+| --- | --- | --- |
+| Order | `readShareOrder` in `share-order.ts` | `read_share_order` in `share_order.py` |
+| Manifest | `readShareManifest` in `share-manifest.ts` | `read_share_manifest` in `share_manifest.py` |
+
+Both languages check the schema (`packages/schema/contracts/v1/`) and then the same rules, and refuse the same samples (`fixtures/contracts/v1/`) with the same words:
+
+- **Order:** every share holds a game, the pair comes from an earlier generation, and the shadow games are games of the plan, sorted, each once.
+- **Manifest:** the paths are safe, sorted and differ ignoring case; there is a part of kind `games`; no game is listed twice; an audit compares no more decisions than there are; the shadow replays only games that were played to an end; the fields of the inference service are given for native play and only then.
+
+A reader looks at one record alone. That a share is the one its order asks for is a separate check.
