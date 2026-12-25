@@ -17,6 +17,7 @@ import yaml  # type: ignore[import-untyped]
 from scripts import native_profile as np
 from scripts import speed_test as st
 from scripts import two_units as tu
+from scripts import writer_count as wc
 
 ROOT = Path(__file__).resolve().parents[2]
 NOTEBOOK = ROOT / "notebooks/two-units-one-gpu.ipynb"
@@ -28,6 +29,9 @@ MODULES = {
     "st": "scripts/speed_test.py",
     "tu": "scripts/two_units.py",
 }
+
+#: What `tu` is, by MEASURE.
+MEASURED = ("scripts/two_units.py", "scripts/writer_count.py")
 
 
 def _code(notebook: Path = NOTEBOOK) -> list[str]:
@@ -78,7 +82,8 @@ def test_the_notebook_is_a_clean_notebook_for_an_l4_with_high_ram() -> None:
     assert re.fullmatch("[0-9a-f]{40}", values["COMMIT"])
     assert re.fullmatch("[0-9a-f]{40}", values["MODULE"])
     assert values["REPO"] == "piglor/areneon" and values["SMOKE_ONLY"] is False
-    assert values["REGIMES"] in ("apart", "together") and values["MAX_HOURS"] == 2
+    assert values["REGIMES"] == "together", "as a training run plays"
+    assert values["MEASURE"] == "units" and values["MAX_HOURS"] == 2
 
 
 def test_what_the_speed_tests_notebook_does_too_is_done_in_the_same_way() -> None:
@@ -120,9 +125,9 @@ def test_everything_is_checked_before_the_install_and_the_pair_comes_after_the_n
     assert "deadline=DEADLINE" in text
 
 
-def _check_calls(read: Any) -> None:
+def _check_calls(read: Any, measured: str) -> None:
     defined = {}
-    for alias, path in MODULES.items():
+    for alias, path in (MODULES | {"tu": measured}).items():
         body = ast.parse(read(path)).body
         kinds = (ast.FunctionDef, ast.ClassDef)
         names = {node.name for node in body if isinstance(node, kinds)}
@@ -146,10 +151,13 @@ def _check_calls(read: Any) -> None:
 
 
 def test_the_working_tree_and_the_pin_define_every_name_the_notebook_uses() -> None:
-    _check_calls(lambda path: (ROOT / path).read_text())
+    for measured in MEASURED:
+        _check_calls(lambda path: (ROOT / path).read_text(), measured)
     pin = _pinned()
-    _check_calls(lambda path: _git("show", f"{pin}:{path}").stdout)
-    assert _git("cat-file", "-e", f"{pin}:{tu.DECLARATION}").returncode == 0
+    for measured in MEASURED:
+        _check_calls(lambda path: _git("show", f"{pin}:{path}").stdout, measured)
+    for declared in (tu.DECLARATION, wc.DECLARATION):
+        assert _git("cat-file", "-e", f"{pin}:{declared}").returncode == 0
 
 
 def test_the_pin_is_in_the_history_and_its_module_was_built_from_the_same_crates() -> None:
@@ -264,6 +272,10 @@ def test_the_page_is_usage_only_and_states_the_limits() -> None:
     for permille in rule["gain"]["limits_permille"]:
         assert f"{permille / 1000:g}" in page
     assert f"{rule['fixed_part']['widest_range_seconds']} seconds" in page
+    writers = wc.declaration(ROOT)["rule"]
+    assert f"at least {writers['least_saved_seconds']} seconds off" in page
+    assert f"at most {writers['close_seconds']} seconds above" in page
+    assert f"over {writers['most_added_cpu_permille'] / 10:g}% more" in page
 
 
 def test_the_rehearsal_covers_both_settings_a_failing_pair_and_the_time_limit() -> None:
@@ -271,12 +283,13 @@ def test_the_rehearsal_covers_both_settings_a_failing_pair_and_the_time_limit() 
     runs = "\n".join(step.get("run", "") for step in workflow["jobs"]["smoke"]["steps"])
     for needed in (
         "SMOKE_ONLY=true",
-        'REGIMES="together"',
+        'REGIMES="apart"',
+        'MEASURE="writers"',
         "sudo kill",
         "session.deadline",
         "tests/scripts/run_notebook.py",
     ):
         assert needed in runs, needed
     whole = next(line for line in runs.splitlines() if "tee first.log" in line)
-    assert 'REGIMES="together"' in whole  # as a training run plays
+    assert "REGIMES" not in whole, "the default, as a training run plays"
     assert workflow["permissions"] == {"contents": "read"}
