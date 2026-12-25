@@ -54,14 +54,14 @@ const filesOf = (path: string): Map<string, string> =>
   new Map(readdirSync(path, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).sort().map((name) => [name.slice(path.length + 1), readFileSync(name, "utf8")]));
 
 /** The launcher of `units` stand-in units; `command` puts another program in their place. */
-function start(units: number, faults: UnitFault[] = [], more: { command?: string[]; processors?: number[][] } = {}) {
+function start(units: number, faults: UnitFault[] = [], more: { command?: string[]; processors?: number[][]; grace?: number } = {}) {
   const home = fresh("host");
   const [log, errors] = [join(home, "asked.jsonl"), join(home, "stderr")];
   const stderr = openSync(errors, "a");
   const said: string[] = [];
   const host = playUnits({
     units, command: (kind) => more.command ?? [process.execPath, SCRIPT, kind, log], devices: Array.from({ length: units }, (_, unit) => `card-${unit}`), worker_python: "python3", processors: more.processors,
-    env: { ...process.env, UNIT_FAULTS: JSON.stringify(faults), SECRET_FOR_A_TEST: CANARY }, stderr, log: (line) => void said.push(line), stop_grace_ms: 3000,
+    env: { ...process.env, UNIT_FAULTS: JSON.stringify(faults), SECRET_FOR_A_TEST: CANARY }, stderr, log: (line) => void said.push(line), stop_grace_ms: more.grace ?? 3000,
   });
   hosts.push({ ...host, close: () => host.close().finally(() => closeSync(stderr)) });
   const asked = (): Asked[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Asked) : []);
@@ -214,5 +214,16 @@ describe("play units on one machine", () => {
     await started.host.close();
     await refused;
     expect(started.asked().filter(({ pid }) => alive(pid))).toEqual([]);
+  }, 600_000);
+
+  it("kill a unit that does not end when it is told to, and read nothing into what else it prints", async () => {
+    const pid = join(fresh("stubborn"), "pid");
+    const script = `process.on("SIGTERM", () => undefined); console.log("noise"); console.log("3"); setInterval(() => undefined, 1000); require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(process.pid));`;
+    const started = start(1, [], { command: [process.execPath, "-e", script], grace: 200 });
+    const refused = expect(generation(started)).rejects.toThrow("the play units were ended");
+    while (!existsSync(pid) || readFileSync(pid, "utf8") === "") await new Promise((resolve) => setTimeout(resolve, 20));
+    await started.host.close();
+    await refused;
+    expect(alive(Number(readFileSync(pid, "utf8")))).toBe(false);
   }, 600_000);
 });
