@@ -7,7 +7,8 @@
 // they stored is still decided by the chain of the archived generations, whose keys are written once.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { readRunClaim, type RunClaim, runClaimBytes } from "@areneon/showdown-bridge";
 import { type ArchivedRun, claimKey, claimsPrefix, indexesPrefix, RunArchiveError } from "./run-archive.ts";
@@ -40,17 +41,30 @@ export async function holdClaim(store: ObjectStore, run: ArchivedRun, claim: Run
   if (newest < claim.claim) throw new RunArchiveError("claim_invalid"); // what this machine stored is gone
 }
 
-/** This machine's claim on the run in `runDir`: the one it has, if it still holds, or a new one. */
-export async function takeClaim(store: ObjectStore, run: ArchivedRun, runDir: string = run.dir): Promise<RunClaim> {
-  const file = claimFile(runDir);
+/**
+ * This machine's claim on the run: the one it has, if it still holds, or a new one. Only with `takeOverFor`, where the run is or
+ * will be on this machine, is a run taken from the machine that has it: a push or a release from a mere copy must not end it.
+ */
+export async function takeClaim(store: ObjectStore, run: ArchivedRun, takeOverFor?: string): Promise<RunClaim> {
+  const file = claimFile(takeOverFor ?? run.dir);
+  const partial = `${file}.partial`;
   if (existsSync(file)) {
     const own = readClaim(run, readFileSync(file));
     await holdClaim(store, run, own);
     return own;
   }
+  mkdirSync(dirname(file), { recursive: true });
   for (;;) {
     const newest = await newestClaim(store, run);
-    if (newest > 0) readClaim(run, (await store.get(claimKey(run.runKey, newest))) ?? new Uint8Array(), newest); // of this very run
+    if (newest > 0) {
+      const stored = Buffer.from((await store.get(claimKey(run.runKey, newest))) ?? new Uint8Array());
+      const held = readClaim(run, stored, newest); // of this very run
+      if (existsSync(partial) && stored.equals(readFileSync(partial))) {
+        renameSync(partial, file); // made here before, and its answer was lost
+        return held;
+      }
+      if (takeOverFor === undefined) throw new RunArchiveError("not_claimed");
+    }
     const generations = (await store.list(indexesPrefix(run.runKey))).length;
     const claim = readRunClaim({
       schema_version: 1,
@@ -62,6 +76,7 @@ export async function takeClaim(store: ObjectStore, run: ArchivedRun, runDir: st
       ...(generations === 0 ? {} : { from_generation: generations - 1 }),
     });
     const [key, bytes] = [claimKey(run.runKey, claim.claim), runClaimBytes(claim)];
+    writeFileSync(partial, bytes, { flush: true }); // first: a machine that cannot keep a claim must not store one
     try {
       await store.putIfAbsent(key, bytes);
     } catch (error) {
@@ -71,8 +86,7 @@ export async function takeClaim(store: ObjectStore, run: ArchivedRun, runDir: st
     const there = await store.get(key);
     if (there === null) throw new RunArchiveError("claim_invalid");
     if (!Buffer.from(there).equals(bytes)) continue;
-    writeFileSync(`${file}.partial`, bytes, { flush: true });
-    renameSync(`${file}.partial`, file);
+    renameSync(partial, file);
     return claim;
   }
 }

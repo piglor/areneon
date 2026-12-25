@@ -51,7 +51,8 @@ on a machine makes one, and so does
 node packages/team-dataset/scripts/run-archive.ts claim --run-dir .tmp/inputs/my-run --for .tmp/runs/my-run --bucket <results bucket>
 ```
 
-which a new machine gives before it pulls the run (`scripts/continue_run.py` does it for you). `--run-dir` is a directory with the
+which a new machine gives before it pulls the run (`scripts/continue_run.py` does it for you). Only this command takes a run over from
+another machine: a `push` or `release` from a copy without a claim, such as a pulled run at home, stores nothing and says `not_claimed`. `--run-dir` is a directory with the
 run config, `--for` is where the run is or will be. The machine keeps its claim in `<run-dir>.claim.json`; the same command given
 again changes nothing.
 
@@ -188,8 +189,8 @@ A slim copy is only to keep and to read. Its receipt says `"slim": true`, no res
 the bucket for as long as it may still be needed.
 
 To go on with the run on a new machine, set the machine up at the same commit (`docs/run-host.md`), fetch the inputs,
-pull, and start the run again with the same options and the same limits file. `push` then goes on from the next
-generation. After `--to-generation` push to another, empty results bucket: the generations after N are already in this
+`claim` the run ("Two machines" above), pull, and start the run again with the same options and the same limits file. `push` then goes on from the next
+generation. With `--to-generation` do not claim it, and push to another, empty results bucket: the generations after N are already in this
 one, and nothing there is ever replaced.
 
 ## Deleting the results from the bucket
