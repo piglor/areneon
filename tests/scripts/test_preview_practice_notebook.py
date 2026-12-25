@@ -305,7 +305,7 @@ def test_every_name_it_uses_exists_here_and_in_the_pinned_commit() -> None:
     assert found is not None
     if _git("cat-file", "-e", f"{found[1]}^{{commit}}").returncode != 0:
         pytest.skip("the pinned commit is not fetched in this checkout")
-    for path in (pp.DESIGN, pp.SCRIPT, pp.SOURCES):
+    for path in (pp.DESIGN, *pp.driver_files(ROOT).own):
         assert _git("cat-file", "-e", f"{found[1]}:{path}").returncode == 0, path
     for alias, name in uses:
         source = _git("show", f"{found[1]}:{MODULES[alias]}").stdout

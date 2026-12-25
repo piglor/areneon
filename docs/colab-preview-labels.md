@@ -83,7 +83,8 @@ that failed, its exit status, its minutes and the step's name, and `finished_uni
 the Drive folder. **Copy it back.** The whole log is `failed-DATE-TIME/session.log` in the run's Drive folder. The smoke keeps it on
 the runtime, in `preview-labels-smoke/`.
 
-Finished games belong to the notebook that played them. Go on with the same link: a newer notebook starts the experiment again.
+Finished games belong to the notebook that played them. Go on with the same link: a newer notebook starts the experiment again,
+says that it found older games, and leaves them where they are.
 
 Drive gets at most 10 minutes to finish at the end, and the last cell never keeps the runtime longer than 45 minutes. "Ends by
 itself" needs `DISCONNECT_AT_END = True`, the default.

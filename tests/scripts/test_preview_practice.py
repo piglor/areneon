@@ -6,7 +6,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 import zipfile
@@ -190,9 +192,7 @@ def test_the_older_checkout_is_held_to_the_designs_commits(tmp_path: Path) -> No
         pp.fetch_code({**design, "showdown_commit": "0" * 40}, code, "u", run)
 
 
-def test_the_install_runs_once_and_the_driver_is_the_only_change(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_install_runs_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(base, "install_node", lambda *_a: tmp_path / "node/bin")
     ran: list[str] = []
     code = tmp_path / "code"
@@ -207,23 +207,18 @@ def test_the_install_runs_once_and_the_driver_is_the_only_change(
     assert (
         len(ran) == len(pp.install_steps(code, tmp_path)) and ran[-1] == "the pinned Showdown build"
     )
-    (code / "packages/team-dataset/scripts").mkdir(parents=True)
-    for _ in range(2):
-        pp.place_driver(ROOT, code)
-    placed = {str(p.relative_to(code)) for p in code.rglob("*.ts")}
-    assert placed == {
-        pp.SCRIPT,
-        *(str(p.relative_to(ROOT)) for p in (ROOT / pp.SOURCES).glob("*.ts")),
-    }
 
 
 def test_the_results_folder_changes_with_the_design_and_the_driver(tmp_path: Path) -> None:
     (tmp_path / pp.DESIGN).parent.mkdir(parents=True)
-    (tmp_path / pp.SOURCES).mkdir(parents=True)
+    run = tmp_path / "packages/team-dataset/src/preview-labels/run.ts"
+    run.parent.mkdir(parents=True)
+    (tmp_path / pp.SCRIPT).parent.mkdir(parents=True)
+    (tmp_path / pp.SCRIPT).write_text('import { x } from "../src/preview-labels/run.ts";')
     names = set()
     for design, driver in (("a", "a"), ("b", "a"), ("a", "b")):
         (tmp_path / pp.DESIGN).write_text(design)
-        (tmp_path / pp.SOURCES / "run.ts").write_text(driver)
+        run.write_text(driver)
         names.add(pp.identity(tmp_path))
     assert len(names) == 3
 
@@ -564,3 +559,77 @@ def test_the_finished_units_are_counted_in_the_folder_itself(tmp_path: Path) -> 
     assert pp.kept_units(results) == {"lines.jsonl": 2, "new.jsonl": 0}
     (results.folder / "gone.jsonl").symlink_to(tmp_path / "nothing")
     assert pp.kept_units(results) is None
+
+
+# ---- the driver in the older checkout ----
+
+
+def _older_checkout(tmp_path: Path) -> Path:
+    """The folders of an older checkout, with the files outside the driver that the driver imports."""
+    code = tmp_path / "older"
+    for name in pp.driver_files(ROOT).older:
+        (code / name).parent.mkdir(parents=True, exist_ok=True)
+        (code / name).touch()
+    (code / pp.SCRIPT).parent.mkdir(parents=True, exist_ok=True)
+    return code
+
+
+def test_everything_the_driver_imports_is_in_the_older_checkout_after_it_is_placed(
+    tmp_path: Path,
+) -> None:
+    code = _older_checkout(tmp_path)
+    stale = code / "packages/team-dataset/src/preview-old/run.ts"
+    stale.parent.mkdir()
+    stale.touch()
+    pp.place_driver(ROOT, code)
+    pp.place_driver(ROOT, code)  # Run all again
+    assert not stale.exists()
+    for path in (p for p in code.rglob("*.ts") if p.read_text()):
+        for name in re.findall(r'(?:from|import)\s*\(?"(\.[^"]+)"', path.read_text()):
+            assert (path.parent / name).resolve().is_file(), f"{path.name} imports {name}"
+    placed = {str(p.relative_to(code)) for p in code.rglob("*.ts") if p.read_text()}
+    assert placed == set(pp.driver_files(ROOT).own)
+    assert "packages/team-dataset/src/preview-labels/run.ts" in placed
+
+
+def test_a_driver_that_needs_a_file_the_older_checkout_lacks_is_refused(tmp_path: Path) -> None:
+    code = _older_checkout(tmp_path)
+    (code / "packages/team-dataset/src/progress-pool.ts").unlink()
+    with pytest.raises(pp.Refused, match=r"lacks .*progress-pool\.ts"):
+        pp.place_driver(ROOT, code)
+
+
+def test_the_older_checkout_has_every_name_the_driver_takes_from_it() -> None:
+    commit = pp.read_json(ROOT / pp.DESIGN)["code_commit"]
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+
+    if git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+        pytest.skip("the older commit is not fetched in this checkout")
+    asked = 0
+    for name in pp.driver_files(ROOT).own:
+        source = (ROOT / name).read_text()
+        for names, module in re.findall(r'import \{([^}]*)\} from "([^"]+)"', source):
+            if module.startswith("node:") or "/preview-" in module or module.startswith("./"):
+                continue
+            for value in (n.strip() for n in names.split(",")):
+                if value.startswith("type "):
+                    continue  # types are gone when Node runs it
+                asked += 1
+                found = git("grep", "-lE", rf"export .*\b{value}\b", commit, "--", "packages")
+                assert found.stdout, f"{name} takes {value}, which the older checkout has not"
+    assert asked > 20
+
+
+def test_finished_games_of_an_older_version_are_named_and_left_alone(tmp_path: Path) -> None:
+    results = pp.Results(tmp_path / "run-new")
+    assert pp.older_runs(results) == []
+    (tmp_path / "run-empty").mkdir()
+    old = pp.Results(tmp_path / "run-old")
+    (old.folder / "lines.jsonl").write_text("design\na\nb\n")
+    old.record_hours("s", 2, 5)
+    [said] = pp.older_runs(results)
+    assert "run-old holds 2 finished units" in said and "10 compute units" in said
+    assert "kept and not deleted" in said and "not counted" in said
+    assert (old.folder / "lines.jsonl").is_file()

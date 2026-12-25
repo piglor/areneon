@@ -12,6 +12,7 @@ on:
       - config/experiments/preview-practice.json
       - notebooks/preview-practice.ipynb
       - packages/team-dataset/scripts/preview-practice.ts
+      - packages/team-dataset/src/preview-labels/**
       - packages/team-dataset/src/preview-practice/**
       - scripts/native_profile.py
       - scripts/preview_practice.py

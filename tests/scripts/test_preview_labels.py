@@ -453,20 +453,10 @@ def test_the_networks_file_may_stay_where_the_practice_experiment_left_it(tmp_pa
 # ---- the older checkout ----
 
 
-def test_the_driver_is_the_only_change_and_names_the_run(tmp_path: Path) -> None:
-    code = tmp_path / "code"
-    (code / "packages/team-dataset/scripts").mkdir(parents=True)
-    pl.place_driver(ROOT, code)
-    pl.place_driver(ROOT, code)
-    placed = {str(p.relative_to(code)) for p in code.rglob("*.ts")}
-    assert placed == {
-        pp.SCRIPT,
-        *(str(p.relative_to(ROOT)) for folder in pl.SOURCES for p in (ROOT / folder).glob("*.ts")),
-    }
+def test_the_driver_and_the_scripts_name_the_run(tmp_path: Path) -> None:
     clone = tmp_path / "clone"
-    for folder in pl.SOURCES:
-        shutil.copytree(ROOT / folder, clone / folder)
     for name in (
+        *pp.driver_files(ROOT).own,
         pl.DESIGN,
         pl.TRAINER,
         "scripts/preview_labels_gates.py",

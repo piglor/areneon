@@ -271,6 +271,8 @@ def identity(root: Path, commit: str) -> str:
 
 #: How much of a failed command's last output its reason holds, and of each file what is kept beside the results.
 REASON_CHARS = 1500
+#: How long a command that is told to end may take before it is killed.
+END_SECONDS = 120.0
 EVIDENCE_BYTES = 4 * 1024 * 1024
 #: What the loop's metrics of a generation say about the GPU: what PyTorch had allocated and reserved at most, and what
 #: every process on the card held when the training ended.
@@ -356,6 +358,9 @@ def logged(log: Path, tick: Callable[[], None] | None = None) -> Callable[[base.
             finally:
                 if done.poll() is None:
                     done.terminate()
+                    with suppress(subprocess.TimeoutExpired):
+                        done.wait(END_SECONDS)
+                    done.kill()  # nothing when it has ended
                     done.wait()
             back.seek(max(begin, back.tell() - 20 * REASON_CHARS))
             last = last_words(back.read().decode(errors="replace"))

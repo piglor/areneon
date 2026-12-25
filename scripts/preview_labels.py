@@ -41,7 +41,6 @@ Refused = base.Refused
 ROOT = Path(__file__).resolve().parents[1]
 DESIGN = "config/experiments/preview-labels.json"
 TRAINER = "scripts/preview_labels_train.py"
-SOURCES = ("packages/team-dataset/src/preview-practice", "packages/team-dataset/src/preview-labels")
 DRIVE_FOLDER = "areneon-preview-labels"
 INPUTS_NAME = "preview-labels-inputs.zip"
 PACK_COMMAND = "uv run --no-sync python scripts/preview_labels.py pack"
@@ -798,19 +797,11 @@ def identity(root: Path) -> str:
         root / "scripts/preview_labels_gates.py",
         root / "scripts/preview_labels.py",
     ]
-    files += sorted(path for folder in SOURCES for path in (root / folder).glob("*.ts"))
+    files += [root / name for name in pp.driver_files(root).own]
     digest = hashlib.sha256()
     for path in files:
         digest.update(path.name.encode() + b"\0" + path.read_bytes())
     return f"run-{digest.hexdigest()[:12]}"
-
-
-def place_driver(root: Path, code: Path) -> None:
-    """Puts this commit's driver into the older checkout. Nothing else of that checkout changes."""
-    for folder in SOURCES:
-        shutil.rmtree(code / folder, ignore_errors=True)
-        shutil.copytree(root / folder, code / folder)
-    shutil.copyfile(root / pp.SCRIPT, code / pp.SCRIPT)
 
 
 def install_trainer(

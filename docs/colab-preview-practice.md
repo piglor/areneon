@@ -88,7 +88,8 @@ missing or damaged upload, or on a file that holds another network.
 ## If the session ends early
 
 Open the notebook again and choose Run all. Finished games are read back from Drive and are not played again; at most the last
-few minutes are lost. No score is shown before every game is played.
+few minutes are lost. Use the same link: a newer version of the notebook may start from zero. It then says that it found older games,
+which are kept, not counted and not deleted. No score is shown before every game is played.
 
 ## When something fails
 

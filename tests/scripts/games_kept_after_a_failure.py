@@ -3,9 +3,10 @@
     python tests/scripts/games_kept_after_a_failure.py RUNTIME
 
 RUNTIME is the folder where `notebooks/preview-practice.ipynb` ran in smoke mode: its installed
-older checkout and its tiny random network are used again. A first machine plays until one of its
-game processes is killed. A second one, which has only the results folder, goes on and must play
-the rest and nothing twice.
+older checkout and its tiny random network are used again, with the driver of THIS clone in place of
+the pinned one, so a change that the older checkout cannot run fails here. A first machine plays
+until one of its game processes is killed. A second one, which has only the results folder, goes on
+and must play the rest and nothing twice.
 """
 
 from __future__ import annotations
@@ -40,7 +41,11 @@ class Breaks(pp.Keeper):
 
     def tick_while_playing(self) -> None:
         super().tick_while_playing()
-        if not self.broken and self.local.read_bytes().count(b"\n") > ENOUGH:
+        if (
+            not self.broken
+            and self.local.is_file()
+            and self.local.read_bytes().count(b"\n") > ENOUGH
+        ):
             [driver] = children(os.getpid())
             os.kill(children(driver)[0], signal.SIGKILL)
             self.broken = True
@@ -49,6 +54,7 @@ class Breaks(pp.Keeper):
 def main(runtime: Path) -> None:
     code, folder = runtime / "areneon-frozen", runtime / "kept-after-a-failure"
     shutil.rmtree(folder, ignore_errors=True)
+    pp.place_driver(pp.ROOT, code)
     smoke = runtime / "preview-practice-smoke"
     results = pp.Results(folder / "results")
     steps = pp.Steps(folder / "session.log", {".": runtime}, results)

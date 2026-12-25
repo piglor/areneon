@@ -19,6 +19,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -28,7 +29,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 if __name__ == "__main__":
     sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
@@ -40,8 +41,9 @@ Refused = base.Refused
 
 ROOT = Path(__file__).resolve().parents[1]
 DESIGN = "config/experiments/preview-practice.json"
-SOURCES = "packages/team-dataset/src/preview-practice"
 SCRIPT = "packages/team-dataset/scripts/preview-practice.ts"
+#: The driver's own folders. Every other file it imports is the older checkout's.
+OWN_FOLDER = re.compile(r"packages/team-dataset/src/preview-[^/]+/")
 #: The folder in the owner's Drive, and the file the owner uploads into it.
 DRIVE_FOLDER = "areneon-preview-practice"
 PACK_NAME = "preview-practice-weights.zip"
@@ -382,11 +384,41 @@ def install(code: Path, steps: Steps) -> Path:
     return node_bin
 
 
+class DriverFiles(NamedTuple):
+    #: Copied from this commit.
+    own: list[str]
+    #: Imported by those from the older checkout.
+    older: list[str]
+
+
+def driver_files(root: Path) -> DriverFiles:
+    """The driver's script and all it imports, found by following the imports."""
+    own, older, waiting = set[str](), set[str](), [SCRIPT]
+    while waiting:
+        name = waiting.pop()
+        if name in own:
+            continue
+        own.add(name)
+        source = (root / name).read_text(encoding="utf-8")
+        for target in re.findall(r'(?:from|import)\s*\(?"(\.[^"]+)"', source):
+            found = os.path.normpath(f"{os.path.dirname(name)}/{target}")
+            if OWN_FOLDER.match(found):
+                waiting.append(found)
+            else:
+                older.add(found)
+    return DriverFiles(sorted(own), sorted(older))
+
+
 def place_driver(root: Path, code: Path) -> None:
     """Puts this commit's driver into the older checkout. Nothing else of that checkout changes."""
-    shutil.rmtree(code / SOURCES, ignore_errors=True)
-    shutil.copytree(root / SOURCES, code / SOURCES)
-    shutil.copyfile(root / SCRIPT, code / SCRIPT)
+    files = driver_files(root)
+    if absent := [name for name in files.older if not (code / name).is_file()]:
+        raise Refused(f"the older checkout lacks what the driver imports: {', '.join(absent)}")
+    for folder in (code / "packages/team-dataset/src").glob("preview-*/"):
+        shutil.rmtree(folder)
+    for name in files.own:
+        (code / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, code / name)
 
 
 def worker_python(code: Path) -> Path:
@@ -405,8 +437,8 @@ def worker_python(code: Path) -> Path:
 def identity(root: Path) -> str:
     """Names the results folder: another design or another driver never goes on from older lines."""
     digest = hashlib.sha256((root / DESIGN).read_bytes())
-    for path in sorted((root / SOURCES).glob("*.ts")):
-        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    for name in driver_files(root).own:
+        digest.update(name.encode() + b"\0" + (root / name).read_bytes())
     return f"run-{digest.hexdigest()[:12]}"
 
 
@@ -454,6 +486,21 @@ def kept_units(results: Results) -> dict[str, int] | None:
         return {path.name: max(0, path.read_bytes().count(b"\n") - 1) for path in files}
     except OSError:
         return None
+
+
+def older_runs(results: Results) -> list[str]:
+    """A sentence for each other version's folder beside this one that holds finished units. Nothing in them is touched."""
+    said = []
+    for folder in sorted(results.folder.parent.glob("run-*/")):
+        if folder.name == results.folder.name:
+            continue
+        older = Results(folder)
+        if units := sum((kept_units(older) or {}).values()):
+            said.append(
+                f"{folder.name} holds {units} finished units of another version of this notebook. They are kept and not deleted, but "
+                f"not counted in this run; nor are their {older.units():.0f} compute units."
+            )
+    return said
 
 
 def minutes_left(

@@ -71,7 +71,7 @@ def test_it_is_a_clean_notebook_that_checks_everything_before_the_install() -> N
         "pl.unpack(",
         "pp.fetch_code(",
         "pp.install(",
-        "pl.place_driver(",
+        "pp.place_driver(",
         "pl.install_trainer(",
         "experiment.judge()",
         "pp.print_result(result)",
@@ -98,7 +98,7 @@ def test_every_name_it_uses_exists_here_and_in_the_pinned_commit() -> None:
     assert found is not None
     if _git("cat-file", "-e", f"{found[1]}^{{commit}}").returncode != 0:
         pytest.skip("the pinned commit is not fetched in this checkout")
-    for path in (pl.DESIGN, pp.DESIGN, pp.SCRIPT, pl.TRAINER, *pl.SOURCES):
+    for path in (pl.DESIGN, pp.DESIGN, pl.TRAINER, *pp.driver_files(ROOT).own):
         assert _git("cat-file", "-e", f"{found[1]}:{path}").returncode == 0, path
     for alias, name in uses:
         source = _git("show", f"{found[1]}:{MODULES[alias]}").stdout
@@ -275,7 +275,7 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(  # 
 
     monkeypatch.setattr(pp, "fetch_code", lambda *_a: tmp_path)
     monkeypatch.setattr(pp, "install", fail if broken == "install" else lambda *_a: tmp_path)
-    monkeypatch.setattr(pl, "place_driver", lambda *_a: None)
+    monkeypatch.setattr(pp, "place_driver", lambda *_a: None)
     node = str(_failing_node(tmp_path / "bin") / "node")
 
     def install_trainer(_code: Path, steps: pp.Steps) -> tuple[Path, str]:

@@ -1629,3 +1629,22 @@ def test_a_tick_is_called_while_a_command_runs_and_can_end_it(tmp_path: Path) ->
         st.logged(tmp_path / "x.log", too_long)(base.Step("s", (sys.executable, "-c", program)))
     said = (tmp_path / "x.log").read_text().split()
     assert not said or not Path(f"/proc/{said[-1]}").exists()
+
+
+def test_a_command_that_ignores_the_request_to_end_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def too_long() -> None:
+        if "ready" in log.read_text():
+            raise TimeoutError("the time is up")
+
+    log = tmp_path / "x.log"
+    monkeypatch.setattr(st, "END_SECONDS", 0.5)
+    program = (
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "print('ready', flush=True); time.sleep(30)"
+    )
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        st.logged(log, too_long)(base.Step("s", (sys.executable, "-c", program)))
+    assert time.monotonic() - started < 15
