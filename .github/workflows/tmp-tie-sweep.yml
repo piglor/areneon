@@ -77,7 +77,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p out
-          export FORK=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MOD="$PWD/.tmp/ninjask" PY="$(command -v python3)" TRIES=8
+          export FORK=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MOD="$PWD/.tmp/ninjask" PY="$(command -v python3)" TRIES=8 ROUND="$(jq -er .round spike-tie/run.json)"
           pids=()
           for k in 0 1 2 3; do
             n=$((PART * 4 + k))
