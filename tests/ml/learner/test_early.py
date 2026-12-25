@@ -305,7 +305,8 @@ def test_a_stopped_worker_cannot_hold_the_driver_with_a_large_ask(
     os.kill(pid, signal.SIGSTOP)
     monkeypatch.setattr(early, "ANSWER_SECONDS", 0.2)
     before = time.monotonic()
-    assert early._send(load._connections[0], "x" * (8 << 20)) is False  # more than a pipe holds
+    [worker], [connection] = load.processes, load._connections
+    assert early._send(worker, connection, "x" * (8 << 20)) is False  # more than a pipe holds
     assert time.monotonic() - before < 10
 
 
@@ -706,7 +707,7 @@ def test_a_worker_lost_while_it_hands_over_loses_only_what_it_had_left(
     answers = iter(range(100))
     real = early._receive
     # The answer and three results arrive, then nothing more.
-    monkeypatch.setattr(early, "_receive", lambda c: real(c) if next(answers) < 4 else None)
+    monkeypatch.setattr(early, "_receive", lambda w, c: real(w, c) if next(answers) < 4 else None)
     same(
         trajectories(path, manifest, coded, POLICY, 2, early=load),
         trajectories(text, manifest, coded, POLICY),
