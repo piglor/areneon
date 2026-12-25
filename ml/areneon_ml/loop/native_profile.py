@@ -22,7 +22,7 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
@@ -296,7 +296,18 @@ class Start:
     service: ServiceRecord
 
 
-def machine_differences(profile: NativeProfile, machine: Machine) -> list[str]:
+class MadeFor(Protocol):
+    """The machine a settings file was made for."""
+
+    @property
+    def logical_cpus(self) -> int: ...
+    @property
+    def gpu_name(self) -> str: ...
+    @property
+    def gpu_memory_mib(self) -> int: ...
+
+
+def machine_differences(profile: MadeFor, machine: Machine) -> list[str]:
     """How the machine differs from the one the profile was made for: a warning, never a refusal
     (an equal machine may be rented under another name)."""
     out = []
