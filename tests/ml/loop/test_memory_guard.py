@@ -435,6 +435,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player._guard(1, native)
     player._guard(1, replace(native, sheet=False))
     player._guard(1, NativeRequest(tmp_path, tmp_path, "policy:x"))
+    player._guard(1, replace(native, units=2))
     player._guard(1)
     player.slot.session = cast("Any", object())
     player._guard(1, native)  # the audit's processes start anew in every generation
@@ -442,9 +443,23 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         guard.NativePlay(3, 4, 4),
         guard.NativePlay(3, 0, 4),
         guard.NativePlay(),
+        guard.NativePlay(3, 4, 4, units=2, unit_policy_workers=1),
         None,
         guard.NativePlay(None, 0, 4),
     ]
+
+
+def test_every_play_unit_is_counted_with_its_own_process() -> None:
+    one = guard.NativePlay(3, 2, 2, 4, 4096, unit_policy_workers=1).parts
+    two = guard.NativePlay(3, 2, 2, 4, 4096, units=2, unit_policy_workers=1).parts
+    early = "4 early load workers and what they hold"
+    assert two[early] == one[early]
+    unit = guard.DEFAULT_GAME_PROCESS_BYTES + guard.DEFAULT_POLICY_WORKER_BYTES
+    assert two["the processes of 2 play units"] == 2 * unit
+    assert sum(two.values()) - two[early] == 2 * (sum(one.values()) - one[early] + unit)
+    assert "2 times the inference service and its 3 game workers" in two
+    up = guard.NativePlay(None, 0, 2, units=2)
+    assert list(up.parts) == ["2 times 2 audit processes"]
 
 
 def test_the_early_load_workers_and_their_limit_are_counted(tmp_path: Path) -> None:

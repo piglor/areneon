@@ -77,6 +77,9 @@ class NativeRun:
     switch_profile: bool = False
     #: The machine and the environment of this start, for the profile's record.
     start: Start | None = None
+    #: The play units a generation's native games are divided over (``--native-units``), each a
+    #: play process with its own service, workers and GPU. Operational: any number at any start.
+    units: int = 1
 
 
 #: The writers of finished games when nothing names another number, as in the play script.
@@ -101,6 +104,7 @@ class NativeRequest:
     #: only for the memory they take, the play reads both from its own inputs.
     writers: int = DEFAULT_WRITERS
     sheet: bool = False
+    units: int = 1
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

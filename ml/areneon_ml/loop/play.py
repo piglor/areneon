@@ -272,6 +272,8 @@ class NodePlayer:
             native.writers if native.wave else 0,
             self.early_load_workers,
             self.early_load_mb,
+            native.units,
+            0 if up or native.units == 1 else self.policy_workers,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:

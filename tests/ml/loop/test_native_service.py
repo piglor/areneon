@@ -92,6 +92,7 @@ def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.Mon
 def test_a_run_without_the_service_keeps_its_command_line_and_environment() -> None:
     assert native_flags(None) == ()
     assert native_flags(native(wave=False, workers=3)) == ()
+    assert native_flags(native(workers=3, units=2))[-2:] == ("--native-units", "2")
     assert native_flags(native(routed=2)) == ("--native-wave", "--native-routed", "2")
     assert native_environment(None, FILES, {}) is None
     assert native_environment(native(wave=False), FILES, {}) is None
