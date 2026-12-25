@@ -81,7 +81,7 @@ jobs:
           pids=()
           for k in 0 1 2 3; do
             n=$((PART * 4 + k))
-            SECS=$([ "$SCRIPT" = crowd ] && echo 5000 || echo 18000) node --max-old-space-size=3000 spike-tie/$SCRIPT.mjs $n/12 out/tie-$n.json > out/tie-$n.log 2>&1 & pids+=($!)
+            SECS=$([ "$SCRIPT" = crowd ] && echo 6600 || echo 18000) node --max-old-space-size=3000 spike-tie/$SCRIPT.mjs $n/12 out/tie-$n.json > out/tie-$n.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
           grep -h "^END\|^DIFF\|Error" out/*.log | head -100 || true
