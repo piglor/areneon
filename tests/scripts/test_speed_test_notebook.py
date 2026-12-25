@@ -96,9 +96,11 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
         "SMOKE_ONLY",
         "USE_DRIVE",
         "MAX_HOURS",
+        "PARALLEL_CHECKS",
         "DISCONNECT_AT_END",
     }
     assert values["REPO"] == "piglor/areneon" and values["SMOKE_ONLY"] is False
+    assert values["PARALLEL_CHECKS"] is False
 
 
 def test_the_helpers_are_the_only_project_imports_and_come_after_the_fetch() -> None:
@@ -368,6 +370,7 @@ def test_the_block_says_why_the_training_loop_failed_and_the_logs_outlive_the_cl
         "np": np,
         "to_play": True,
         "SMOKE_ONLY": False,
+        "PARALLEL_CHECKS": False,
         "DISCONNECT_AT_END": True,
         "COMMIT": "c",
         "DEADLINE": float("inf"),
@@ -471,6 +474,7 @@ def _run_last_cell(tmp: Path, colab: Colab, **changed: Any) -> None:
         "text": "{}",
         "result": {},
         "SMOKE_ONLY": False,
+        "PARALLEL_CHECKS": False,
         "DISCONNECT_AT_END": True,
         "failures": [],
         "plan": json.loads((ROOT / st.PLAN).read_text()),
@@ -661,6 +665,7 @@ def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
         "np": np,
         "machine": {"vcpus": 12, "ram_gib": 50, "ram_available_gib": 48, "disk_free_gib": 90},
         "SMOKE_ONLY": False,
+        "PARALLEL_CHECKS": False,
         "DISCONNECT_AT_END": True,
         "HERE": tmp,
         "runtime": colab,
@@ -830,6 +835,7 @@ def test_a_wrong_commit_is_a_plain_sentence_and_nothing_runs_from_it(
         "REPO": "o/r",
         "HERE": tmp_path,
         "runtime": colab,
+        "PARALLEL_CHECKS": False,
         "DISCONNECT_AT_END": True,
         "end": colab.unassign,
         "threading": types.SimpleNamespace(Timer=colab.timer),
