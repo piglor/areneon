@@ -38,7 +38,7 @@ import type { CampaignPorts } from "./run-archive-campaign.ts";
 import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
-import { releaseLosses } from "./run-archive-release.ts";
+import { processes, releaseLosses } from "./run-archive-release.ts";
 import { checkFile } from "./run-archive-scan.ts";
 import { WatchLog } from "./run-archive-watch.ts";
 
@@ -111,10 +111,12 @@ const report = (error: unknown, deps: RunArchiveDeps): void => {
 };
 
 /** Push what there is now. */
-async function pushOnce(store: ObjectStore, run: ArchivedRun, say: (line: string) => void): Promise<number | null> {
+async function pushOnce(store: ObjectStore, run: ArchivedRun, deps: RunArchiveDeps): Promise<number | null> {
+  // A run that was ended just after a commit writes no metrics for it any more.
+  const watched = processes(run);
   const watch = await WatchLog.open(store, run);
   await watch.push();
-  return pushCommitted(store, run, { say, recheck: true, watch: watch.newest?.sequence ?? null });
+  return pushCommitted(store, run, { say: (line) => deps.err(`run-archive: ${line}`), recheck: true, final: watched.length > 0 && !watched.some(deps.alive), watch: watch.newest?.sequence ?? null });
 }
 
 /** Push as the run goes on; a store failure waits for the next round, a refusal ends the command. */
@@ -130,7 +132,9 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
     try {
       watch ??= await WatchLog.open(store, run);
       await watch.push(); // small, and a stop or the hours used must not wait for a generation
-      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat });
+      // A run that was ended just after a commit writes no metrics for it any more.
+      const final = stopped && !processes(run).some(deps.alive);
+      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat, final });
       recheck = false;
       failing = null;
       if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) {
@@ -265,7 +269,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
         deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
         return 0;
       }
-      const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
+      const confirmed = until === null ? await pushOnce(store, run, deps) : await follow(store, run, until, deps);
       deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     } finally {
       unlock();
