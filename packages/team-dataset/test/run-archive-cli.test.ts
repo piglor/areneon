@@ -1,11 +1,12 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
-import { deleteProbeKey, evaluationKey, indexKey, watchKey } from "../src/run-archive.ts";
+import { claimKey, deleteProbeKey, evaluationKey, indexKey, openRun, stopsPrefix, watchKey, watchPrefix } from "../src/run-archive.ts";
+import { takeClaim } from "../src/run-archive-claim.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
-import { lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
+import { lockFile, lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
 import { commit, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 let root: string;
@@ -128,6 +129,63 @@ describe("the results archive command", () => {
     expect(record.stop).toEqual({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 });
   });
 
+  it("goes on after the last generation until the watchdog has judged it, and stores the stop that may give", async () => {
+    const dir = makeRun(root, 2);
+    const watch = (name: string, text: string): string => put(`${dir}.watch`, name, text);
+    watch("watch.json", watchState({ exit_code: null, judged_generation: 0 }));
+    let rounds = 0;
+    const sleep = (): Promise<void> => {
+      rounds += 1;
+      watch("stop.json", stopRecord());
+      watch("watch.json", watchState({ exit_code: 20, judged_generation: 1, used_seconds: 90 }));
+      return Promise.resolve();
+    };
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"), { sleep })).toBe(0);
+    expect(rounds).toBe(1);
+    const newest = (await store.list(watchPrefix(RUN_KEY))).at(-1) as string;
+    expect(JSON.parse(Buffer.from((await store.get(newest)) as Uint8Array).toString())).toMatchObject({ judged_generation: 1, used_seconds: 90, stop: { cause: "collapse" } });
+  });
+
+  it("stores a stop that came while the last judgement was read", async () => {
+    const dir = makeRun(root, 2);
+    put(`${dir}.watch`, "watch.json", watchState({ exit_code: null, judged_generation: 1 }));
+    const late = Object.assign(Object.create(store) as InMemoryObjectStore, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: async (key: string, body: Uint8Array) => {
+        await store.putIfAbsent(key, body);
+        if (key === watchKey(RUN_KEY, 0)) put(`${dir}.watch`, "stop.json", stopRecord());
+      },
+    });
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"), { openStore: () => late })).toBe(0);
+    expect(await store.list(stopsPrefix(RUN_KEY))).toHaveLength(1);
+  });
+
+  it("does not wait for a judgement that will not come: the run has ended, or nobody watched it", async () => {
+    const dir = makeRun(root, 2);
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"))).toBe(0);
+    put(`${dir}.watch`, "watch.json", watchState({ exit_code: 0, judged_generation: 0, used_seconds: 90 }));
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"))).toBe(0);
+  });
+
+  it("waits until a judged run has ended, so that the same push given again stores nothing more", async () => {
+    const dir = makeRun(root, 2);
+    const state = (change: object): string => put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 }, judged_generation: 1, ...change }));
+    state({ exit_code: null, used_seconds: 60 }); // judged, while the loop is still ending
+    let alive = true;
+    const sleep = (): Promise<void> => {
+      state({ exit_code: 0, used_seconds: 75 });
+      alive = false;
+      return Promise.resolve();
+    };
+    const push = (): Promise<number> => cli(args("push", dir, "--follow", "--until-generation", "1"), { sleep, alive: () => alive });
+    expect(await push()).toBe(0);
+    const held = store.keys();
+    expect(await push()).toBe(0);
+    expect(store.keys()).toEqual(held);
+    expect(alive).toBe(false);
+  });
+
   it("does not wait for the metrics of a stopped run's last generation once nothing of the run lives", async () => {
     const dir = makeRun(root, 2);
     commit(dir, 2, { metrics: false });
@@ -197,6 +255,118 @@ describe("the results archive command", () => {
     expect(said.at(-1)).toContain('"progress-second":0');
     expect(await cli(args("push", dir, "--evaluation-dataset", "x"))).toBe(2);
     expect(await cli(args("push-evaluations", dir, "--follow", "--until-generation", "1"))).toBe(2);
+  });
+
+  it("follows the evaluations: each is stored once it rests, until another machine has the run", async () => {
+    const dir = makeRun(root, 1);
+    put(`${dir}.watch`, "watch.json", watchState({ pid: 4242 }));
+    evaluate(dir, "progress", 0);
+    evaluate(dir, "plateau", 0);
+    const dataset = join(root, "eval");
+    const later = (): void => {
+      mkdirSync(dataset);
+      evaluate(dir, "progress-eval", 0, { teams: { evaluation_dataset_hash: "8".repeat(64) } });
+    };
+    let runs = true;
+    const heard = (): string[] => said.splice(0);
+    const isStored = (name: string): string => `run-archive: the evaluation results in ${name} are in the bucket`;
+    let unlock: (() => void) | null = null;
+    const rounds: (() => void)[] = [
+      () => expect(heard()).toEqual([]), // no claim yet: the push of the run makes it
+      () => undefined, // seen
+      () => (expect(heard()).toEqual([isStored("progress")]), later()),
+      () => (expect(heard()).toEqual([]), (unlock = lockFile(join(`${dir}.progress-eval`, ".lock")))),
+      () => (expect(heard()).toEqual([]), unlock?.()), // it is being played
+      () => (expect(heard()).toEqual([isStored("progress-eval")]), (runs = false)),
+      () => undefined,
+      () => (expect(heard()).toEqual([isStored("plateau")]), put(`${dir}.progress`, "g000000/more.json", "{}")),
+      () => undefined,
+      () => expect(heard().join()).toContain("evaluation_changed"),
+      () => (expect(heard()).toEqual([]), evaluate(dir, "progress-last", 0)), // the same files are not tried again
+      () => store.seed(claimKey(RUN_KEY, 2), Buffer.from("{}")),
+    ];
+    let round = 0;
+    const sleep = async (): Promise<void> => {
+      rounds[round]?.();
+      if (round === 0) await takeClaim(store, await openRun(dir));
+      round += 1;
+      if (round > rounds.length) throw new Error("it should have ended");
+    };
+    const deps = { sleep, alive: () => runs, syntheticDataset: () => "8".repeat(64) };
+    expect(await cli(args("push-evaluations", dir, "--follow", "--evaluation-dataset", dataset), deps)).toBe(3);
+    expect(said.at(-1)).toContain("superseded");
+    expect(await cli(args("push-evaluations", dir))).toBe(3); // by hand as well
+    expect(await cli(args("check", dir, "--follow"))).toBe(2);
+  });
+
+  /** Follow the evaluations of a run this machine has; `rounds` says what happens between two looks. */
+  const following = async (dir: string, rounds: number, between: (round: number) => void, change: Partial<RunArchiveDeps> = {}, ...more: string[]): Promise<string[]> => {
+    await takeClaim(store, await openRun(dir));
+    let round = 0;
+    const sleep = (): Promise<void> => {
+      if (round === rounds) store.seed(claimKey(RUN_KEY, 2), Buffer.from("{}"));
+      if (round > rounds + 2) return Promise.reject(new Error("it should have ended"));
+      if (round === rounds) evaluate(dir, "progress-end", 0);
+      if (round < rounds) between(round);
+      round += 1;
+      return Promise.resolve();
+    };
+    expect(await cli(args("push-evaluations", dir, "--follow", ...more), { sleep, ...change })).toBe(3);
+    return said.slice(0, -1);
+  };
+
+  it("says once that results with a link among them, or behind one, are not stored", async () => {
+    const dir = makeRun(root, 1);
+    evaluate(dir, "progress-a", 0);
+    symlinkSync("/etc/hostname", `${dir}.progress-a/g000000/link.json`);
+    evaluate(join(root, "other"), "progress", 0);
+    symlinkSync(join(root, "other.progress"), `${dir}.progress-b`);
+    const heard = await following(dir, 6, () => undefined);
+    for (const name of ["progress-a", "progress-b"]) expect(heard.filter((line) => line.includes(`results in ${name} are not stored`))).toHaveLength(1);
+    expect(heard.join()).not.toContain("are in the bucket");
+    // `release` counts them as lost as well.
+    rmSync(`${dir}.claim.json`);
+    store = newStore();
+    expect(await cli(args("release", dir))).toBe(1);
+    expect(said.join()).toContain("the evaluation results in progress-b");
+  });
+
+  it("waits for a dataset that is being made, and says so once when it stays unreadable", async () => {
+    const dir = makeRun(root, 1);
+    const dataset = join(root, "eval");
+    mkdirSync(dataset);
+    evaluate(dir, "progress", 0, { teams: { evaluation_dataset_hash: "8".repeat(64) } });
+    let reads = 0;
+    const halfMade = (until: number) => (): string => {
+      reads += 1;
+      if (reads <= until) throw new Error("half made");
+      return "8".repeat(64);
+    };
+    expect(await following(dir, 6, () => undefined, { syntheticDataset: halfMade(3) }, "--evaluation-dataset", dataset)).toEqual(["run-archive: the evaluation results in progress are in the bucket"]);
+
+    store = newStore();
+    said = [];
+    rmSync(`${dir}.claim.json`);
+    removeDir(`${dir}.progress-end`);
+    reads = 0;
+    const seen: number[] = [];
+    // Unreadable for good, until a file of it changes in round 20: then it is read again.
+    const heard = await following(dir, 24, (round) => (seen.push(reads), round === 20 && put(dataset, "more", "x")), { syntheticDataset: halfMade(10) }, "--evaluation-dataset", dataset);
+    expect([seen[12], seen[20]]).toEqual([10, 10]); // a bounded number of times
+    expect(heard.filter((line) => line.includes("are not stored"))).toHaveLength(1);
+    expect(heard.at(-1)).toContain("progress are in the bucket");
+  });
+
+  it("stores no evaluation from a copy without a claim, and says what to do instead", async () => {
+    const dir = makeRun(root, 1);
+    evaluate(dir, "progress", 0);
+    await takeClaim(store, await openRun(dir), join(root, "elsewhere"));
+    const held = store.keys();
+    expect(await cli(args("push-evaluations", dir))).toBe(1);
+    expect(said.at(-1)).toMatch(/not_claimed: .*only if no machine plays the run any more, give `claim` first/);
+    expect(store.keys()).toEqual(held);
+    expect(await cli(["claim", "--run-dir", dir, "--for", dir, "--bucket", BUCKET])).toBe(0);
+    expect(await cli(args("push-evaluations", dir))).toBe(0);
   });
 
   it("refuses a second push, and a run config that names somebody, before anything is stored", async () => {

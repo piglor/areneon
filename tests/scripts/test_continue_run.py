@@ -128,7 +128,8 @@ def test_the_two_commands_are_those_that_were_published(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     machine = Machine(tmp_path)
-    assert machine.go("--no-service", "--generations", "12") == 0
+    teams = ["--evaluation-dataset", "teams/a", "--evaluation-dataset", "/teams/b"]
+    assert machine.go("--no-service", "--generations", "12", *teams) == 0
     assert machine.did() == ["fetch", "check", "claim", "check", "--check-only"]
     said = capsys.readouterr()
     made = json.loads(said.out)
@@ -140,6 +141,14 @@ def test_the_two_commands_are_those_that_were_published(
         f"{machine.home}/results-{KEY}.env",
     ]
     assert made["push"][-3:] == ["--follow", "--until-generation", "12"]
+    named = made["evaluations"].index("--follow") + 1
+    assert made["evaluations"][named:] == [
+        "--evaluation-dataset",
+        str(machine.root / "teams/a"),
+        "--evaluation-dataset",
+        "/teams/b",
+    ]
+    assert made["evaluations"][:4] == made["push"][:4]
     assert MARKER not in said.out + said.err + json.dumps(machine.ran)
 
 
@@ -165,8 +174,9 @@ def test_the_services_start_again_and_hold_no_secret(tmp_path: Path) -> None:
     assert last.count('"out"') == 1
     assert "[Install]" not in last  # never by itself
     started = [words for words in machine.ran if "restart" in words or "enable" in words]
-    assert [len([w for w in words if w.startswith("areneon-")]) for words in started] == [2, 2]
-    for text in (run, push):
+    assert [len([w for w in words if w.startswith("areneon-")]) for words in started] == [3, 3]
+    results = (folder / f"areneon-evaluations-{KEY}.service").read_text()
+    for text in (run, push, results):
         assert "Restart=on-failure" in text
         assert "WantedBy=default.target" in text
 

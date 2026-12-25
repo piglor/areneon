@@ -22,7 +22,9 @@ names:
    and the service starts it again. Its watchdog is ended by ``kill``, the run by
    ``scripts/stop_run.py``, and at the end the run finishes: each time nothing starts again for
    longer than the restart delay, and after ``stop_run`` not after a restart of the manager either.
-   A finished run is looked at after such a restart, and neither plays nor stores anything;
+   On its last machine an evaluation is played, and the third service, killed once meanwhile,
+   stores it by itself. A finished run is looked at after such a restart, and neither plays nor
+   stores anything. Given to the first machine as well, that evaluation is not stored from there;
 9. ``systemd`` only: a third run reaches its limit of hours. The watchdog ends it with 20, nothing
    starts again, and after a restart of the manager the start is refused with 21.
 
@@ -418,6 +420,10 @@ class Machine:
         folder = FILES / "bucket/results" / self.key / "generations"
         return len(list(folder.glob("*.json")))
 
+    def evaluations(self) -> list[Path]:
+        """The copies of evaluations of the run the stand-in bucket holds."""
+        return sorted((FILES / "bucket/results" / self.key / "evaluations").glob("*.json"))
+
     def stop(self) -> None:
         argv = [".venv/bin/python", "-m", "scripts.stop_run", "--run-key", self.key]
         done = subprocess.run(argv, check=False, capture_output=True, text=True)
@@ -428,9 +434,10 @@ class Machine:
     def lose(self) -> None:
         """Nothing of the machine is left; its run is put aside, for it comes back later."""
         if self.services:
-            sh("systemctl", "--user", "kill", "--signal=KILL", *self.units())
-            sh("systemctl", "--user", "disable", "--now", *self.units())
-            for unit in self.units():
+            every = [*self.units(), f"areneon-evaluations-{self.key}.service"]
+            sh("systemctl", "--user", "kill", "--signal=KILL", *every)
+            sh("systemctl", "--user", "disable", "--now", *every)
+            for unit in every:
                 (Path.home() / ".config/systemd/user" / unit).unlink()
         for child in self.children:
             os.killpg(child.pid, signal.SIGKILL)
@@ -548,6 +555,35 @@ def crash_and_stops(machine: Machine) -> None:
     until("the one command goes on with it again", lambda: plays(machine, before))
 
 
+def main_process(unit: str) -> int:
+    shown = sh("systemctl", "--user", "show", unit, "--property=MainPID", "--value")
+    return int(shown)
+
+
+def evaluation(machine: Machine) -> None:
+    """The results of a match are stored by the third service, with nobody asking for it."""
+    unit = f"areneon-evaluations-{machine.key}.service"
+    before = main_process(unit)
+    assert before != 0
+    assert machine.evaluations() == []
+    os.kill(before, signal.SIGKILL)
+    table = "import areneon_ml.regulation as r; print(r.engine_data_path(r.ACTIVE_FORMAT))"
+    python = ".venv/bin/python"
+    argv = [python, "-m", "areneon_ml.loop", "progress", "--allow-pruned"]
+    argv += ["--run-dir", str(machine.run), "--generation", str(MOVED_END), "--games", "2"]
+    argv += ["--engine-data", sh(python, "-c", table).strip(), "--worker-python", python]
+    sh(*argv)
+    say("an evaluation was played")
+    until("the killed third service came back", lambda: main_process(unit) not in (0, before))
+    until("the evaluation is in the bucket", lambda: machine.evaluations() != [])
+    index = json.loads(machine.evaluations()[0].read_text())
+    played = machine.run.with_name(f"{machine.key}.progress")
+    stored = {file["path"]: file["sha256"] for file in index["files"]}
+    record = f"g{MOVED_END:06d}/progress.json"
+    digest = hashlib.sha256((played / record).read_bytes()).hexdigest()
+    assert stored[f"progress/{record}"] == digest
+
+
 def finished_stays_finished(machine: Machine) -> None:
     """Its services are enabled still, so they look once after a restart of the machine."""
     stays_quiet("the run is finished", machine.units())
@@ -555,11 +591,9 @@ def finished_stays_finished(machine: Machine) -> None:
     restart_manager(KEY, machine.key)
     until("both services ended again", lambda: ended_with(machine.units(), ["0", "0"]))
     stays_quiet("the run is finished, and the machine restarted", machine.units())
-    now = set((FILES / "bucket").rglob("*"))
-    # A push that ended before the watchdog judged the last generation stores that now.
-    new = [path.relative_to(FILES / "bucket").as_posix() for path in now - bucket]
-    if bucket - now or len(new) > 1 or any("/watch/" not in path for path in new):
-        raise SystemExit(f"rehearsal: a finished run changed the bucket: {new}")
+    changed = bucket ^ set((FILES / "bucket").rglob("*"))
+    if changed:
+        raise SystemExit(f"rehearsal: a finished run changed the bucket: {sorted(changed)}")
     machine.stop()  # the files of the first machine come here next
 
 
@@ -588,6 +622,7 @@ def moved(services: bool) -> None:
     assert f"goes on after {held} generations pulled" in machine.go()
     until("the run and its push ended on the new machine", machine.ended)
     if services:
+        evaluation(machine)
         finished_stays_finished(machine)
     assert machine.stored() == MOVED_END + 1
     assert (machine.run / f"metrics/g{MOVED_END:06d}.json").is_file()
@@ -615,6 +650,14 @@ def comes_back(old: dict[str, list[str]], env: dict[str, str]) -> None:
     if run.returncode != 20 or stop["cause"] != "superseded":
         raise SystemExit("rehearsal: the old run did not end itself")
     until("nothing of the old run is left", lambda: processes(LEFT) == [], 60)
+    played = FILES / "new" / f"{MOVED}.progress"
+    if played.is_dir():
+        shutil.copytree(played, run_dir(MOVED).with_name(played.name))
+        argv = old["evaluations"]
+        late = subprocess.run(argv, check=False, env=env, capture_output=True, text=True)
+        if late.returncode != 3 or "superseded" not in late.stderr:
+            raise SystemExit(f"rehearsal: the old third command did not end itself: {late.stderr}")
+        say("the old machine's evaluations are not stored")
     assert sorted((FILES / "bucket").rglob("*")) == before
 
 

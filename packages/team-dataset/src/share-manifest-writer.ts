@@ -59,6 +59,9 @@ const FILES: readonly [RegExp, Part["kind"], string][] = [
   [/^spool\/[^/]+\.jsonl$/, "games", "training-spool/2"],
   [/^game-rows\.jsonl$/, "games", "game-rows/1"],
   [/^tensor-digests\.jsonl$/, "games", "tensor-digests/1"],
+  [/^written-seats\.jsonl$/, "games", "written-seats/1"],
+  [/^shadow-evidence\.jsonl$/, "games", "shadow-evidence/1"],
+  [/^rescore-priors\/[^/]+\.jsonl$/, "report", "native-priors/1"],
   [/^features\//, "report", "play-rows/1"],
 ];
 
@@ -70,11 +73,13 @@ async function partOf(dir: string, path: string): Promise<Part> {
 }
 
 /** The manifest of a finished share, read back by its reader. It is to be stored last, beside the share's files and not among them. */
-export async function nativeShareManifest(input: { order: ShareOrder; share: number; dir: string; played: NativeShare; environment: Environment }): Promise<ShareManifest> {
+export async function nativeShareManifest(input: { order: ShareOrder; share: number; dir: string; played: NativeShare | Pick<NativeShare, "games">; environment: Environment }): Promise<ShareManifest> {
   const { order, share, dir, played, environment } = input;
   const parts: Part[] = [];
   for (const path of filesUnder(dir).sort((a, b) => (a < b ? -1 : 1))) parts.push(await partOf(dir, path));
-  const { audit, extra_audit: extra, shadow } = played;
+  const native = "audit" in played;
+  // Nothing of an attempt on Showdown went through the inference service.
+  const { graph_config_hash: _graph, r_inv: _gate, ...withoutService } = environment;
   return readShareManifest({
     schema_version: 1,
     data_class: "synthetic",
@@ -86,7 +91,7 @@ export async function nativeShareManifest(input: { order: ShareOrder; share: num
     pair: order.pair,
     games: played.games,
     parts,
-    environment,
-    play: { kind: "native", audit, ...(extra === undefined ? {} : { extra_audit: extra }), shadow },
+    environment: native ? environment : withoutService,
+    play: native ? { kind: "native", audit: played.audit, ...(played.extra_audit === undefined ? {} : { extra_audit: played.extra_audit }), shadow: played.shadow } : { kind: "showdown" },
   });
 }

@@ -207,7 +207,9 @@ def unit(place: Place, what: str, lines: Sequence[str], *, starts: bool = True) 
     )
 
 
-def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[str, str]:
+def units(
+    place: Place, begin: Sequence[str], push: Sequence[str], results: Sequence[str]
+) -> Mapping[str, str]:
     # No end that was meant is taken for a crash: finished (0), ended by `kill` (143), and what the watchdog says is
     # never tried again. After a restart of the machine the service starts all the same, unless stop_run.py was given.
     exits = ["RestartPreventExitStatus=2 3 20 21", "SuccessExitStatus=143"]
@@ -216,14 +218,17 @@ def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[st
     exits += ["OOMPolicy=continue"]
     waits = f"until [ -e {shlex.quote(str(place.run / 'run-config.json'))} ]; do sleep 5; done"
     run_lines = [f"ExecStart={quoted(begin)}", "Restart=on-failure", "RestartSec=30", *exits]
-    push_lines = [
-        f"ExecStartPre={quoted(['/bin/bash', '-c', waits])}",
-        f"ExecStart={quoted(push)}",
-        "TimeoutStartSec=infinity",
-        "Restart=on-failure",
-        "RestartSec=60",
-        "RestartPreventExitStatus=3",  # another machine went on with the run
-    ]
+    push_lines, results_lines = (
+        [
+            f"ExecStartPre={quoted(['/bin/bash', '-c', waits])}",
+            f"ExecStart={quoted(argv)}",
+            "TimeoutStartSec=infinity",
+            "Restart=on-failure",
+            "RestartSec=60",
+            "RestartPreventExitStatus=3",  # another machine went on with the run
+        ]
+        for argv in (push, results)
+    )
     follows = push.index("--follow")
     once = [
         *push[:follows],
@@ -235,6 +240,7 @@ def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[st
             place, "training run", [*run_lines, "TimeoutStopSec=300"]
         ),
         unit_name("push", place.key): unit(place, "results push", push_lines),
+        unit_name("evaluations", place.key): unit(place, "evaluation results", results_lines),
         unit_name("last-push", place.key): unit(place, "last push", last_lines, starts=False),
     }
 
@@ -270,6 +276,13 @@ def main(
     parser.add_argument("--results-bucket", required=True)
     parser.add_argument("--credentials", type=Path, help="the folder of the two credential files")
     parser.add_argument("--generations", type=int, help="end earlier than published")
+    parser.add_argument(
+        "--evaluation-dataset",
+        type=Path,
+        action="append",
+        default=[],
+        help="synthetic teams of an evaluation, also if they are made later; once for each",
+    )
     parser.add_argument("--no-service", action="store_true", help="print the two commands")
     args = parser.parse_args(argv)
     home = Path.home() if home is None else home
@@ -289,12 +302,17 @@ def main(
         fetch(place, args.inputs_bucket, args.manifest_hash, run)
         declare(place)
         begin, push = commands(place, args.results_bucket, args.generations)
+        results = ["push-evaluations", "--run-dir", str(place.run), "--bucket", args.results_bucket]
+        results += ["--follow"]
+        for dataset in args.evaluation_dataset:
+            results += ["--evaluation-dataset", str(root / dataset)]
+        results = place.using("results", RESULTS_COMMAND, *results)
         say(f"{place.key} {restore(place, args.results_bucket, run)}")
         run([*begin, "--check-only"])
         if args.no_service:
-            print(json.dumps({"run": begin, "push": push}))
+            print(json.dumps({"run": begin, "push": push, "evaluations": results}))
             return 0
-        made = units(place, begin, push)
+        made = units(place, begin, push, results)
         serve(home, made, run)
     except Refused as exc:
         say(f"refused: {exc}")

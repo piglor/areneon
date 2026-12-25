@@ -124,14 +124,18 @@ def test_a_state_that_cannot_be_read_is_not_a_running_run(tmp_path: Path) -> Non
 
 
 def test_a_process_counts_only_when_it_is_a_watchdog() -> None:
-    words = [sys.executable, "-c", "input()", "-m", "areneon_ml.loop.watchdog"]
-    with subprocess.Popen(words, stdin=subprocess.PIPE) as child:
-        assert rs.watching(child.pid)
-        child.communicate(b"\n")
-    words = [sys.executable, "-c", "input()", "look-for=areneon_ml.loop.watchdog"]
-    with subprocess.Popen(words, stdin=subprocess.PIPE) as child:
-        assert not rs.watching(child.pid)
-        child.communicate(b"\n")
+    def watched(*words: str) -> bool:
+        # it says a line first: a process that is just starting has no command line for a moment
+        argv = [sys.executable, "-c", "print(flush=True); input()", *words]
+        with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            assert child.stdout is not None
+            child.stdout.readline()
+            found = rs.watching(child.pid)
+            child.communicate(b"\n")
+        return found
+
+    assert watched("-m", "areneon_ml.loop.watchdog")
+    assert not watched("look-for=areneon_ml.loop.watchdog")
     assert not rs.watching(None)
 
 

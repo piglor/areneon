@@ -62,6 +62,7 @@ class BackendEvent(BaseModel):
         "operator_off",
         "arm_single_difference",
         "canary_failure",
+        "host_failure",
         "check_overdue",
         "check_difference",
         "declared",
