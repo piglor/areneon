@@ -63,6 +63,8 @@ export interface ShadowInput {
   ledger: BackendAdmission;
   classes: InteractionClasses;
   rule?: SizeRule;
+  /** The games to replay, when they were drawn elsewhere (a part of a generation replays its games of the generation's one sample); absent, the sample is drawn here. */
+  sample?: readonly string[];
   /** Showdown's replay of one native game from its plan entry with the recorded choices, or `REFERENCE_LIMIT`. */
   replay(id: string): Promise<BattleTrace | typeof REFERENCE_LIMIT>;
   /** The steps the native engine recorded for the game while it was played. */
@@ -93,12 +95,20 @@ export interface ShadowReport {
 /** The id of an attempt's shadow corpus. */
 export const shadowCorpusId = (generation: number, attempt: number): string => `shadow-g${String(generation).padStart(6, "0")}-a${String(attempt).padStart(3, "0")}`;
 
+/** A sample drawn elsewhere, in the games' order: every id one of the games, named once. */
+function givenSample(sample: readonly string[], byId: ReadonlyMap<string, ShadowGame>): string[] {
+  const named = new Set(sample);
+  if (named.size !== sample.length) throw new ShadowError("the given shadow sample names a game twice");
+  if (sample.some((id) => !byId.has(id))) throw new ShadowError("the given shadow sample names a game that is not among the native games");
+  return [...byId.keys()].filter((id) => named.has(id));
+}
+
 /** Replay and compare the sample of `input.games`; null when there are no native games (nothing to check). */
 export async function runShadow(input: ShadowInput): Promise<ShadowReport | null> {
   if (input.games.length === 0) return null;
   if (new Set(input.games.map((g) => g.id)).size !== input.games.length) throw new ShadowError("the generation's native games must have distinct ids");
-  const sample = weightedShadowSample(input.games, input.ledger, input.rule ?? LEVEL_2_RULE, input.routing_format ?? 1);
   const byId = new Map(input.games.map((g) => [g.id, g]));
+  const sample = input.sample === undefined ? weightedShadowSample(input.games, input.ledger, input.rule ?? LEVEL_2_RULE, input.routing_format ?? 1) : givenSample(input.sample, byId);
   const traces: BattleTrace[] = [];
   const limited: string[] = [];
   for (const id of sample) {

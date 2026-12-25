@@ -1568,7 +1568,7 @@ A full audit costs up to about 3 ms of CPU per decision (measured on one PC for 
 it, more on a slower machine) and a sampled one about a thirteenth of that, so each start of the
 driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions, spread over as many audit processes as
 the profile has writers. A start on another
-commit costs five of them, unless only tests or documents changed. Restart a run when you need to, not as a routine.
+commit costs five of them, unless only tests or documents changed. So does a start on another processor model, GPU or driver. Restart a run when you need to, not as a routine.
 
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
