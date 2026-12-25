@@ -304,6 +304,18 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     await goneSoon(seen);
   }, 1_800_000);
 
+  it("gives the same bytes when the process that started the units is killed: they end with it, and a new start plays the generation again", async () => {
+    const orphans = join(dir, "orphan-units");
+    const { ended, seen, units } = await intoSharesOfTwo(orphans);
+    const [launcher] = seen.filter(({ command }) => command.includes("play-generation.ts") && command.includes("--native-units"));
+    expect(units).toHaveLength(2);
+    process.kill((launcher as Seen).pid, "SIGKILL");
+    expect((await ended).code).toBe(4);
+    await goneSoon(seen);
+    await run(orphans, "--native-units", "2");
+    sameRun(orphans);
+  }, 1_800_000);
+
   it("completes the generation on Showdown when the inference service of one unit dies in its share, says so and goes on", async () => {
     const failed = join(dir, "failed-unit");
     const { ended, seen, units } = await intoSharesOfTwo(failed);
