@@ -409,7 +409,8 @@ def test_a_stop_says_loudly_when_no_push_takes_it_off_the_machine(tmp_path: Path
         assert state["push_silent"] == why
         loud = f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}"
         assert (loud in said) == (why is not None)
-        assert ("release" in said[-1]) == (why is not None)
+        assert ("release" in said[-2]) == (why is not None)
+        assert said[-1] == f"watchdog: {watchdog.RENT}"
         accept = "watchdog: to accept this stop and go on, once its cause is dealt with: "
         assert any(line.startswith(accept) for line in said)
 
@@ -424,7 +425,7 @@ def test_the_last_generation_of_a_finished_run_is_judged_too(tmp_path: Path) -> 
     write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
     found, said = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == watchdog.EXIT_STOPPED
-    assert said[-3:-1] == [
+    assert said[-4:-2] == [
         "watchdog: stopping the run at generation 1: forfeits",
         "watchdog: the run ended after forfeits",
     ]
@@ -534,6 +535,8 @@ def start(host: Path, *extra: str, environ: dict[str, str] | None = None) -> int
 
 def test_the_command_runs_the_loop_to_its_end(host: Path) -> None:
     assert start(host, "--forfeit-at", "0") == 0
+    lines = (host / "run.watch" / watchdog.LOG).read_text().splitlines()
+    assert lines[-1].endswith(watchdog.RENT)
     assert (host / "run/generations/g000003").is_dir()
 
 
@@ -1167,3 +1170,16 @@ def test_a_run_without_the_memory_guard_needs_the_watchdogs_own_word(
     assert "--allow-no-memory-guard" in said
     assert start(host, "--no-memory-guard", "--allow-no-memory-guard", "--check-only") == 0
     assert start(host, "--check-only") == 0
+
+
+def test_an_end_from_outside_says_that_the_rent_goes_on(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def killed(*_args: object) -> int | None:
+        raise SystemExit(143)
+
+    monkeypatch.setattr(watchdog, "_once", killed)
+    with pytest.raises(SystemExit) as ended:
+        start(host)
+    assert ended.value.code == 143
+    assert (host / "run.watch" / watchdog.LOG).read_text().strip().endswith(watchdog.RENT)

@@ -187,6 +187,7 @@ ExecStart=%h/areneon/.venv/bin/python -m scripts.start_run <the options above>
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=2 3 20 21
+SuccessExitStatus=143
 TimeoutStopSec=300
 
 [Install]

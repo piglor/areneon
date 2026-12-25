@@ -178,7 +178,13 @@ def quoted(argv: Sequence[str]) -> str:
     return " ".join('"' + "".join(escaped.get(c, c) for c in word) + '"' for word in argv)
 
 
-def unit(place: Place, what: str, lines: Sequence[str]) -> str:
+def unit_name(what: str, key: str) -> str:
+    return f"areneon-{what}-{key}.service"
+
+
+def unit(place: Place, what: str, lines: Sequence[str], *, starts: bool = True) -> str:
+    """The text of a unit; `starts`: with the machine, once it is enabled."""
+    install = ["", "[Install]", "WantedBy=default.target"] if starts else []
     root = str(place.root).replace("%", "%%")
     return "\n".join(
         [
@@ -189,18 +195,18 @@ def unit(place: Place, what: str, lines: Sequence[str]) -> str:
             "[Service]",
             f"WorkingDirectory={root}",
             *lines,
-            "",
-            "[Install]",
-            "WantedBy=default.target",
+            *install,
             "",
         ]
     )
 
 
 def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[str, str]:
-    exits = "RestartPreventExitStatus=2 3 20 21"  # what the watchdog says is never tried again
+    # No end that was meant is taken for a crash: finished (0), ended by `kill` (143), and what the watchdog says is
+    # never tried again. After a restart of the machine the service starts all the same, unless stop_run.py was given.
+    exits = ["RestartPreventExitStatus=2 3 20 21", "SuccessExitStatus=143"]
     waits = f"until [ -e {shlex.quote(str(place.run / 'run-config.json'))} ]; do sleep 5; done"
-    run_lines = [f"ExecStart={quoted(begin)}", "Restart=on-failure", "RestartSec=30", exits]
+    run_lines = [f"ExecStart={quoted(begin)}", "Restart=on-failure", "RestartSec=30", *exits]
     push_lines = [
         f"ExecStartPre={quoted(['/bin/bash', '-c', waits])}",
         f"ExecStart={quoted(push)}",
@@ -209,11 +215,18 @@ def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[st
         "RestartSec=60",
         "RestartPreventExitStatus=3",  # another machine went on with the run
     ]
+    follows = push.index("--follow")
+    once = [
+        *push[:follows],
+        *push[follows + 3 :],
+    ]  # what there is now; scripts/stop_run.py starts it
+    last_lines = ["Type=oneshot", f"ExecStart={quoted(once)}", "TimeoutStartSec=infinity"]
     return {
-        f"areneon-run-{place.key}.service": unit(
+        unit_name("run", place.key): unit(
             place, "training run", [*run_lines, "TimeoutStopSec=300"]
         ),
-        f"areneon-push-{place.key}.service": unit(place, "results push", push_lines),
+        unit_name("push", place.key): unit(place, "results push", push_lines),
+        unit_name("last-push", place.key): unit(place, "last push", last_lines, starts=False),
     }
 
 
@@ -225,8 +238,9 @@ def serve(home: Path, made: Mapping[str, str], run: Run) -> None:
     # They go on without a login, and after a restart. By name: else it asks for a session, and there may be none.
     run(["loginctl", "enable-linger", getpass.getuser()])
     run(["systemctl", "--user", "daemon-reload"])
-    run(["systemctl", "--user", "enable", *made])
-    run(["systemctl", "--user", "restart", "--no-block", *made])
+    begun = [name for name, text in made.items() if "[Install]" in text]
+    run(["systemctl", "--user", "enable", *begun])
+    run(["systemctl", "--user", "restart", "--no-block", *begun])
 
 
 def say(line: str) -> None:
@@ -282,8 +296,9 @@ def main(
         )
         return 1
     say("started. Look at it with `.venv/bin/python -m scripts.run_status`, or")
-    for name in made:
-        say(f"  journalctl --user -u {shlex.quote(name)} -n 20")
+    for what in ("run", "push"):
+        say(f"  journalctl --user -u {shlex.quote(unit_name(what, place.key))} -n 20")
+    say(f"Stop it with `.venv/bin/python -m scripts.stop_run --run-key {shlex.quote(place.key)}`")
     return 0
 
 

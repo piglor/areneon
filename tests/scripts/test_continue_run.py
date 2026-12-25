@@ -146,6 +146,14 @@ def test_the_services_start_again_and_hold_no_secret(tmp_path: Path) -> None:
     assert "with_credentials" not in run
     assert f'"scripts.with_credentials" "{machine.home}/results-{KEY}.env"' in push
     assert MARKER not in run + push
+    assert "SuccessExitStatus=143" in run  # a `kill` of the watchdog is no crash
+    last = (folder / f"areneon-last-push-{KEY}.service").read_text()
+    assert "--follow" not in last
+    assert "--until-generation" not in last
+    assert last.count('"out"') == 1
+    assert "[Install]" not in last  # never by itself
+    started = [words for words in machine.ran if "restart" in words or "enable" in words]
+    assert [len([w for w in words if w.startswith("areneon-")]) for words in started] == [2, 2]
     for text in (run, push):
         assert "Restart=on-failure" in text
         assert "WantedBy=default.target" in text

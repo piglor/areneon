@@ -121,6 +121,8 @@ FINAL = {
     "max_hours": "this run cannot go on: its hours are used up",
     "superseded": "another machine went on with this run: it cannot go on here",
 }
+#: The last line of every end that was meant: the work has ended, the rent has not.
+RENT = "a rented machine goes on costing money until its owner destroys it at the provider"
 #: How much of the run's last line the log and the state repeat.
 FAULT_CHARS = 300
 WATCH = "watch.json"
@@ -470,12 +472,13 @@ def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None
         say(f"watchdog: {FINAL[stop.cause]}")
     else:
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
-    if stop.cause == "superseded":
-        return  # the run is with the other machine: nothing here has to be taken off
-    if (why := push_silence(run_dir, time.time())) is not None:
+    # A run that is with another machine has nothing here to be taken off.
+    if stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
         say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
-        say("watchdog: a rented machine goes on costing money: start the push,")
-        say("watchdog: then ask with `run-archive.ts release` if it may go")
+        say(
+            "watchdog: start the push, then ask with `run-archive.ts release` if the machine may go"
+        )
+    say(f"watchdog: {RENT}")
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -741,6 +744,7 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
     if code == 0:  # finished: asking for it again, or for more generations, is no failed try
         watch.tries = replace(watch.tries, count=0)
         watch._save(code)
+        watch.say(f"watchdog: the run has played all its generations; {RENT}")
     if code in (0, CODE_USAGE, EXIT_STOPPED):
         return code
     run_dir, tries = watch.judge.run_dir, watch.tries
@@ -892,13 +896,19 @@ def main(
             say = _speaker(watch_dir(run_dir) / LOG)
 
             with _signals():
-                while True:
-                    code = _once(run_dir, args, rest, command, env, checked, say)
-                    if code is not None:
-                        return code
+                try:
+                    while True:
+                        code = _once(run_dir, args, rest, command, env, checked, say)
+                        if code is not None:
+                            return code
+                except SystemExit:  # SIGTERM: somebody ended the run
+                    say(f"watchdog: ended from outside; {RENT}")
+                    raise
     except (PreflightError, PruneError) as exc:
         for line in str(exc).splitlines():
             print(f"watchdog: refused: {line}", file=sys.stderr)
+        if not args.check_only:
+            print(f"watchdog: {RENT}", file=sys.stderr)
         return EXIT_REFUSED
 
 
