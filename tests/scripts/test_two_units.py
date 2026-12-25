@@ -322,6 +322,21 @@ def test_the_check_of_each_new_pair_of_checkpoints_stays_in_the_generations_time
     watch.spans = [st.Span(*mark) for mark in marks]
     found = tu.read_unit(unit, watch, tu.PlayThread(unit.stage.ctx.config), 0)
     assert found["full_check_seconds"] == found["full_check_of_the_run_seconds"] == 3
+    assert found["settings"] == "colab-l4-v3"
+    assert found["all_phases"] == {
+        "cold": {"play/native_generation": 10.0},
+        "warm": {
+            "play/native_generation": 80.0,
+            "service/gate_cross": 2.0,
+            "service/gate_rinv": 3.0,
+        },
+    }
+
+
+def test_a_phase_that_comes_twice_is_added_up() -> None:
+    spans = [st.Span("standing", "build", 0.0, 14.0), st.Span("standing", "build", 20.0, 21.5)]
+    assert tu.seconds_by_phase(spans, 0.0, 30.0) == {"standing/build": 15.5}
+    assert tu.seconds_by_phase(spans, 14.0, 30.0) == {"standing/build": 1.5}
 
 
 @pytest.mark.parametrize(
@@ -606,6 +621,116 @@ def test_the_pair_is_repeated_only_when_its_gain_cannot_be_read(
         assert (one.store.load("pair-again") is not None) is again
 
 
+def _measured(peak: int, answers: str = "a", total: int = 22_000) -> dict[str, Any]:
+    return {"peak_mib": peak, "total_mib": total, "answers": answers, "repeats": True}
+
+
+@pytest.mark.parametrize(
+    ("usual", "largest", "first", "fit"),
+    [
+        (_measured(15_000), _measured(9_000), True, True),
+        (_measured(15_000), _measured(12_000), True, False),
+        (_measured(15_000), _measured(9_000, "b"), False, False),
+        (_measured(10_000), _measured(11_000), False, True),
+        ({"answers": "a", "repeats": True}, {"answers": "a", "repeats": True}, True, None),
+        ({"answers": "a", "repeats": True}, {"answers": "a", "repeats": False}, False, None),
+    ],
+)
+def test_the_largest_batches_go_first_when_that_needs_less_and_changes_no_answer(
+    usual: dict[str, Any], largest: dict[str, Any], first: bool, fit: bool | None
+) -> None:
+    found = tu.service_reading(usual, largest)
+    assert (found["largest_first"], found["two_fit"]) == (first, fit)
+
+
+def _with_service(one: tu.Session, tmp_path: Path, measure: Callable[..., Any]) -> tu.Session:
+    one.root, one.config = tmp_path, CONFIG
+    one.installed = st.Installed(tmp_path, tmp_path, tmp_path)
+    one.measure = measure
+    return one
+
+
+@pytest.mark.parametrize("peak", [9_000, 12_000])
+def test_the_pair_is_played_only_when_two_services_fit(
+    session: Callable[..., tu.Session], tmp_path: Path, peak: int
+) -> None:
+    asked: list[bool] = []
+
+    def measure(_root: Path, _config: Path, _out: Path, *, largest_first: bool, cpu: bool) -> Any:
+        asked.append(largest_first)
+        assert not cpu
+        return _measured(peak if largest_first else 15_000)
+
+    player = Player(_steps())
+    one = _with_service(session(player), tmp_path, measure)
+    one.run_all()
+    one.run_all()
+    assert asked == [False, True], "measured once"
+    assert one.service()["largest_first"] is True
+    result = tu.block(one)
+    assert result["service_memory"]["largest"]["peak_mib"] == peak
+    if peak == 9_000:
+        assert player.played == DECLARED["order"]
+    else:
+        assert player.played == [step for step in DECLARED["order"] if step != "pair"]
+        assert "2 x 12000 MiB" in result["without_result"]["pair"]["void"]
+
+
+def test_a_check_of_the_service_that_fails_stops_nothing(
+    session: Callable[..., tu.Session], tmp_path: Path
+) -> None:
+    def measure(*_: Any, **__: Any) -> Any:
+        raise st.CommandFailed("the service's memory", 1, 2.0, "CUDA out of memory")
+
+    player = Player(_steps())
+    one = _with_service(session(player), tmp_path, measure)
+    one.run_all()
+    assert player.played == DECLARED["order"] and one.service() == {}
+    assert "out of memory" in tu.block(one)["service_memory"]["void"]
+
+
+def test_the_check_runs_the_script_and_keeps_its_log(tmp_path: Path) -> None:
+    python = tmp_path / ".tmp/gpu-venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(
+        f"#!{sys.executable}\nimport json, sys\nprint('said')\n"
+        "open(sys.argv[3], 'w').write(json.dumps(sys.argv[1:]))\n"
+    )
+    python.chmod(0o755)
+    active = tmp_path / base.ACTIVE_REGULATION
+    active.parent.mkdir(parents=True)
+    active.write_text((ROOT / base.ACTIVE_REGULATION).read_text())
+    told = {}
+    for first, cpu in ((False, False), (True, True)):
+        out = tmp_path / f"{first}.json"
+        told[first] = tu.measure_service(
+            tmp_path, tmp_path / "c.json", out, largest_first=first, cpu=cpu
+        )
+    assert told[False][:2] == ["-m", "scripts.service_memory"]
+    assert "--largest-first" not in told[False] and "--rows" not in told[False]
+    assert told[True][-5:] == ["--largest-first", "--device", "cpu", "--rows", "1"]
+    assert (tmp_path / st.SERVICE_LOG).read_text().count("said") == 2
+
+
+def test_the_logs_of_a_step_without_a_result_come_back_with_the_results(
+    session: Callable[..., tu.Session], tmp_path: Path
+) -> None:
+    steps = _steps()
+    steps["pair"] = {"units": [{"name": "pair-2", "void": "x"}], "void": "pair-2: x"}
+    one = session(Player(steps))
+    one.root = tmp_path
+    for name in ("pair-2/out/pair-2/launcher.log", "pair-1/gpu-memory.csv"):
+        log = tmp_path / f".tmp/speed-test-two-units-{name}"
+        log.parent.mkdir(parents=True)
+        log.write_text("all of it")
+    one.run_all()
+    kept = one.store.directory / "void-pair-logs"
+    assert sorted(p.name for p in kept.rglob("*") if p.is_file()) == [
+        "gpu-memory.csv",
+        "launcher.log",
+    ]
+
+
 def test_nothing_is_played_before_the_install(tmp_path: Path) -> None:
     one = tu.Session(ROOT, DECLARED, st.Store(tmp_path))
     with pytest.raises(tu.Refused, match="nothing is installed"):
@@ -653,6 +778,8 @@ def test_the_units_of_a_step_get_a_stage_a_copy_and_a_share_of_the_processors(
     for unit in (*pair, half):
         tu.require_copy(unit.stage.ctx.run_dir, unit.config)
         assert unit.stage.ctx.env == {"A": "b", st.REGIMES_ENV: "together"}
+    one.store.save(tu.SERVICE, {"reading": {"largest_first": True}})
+    assert one.units("half")[0].stage.ctx.env[tu.LARGEST_FIRST_ENV] == "1"
     late = tu.Session(
         tmp_path / "x", DECLARED, one.store, installed, CONFIG, deadline=0, clock=lambda: 1.0
     )
