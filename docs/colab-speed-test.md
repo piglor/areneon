@@ -39,7 +39,7 @@ measured.
 | --- | --- | --- |
 | `SMOKE_ONLY` | `False` | stop after the smoke |
 | `USE_DRIVE` | `True` | keep each finished run in `MyDrive/areneon-speed-test`, so a later session goes on |
-| `MAX_HOURS` | `4.0` | nothing starts that would finish later than this; one hour after it the runtime is ended, once Drive has the results |
+| `MAX_HOURS` | `4.0` | nothing starts that would finish later than this; one hour after it the result so far is printed and the runtime is ended, once Drive has the results or has not answered for 20 minutes |
 | `DISCONNECT_AT_END` | `True` | end the runtime once the result is in Drive, so it stops costing units |
 
 ## What it plays

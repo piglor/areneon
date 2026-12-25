@@ -281,7 +281,7 @@ def _guard(tmp: Path, **changed: Any) -> dict[str, Any]:
     names: dict[str, Any] = {
         "contextlib": contextlib,
         "traceback": traceback,
-        "time": time,
+        "time": types.SimpleNamespace(strftime=time.strftime, sleep=lambda _s: None),
         "st": st,
         "HERE": tmp,
         "root": tmp,
@@ -291,7 +291,8 @@ def _guard(tmp: Path, **changed: Any) -> dict[str, Any]:
         "failure": {},
         **changed,
     }
-    names["keep_failure"] = _own("keep_failure", **names)
+    names["note_failure"] = _own("note_failure", **names)
+    names["keep_logs"] = _own("keep_logs", **names)
     return names | {"step": _own("step", **names)}
 
 
@@ -309,19 +310,37 @@ def test_a_failing_step_is_written_down_and_does_not_stop_the_notebook(tmp_path:
         raise KeyboardInterrupt
 
 
-def test_a_failure_that_cannot_be_saved_is_still_written_down(
+def test_logs_drive_does_not_take_are_tried_again_and_never_cost_the_reason(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def full(*_: Any) -> None:
-        raise OSError("Drive is full")
+    tries: list[int] = []
 
-    monkeypatch.setattr(st, "keep_evidence", full)
+    def busy(*_: Any) -> list[str]:
+        tries.append(1)
+        if len(tries) in (1, 3, 4, 5, 6):
+            raise OSError("Drive is busy")
+        return ["a.log"]
+
+    monkeypatch.setattr(st, "keep_evidence", busy)
     names = _guard(tmp_path)
     with names["step"]("the runs"):
         raise ValueError("no luck")
-    assert names["failures"] == ["the runs: ValueError: no luck"]
-    assert names["failure"]["reason"] == "no luck"
-    assert "could be saved: Drive is full" in capsys.readouterr().out
+    assert names["failure"]["files_kept"] == ["a.log"] and len(tries) == 2
+    never = _guard(tmp_path)
+    with never["step"]("the runs"):
+        raise ValueError("no luck")
+    assert len(tries) == 6, "four times, then the test goes on"
+    assert never["failures"] == ["the runs: ValueError: no luck"]
+    assert never["failure"]["reason"] == "no luck" and "files_kept" not in never["failure"]
+    assert "could not all be saved: Drive is busy" in capsys.readouterr().out
+
+    def unreadable(*_: Any) -> None:
+        raise OSError("no such disk")
+
+    monkeypatch.setattr(st, "failure_facts", unreadable)
+    with never["step"]("the last run"):
+        raise ValueError("again")
+    assert never["failures"][1:] == ["the last run: ValueError: again"]
 
 
 def test_the_block_says_why_the_training_loop_failed_and_the_logs_outlive_the_clean_up(
@@ -559,42 +578,80 @@ def test_the_notes_say_what_the_interval_covers_and_warn_of_stolen_time() -> Non
     assert notes({"ratio": {"warm": {"pairs": 1}}, "pairs": pairs[:1]}, []) == []
 
 
-def _time_is_up(tmp: Path, colab: Colab, *, in_drive: bool, smoke_only: bool = False) -> None:
+def _time_is_up(tmp: Path, colab: Colab, **changed: Any) -> dict[str, Any]:
+    failure: dict[str, Any] = {}
     names = {
         "MAX_HOURS": 3.0,
-        "SMOKE_ONLY": smoke_only,
+        "SMOKE_ONLY": False,
         "COMMIT": "c",
-        "in_drive": in_drive,
+        "in_drive": True,
         "store": st.Store(tmp),
         "plan": json.loads((ROOT / st.PLAN).read_text()),
         "st": st,
         "np": np,
         "drive": colab,
         "end": colab.unassign,
-        "failure": {},
-        "keep_failure": lambda stage, exc: colab.did.append(f"kept {stage}: {exc}"),
+        "threading": types.SimpleNamespace(Timer=colab.timer),
+        "failures": [],
+        "failure": failure,
+        "note_failure": lambda stage, exc: failure.update(stage=stage, reason=str(exc)),
+        "keep_logs": lambda: colab.did.append("logs"),
+        **changed,
     }
     _own("time_is_up", **names)()
+    return names
 
 
 def test_the_last_resort_ends_the_runtime_only_after_drive_has_the_results(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     good = Colab()
-    _time_is_up(tmp_path, good, in_drive=True)
-    assert good.did == ["kept full: the time limit", "flush 10", "end"]
-    assert json.loads((tmp_path / "result.json").read_text())["stopped_by"] == "the time limit"
-    assert "COSTS UNITS" not in capsys.readouterr().out
+    _time_is_up(tmp_path, good)
+    assert good.did == ["timer 20", "logs", "flush 10", "end"]
+    saved = json.loads((tmp_path / "result.json").read_text())
+    assert saved["stopped_by"] == "the time limit"
+    assert saved["failure"] == {"stage": "full", "reason": "the time limit"}
+    out = capsys.readouterr().out
+    assert "RESULT SO FAR BEGIN" in out and "COSTS UNITS" not in out
     for colab, in_drive in ((Colab(flush=TimeoutError("slow")), True), (Colab(), False)):
         _time_is_up(tmp_path, colab, in_drive=in_drive)
-        assert "end" not in colab.did
+        assert "end" not in colab.did and not colab.pending, "it stays for the owner to copy from"
         out = capsys.readouterr().out
         assert (
             "RESULT SO FAR BEGIN" in out and "THE RUNTIME IS STILL RUNNING AND COSTS UNITS" in out
         )
     smoke = Colab()
-    _time_is_up(tmp_path, smoke, in_drive=False, smoke_only=True)
+    _time_is_up(tmp_path, smoke, in_drive=False, SMOKE_ONLY=True)
     assert smoke.did == ["end"], "a smoke measured nothing that could be lost"
+
+
+def test_a_drive_that_never_answers_cannot_keep_the_runtime_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    colab = Colab()
+
+    class StillHanging(BaseException):
+        """Stands in for a call that does not return."""
+
+    def hang() -> None:
+        assert "RESULT SO FAR END" in capsys.readouterr().out, "the block comes before Drive"
+        raise StillHanging
+
+    with pytest.raises(StillHanging):
+        _time_is_up(tmp_path, colab, keep_logs=hang)
+    assert colab.did == ["timer 20"]
+    [ends] = colab.pending.values()
+    ends()
+    assert colab.did == ["timer 20", "end"]
+
+
+def test_the_time_limit_does_not_replace_an_earlier_failure(tmp_path: Path) -> None:
+    colab = Colab()
+    first = {"reason": "the learner ran out of memory"}
+    _time_is_up(tmp_path, colab, failures=["the training loop: x"], failure=first)
+    saved = json.loads((tmp_path / "result.json").read_text())
+    assert saved["stopped_by"] == "the time limit; before it: the training loop: x"
+    assert saved["failure"] == first and "logs" not in colab.did
 
 
 def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
