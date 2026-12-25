@@ -276,6 +276,40 @@ def test_the_devices_memory_is_recorded_for_a_cuda_learner() -> None:
         read_run_metrics({**cpu, "device_memory_at_end": found}, tiny_config(), 1)
 
 
+PASSES = {
+    "store": "held",
+    "passes": 4,
+    "candidates": 40,
+    "padded_candidates": 90,
+    "width_median": 9,
+    "width_max": 20,
+    "mean_median": 7,
+    "mean_max": 8,
+}
+
+
+def test_what_the_learners_passes_held_is_recorded_when_given() -> None:
+    record = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(passes={"battle": PASSES}))
+    assert record["learner_passes"] == {"battle": PASSES}
+    assert read_run_metrics(record, tiny_config(), 1) == record
+    nothing: tuple[dict[str, Any] | None, ...] = (None, {})  # generation 0 trains nothing
+    for passes in nothing:
+        plain = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(passes=passes))
+        assert plain == build_metrics(tiny_config(), 1, {}, Counts(), Peaks())
+        assert "learner_passes" not in plain
+    smaller = {"battle": {**PASSES, "padded_candidates": 39}}
+    with pytest.raises(MetricsError, match="padding cannot"):
+        read_run_metrics({**record, "learner_passes": smaller}, tiny_config(), 1)
+
+
+def test_the_driver_records_the_learners_passes(tmp_path: Path) -> None:
+    timed_loop(tmp_path).run(1)
+    metrics = [layout.read_json(p) for p in sorted((tmp_path / "metrics").glob("g*.json"))]
+    assert "learner_passes" not in metrics[0]
+    assert metrics[1]["learner_passes"]["battle"]["store"] == "off"
+    read_run_metrics(metrics[1], tiny_config(), 1)
+
+
 def test_the_driver_records_the_resident_sets_the_simulator_side_reports(tmp_path: Path) -> None:
     loop = timed_loop(tmp_path)
     loop.rss_source = lambda: 123

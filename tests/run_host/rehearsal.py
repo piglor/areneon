@@ -15,7 +15,9 @@ names:
    slim pull elsewhere gives back the same records;
 7. a second run is published with the way it is started, and ``scripts/continue_run.py`` starts it.
    Its machine is lost: everything of it is killed and deleted. The same command goes on from the
-   stand-in bucket to the last generation. Then the first machine comes back, and is refused.
+   stand-in bucket to the last generation. Then the first machine comes back: the command refuses
+   to go on there, and its old push and run, started again as a restart would, end themselves
+   without a change to the bucket;
 8. ``systemd`` only, on the first machine of that second run: its watchdog is killed as in a crash,
    and the service starts it again. Its watchdog is ended by ``kill``, the run by
    ``scripts/stop_run.py``, and at the end the run finishes: each time nothing starts again for
@@ -436,6 +438,8 @@ class Machine:
         self.children = []
         until("nothing of the lost machine runs", lambda: processes(LEFT) == [], 60)
         put_aside("old")
+        if not self.services:
+            self.run.parent.rmdir()  # a machine just set up does not have it
         shutil.rmtree(ROOT / ".tmp/inputs" / MOVED)
 
 
@@ -547,11 +551,15 @@ def crash_and_stops(machine: Machine) -> None:
 def finished_stays_finished(machine: Machine) -> None:
     """Its services are enabled still, so they look once after a restart of the machine."""
     stays_quiet("the run is finished", machine.units())
-    bucket = sorted((FILES / "bucket").rglob("*"))
+    bucket = set((FILES / "bucket").rglob("*"))
     restart_manager(KEY, machine.key)
     until("both services ended again", lambda: ended_with(machine.units(), ["0", "0"]))
     stays_quiet("the run is finished, and the machine restarted", machine.units())
-    assert sorted((FILES / "bucket").rglob("*")) == bucket
+    now = set((FILES / "bucket").rglob("*"))
+    # A push that ended before the watchdog judged the last generation stores that now.
+    new = [path.relative_to(FILES / "bucket").as_posix() for path in now - bucket]
+    if bucket - now or len(new) > 1 or any("/watch/" not in path for path in new):
+        raise SystemExit(f"rehearsal: a finished run changed the bucket: {new}")
     machine.stop()  # the files of the first machine come here next
 
 
@@ -562,7 +570,13 @@ def put_aside(name: str) -> None:
 
 
 def moved(services: bool) -> None:
+    if not services:  # with services the first run's own still starts from there
+        RUN.parent.rename(FILES / "first-runs")
     machine = Machine(MOVED, services)
+    machine.argv.append("--no-service")
+    old = json.loads(machine.ask().stdout)
+    if services:
+        machine.argv.pop()
     assert "starts from the beginning" in machine.go()
     if services:
         crash_and_stops(machine)
@@ -583,7 +597,25 @@ def moved(services: bool) -> None:
     late = machine.ask()
     if late.returncode != 2 or "another machine went on with it" not in late.stderr:
         raise SystemExit("rehearsal: the first machine was not refused when it came back")
-    say("a new machine ended the run, and the first one was refused when it came back")
+    comes_back(old, {**os.environ, **machine.bucket})
+    if services:
+        machine.stop()  # its last push is refused, which must not keep the machine rented
+    say("a new machine ended the run, and the first one ended itself when it came back")
+
+
+def comes_back(old: dict[str, list[str]], env: dict[str, str]) -> None:
+    """The first machine's own two commands, as a restart of it would give them."""
+    before = sorted((FILES / "bucket").rglob("*"))
+    push = subprocess.run(old["push"], check=False, env=env, capture_output=True, text=True)
+    if push.returncode != 3 or "superseded" not in push.stderr:
+        raise SystemExit(f"rehearsal: the old push did not end itself: {push.stderr}")
+    run = subprocess.run(old["run"], check=False, env=env, capture_output=True, text=True)
+    say(f"the old run ended with {run.returncode}:\n{run.stderr[-500:]}")
+    stop = json.loads(Path(f"{run_dir(MOVED)}.watch/stop.json").read_text())
+    if run.returncode != 20 or stop["cause"] != "superseded":
+        raise SystemExit("rehearsal: the old run did not end itself")
+    until("nothing of the old run is left", lambda: processes(LEFT) == [], 60)
+    assert sorted((FILES / "bucket").rglob("*")) == before
 
 
 def main() -> int:
