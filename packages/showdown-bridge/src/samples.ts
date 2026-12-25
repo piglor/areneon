@@ -1210,6 +1210,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       const loaded = { missing: 9, unfinished: 2, changed: 0, refused: 0, limit: 0, worker: 1, apart: 0 };
       r.early_load = { episodes: 1280, used: 1268, loaded, held_bytes: 764_411_904, limit_bytes: 4_294_967_296, workers: 4, cpu_ms: 151_000 };
     }),
+    "run-metrics/learner-shared-parts": runMetricsWith((r) => (r.learner_shared_parts = true)),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
     "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
@@ -1768,6 +1769,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/learner-passes-unknown-store": runMetricsWith((r) => {
       r.learner_passes = { battle: { store: "maybe", passes: 1, candidates: 1, padded_candidates: 1, width_median: 1, width_max: 1, mean_median: 1, mean_max: 1 } };
     }),
+    "run-metrics/learner-shared-parts-false": runMetricsWith((r) => ((r as { learner_shared_parts?: boolean }).learner_shared_parts = false)),
     "run-metrics/early-load-no-reasons": runMetricsWith((r) => (r.early_load = { episodes: 2, used: 1, held_bytes: 1, limit_bytes: 1, workers: 1, cpu_ms: 1 })),
     "run-metrics/profile-unknown-field": runMetricsWith((r) => (r.profile = { ...profileSample(), kernel: 1 })),
     "run-metrics/profile-fractional-ms": runMetricsWith((r) => {
