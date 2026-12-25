@@ -57,10 +57,10 @@ jobs:
           # one more cell before the last one, which deletes everything: it keeps the records the figures were read from
           jq '.cells |= (.[:7] + [{cell_type: "code", source: [
             "for kept in (root / \".tmp\").glob(\"speed-test-two-units-*/**/*.json*\"):\n",
-            "    if not {\"episodes\", \"work\"} & set(kept.parts):\n",
-            "        to = HERE / \"records\" / kept.relative_to(root / \".tmp\")\n",
-            "        to.parent.mkdir(parents=True, exist_ok=True)\n",
-            "        to.write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
+            "    name = kept.relative_to(root / \".tmp\")\n",
+            "    if not {\"episodes\", \"work\"} & set(name.parts):\n",
+            "        (HERE / \"records\" / name).parent.mkdir(parents=True, exist_ok=True)\n",
+            "        (HERE / \"records\" / name).write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
           NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
           jq -e '.smoke and .finished and .regimes == "apart" and .without_result == {} and (has("stopped_by") | not)' first.json
@@ -119,5 +119,5 @@ jobs:
         with:
           name: two-units-records
           path: ${{ runner.temp }}/runtime/records
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 7
