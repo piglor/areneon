@@ -11,8 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
-        script: [crowd]
+        include:
+          - { part: 0, script: grid }
+          - { part: 0, script: qgrid }
+          - { part: 0, script: crowd }
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -79,9 +81,12 @@ jobs:
           mkdir -p out
           export FORK=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MOD="$PWD/.tmp/ninjask" PY="$(command -v python3)" TRIES=8 AIM=3 ROUND="$(jq -er .round spike-tie/run.json)"
           pids=()
+          export PROBE="$MOD/target/release/ninjask-probe" PROBE_DEX="$MOD/data/format/gen9championsvgc2026regmd.json"
+          unset AIM
           for k in 0 1 2 3; do
-            n=$((PART * 4 + k))
-            SECS=$([ "$SCRIPT" = crowd ] && echo 6600 || echo 18000) node --max-old-space-size=3000 spike-tie/$SCRIPT.mjs $n/12 out/tie-$n.json > out/tie-$n.log 2>&1 & pids+=($!)
+            [ "$SCRIPT" = grid ] || export ORDER=
+            [ "$SCRIPT" = qgrid ] || export ORDER="out/order-$SCRIPT-$k.json"
+            SECS=$([ "$SCRIPT" = crowd ] && echo 3000 || echo 18000) SEED="$((ROUND * 1000 + k))" node --max-old-space-size=3000 spike-tie/$SCRIPT.mjs $k/4 out/$SCRIPT-$k.json > out/$SCRIPT-$k.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
           grep -h "^END\|^DIFF\|Error" out/*.log | head -100 || true
