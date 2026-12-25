@@ -147,6 +147,8 @@ def test_the_services_start_again_and_hold_no_secret(tmp_path: Path) -> None:
     assert "with_credentials" not in run
     assert f'"scripts.with_credentials" "{machine.home}/results-{KEY}.env"' in push
     assert MARKER not in run + push
+    assert "OOMPolicy=continue" in run  # else a run short of memory is ended as if by its owner
+    assert "OOMPolicy=continue" in (cr.ROOT / "docs/run-watchdog.md").read_text()
     assert "SuccessExitStatus=143" in run  # a `kill` of the watchdog is no crash
     last = (folder / f"areneon-last-push-{KEY}.service").read_text()
     assert "--follow" not in last

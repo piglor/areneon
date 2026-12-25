@@ -135,6 +135,18 @@ describe("the results archive command", () => {
     expect(said.at(-1)).toContain('"confirmed_generation":2');
   });
 
+  it("stores a last generation without metrics in one push only when the watched run has ended", async () => {
+    const dir = makeRun(root, 1);
+    commit(dir, 1, { metrics: false });
+    expect(await cli(args("push", dir))).toBe(0); // nobody knows whether this run has ended
+    expect(said.at(-1)).toContain('"confirmed_generation":0');
+    put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 } }));
+    expect(await cli(args("push", dir), { alive: (pid) => pid === 12 })).toBe(0);
+    expect(said.at(-1)).toContain('"confirmed_generation":0');
+    expect(await cli(args("push", dir))).toBe(0);
+    expect(said.at(-1)).toContain('"confirmed_generation":1');
+  });
+
   it("tries again while the run's records are being changed", async () => {
     const dir = makeRun(root, 1);
     put(dir, "native/.own-model-check-next.json", "{}");
