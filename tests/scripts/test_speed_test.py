@@ -523,6 +523,13 @@ def test_the_checkpoint_step_is_sized_to_the_machine(tmp_path: Path) -> None:
     assert step.argv[step.argv.index("--generations") + 1] == "2"
 
 
+def test_the_two_checks_of_a_generation_run_at_once_only_when_asked(tmp_path: Path) -> None:
+    assert "--parallel-checks" not in st.checkpoint_step(stage(tmp_path)).argv
+    for cpu in (False, True):
+        asked = replace(stage(tmp_path, cpu=cpu), parallel_checks=True)
+        assert st.checkpoint_step(asked).argv.count("--parallel-checks") == 1
+
+
 def test_the_training_loop_is_never_started_as_an_unaudited_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1121,6 +1128,8 @@ def test_the_training_loop_is_watched_phase_by_phase(tmp_path: Path) -> None:
     assert [list(g) for g in facts["phases"]] == [["play", "train", "seal"]]
     assert [list(g) for g in facts["play_phases"]] == [["wave", "native_generation"]]
     assert facts["load_seconds"] == [{"validate": 1.0, "encode": 1.0}]
+    assert facts["parallel_checks"] is False
+    assert st.train(replace(made, parallel_checks=True), loop)["parallel_checks"] is True
 
 
 def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
