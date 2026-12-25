@@ -2,12 +2,12 @@
 // then draws which one runs first, so a missing or an extra draw moves every random number after it, and a handler that is left out shows
 // nothing else. Random teams rarely have two holders of the same Speed. Here all four leads have it: their Speed points are chosen for that,
 // nobody has an item or an order that changes it, and each side leads with what brings the two handlers (an ability, an item, or a move that
-// starts a condition). The pairs are a reviewed list (`config/differential/equal-handler-pairs.v2.json`); one that no team can have is in it
+// starts a condition). The pairs are a reviewed list (`config/differential/equal-handler-pairs.v3.json`); one that was never shown to meet is in it
 // with the reason. Whether a battle reached its pair is asked of the engine itself: the battle is played again from its trace, and the
 // handlers it collects for the event are read (`readEqualPair`).
 //
 // Some pairs need more than two holders that meet: an ability passed on first, a Pokemon that is frozen, a switch at the right time. For each of
-// these a battle is written by hand (`config/differential/equal-handler-recipes.v2.json`): the leads, those that wait, and the choices of the
+// these a battle is written by hand (`config/differential/equal-handler-recipes.v3.json`): the leads, those that wait, and the choices of the
 // first turns. After these turns the players go on as in the other battles.
 //
 // The same leads serve one more question: what an ability or item does after its holder's own move when that move, or the answer to it, has
@@ -19,8 +19,8 @@ import { type Actor, type Engine, type PokemonSet, randomBelow } from "@areneon/
 import type { Roster, SourceDex, SourceMove } from "./differential-changed-source.ts";
 import { fallenParts } from "./differential-fallen.ts";
 
-export const EQUAL_RECIPES_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-recipes.v2.json");
-export const EQUAL_PAIRS_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-pairs.v2.json");
+export const EQUAL_RECIPES_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-recipes.v3.json");
+export const EQUAL_PAIRS_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-pairs.v3.json");
 
 /** What brings a handler: one of the three. */
 export interface Bringer {
@@ -55,7 +55,7 @@ export interface Recipe {
 }
 export interface EqualPairs {
   pairs: EqualPair[];
-  /** The pairs that cannot meet, by name, with the reason. */
+  /** The pairs that no battle showed together, by name, with what was tried. */
   apart: Record<string, string>;
 }
 

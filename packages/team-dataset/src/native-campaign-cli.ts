@@ -11,7 +11,7 @@
 //          corpus (natural-seed), and a counts report with the f estimate (in-sample). With --targeted-shards T.jsonl,... --targeted-battles M the
 //          targeted battles are one more regression corpus; a scripted corpus of 20,000 battles or more is refused without them. A
 //          combination reached fewer than five times is in the report with its count, and with its reason if the engine or the reviewed file has one.
-//   shard --targeted ... the same command for the targeted battles: battle i is made for combination i mod N of config/differential/targeted-interactions.v4.json.
+//   shard --targeted ... the same command for the targeted battles: battle i is made for combination i mod N of config/differential/targeted-interactions.v5.json.
 //          Shard K/S holds the combinations K, K+S, ...; each is played until five of its battles reached it, or its battles below --battles run out.
 //   coverage --fork-commit SHA --shards T.jsonl,... --battles M --out COVERAGE.json
 //          the targeted battles alone: their differences, and per combination how many battles were drawn, reached it, and saw the reactor act between two hits.
@@ -502,9 +502,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     if (mode === "ledger") assertTargetedEnough(coverage, wanted);
     const reRecorded = await reRecordAll(lines, wanted, targeted.record);
     const { corpus } = targetedCorpus({ fork_commit: fork, pool_hash: source.pool_hash, list_sha256: (targeted.source.targeted as { list_sha256: string }).list_sha256, reasons_sha256, lines, classes, verify: battleVerifier(targeted.source, pool, targeted.expected), verifyUnplayable: unplayableVerifier(targeted.source, reRecorded) });
-    const { rows, impossible, short, ...counts } = coverage;
-    const summary = { ...(targeted.source.targeted as object), battles: corpus.battles, steps: corpus.steps, differences: corpus.differences.length, first_differences: corpus.differences.slice(0, 20), unplayable_battles: unplayableBattles(lines, wanted), ...counts, short: short.length, short_without_reason: short.filter((s) => s.reason === undefined).length, reasons_sha256, impossible: impossible.length, coverage_sha256: sha256Jcs(coverage as unknown as Json) };
-    return { corpus, coverage: { ...counts, short, impossible, rows }, summary };
+    const { rows, impossible, not_shown, short, ...counts } = coverage;
+    const summary = { ...(targeted.source.targeted as object), battles: corpus.battles, steps: corpus.steps, differences: corpus.differences.length, first_differences: corpus.differences.slice(0, 20), unplayable_battles: unplayableBattles(lines, wanted), ...counts, short: short.length, short_without_reason: short.filter((s) => s.reason === undefined).length, reasons_sha256, impossible: impossible.length, not_shown: not_shown.length, coverage_sha256: sha256Jcs(coverage as unknown as Json) };
+    return { corpus, coverage: { ...counts, short, impossible, not_shown, rows }, summary };
   };
   if (mode === "coverage") {
     const { coverage, summary } = await targetedFrom(values.shards as string, battles);
