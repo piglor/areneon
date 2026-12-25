@@ -905,6 +905,8 @@ class Loop:
             standing["threads"] = self.native.threads
         if self.native.profile is not None and self.native.profile.writers is not None:
             standing["writers"] = self.native.profile.writers
+        if self.native.parallel_checks:
+            standing["parallel_checks"] = True
         if self.native.programs is not None:
             before = self._programs
             try:

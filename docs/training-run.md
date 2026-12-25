@@ -1575,6 +1575,12 @@ a resume included, is the full one.
 - **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
   `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
   `--switch-native-profile`.
+- **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
+  a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
+  anything of the generation is kept or trained on, and the result is the same. It is off by default, because nobody has
+  measured yet how much the two slow each other down. To measure it, name a file in `ARENEON_PHASE_LOG` and compare the
+  phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
+  and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
