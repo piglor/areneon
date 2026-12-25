@@ -75,7 +75,12 @@ describe("the results archive command", () => {
     };
     expect(await cli(args("push", dir, "--follow", "--until-generation", "5"), { sleep: replaced })).toBe(3);
     commit(dir, 1);
-    rmSync(`${dir}.claim.json`); // a third machine, replaced while a part of generation 1 is on its way
+    rmSync(`${dir}.claim.json`);
+    for (const command of ["push", "release"]) {
+      expect(await cli(args(command, dir))).toBe(1); // a copy of the run that nobody claimed for
+      expect(said.at(-1)).toContain("not_claimed");
+    }
+    expect(await cli(["claim", "--run-dir", inputs, "--for", dir, "--bucket", BUCKET])).toBe(0); // a third machine, replaced while a part of generation 1 is on its way
     removeDir(join(root, "elsewhere.claim.json"));
     const busy = Object.assign(Object.create(store) as InMemoryObjectStore, {
       list: (prefix: string) => store.list(prefix),

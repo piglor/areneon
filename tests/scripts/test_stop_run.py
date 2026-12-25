@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,8 +18,10 @@ RUN, PUSH, RESULTS, LAST = (
 
 
 class Systemd:
-    def __init__(self, home: Path, *, state: str = "inactive", fails: str = "") -> None:
-        self.home, self.state, self.fails = home, state, fails
+    def __init__(
+        self, home: Path, *, state: str = "inactive", fails: str = "", code: int = 1
+    ) -> None:
+        self.home, self.state, self.fails, self.code = home, state, fails, code
         self.ran: list[list[str]] = []
         folder = home / cr.UNITS
         folder.mkdir(parents=True)
@@ -28,6 +31,8 @@ class Systemd:
         self.ran.append(list(argv[2:]))
         if self.fails in argv:
             raise cr.Failed
+        if "--property=ExecMainStatus" in argv:
+            return f"{self.code}\n"
         return f"{self.state}\n\ninactive\n" if "show" in argv else ""
 
     def stop(self) -> int:
@@ -51,7 +56,7 @@ def test_the_run_ends_for_good_before_the_rest_is_stored(
 
 @pytest.mark.parametrize("change", [{"fails": "disable"}, {"fails": "stop"}, {"state": "active"}])
 def test_a_run_that_may_still_play_is_said_loudly(
-    tmp_path: Path, change: dict[str, str], capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, change: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     systemd = Systemd(tmp_path, **change)
     assert systemd.stop() == 1
@@ -84,6 +89,27 @@ def test_results_that_could_not_be_stored_are_said(
     said = capsys.readouterr().err
     assert "the run and its push have ended" in said
     assert "NOT EVERYTHING IS IN THE BUCKET" in said
+    assert "STILL COSTS MONEY" in said.splitlines()[-1]
+
+
+def test_a_machine_that_was_replaced_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    systemd = Systemd(tmp_path, code=3)
+    run = systemd.run
+
+    def refused(argv: Sequence[str]) -> str:
+        said = run(argv)
+        if "start" in argv:
+            raise cr.Failed
+        return said
+
+    monkeypatch.setattr(systemd, "run", refused)
+    assert systemd.stop() == 0
+    said = capsys.readouterr().err
+    assert "another machine went on with this run" in said
+    assert "keep the machine" not in said
+    assert "every finished generation" not in said
     assert "STILL COSTS MONEY" in said.splitlines()[-1]
 
 

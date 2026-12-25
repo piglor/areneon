@@ -445,6 +445,8 @@ class Machine:
         self.children = []
         until("nothing of the lost machine runs", lambda: processes(LEFT) == [], 60)
         put_aside("old")
+        if not self.services:
+            self.run.parent.rmdir()  # a machine just set up does not have it
         shutil.rmtree(ROOT / ".tmp/inputs" / MOVED)
 
 
@@ -600,6 +602,8 @@ def put_aside(name: str) -> None:
 
 
 def moved(services: bool) -> None:
+    if not services:  # with services the first run's own still starts from there
+        RUN.parent.rename(FILES / "first-runs")
     machine = Machine(MOVED, services)
     machine.argv.append("--no-service")
     old = json.loads(machine.ask().stdout)
@@ -627,6 +631,8 @@ def moved(services: bool) -> None:
     if late.returncode != 2 or "another machine went on with it" not in late.stderr:
         raise SystemExit("rehearsal: the first machine was not refused when it came back")
     comes_back(old, {**os.environ, **machine.bucket})
+    if services:
+        machine.stop()  # its last push is refused, which must not keep the machine rented
     say("a new machine ended the run, and the first one ended itself when it came back")
 
 
