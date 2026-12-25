@@ -218,8 +218,8 @@ describe("play units on one machine", () => {
 
   it("kill a unit that does not end when it is told to, and read nothing into what else it prints", async () => {
     const pid = join(fresh("stubborn"), "pid");
-    const script = `process.on("SIGTERM", () => undefined); console.log("noise"); console.log("3"); setInterval(() => undefined, 1000); require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(process.pid));`;
-    const started = start(1, [], { command: [process.execPath, "-e", script], grace: 200 });
+    const script = 'process.on("SIGTERM", () => undefined); console.log("noise"); console.log("3"); setInterval(() => undefined, 1000); require("node:fs").writeFileSync(process.argv[1], String(process.pid));';
+    const started = start(1, [], { command: [process.execPath, "-e", script, pid], grace: 200 });
     const refused = expect(generation(started)).rejects.toThrow("the play units were ended");
     while (!existsSync(pid) || readFileSync(pid, "utf8") === "") await new Promise((resolve) => setTimeout(resolve, 20));
     await started.host.close();
