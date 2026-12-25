@@ -221,10 +221,12 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
 
   const summary = (): { attempts: unknown[]; native: { native_games: number; shadow_games: number; divergences: number }; tensor_audit: { checked: number; mode: string }; audit_floor: { eligible: number; sampled: number } } => json(dir, "whole-summary.json");
   const plan = (): GamePlan[] => json(dir, "whole", "plan.json");
+  const wholeRows = (): PlayedEntry["row"][] => json<{ games: PlayedEntry["row"][] }>(dir, "whole", "generation.json").games;
+  const nativeGames = (): number[] => wholeRows().filter(({ engine }) => engine === "native").map(({ game }) => game);
 
   it("plays native games of both sheet regimes, in both shares, at the first attempt", () => {
     expect(summary().attempts).toHaveLength(1);
-    const native = new Set(json<{ games: { game: number; engine?: string }[] }>(dir, "whole", "generation.json").games.filter(({ engine }) => engine === "native").map(({ game }) => game));
+    const native = new Set(nativeGames());
     expect(native.size).toBe(summary().native.native_games);
     for (const share of [0, 1]) {
       const mine = plan().filter(({ game }) => native.has(game) && game % SHARES === share);
@@ -232,14 +234,19 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
     }
   });
 
-  it("gives every game of the plan the same outcome and the same record hashes", () => {
+  it("gives every game of the plan the same winner and the same record hashes", () => {
     const rows = shares.flatMap((share) => readShardFile(join(share.dir, "game-rows.jsonl")) as PlayedEntry[]).sort((a, b) => a.game - b.game);
     expect(rows.map(({ game }) => game)).toEqual(plan().map(({ game }) => game));
+    const result = ({ game, seed, outcome, winner, turns }: PlayedEntry["row"]): object => ({ game, seed, outcome, winner, turns });
+    expect(rows.map(({ row }) => result(row))).toEqual(wholeRows().map(result));
+    expect(wholeRows().some(({ winner }) => winner === "p1" || winner === "p2")).toBe(true);
     const ours = episodesOf(join(dir, "whole", "episodes"));
     const theirs = new Map(shares.flatMap((share) => [...episodesOf(join(share.dir, "episodes"))]));
-    for (const { game, seed } of plan()) for (const seat of ["p1", "p2"]) expect(theirs.get(`${seed} ${seat}`), `game ${game} ${seat}`).toBe(ours.get(`${seed} ${seat}`));
-    expect(theirs.size).toBe(ours.size);
-    expect(ours.size).toBeGreaterThan(0);
+    // Every game was played to an end, so every seat has an Episode: a key that is missing on both sides is not an equal one.
+    const keys = plan().flatMap(({ seed }) => [`${seed} p1`, `${seed} p2`]).sort();
+    expect([...ours.keys()].sort()).toEqual(keys);
+    expect([...theirs.keys()].sort()).toEqual(keys);
+    for (const key of keys) expect(theirs.get(key), key).toBe(ours.get(key));
   });
 
   it("compares the same decisions in the sampled audit, on the same tensors", () => {
@@ -260,7 +267,12 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
   });
 
   it("replays the same shadow games, with no difference", () => {
-    expect(shares.reduce((sum, { played }) => sum + played.shadow.replayed.length + played.shadow.reference_limit.length, 0)).toBe(summary().native.shadow_games);
+    // The generation is smaller than the least shadow sample, so the whole generation replayed each of its native games: their number says which they were.
+    const native = nativeGames();
+    expect(native.length).toBeGreaterThan(0);
+    expect(summary().native.shadow_games).toBe(native.length);
+    expect(shares.flatMap(({ played }) => [...played.shadow.replayed, ...played.shadow.reference_limit]).sort((a, b) => a - b)).toEqual(native);
+    for (const { played } of shares) expect(played.shadow.replayed.length).toBeGreaterThan(0);
     expect(shares.flatMap(({ played }) => played.shadow.differing)).toEqual([]);
     expect(summary().native.divergences).toBe(0);
     console.log(
