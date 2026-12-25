@@ -7,8 +7,8 @@ Each learner starts from the run's first weights. The answer holds:
 - `agreement`: the loss and each parameter's gradient of the first Battle step of both paths, on the generation's widest
   decisions and on its narrowest ones (decisions with a single candidate, when there are enough);
 - `screening`: each path at each of `--micro-batches`, on a quarter of the games, after an update on the widest
-  decisions. A setting that needs more GPU memory than there is says `out_of_memory`. On a GPU today's learner runs with
-  CUDA graphs, its fastest setting, or `graphs` says why it cannot have them. `weights_apart` is how far the weights ended
+  decisions. A setting that needs more GPU memory than there is says `out_of_memory`. On a GPU today's learner runs
+  without and with CUDA graphs, or `graphs` says why it cannot have them. `weights_apart` is how far the weights ended
   from those of today's learner at the first size, as a share of the way they moved;
 - `finals`: the fastest setting of each side on all games, in the order A, B, B, A. Each learner takes two updates on the
   same games, as a run's learner lives on: the second one is the lasting speed;
@@ -74,6 +74,13 @@ class Watched(Learner):
         raise Stop
 
 
+def let_go(device: torch.device) -> None:
+    """Give back the memory of learners that are no longer used."""
+    gc.collect()
+    if device.type == "cuda":  # pragma: no cover - needs a GPU
+        torch.cuda.empty_cache()
+
+
 @dataclasses.dataclass(frozen=True)
 class Setting:
     config: RunConfig
@@ -85,6 +92,7 @@ class Setting:
     def learner(
         self, kind: type[Learner], path: str = "today", micro_batch: int | None = None
     ) -> Learner:
+        let_go(self.device)  # every learner starts without the memory of the one before it
         seeds = {"preview": self.config.init_preview, "battle": self.config.init_battle}
         return kind(
             self.config,
@@ -162,9 +170,8 @@ def update(
 ) -> tuple[dict[str, Any], torch.Tensor]:
     """Two whole updates of one learner, timed, with their peak memory; and the weights they end with."""
     cuda = setting.device.type == "cuda"
-    gc.collect()  # an earlier learner's memory must not count here
+    let_go(setting.device)
     if cuda:  # pragma: no cover - needs a GPU
-        torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats(setting.device)
     facts: dict[str, Any] = {"path": path, "micro_batch": setting.micro_batch}
     if cuda:  # pragma: no cover - needs a GPU
@@ -229,11 +236,11 @@ def screen(
     part = [t for role in ROLES for t in [g for g in games if g.role == role][::SCREEN_SHARE]]
     try:
         setting.learner(Learner, "graphs")
-        rival, facts["graphs"] = "graphs", {"used": True}
+        paths, facts["graphs"] = ["shared", "today", "graphs"], {"used": True}
     except LearnerError as error:
-        rival, facts["graphs"] = "today", {"used": False, "reason": str(error)}
-    plans = [("today", sizes[0])]
-    plans += [(path, size) for size in sizes for path in ("shared", rival)]
+        paths, facts["graphs"] = ["shared", "today"], {"used": False, "reason": str(error)}
+    # today's at the first size is what the weights are compared with
+    plans = [("today", sizes[0]), *((path, size) for size in sizes for path in paths)]
     wide = by_width(games, setting.config.ppo.minibatch_size, True)
     ran: list[dict[str, Any]] = []
     facts["screening"] = {"share_of_games": f"1/{SCREEN_SHARE}", "ran": ran}
@@ -254,8 +261,8 @@ def screen(
         first = after if first is None else first
         found["weights_apart"] = float((after - first).norm() / (first - before).norm())
     best = []
-    for path in (rival, "shared"):
-        done = [r for r in ran if r["path"] == path and "seconds" in r]
+    for ours in (False, True):
+        done = [r for r in ran if (r["path"] == "shared") is ours and "seconds" in r]
         if done:
             best.append(min(done, key=lambda r: r["seconds"][1]))
     return best

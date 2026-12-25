@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 import torch
 from areneon_ml.learner import graphs
+from areneon_ml.learner.trainer import Learner
 from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
@@ -76,16 +77,36 @@ def test_the_two_paths_agree_and_each_repeats_itself(
     assert facts["complete"]
 
 
-def test_the_fastest_setting_of_today_is_timed_where_it_can_run(
+def test_today_is_tried_with_graphs_where_it_can_have_them(
     run_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
     facts = check.main(arguments(run_dir))
     assert facts["graphs"] == {"used": True}
     assert settings(facts["screening"]["ran"]) == [("today", 4), ("shared", 4), ("graphs", 4)]
+    assert facts["screening"]["ran"][2]["weights_apart"] == 0
+
+
+@pytest.mark.parametrize(
+    ("graphs_take", "rival"), [(1.0, "graphs"), (9.0, "today"), (None, "today")]
+)
+def test_the_finals_take_the_fastest_setting_of_today_whichever_it_is(
+    run_dir: Path, monkeypatch: pytest.MonkeyPatch, graphs_take: float | None, rival: str
+) -> None:
+    monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
+    take = {"today": 5.0, "shared": 3.0, "graphs": graphs_take}
+
+    def timed(setting: check.Setting, games: Any, path: str, warm: Any = ()) -> Any:
+        if take[path] is None:
+            raise torch.OutOfMemoryError("CUDA out of memory")
+        facts = {"path": path, "micro_batch": setting.micro_batch, "seconds": [9.0, take[path]]}
+        return facts, check.weights(setting.learner(Learner)) + 1
+
+    monkeypatch.setattr(check, "update", timed)
+    facts = check.main(arguments(run_dir))
     paths = [found["path"] for found in facts["finals"]["ran"]]
-    assert paths == ["graphs", "shared", "shared", "graphs"]
-    assert facts["repeat"]["update_graphs"]
+    assert paths == [rival, "shared", "shared", rival]
+    assert facts["repeat"][f"update_{rival}"]
 
 
 def test_a_setting_that_does_not_fit_the_memory_is_an_answer(
