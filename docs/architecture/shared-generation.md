@@ -57,4 +57,22 @@ Both languages check the schema (`packages/schema/contracts/v1/`) and then the s
 - **Order:** every share holds a game, the pair comes from an earlier generation, and the shadow games are games of the plan, sorted, each once.
 - **Manifest:** the paths are safe, sorted and differ ignoring case; there is a part of kind `games`; no game is listed twice; an audit compares no more decisions than there are; the shadow replays only games that were played to an end; the fields of the inference service are given for native play and only then.
 
-A reader looks at one record alone. That a share is the one its order asks for is a separate check.
+A reader looks at one record alone.
+
+## Checking an order and a share
+
+`packages/team-dataset/src/share-checks.ts` holds the checks. Each refusal is a `ShareRefusedError` whose `rule` names the fault; the message quotes no path or value.
+
+- **`checkOrder(order, own)`** compares an order with what a machine computed itself: run, attempt, checkpoints, plan, commits, engine and ledger. For native play every shadow game must be one that is played natively, and the sample must hold at least 5% of the native games and at least 64 (all of them when there are fewer): `shadow-game-not-native`, `shadow-sample-too-small`.
+- **`checkShare(manifest, …)`** first checks the order in the same way. It then refuses a share of another order, attempt or checkpoint, from another environment (`other-processor` when only the processor differs), with a game missing or of another share, with less audited than the order asks for (`audit-incomplete`: under `full` every decision, under `sampled` at least one when a sampled game was played natively), or with a difference found by the audit, the extra audit or the shadow. The directory must hold exactly the listed files with their sizes and hashes, and every record must be labelled `synthetic`. A repeated game is refused by the reader.
+- **`sameShare(a, b)`** says whether two copies agree on what they must have in common. It leaves out the parts of kind `report`, `extra_audit` and `r_inv`.
+
+`checkShare` knows these formats of a part of kind `games` and refuses any other (`unknown-format`):
+
+| Format | Content |
+| --- | --- |
+| `episode/1` | One Episode as JSON. |
+| `training-spool/2` | A header line, then one training example per line. |
+| `game-rows/1` | One game row per line. |
+
+What only the whole generation can show is not checked here: the least number of audited decisions, the cap on skipped games, and a shadow sample that shrank because sampled games were forfeited.

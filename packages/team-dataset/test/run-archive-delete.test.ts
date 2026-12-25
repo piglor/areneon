@@ -81,7 +81,7 @@ describe("deleting a run's results", () => {
     expect(await cli()).toBe(0);
     expect(gone).toEqual([]);
     const parts = store.keys().filter((key) => key.includes("/parts/")).length;
-    expect(said).toEqual([`{"run_key":"${RUN_KEY}","would_delete":{"parts":${parts},"indexes":2,"evaluations":1,"stops":1,"watch":1},"generations":{"first":0,"last":1},"refusals":[]}`, "run-archive-delete: nothing was deleted; give --delete to delete"]);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","would_delete":{"parts":${parts},"indexes":2,"evaluations":1,"stops":1,"claims":0,"watch":1},"generations":{"first":0,"last":1},"refusals":[]}`, "run-archive-delete: nothing was deleted; give --delete to delete"]);
   });
 
   it("leaves the pulled run as it is", async () => {
