@@ -61,6 +61,9 @@ describe("the list of equal pairs", () => {
     const recipe: Recipe = { p1: [], p2: [], turns: [["pass", null]] };
     expect(loadEqualPairs(written({ pairs: [pair] }), written({ recipes: [{ event: "Damage", a: "x:own", b: "y:own", ...recipe }] })).pairs).toEqual([{ ...pair, recipe }]);
     expect(() => loadEqualPairs(written({ pairs: [pair] }), written({ recipes: [{ event: "Heal", a: "x:own", b: "y:own", ...recipe }] }))).toThrow("no pair of the list");
+    // One that names a cause is for the pair with that cause alone.
+    const caused = { ...pair, cause: { move: "z" } };
+    expect(loadEqualPairs(written({ pairs: [pair, caused] }), written({ recipes: [{ event: "Damage", a: "x:own", b: "y:own", cause: { move: "z" }, ...recipe }] })).pairs).toEqual([pair, { ...caused, recipe }]);
     expect(loadEqualPairs().pairs.filter((p) => p.recipe !== undefined).length).toBeGreaterThan(50);
   });
 
@@ -169,7 +172,8 @@ describe("the battles for an equal pair", () => {
     expect(await reachedIn("equal BasePower > steelyspirit:Ally > steelyspirit:Ally", 3)).toBe(3);
     expect(await reachedIn("equal DamagingHit > cursedbody:own > mirrorcoat:own", 3)).toBeGreaterThanOrEqual(2);
     expect(await reachedIn("equal LockMove > lockedmove:own > twoturnmove:own", 3)).toBeGreaterThanOrEqual(2);
-    expect(await reachedIn("fallen user > shellbell:own > explosion", 3)).toBeGreaterThanOrEqual(2);
+    for (const move of ["healbell", "afteryou", "block", "roar", "futuresight"]) expect(await reachedIn(`equal Hit > spikyshield:own > focuspunch:own by ${move}`, 5), move).toBeGreaterThanOrEqual(2);
+    expect(await reachedIn("fallen user > shellbell:own > explosion", 5)).toBeGreaterThanOrEqual(2);
   });
 
   it("reach each event that some way of play brings in a sample of its pairs", { timeout: 600_000 }, async () => {

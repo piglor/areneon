@@ -10,7 +10,7 @@ import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import type { SourceDex } from "./differential-changed-source.ts";
 import { type Bringer, CAUSED_EVENTS, causesOf, type EqualPair, type EqualPairs, fallenPairs, loadEqualPairs } from "./differential-equal-pairs.ts";
 
-export const TARGETED_LIST_FILE = join(import.meta.dirname, "../../../config/differential/targeted-interactions.v4.json");
+export const TARGETED_LIST_FILE = join(import.meta.dirname, "../../../config/differential/targeted-interactions.v5.json");
 const VOCABULARY_FILE = join(import.meta.dirname, "../../../fixtures/showdown", ACTIVE_FORMAT, "team-vocabulary.json");
 
 /** What the battles for a changed source are made of (`differential-changed-source.ts`). */

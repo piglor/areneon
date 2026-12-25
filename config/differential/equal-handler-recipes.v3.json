@@ -1,0 +1,1226 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "format_id": "gen9championsvgc2026regmd",
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "recipes": [
+    {"event": "DamagingHit", "a": "cursedbody:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "effectspore:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Vileplume", "ability": "Effect Spore", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "flamebody:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Volcarona", "ability": "Flame Body", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "gooey:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Goodra", "ability": "Gooey", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "justified:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Lucario", "ability": "Justified", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "poisonpoint:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Qwilfish", "ability": "Poison Point", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "rattled:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Persian-Alola", "ability": "Rattled", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "sandspit:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Sandaconda", "ability": "Sand Spit", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "spicyspray:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Scovillain", "ability": "Chlorophyll", "item": "Scovillainite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "stamina:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Mudsdale", "ability": "Stamina", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "static:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Ampharos", "ability": "Static", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "thermalexchange:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Baxcalibur", "ability": "Thermal Exchange", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "toxicdebris:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Glimmora", "ability": "Toxic Debris", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "watercompaction:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["skillswap", "mirrorcoat"]},
+        {"species": "Heatran", "ability": "Flash Fire", "item": "Heatranite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move mirrorcoat, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "cutecharm:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Clefable", "ability": "Cute Charm", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "effectspore:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Vileplume", "ability": "Effect Spore", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "flamebody:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Volcarona", "ability": "Flame Body", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "poisonpoint:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Qwilfish", "ability": "Poison Point", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "rattled:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Persian-Alola", "ability": "Rattled", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "seedsower:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Arboliva", "ability": "Seed Sower", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "spicyspray:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Scovillain", "ability": "Chlorophyll", "item": "Scovillainite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "static:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Ampharos", "ability": "Static", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "thermalexchange:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Baxcalibur", "ability": "Thermal Exchange", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "toxicdebris:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Glimmora", "ability": "Toxic Debris", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "watercompaction:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Heatran", "ability": "Flash Fire", "item": "Heatranite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "weakarmor:own", "b": "counter:own",
+     "p1": [
+        {"species": "Medicham", "ability": "Pure Power", "moves": ["skillswap", "counter"]},
+        {"species": "Garbodor", "ability": "Weak Armor", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move protect, move protect"], ["move counter, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "spicyspray:own", "b": "airballoon:own",
+     "p1": [
+        {"species": "Gardevoir", "ability": "Trace", "item": "Air Balloon", "moves": ["skillswap", "rest"]},
+        {"species": "Scovillain", "ability": "Chlorophyll", "item": "Scovillainite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move rest, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "spicyspray:own", "b": "weaknesspolicy:own",
+     "p1": [
+        {"species": "Gardevoir", "ability": "Trace", "item": "Weakness Policy", "moves": ["skillswap", "rest"]},
+        {"species": "Scovillain", "ability": "Chlorophyll", "item": "Scovillainite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move rest, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "watercompaction:own", "b": "airballoon:own",
+     "p1": [
+        {"species": "Gardevoir", "ability": "Trace", "item": "Air Balloon", "moves": ["skillswap", "rest"]},
+        {"species": "Heatran", "ability": "Flash Fire", "item": "Heatranite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move rest, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "watercompaction:own", "b": "weaknesspolicy:own",
+     "p1": [
+        {"species": "Gardevoir", "ability": "Trace", "item": "Weakness Policy", "moves": ["skillswap", "rest"]},
+        {"species": "Heatran", "ability": "Flash Fire", "item": "Heatranite", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest mega", "move protect, move protect"], ["move rest, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "airballoon:own", "b": "frz:own",
+     "p1": [
+        {"species": "Empoleon", "ability": "Torrent", "item": "Air Balloon", "moves": ["swordsdance"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Glaceon", "ability": "Ice Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Froslass", "ability": "Cursed Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"]]},
+    {"event": "DamagingHit", "a": "cursedbody:own", "b": "frz:own",
+     "p1": [
+        {"species": "Banette", "ability": "Cursed Body", "moves": ["swordsdance"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Glaceon", "ability": "Ice Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Froslass", "ability": "Cursed Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"]]},
+    {"event": "DamagingHit", "a": "justified:own", "b": "frz:own",
+     "p1": [
+        {"species": "Lucario", "ability": "Justified", "moves": ["swordsdance"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Glaceon", "ability": "Ice Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Froslass", "ability": "Cursed Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"]]},
+    {"event": "DamagingHit", "a": "sandspit:own", "b": "frz:own",
+     "p1": [
+        {"species": "Sandaconda", "ability": "Sand Spit", "moves": ["coil"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Glaceon", "ability": "Ice Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Froslass", "ability": "Cursed Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"], ["move 1, move protect", "move icebeam 1, move icebeam 1"]]},
+    {"event": "DamagingHit", "a": "poisontouch:Source", "b": "frz:own",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam"]},
+        {"species": "Swampert", "ability": "Torrent", "moves": ["protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Toxicroak", "ability": "Poison Touch", "moves": ["icepunch", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move bodyslam 2, move protect", "move icepunch 1, move protect"], ["move bodyslam 2, move protect", "move icepunch 1, move protect"], ["move bodyslam 2, move protect", "move icepunch 1, move protect"], ["move bodyslam 2, move protect", "move icepunch 1, move protect"], ["move bodyslam 2, move protect", "move icepunch 1, move protect"]]},
+    {"event": "DamagingHit", "a": "thermalexchange:own", "b": "frz:own",
+     "p1": [
+        {"species": "Baxcalibur", "ability": "Thermal Exchange", "moves": ["swordsdance"]},
+        {"species": "Azumarill", "ability": "Thick Fat", "moves": ["soak", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Glaceon", "ability": "Ice Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Froslass", "ability": "Cursed Body", "moves": ["icebeam", "blizzard"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move swordsdance, move soak -1", "move icebeam 2, move icebeam 2"], ["move swordsdance, move protect", "move icebeam 1, move icebeam 1"], ["move swordsdance, move protect", "move icebeam 1, move icebeam 1"], ["move swordsdance, move protect", "move icebeam 1, move icebeam 1"], ["move swordsdance, move protect", "move icebeam 1, move icebeam 1"]]},
+    {"event": "Accuracy", "a": "glaiverush:own", "b": "minimize:own",
+     "p1": [
+        {"species": "Clefable", "ability": "Cute Charm", "moves": ["copycat", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Starmie", "ability": "Natural Cure", "moves": ["minimize", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Baxcalibur", "ability": "Thermal Exchange", "moves": ["glaiverush", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move copycat, move minimize", "move protect, move protect"], ["move copycat, move protect", "move glaiverush 2, move bodyslam 1"]]},
+    {"event": "ModifyDamage", "a": "glaiverush:Source", "b": "minimize:Source",
+     "p1": [
+        {"species": "Clefable", "ability": "Cute Charm", "moves": ["copycat", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Starmie", "ability": "Natural Cure", "moves": ["minimize", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Baxcalibur", "ability": "Thermal Exchange", "moves": ["glaiverush", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move copycat, move minimize", "move protect, move protect"], ["move copycat, move protect", "move glaiverush 2, move bodyslam 1"]]},
+    {"event": "AfterBoost", "a": "opportunist:Foe", "b": "opportunist:Foe",
+     "p1": [
+        {"species": "Espathra", "ability": "Opportunist", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 15}},
+        {"species": "Alakazam", "ability": "Inner Focus", "moves": ["roleplay", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Lucario", "ability": "Justified", "moves": ["swordsdance", "protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move roleplay -1", "move protect, move protect"], ["move protect, move protect", "move swordsdance, move protect"]]},
+    {"event": "AfterBoost", "a": "mirrorherb:Foe", "b": "mirrorherb:Foe",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "Mirror Herb", "moves": ["protect", "rest"], "nature": "Timid", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Gardevoir", "ability": "Trace", "item": "Leftovers", "moves": ["trick", "protect"], "nature": "Brave", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Lucario", "ability": "Justified", "item": "Mirror Herb", "moves": ["swordsdance", "rest"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move trick 1", "move rest, move protect"], ["move protect, move protect", "move swordsdance, move protect"]]},
+    {"event": "AfterMega", "a": "mirrorherb:Any", "b": "mirrorherb:Any",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "Mirror Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Camerupt", "ability": "Solid Rock", "item": "Cameruptite", "moves": ["protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "Mirror Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move protect mega", "move protect, move protect"]]},
+    {"event": "AfterMega", "a": "mirrorherb:Any", "b": "whiteherb:Any",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "Mirror Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Camerupt", "ability": "Solid Rock", "item": "Cameruptite", "moves": ["protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "White Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move protect mega", "move protect, move protect"]]},
+    {"event": "AfterMega", "a": "opportunist:Any", "b": "opportunist:Any",
+     "p1": [
+        {"species": "Espathra", "ability": "Opportunist", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Camerupt", "ability": "Solid Rock", "item": "Cameruptite", "moves": ["protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Espathra", "ability": "Opportunist", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move protect mega", "move protect, move protect"]]},
+    {"event": "AfterMega", "a": "whiteherb:Any", "b": "whiteherb:Any",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "White Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Camerupt", "ability": "Solid Rock", "item": "Cameruptite", "moves": ["protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "White Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move protect mega", "move protect, move protect"]]},
+    {"event": "AfterUseItem", "a": "symbiosis:Ally", "b": "symbiosis:Ally",
+     "p1": [
+        {"species": "Oranguru", "ability": "Symbiosis", "item": "White Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 20}},
+        {"species": "Florges", "ability": "Symbiosis", "item": "Leftovers", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Incineroar", "ability": "Intimidate", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move protect", "move protect, move protect"]]},
+    {"event": "AfterUseItem", "a": "symbiosis:Ally", "b": "unburden:own",
+     "p1": [
+        {"species": "Slurpuff", "ability": "Unburden", "item": "White Herb", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 8}},
+        {"species": "Florges", "ability": "Symbiosis", "item": "Leftovers", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Incineroar", "ability": "Intimidate", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move protect", "move protect, move protect"]]},
+    {"event": "Immunity", "a": "dive:own", "b": "magnetrise:own",
+     "p1": [
+        {"species": "Vaporeon", "ability": "Water Absorb", "moves": ["copycat", "dive"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Dedenne", "ability": "Pickup", "moves": ["magnetrise", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 9}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move copycat, move magnetrise", "move protect, move protect"], ["move dive 1, move protect", "move protect, move protect"]]},
+    {"event": "LockMove", "a": "lockedmove:own", "b": "mustrecharge:own",
+     "p1": [
+        {"species": "Infernape", "ability": "Blaze", "moves": ["ragingfury", "hyperbeam"], "nature": "Brave", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Oranguru", "ability": "Inner Focus", "moves": ["instruct", "protect"], "nature": "Timid", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "rest"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move ragingfury, move protect", "move protect, move protect"], ["move hyperbeam 1, move instruct -1", "move rest, move rest"], ["", ""]]},
+    {"event": "LockMove", "a": "lockedmove:own", "b": "twoturnmove:own",
+     "p1": [
+        {"species": "Infernape", "ability": "Blaze", "moves": ["ragingfury", "dig"], "nature": "Brave", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Oranguru", "ability": "Inner Focus", "moves": ["instruct", "protect"], "nature": "Timid", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "rest"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move ragingfury, move protect", "move protect, move protect"], ["move dig 1, move instruct -1", "move rest, move rest"], ["", ""]]},
+    {"event": "LockMove", "a": "uproar:own", "b": "lockedmove:own",
+     "p1": [
+        {"species": "Infernape", "ability": "Blaze", "moves": ["ragingfury", "uproar"], "nature": "Brave", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Oranguru", "ability": "Inner Focus", "moves": ["instruct", "protect"], "nature": "Timid", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "rest"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move ragingfury, move protect", "move protect, move protect"], ["move uproar, move instruct -1", "move rest, move rest"], ["", ""]]},
+    {"event": "ModifyDamage", "a": "dig:Source", "b": "minimize:Source",
+     "p1": [
+        {"species": "Sandaconda", "ability": "Shed Skin", "moves": ["minimize", "dig"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["earthquake", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move minimize, move protect", "move protect, move protect"], ["move dig 1, move protect", "move earthquake, move protect"]]},
+    {"event": "ModifyDamage", "a": "dive:Source", "b": "minimize:Source",
+     "p1": [
+        {"species": "Starmie", "ability": "Natural Cure", "moves": ["minimize", "dive"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["surf", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move minimize, move protect", "move protect, move protect"], ["move dive 1, move protect", "move surf, move protect"]]},
+    {"event": "ModifyDamage", "a": "fly:Source", "b": "minimize:Source",
+     "p1": [
+        {"species": "Flamigo", "ability": "Scrappy", "moves": ["copycat", "fly"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Starmie", "ability": "Natural Cure", "moves": ["minimize", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Pelipper", "ability": "Drizzle", "moves": ["hurricane", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move copycat, move minimize", "move protect, move protect"], ["move fly 1, move protect", "move hurricane 1, move protect"]]},
+    {"event": "ModifyDamage", "a": "metronome:own", "b": "dive:Source",
+     "p1": [
+        {"species": "Slowbro", "ability": "Oblivious", "item": "Metronome", "moves": ["surf"], "nature": "Timid", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 28}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Empoleon", "ability": "Torrent", "moves": ["dive"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move surf, move protect", "move dive 1, move protect"]]},
+    {"event": "ModifyDamage", "a": "metronome:own", "b": "fly:Source",
+     "p1": [
+        {"species": "Pelipper", "ability": "Drizzle", "item": "Metronome", "moves": ["hurricane"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 15}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Dragonite", "ability": "Inner Focus", "moves": ["fly"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move hurricane 1, move protect", "move fly 1, move protect"]]},
+    {"event": "ModifySpA", "a": "thickfat:Source", "b": "transistor:own",
+     "p1": [
+        {"species": "Regieleki", "ability": "Transistor", "item": "Iron Ball", "moves": ["thunderbolt"], "nature": "Brave", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Azumarill", "ability": "Thick Fat", "moves": ["rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 29}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move thunderbolt 1, move protect", "move rest, move protect"]]},
+    {"event": "MoveAborted", "a": "charge:own", "b": "destinybond:own",
+     "p1": [
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["skillswap", "destinybond"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Bellibolt", "ability": "Electromorphosis", "moves": ["protect", "rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Pidgeot", "ability": "Keen Eye", "moves": ["airslash", "rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 29}},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move skillswap -2, move rest", "move rest, move protect"], ["move destinybond, move protect", "move airslash 1, move protect"], ["move destinybond, move rest", "move airslash 1, move protect"], ["move destinybond, move protect", "move airslash 1, move protect"]]},
+    {"event": "Residual", "a": "brn:own", "b": "brn:own",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Chandelure", "ability": "Flash Fire", "moves": ["willowisp", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Chandelure", "ability": "Flash Fire", "moves": ["willowisp", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move willowisp 1", "move rest, move willowisp 1"]]},
+    {"event": "Residual", "a": "curse:own", "b": "curse:own",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["curse", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["curse", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move curse 1", "move rest, move curse 1"]]},
+    {"event": "SetStatus", "a": "flowerveil:Ally", "b": "leafguard:own",
+     "p1": [
+        {"species": "Meganium", "ability": "Leaf Guard", "moves": ["rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Florges", "ability": "Flower Veil", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 15}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Ampharos", "ability": "Static", "moves": ["thunderwave"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move protect", "move thunderwave 1, move protect"]]},
+    {"event": "SetStatus", "a": "flowerveil:Ally", "b": "thermalexchange:own",
+     "p1": [
+        {"species": "Baxcalibur", "ability": "Thermal Exchange", "moves": ["rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 3}},
+        {"species": "Florges", "ability": "Flower Veil", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 15}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Ampharos", "ability": "Static", "moves": ["thunderwave"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move protect", "move thunderwave 1, move protect"]]},
+    {"event": "SetStatus", "a": "limber:own", "b": "sweetveil:Ally",
+     "p1": [
+        {"species": "Toxapex", "ability": "Limber", "moves": ["rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 32}},
+        {"species": "Slurpuff", "ability": "Sweet Veil", "moves": ["protect"], "nature": "Brave", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Ampharos", "ability": "Static", "moves": ["thunderwave"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move protect", "move thunderwave 1, move protect"]]},
+    {"event": "SwitchIn", "a": "fairyaura:own", "b": "fairyaura:own",
+     "p1": [
+        {"species": "Floette-Eternal", "ability": "Flower Veil", "item": "Floettite", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Garbodor", "ability": "Aftermath", "moves": ["explosion", "toxic", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Floette-Eternal", "ability": "Flower Veil", "item": "Floettite", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Garbodor", "ability": "Aftermath", "moves": ["explosion", "toxic", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move protect mega, move protect", "move protect mega, move protect"], ["switch 3, move protect", "switch 3, move protect"], ["move protect, move explosion", "move protect, move explosion", ["pass, switch 3", "pass, switch 3"]]]},
+    {"event": "SwitchIn", "a": "specialorder:own", "b": "specialorder:own",
+     "p1": [
+        {"species": "Tatsugiri", "ability": "Storm Drain", "item": "Tatsugirinite", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Garbodor", "ability": "Aftermath", "moves": ["explosion", "toxic", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Tatsugiri", "ability": "Storm Drain", "item": "Tatsugirinite", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Garbodor", "ability": "Aftermath", "moves": ["explosion", "toxic", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move protect mega, move protect", "move protect mega, move protect"], ["switch 3, move protect", "switch 3, move protect"], ["move protect, move explosion", "move protect, move explosion", ["pass, switch 3", "pass, switch 3"]]]},
+    {"event": "SwitchIn", "a": "tox:own", "b": "tox:own",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Garbodor", "ability": "Aftermath", "moves": ["explosion", "toxic", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 10}},
+        {"species": "Garbodor", "ability": "Aftermath", "moves": ["explosion", "toxic", "protect"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move toxic 1", "move rest, move toxic 1"], ["switch 3, move protect", "switch 3, move protect"], ["move protect, move explosion", "move protect, move explosion", ["pass, switch 3", "pass, switch 3"]]]},
+    {"event": "TrapPokemon", "a": "ingrain:own", "b": "trapped:own",
+     "p1": [
+        {"species": "Venusaur", "ability": "Overgrow", "moves": ["ingrain", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["meanlook", "protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move ingrain, move protect", "move meanlook 1, move protect"], ["move rest, move protect", "move protect, move protect"]]},
+    {"event": "TryEatItem", "a": "berserk:own", "b": "unnerve:Foe",
+     "p1": [
+        {"species": "Drampa", "ability": "Berserk", "item": "Lum Berry", "moves": ["rest"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 29}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Tyranitar", "ability": "Unnerve", "moves": ["thunderwave", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 4}},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move protect", "move thunderwave 1, move protect"]]},
+    {"event": "TryEatItem", "a": "unnerve:Foe", "b": "unnerve:Foe",
+     "p1": [
+        {"species": "Snorlax", "ability": "Thick Fat", "item": "Lum Berry", "moves": ["rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Tyranitar", "ability": "Unnerve", "moves": ["thunderwave", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 9}},
+        {"species": "Corviknight", "ability": "Unnerve", "moves": ["protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 3}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move rest, move protect", "move thunderwave 1, move protect"]]},
+    {"event": "Update", "a": "attract:own", "b": "fling:own",
+     "p1": [
+        {"species": "Machamp", "ability": "No Guard", "item": "Iron Ball", "moves": ["fling"], "gender": "M", "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Lopunny", "ability": "Limber", "moves": ["attract"], "gender": "F", "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move fling 2, move protect", "move attract 1, move protect"]]},
+    {"event": "Update", "a": "syrupbomb:own", "b": "fling:own",
+     "p1": [
+        {"species": "Machamp", "ability": "No Guard", "item": "Iron Ball", "moves": ["fling"], "gender": "M", "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["protect", "bodyslam"]}
+     ],
+     "p2": [
+        {"species": "Hydrapple", "ability": "Regenerator", "moves": ["syrupbomb"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 26}},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "turns": [["move fling 2, move protect", "move syrupbomb 1, move protect"]]},
+    {"event": "BasePower", "a": "steelyspirit:Ally", "b": "steelyspirit:Ally",
+     "p1": [
+        {"species": "Perrserker", "ability": "Steely Spirit", "moves": ["ironhead", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 15}},
+        {"species": "Banette", "ability": "Frisk", "moves": ["roleplay", "shadowclaw", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move ironhead 1, move roleplay -1", "move protect, move protect"], ["move ironhead 1, move shadowclaw 2", "move bodyslam 1, move surf"]]},
+    {"event": "TryMove", "a": "armortail:Foe", "b": "armortail:Foe",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["psychic", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Banette", "ability": "Frisk", "moves": ["roleplay", "shadowclaw", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move roleplay -1", "move protect, move protect"], ["move psychic 1, move shadowclaw 2", "move bodyslam 1, move surf"]]},
+    {"event": "TryMove", "a": "queenlymajesty:Foe", "b": "queenlymajesty:Foe",
+     "p1": [
+        {"species": "Tsareena", "ability": "Queenly Majesty", "moves": ["tropkick", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Banette", "ability": "Frisk", "moves": ["roleplay", "shadowclaw", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 7}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move roleplay -1", "move protect, move protect"], ["move tropkick 1, move shadowclaw 2", "move bodyslam 1, move surf"]]},
+    {"event": "MaybeTrapPokemon", "a": "shadowtag:Foe", "b": "shadowtag:Foe",
+     "p1": [
+        {"species": "Gengar", "ability": "Cursed Body", "item": "Gengarite", "moves": ["shadowball", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Greninja", "ability": "Torrent", "moves": ["roleplay", "surf", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 8}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect mega, move roleplay -1", "move protect, move protect"], ["move shadowball 1, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "TrapPokemon", "a": "shadowtag:Foe", "b": "shadowtag:Foe",
+     "p1": [
+        {"species": "Gengar", "ability": "Cursed Body", "item": "Gengarite", "moves": ["shadowball", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Greninja", "ability": "Torrent", "moves": ["roleplay", "surf", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 8}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect mega, move roleplay -1", "move protect, move protect"], ["move shadowball 1, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "DamagingHit", "a": "counter:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Swampert", "ability": "Torrent", "moves": ["counter", "mirrorcoat"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Tauros", "ability": "Intimidate", "moves": ["bodyslam", "protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move mirrorcoat, move rest", "move protect, move protect"], ["move counter, move rest", "move encore 1, move bodyslam 1"]]},
+    {"event": "RedirectTarget", "a": "counter:own", "b": "mirrorcoat:own",
+     "p1": [
+        {"species": "Swampert", "ability": "Torrent", "moves": ["counter", "mirrorcoat"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Tauros", "ability": "Intimidate", "moves": ["bodyslam", "protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move mirrorcoat, move rest", "move protect, move protect"], ["move counter, move rest", "move encore 1, move bodyslam 1"]]},
+    {"event": "Hit", "a": "spikyshield:own", "b": "focuspunch:own",
+     "p1": [
+        {"species": "Chesnaught", "ability": "Overgrow", "moves": ["focuspunch", "spikyshield"]},
+        {"species": "Tauros", "ability": "Intimidate", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move spikyshield, move rest", "move protect, move rest"], ["move spikyshield, move rest", "move protect, move rest"], ["move focuspunch 1, move rest", "move encore 1, move rest"]]},
+    {"event": "AfterMoveSecondary", "a": "berserk:own", "b": "colorchange:own",
+     "p1": [
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["surf", "rest"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Drampa", "ability": "Berserk", "evs": {"spe": 24}, "moves": ["rest", "protect"]},
+        {"species": "Kecleon", "ability": "Color Change", "evs": {"spe": 20}, "moves": ["rest", "protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move surf, move rest", "move rest, move rest"]]},
+    {"event": "AfterMoveSecondary", "a": "berserk:own", "b": "pickpocket:own",
+     "p1": [
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["surf", "rest"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Drampa", "ability": "Berserk", "evs": {"spe": 24}, "moves": ["rest", "protect"]},
+        {"species": "Grimmsnarl", "ability": "Pickpocket", "moves": ["rest", "protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move surf, move rest", "move rest, move rest"]]},
+    {"event": "AfterMoveSecondary", "a": "colorchange:own", "b": "pickpocket:own",
+     "p1": [
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["surf", "rest"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Kecleon", "ability": "Color Change", "evs": {"spe": 20}, "moves": ["rest", "protect"]},
+        {"species": "Grimmsnarl", "ability": "Pickpocket", "moves": ["rest", "protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move surf, move rest", "move rest, move rest"]]},
+    {"event": "AfterMoveSecondary", "a": "pickpocket:own", "b": "pickpocket:own",
+     "p1": [
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["surf", "rest"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["rest", "bodyslam"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Grimmsnarl", "ability": "Pickpocket", "evs": {"spe": 8}, "moves": ["rest", "protect"]},
+        {"species": "Barbaracle", "ability": "Pickpocket", "moves": ["rest", "protect"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move surf, move rest", "move rest, move rest"]]},
+    {"event": "Hit", "a": "spikyshield:own", "b": "focuspunch:own", "cause": {"move": "healbell"},
+     "p1": [
+        {"species": "Chesnaught", "ability": "Overgrow", "moves": ["focuspunch", "spikyshield"]},
+        {"species": "Chimecho", "ability": "Levitate", "moves": ["healbell", "protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move spikyshield, move rest", "move protect, move rest"], ["move spikyshield, move rest", "move protect, move rest"], ["move focuspunch 1, move healbell", "move encore 1, move rest"]]},
+    {"event": "Hit", "a": "spikyshield:own", "b": "focuspunch:own", "cause": {"move": "afteryou"},
+     "p1": [
+        {"species": "Chesnaught", "ability": "Overgrow", "moves": ["focuspunch", "spikyshield"]},
+        {"species": "Ampharos", "ability": "Static", "moves": ["afteryou", "protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Gengar", "ability": "Cursed Body", "moves": ["protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move spikyshield, move rest", "move protect, move rest"], ["move spikyshield, move rest", "move protect, move rest"], ["move focuspunch 1, move afteryou -1", "move encore 1, move rest"]]},
+    {"event": "Hit", "a": "spikyshield:own", "b": "focuspunch:own", "cause": {"move": "block"},
+     "p1": [
+        {"species": "Chesnaught", "ability": "Overgrow", "moves": ["focuspunch", "spikyshield"]},
+        {"species": "Tauros", "ability": "Intimidate", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["block", "protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move spikyshield, move rest", "move protect, move rest"], ["move spikyshield, move rest", "move protect, move rest"], ["move focuspunch 1, move rest", "move encore 1, move block 1"]]},
+    {"event": "Hit", "a": "spikyshield:own", "b": "focuspunch:own", "cause": {"move": "roar"},
+     "p1": [
+        {"species": "Chesnaught", "ability": "Overgrow", "moves": ["focuspunch", "spikyshield"]},
+        {"species": "Tauros", "ability": "Intimidate", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Arcanine", "ability": "Intimidate", "moves": ["roar", "protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move spikyshield, move rest", "move protect, move rest"], ["move spikyshield, move rest", "move protect, move rest"], ["move focuspunch 1, move rest", "move encore 1, move roar 1"]]},
+    {"event": "Hit", "a": "spikyshield:own", "b": "focuspunch:own", "cause": {"move": "futuresight"},
+     "p1": [
+        {"species": "Chesnaught", "ability": "Overgrow", "moves": ["focuspunch", "spikyshield"]},
+        {"species": "Tauros", "ability": "Intimidate", "moves": ["protect", "rest"]},
+        {"species": "Skarmory", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Whimsicott", "ability": "Prankster", "moves": ["encore", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["futuresight", "protect", "rest"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move spikyshield, move rest", "move protect, move futuresight 1"], ["move spikyshield, move rest", "move protect, move rest"], ["move focuspunch 1, move rest", "move encore 1, move rest"]]}
+  ]
+}
