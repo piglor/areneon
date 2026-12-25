@@ -985,7 +985,12 @@ def end_early(host: Path, *, crash: bool = False, all_at_once: bool = False) -> 
     (host / "waits").touch()
     pids = host / "run/pids.json"
     pids.unlink(missing_ok=True)
-    with watching(host, lambda: pids.exists() and pids.read_text().endswith("]"), "0") as child:
+
+    def playing() -> bool:  # and this watchdog has written its state: the last one's is dead
+        written = (host / "run.watch" / watchdog.WATCH).exists() and alive(state_of(host)["pid"])
+        return written and pids.exists() and pids.read_text().endswith("]")
+
+    with watching(host, playing, "0") as child:
         if all_at_once:  # what a service manager and a machine that shuts down do
             os.kill(json.loads(pids.read_text())[0], signal.SIGTERM)
         os.kill(child.pid, signal.SIGKILL if crash else signal.SIGTERM)
