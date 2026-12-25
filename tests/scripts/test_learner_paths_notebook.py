@@ -252,6 +252,26 @@ def test_at_the_time_limit_the_block_comes_before_drive_is_touched(
     assert ("COSTS UNITS" in capsys.readouterr().out) is not drive_works
 
 
+def test_without_drive_the_result_is_a_file_in_the_folder_of_the_results(
+    names: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = names["block"]()
+    [cell] = [source for source in _code() if source.startswith("# 7.")]
+    names |= {"HERE": tmp_path, "root": tmp_path, "in_drive": False, "DISCONNECT_AT_END": False}
+    names |= {"runtime": None, "watchdog": None, "result": result, "text": np.compact(result)}
+    exec(compile(cell, "the last cell", "exec"), names)
+    assert json.loads((names["store"].directory / "result.json").read_text()) == result
+    assert "saved" in capsys.readouterr().out
+
+
+def test_a_program_can_switch_off_what_needs_a_person() -> None:
+    first, whole = _code()[0], "\n".join(_code())
+    for name in ("USE_DRIVE", "DISCONNECT_AT_END"):
+        assert first.count(f"\n{name} = True ") == 1
+        assert f"`{name} = False`" in DOC.read_text()
+    assert 'mount if USE_DRIVE else None, HERE / "speed-test-results"' in whole
+
+
 # ---- its page and the workflow that rehearses it ----
 
 

@@ -50,7 +50,7 @@ jobs:
           cat > "$RUNNER_TEMP/run.sh" <<EOF
           cd "$RUNNER_TEMP/runtime"
           exec sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" "\$NOTEBOOK" \
-            SMOKE_ONLY=true USE_DRIVE=false 'st.NATIVE_PROFILE="$RUNNER_TEMP/runner-profile.json"' "\$@"
+            SMOKE_ONLY=true USE_DRIVE=false DISCONNECT_AT_END=false 'st.NATIVE_PROFILE="$RUNNER_TEMP/runner-profile.json"' "\$@"
           EOF
       - name: every step is run and both questions are read
         run: |
@@ -68,6 +68,8 @@ jobs:
           jq -e '[.steps | .["early-1"], .["early-2"] | .generations[-1].early_load.used] | length == 2 and all(.[]; . > 0)' first.json
           jq -e '[.steps | .["plain-1"], .["plain-2"] | .generations[].early_load] | length == 4 and all(.[]; . == null)' first.json
           test ! -e "$RUNNER_TEMP/runtime/areneon/.tmp/speed-test-learner-paths-plain-1"
+          # what a run without a browser and without Drive leaves to fetch: the printed block as a file, beside the steps
+          sudo jq -e --slurpfile printed first.json '. == $printed[0]' "$RUNNER_TEMP/runtime/learner-paths-smoke/result.json"
       - name: a run that fails says why, and the other steps still run
         run: |
           set -euo pipefail

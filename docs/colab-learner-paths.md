@@ -39,6 +39,16 @@ costing units.
 | `MAX_HOURS` | `1.6` | a step that would finish later is left out, and one that still runs then is stopped; half an hour later the result so far is printed and the runtime is ended, once Drive has the results or has not answered for 20 minutes |
 | `DISCONNECT_AT_END` | `True` | end the runtime once the result is in Drive, so it stops costing units |
 
+## Running it without a browser
+
+A program that runs the cells in order on a Colab machine needs two parameters changed: `USE_DRIVE = False`, because Drive asks a
+person, and `DISCONNECT_AT_END = False`. Everything to keep is then in one folder beside the clone,
+`speed-test-results/learner-paths-<commit>-<config>-<machine>/`: one file for each finished step, `void-<step>.json` with the reason
+for each that has no result, the logs of a failed install, and at the end `result.json`, the same block that is printed.
+
+**With `DISCONNECT_AT_END = False` the notebook never ends the machine.** The program that started it has to: allow it
+`MAX_HOURS` and another hour, and end it in every case, or it keeps costing units.
+
 ## What it runs
 
 | step | expected time |
