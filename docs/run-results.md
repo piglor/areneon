@@ -177,6 +177,7 @@ pull is refused (`watch_missing`, `watch_invalid`).
 | --- | --- |
 | `--read-only` | Only to look at the run: the watchdog's records are not needed, and the watchdog refuses to start the run. The loop's own command does not look at this: do not start it there |
 | `--slim` | Only what is worth keeping at home: records, reports, metrics, the event log and the last generation's two checkpoints, without learner states, streams, Episodes and older checkpoints. For 40 generations of 2,304 games an estimated 180 MB instead of 100 GB |
+| `--to-go-on` | For a new machine that goes on with the run: older generations come without learner states, streams and Episodes, which the run does not read again. Every file that comes is checked as always. The export in `<out>.pull/` is not made, and such a copy is no ground to adopt from or to delete the bucket's copy: those need a pull without it |
 | `--to-generation N` | Go back to generation N. Needed when the newest one was archived without the run's records (`records_missing`); the message names the newest generation that has them |
 
 A slim copy is only to keep and to read. Its receipt says `"slim": true`, no resume, evaluation, adoption, push or delete accepts it, and

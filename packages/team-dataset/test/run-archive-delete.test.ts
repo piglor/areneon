@@ -156,6 +156,11 @@ describe("deleting a run's results", () => {
     await refuses({ code: "copy_slim" }, { code: "copy_read_only" }, { code: "watch_changed" });
   });
 
+  it("refuses after a pull to go on", async () => {
+    await pullAgain({ toGoOn: true });
+    await refuses({ code: "copy_to_go_on" }, { code: "copy_changed", generation: 0 });
+  });
+
   it("refuses after a slim pull, whatever its receipt says", async () => {
     await pullAgain({ slim: true });
     const lost = [0, 1].map((generation) => ({ code: "copy_changed", generation }));
