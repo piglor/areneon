@@ -72,9 +72,11 @@ class NativePlay:
     early_load_workers: int = 0
     early_load_mb: int = 0
     #: The play units (``--native-units``): each has the service, threads and audit processes
-    #: above for itself, and is a game process with this many policy workers (0: they are up).
+    #: above for itself, and is a game process with this many policy workers. The process stays
+    #: with the session (``units_up``); its policy workers are new ones in every generation.
     units: int = 1
     unit_policy_workers: int = 0
+    units_up: bool = False
 
     @property
     def parts(self) -> dict[str, int]:
@@ -84,11 +86,12 @@ class NativePlay:
             found = {
                 f"{self.units} times {name}": size * self.units for name, size in found.items()
             }
-            if self.unit_policy_workers > 0:
-                found[f"the processes of {self.units} play units"] = self.units * (
-                    DEFAULT_GAME_PROCESS_BYTES
-                    + DEFAULT_POLICY_WORKER_BYTES * self.unit_policy_workers
-                )
+            workers = DEFAULT_POLICY_WORKER_BYTES * self.unit_policy_workers
+            found[f"{self.units} times {self.unit_policy_workers} policy workers"] = (
+                self.units * workers
+            )
+            if not self.units_up:
+                found[f"{self.units} play units"] = self.units * DEFAULT_GAME_PROCESS_BYTES
         if self.early_load_workers > 0:
             found[f"{self.early_load_workers} early load workers and what they hold"] = (
                 WORKER_MB * self.early_load_workers + self.early_load_mb

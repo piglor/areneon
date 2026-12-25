@@ -273,7 +273,8 @@ class NodePlayer:
             self.early_load_workers,
             self.early_load_mb,
             native.units,
-            0 if up or native.units == 1 else self.policy_workers,
+            0 if native.units == 1 else self.policy_workers,
+            up,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
