@@ -17,9 +17,13 @@
     "writers-3": {
       "expected_minutes": 12,
       "units": [{ "games": 768, "run_key": "writer-count", "profile": "config/native-play/colab-l4-3-writers-v3.json" }]
+    },
+    "larger": {
+      "expected_minutes": 19,
+      "units": [{ "games": 1536, "run_key": "writer-count-larger" }]
     }
   },
-  "order": ["writers-2", "writers-4", "writers-6", "writers-3"],
+  "order": ["writers-2", "writers-4", "writers-6", "writers-3", "larger"],
   "rule": {
     "least_saved_seconds": 5,
     "close_seconds": 3,
@@ -30,5 +34,10 @@
       "dear": "This many writers saves time on the clock for clearly more processor time: use it only where the clock is paid for."
     },
     "note": "The waiting time is read directly from the phase log: from the end of a generation's last game until its games are written, in the cold and in the warm generation. A number of writers helps when it takes at least 5 seconds off the wait in both, and when its whole warm generation is shorter than with 2 writers too. Of those that help, the smallest number whose mean wait is at most 3 seconds above the shortest one is taken. Its processor time in the warm generation, against that of 2 writers on the same games, may be at most 10% higher for the plain answer. Nothing is decided when the games differ, a service's check failed, the settings of a run were not recorded or lines of the phase log were lost. The limits are a judgement made before the run. Each number is played once, so a difference in processor time of a few percent may be chance."
+  },
+  "larger": {
+    "noise_permille": 20,
+    "writers_wait_seconds": 5,
+    "note": "One generation of 1,536 games with the number of writers taken by the rule above, or with 2 when none is taken or nothing is decided. Its time against that of 768 games at the same settings, both without the checks that have a smallest size, gives the milliseconds for each further decision. A calculation for larger generations uses this figure and its 95% range in place of the line through 192, 384 and 768 games. The writers set the length when a generation waits at least 5 seconds for them after its last game, and the games do otherwise. This only measures: it says nothing about how many games a training generation should have. The noise is that of the experiment with two units."
   }
 }
