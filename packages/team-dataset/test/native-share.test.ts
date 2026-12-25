@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission } from "@areneon/differential";
 import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding, type Standing } from "@areneon/native-engine-bridge";
-import { activeFormatSample, actorRule, featureSetup, GOLDEN_FORMAT, loadEngine, NativeAuditError, planGeneration, type PlayedEntry, type PolicyClient, poolShape, readShardFile, readTrainingRunConfig, type ShareOrder, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { activeFormatSample, actorRule, featureSetup, GOLDEN_FORMAT, loadEngine, NativeAuditError, planGeneration, type PlayedEntry, type PolicyClient, poolShape, readShardFile, readTrainingRunConfig, type ShareManifest, type ShareOrder, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 import { type NativeShareInput, ownNativeOrder, playNativeShare } from "../src/native-share.ts";
-import { ShareRefusedError } from "../src/share-checks.ts";
+import { checkShare, sameShare, ShareRefusedError } from "../src/share-checks.ts";
+import { nativeShareManifest, playEnvironment } from "../src/share-manifest-writer.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -168,6 +169,21 @@ describe("one share of a native generation", () => {
     const own = await playNativeShare(await input("own-seats", 1, 0, standIn(), { audit: { digest, seat: (side) => side === POLICY }, sheet_build: () => Promise.reject(new Error("this run has no sheet")) }));
     expect(own.audit.eligible).toBeGreaterThan(0);
     expect(own.audit.eligible).toBeLessThan(every.audit.eligible); // the scripted opponent's seat is not looked at
+  }, 300_000);
+
+  it("is a share the checks accept, also with an audit beyond the order", async () => {
+    const environment = playEnvironment(JSON.parse(readFileSync(root("fixtures/native-loop/inference-env-in-process.json"), "utf8")));
+    const base = (await input("unused", 1, 0)).order;
+    const sampled = { play: { ...native(base), audit: { kind: "sampled", stride: 4 } } } as Partial<ShareOrder>;
+    const copies = [];
+    for (const everything of [false, true]) {
+      const ordered = await input(`checked-${String(everything)}`, 2, 0, standIn(), { order: sampled, audit: { digest, everything } });
+      const played = await playNativeShare(ordered);
+      const manifest = await nativeShareManifest({ order: ordered.order, share: 0, dir: ordered.dir, played, environment });
+      copies.push(await checkShare(manifest, { order: ordered.order, own: await ownNativeOrder(ordered), share: 0, environment, dir: ordered.dir }));
+    }
+    expect(copies[1]?.play).toHaveProperty("extra_audit");
+    expect(sameShare(...(copies as [ShareManifest, ShareManifest]))).toBe(true);
   }, 300_000);
 
   it("writes the same bytes when it is played again", async () => {

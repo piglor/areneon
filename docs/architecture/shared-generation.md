@@ -1,6 +1,6 @@
 # Playing one generation on several machines: the records
 
-A generation's games can be split into shares that different machines play. This page describes the records those machines exchange. So far only the formats and their readers exist: no command writes or reads them yet, and a run on one machine writes none.
+A generation's games can be split into shares that different machines play. This page describes the records those machines exchange. So far there are the formats with their readers and checks, and the code that plays one share. No command uses them yet, and a run on one machine writes none.
 
 ## The share order
 
@@ -36,7 +36,7 @@ A `ShareManifest` is one finished share. The machine that played it writes the m
 | `pair` | The two checkpoints the machine loaded. |
 | `games` | The plan indices of the games `played` to an end, `forfeited` and `skipped`. |
 | `parts` | Every file of the share but the manifest, with kind, format, path, size and SHA-256. |
-| `environment` | What the numbers may depend on: processor model and instruction sets, the GPU with its driver and libraries (or `cpu`), torch and its settings. For native play also the graph configuration's hash and the passed row-invariance check. |
+| `environment` | What the numbers may depend on: processor model, its instruction sets and the one torch chose, the GPU with its driver and libraries (or `cpu`), torch and its settings. For native play also the graph configuration's hash and the passed row-invariance check. |
 | `play` | `showdown`, or `native` with the tensor audit and the shadow replay. |
 
 **Parts.** A part of kind `games` holds Episodes, game rows or training examples: bytes that two copies of a share must have in common. A part of kind `report` holds times, memory and other details that are never compared.
@@ -59,6 +59,22 @@ Both languages check the schema (`packages/schema/contracts/v1/`) and then the s
 
 A reader looks at one record alone.
 
+## Playing a share
+
+`playNativeShare` in `packages/team-dataset/src/native-share.ts` plays one share of an order with the native backend. It first computes the generation itself (`ownNativeOrder`) and refuses an order that says otherwise. The directory it is given must not exist yet, and a share that fails leaves nothing in it. A finished share holds:
+
+| File | Format | Content |
+| --- | --- | --- |
+| `episodes/<hash>.json` | `episode/1` | Every Episode of the share's games. |
+| `game-rows.jsonl` | `game-rows/1` | Every game of the share, in plan order. |
+| `spool/<hash>.jsonl` | `training-spool/2` | The training examples of the native games. |
+| `tensor-digests.jsonl` | `tensor-digests/1` | The recorded digests of the native games, so that more of them can be audited later. |
+| `features/` | `play-rows/1` (kind `report`) | The rows the seats played with, for a run that reads candidate features or an opponent sheet. |
+
+It returns the lists of games, the audit counts and the shadow comparison, with the forced replay of each differing game. It decides nothing about the generation. The cap on skipped games is counted over the whole plan, so a share stops only when its own skips already exceed the generation's cap.
+
+`nativeShareManifest` in `share-manifest-writer.ts` makes the manifest of a finished share, and `playEnvironment` reads its environment from `inference-env.json`. It refuses a machine whose processor or GPU libraries are not known or whose row-invariance check did not pass. The number of workers and of cards is left out: units that differ in them play for the same run.
+
 ## Checking an order and a share
 
 `packages/team-dataset/src/share-checks.ts` holds the checks. Each refusal is a `ShareRefusedError` whose `rule` names the fault; the message quotes no path or value.
@@ -73,6 +89,7 @@ A reader looks at one record alone.
 | --- | --- |
 | `episode/1` | One Episode as JSON. |
 | `training-spool/2` | A header line, then one training example per line. |
-| `game-rows/1` | One game row per line. |
+| `game-rows/1` | One played game per line: its row and the hashes of its Episodes. |
+| `tensor-digests/1` | One native game per line: the digest recorded for each decision. |
 
 What only the whole generation can show is not checked here: the least number of audited decisions, the cap on skipped games, and a shadow sample that shrank because sampled games were forfeited.
