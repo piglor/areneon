@@ -1,6 +1,6 @@
 # Playing one generation on several machines: the records
 
-A generation's games can be split into shares that different machines play. This page describes the records those machines exchange. So far there are the formats with their readers and checks, and the code that plays one share. No command uses them yet, and a run on one machine writes none.
+A generation's games can be split into shares that different machines play. This page describes the records those machines exchange. There are the formats with their readers and checks, the code that plays one share, and the code that puts the shares together. No command uses them yet, and a run on one machine writes none.
 
 ## The share order
 
@@ -27,7 +27,7 @@ A `ShareOrder` says what one attempt at one generation must play and check. Ther
 
 ## The share manifest
 
-A `ShareManifest` is one finished share. The machine that played it writes the manifest last, so a manifest means that its share is complete. A share that failed has none.
+A `ShareManifest` is one finished share. The machine that played it writes the manifest last, so a manifest means that its share is complete. A share whose audit or host failed has none; one whose shadow found a difference has one, because the evidence is needed.
 
 | Field | Meaning |
 | --- | --- |
@@ -45,12 +45,27 @@ A `ShareManifest` is one finished share. The machine that played it writes the m
 
 **Shadow replay.** `replayed` lists the games that were compared, `reference_limit` those Showdown could not replay, `differing` those with a difference. A sampled game that was forfeited or skipped is in none of them.
 
+## The share failure
+
+A `ShareFailure` says that a share failed and by which `rule`; it names no value and no message. It is stored once for a share and attempt, and it is final: a copy of the share that is played later in the same attempt does not replace it. A machine that vanishes writes none.
+
+| `rule` | Meaning | How the generation goes on |
+| --- | --- | --- |
+| `shadow_difference` | Showdown's replay of a game differs. | The attempt is void. The next one is played natively under the revised ledger, or on Showdown after differences in two generations in a row. |
+| `tensor_difference`, `canary_failure` | A recomputed tensor, a privacy canary or an invariance check failed. | The attempt is void and native play ends for the run (`canary_failure` in the event log). The generation is played on Showdown. |
+| `rows_difference` | A damage row is not the pinned probe's. | The same, and the earlier generations with native games are tainted. |
+| `host_failure` | The native host crashed, hung or answered something invalid. | The attempt is void and the run moves to Showdown (`host_failure` in the event log). Nothing is tainted. |
+| `other` | Anything else. | The generation stops: somebody looks first. |
+
+A failure counts whenever it arrives, also after its attempt was voided.
+
 ## Reading them
 
 | | TypeScript (`packages/showdown-bridge/src/`) | Python (`packages/schema/python/areneon_contracts/`) |
 | --- | --- | --- |
 | Order | `readShareOrder` in `share-order.ts` | `read_share_order` in `share_order.py` |
 | Manifest | `readShareManifest` in `share-manifest.ts` | `read_share_manifest` in `share_manifest.py` |
+| Failure | `readShareFailure` in `share-failure.ts` | the schema alone: `validate("share-failure", …)` |
 
 Both languages check the schema (`packages/schema/contracts/v1/`) and then the same rules, and refuse the same samples (`fixtures/contracts/v1/`) with the same words:
 
@@ -69,11 +84,36 @@ A reader looks at one record alone.
 | `game-rows.jsonl` | `game-rows/1` | Every game of the share, in plan order. |
 | `spool/<hash>.jsonl` | `training-spool/2` | The training examples of the native games. |
 | `tensor-digests.jsonl` | `tensor-digests/1` | The recorded digests of the native games, so that more of them can be audited later. |
+| `written-seats.jsonl` | `written-seats/1` | The native games' seats as their writers kept them: each decision's request and policy, and the counts of the opponent sheet. |
+| `shadow-evidence.jsonl` | `shadow-evidence/1` | Each replayed game's comparison: counts by entity, the first difference, and the replay with forced draws. |
+| `rescore-priors/` | `native-priors/1` (kind `report`) | The probabilities the host answered with for a sample of the decisions, when it leaves them. |
 | `features/` | `play-rows/1` (kind `report`) | The rows the seats played with, for a run that reads candidate features or an opponent sheet. |
 
 It returns the lists of games, the audit counts and the shadow comparison, with the forced replay of each differing game. It decides nothing about the generation. The cap on skipped games is counted over the whole plan, so a share stops only when its own skips already exceed the generation's cap.
 
 `nativeShareManifest` in `share-manifest-writer.ts` makes the manifest of a finished share, and `playEnvironment` reads its environment from `inference-env.json`. It refuses a machine whose processor or GPU libraries are not known or whose row-invariance check did not pass. The number of workers and of cards is left out: units that differ in them play for the same run.
+
+`playShowdownShare` plays a share of an attempt on Showdown; it leaves the Episodes and the rows. `shareFailure` makes the failure of a share that could not be finished well.
+
+## Putting the shares together
+
+`playNativeGeneration` in `native-generation.ts` takes a `ShareSource` as `shares`. It then plays no game itself: for each attempt it stores the order, waits until every share is finished or has failed, checks the finished ones and moves their files into the attempt's directory (`share-gather.ts`). Everything after that is the code of a generation played in one process, so the committed files are the same bytes for any number of shares and any order of arrival.
+
+Settled there, over all games of the generation:
+
+- the plan (each game once, with its seed) and the training stream in plan order;
+- the cap on skipped games, for all games and for the native ones;
+- the least number of audited decisions: what the shares' samples lack is audited from the recorded digests;
+- the sample of damage rows compared with the pinned probe, and the sample scored again at batch 1;
+- the shadow: its sample is drawn after play, as in one process. When a sampled game was forfeited or skipped, another takes its place; if no share replayed that one, the source has it replayed (`replayShadowGames`). The report is joined from the shares' evidence, so a difference gives the same revised ledger for any number of shares.
+
+**The source** (`ShareSource`) says how shares travel: it stores an order only where none is stored and hands back the stored one, collects the shares, lists the stored failures and has single games replayed. There is no source yet that starts processes or uses a bucket.
+
+**Failures** are read before an order, after the shares have arrived and before the attempt can commit. Which of them still ask for something is worked out from the run's event log (`nextFollowUp`), so a machine that takes the run over comes to the same answer. A shadow difference is decided first, from its evidence; a halt that is also due follows at the next attempt number, before anything is played.
+
+**A lost machine** changes no game. `issueShare` in `share-issues.ts` stores a record each time a share is given out (`first`, `lost` or `late`) and stops the run when one share is lost for the fifth time in one attempt.
+
+Not written there: the generation's `inference-env.json`, and the time spent on opponent sheets (`sheet_blocks` is null).
 
 ## Checking an order and a share
 
@@ -91,5 +131,7 @@ It returns the lists of games, the audit counts and the shadow comparison, with 
 | `training-spool/2` | A header line, then one training example per line. |
 | `game-rows/1` | One played game per line: its row and the hashes of its Episodes. |
 | `tensor-digests/1` | One native game per line: the digest recorded for each decision. |
+| `written-seats/1` | One native game per line: what its writers kept of each seat. |
+| `shadow-evidence/1` | A header line, then one replayed game per line. |
 
-What only the whole generation can show is not checked here: the least number of audited decisions, the cap on skipped games, and a shadow sample that shrank because sampled games were forfeited.
+With `differing`, `checkShare` hands back a share whose shadow found a difference, for the gatherer to decide. What only the whole generation can show is not checked here.

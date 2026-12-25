@@ -2,108 +2,21 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { type BackendAdmission } from "@areneon/differential";
-import type { BattleBackend } from "@areneon/differential/battle";
-import { newStanding, type Standing } from "@areneon/native-engine-bridge";
-import { activeFormatSample, actorRule, featureSetup, GOLDEN_FORMAT, loadEngine, NativeAuditError, planGeneration, type PlayedEntry, type PolicyClient, poolShape, readShardFile, readTrainingRunConfig, type ShareManifest, type ShareOrder, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
+import { NativeAuditError, planGeneration, type PlayedEntry, poolShape, readShardFile, type ShareManifest, type ShareOrder } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
-import { nativeHost, type NativeBackend } from "../src/native-host.ts";
+import type { NativeBackend } from "../src/native-host.ts";
 import { type NativeShareInput, ownNativeOrder, playNativeShare } from "../src/native-share.ts";
 import { checkShare, sameShare, ShareRefusedError } from "../src/share-checks.ts";
 import { nativeShareManifest, playEnvironment } from "../src/share-manifest-writer.ts";
+import { type Change, common, config, digest, DIGEST, featured, POLICY, pool, root, shareInput, standIn } from "./native-share-support.ts";
 
-const engine = loadEngine();
-const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-const raw = activeFormatSample(JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown> };
-const backends = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/native-backend-full.json"), "utf8")).generation.backends;
-const config = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends } });
-const POLICY = `policy:${"c".repeat(64)}`;
-const ROUTED = `policy:${"d".repeat(64)}`;
-const TEAM = entitiesOf(traceNamed("x"));
-const DIGEST = "0".repeat(64);
-const pair = { of_generation: 0, battle: "1".repeat(64), preview: "2".repeat(64) };
-const code_commit = "3".repeat(40);
-const digest = () => Promise.resolve(DIGEST);
-let pool: TrainingPool;
 let dir: string;
-let ledger: BackendAdmission;
 beforeAll(() => {
-  pool = trainingTeamPool(engine, config.generation.excluded_abilities);
   dir = mkdtempSync(join(tmpdir(), "areneon-native-share-"));
-  ledger = ledgerOf([{ count: 60, entities: TEAM }]);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-const client = (): PolicyClient & { beginGame: () => Promise<void> } => ({
-  beginGame: () => Promise.resolve(),
-  ask(_battle, query) {
-    const open = query.candidates.filter((c) => !c.pending).map((c) => c.choice);
-    const pending = query.candidates.filter((c) => c.pending).map((c) => c.choice);
-    return Promise.resolve({ schema_version: 1 as const, identity: query.identity, choice: actorRule({ choices: open, pending }), source_policy_id: query.policy_id, elapsed_ms: 0, deadline_outcome: "in_time" } as never);
-  },
-});
-
-/** The pinned Showdown as the native engine. Every decision is recorded with a digest (`wrong`: the games recorded with another one); `differs` drops the first draws of every game; `bare` records no decision. */
-const standIn = (change: { differs?: boolean; wrong?: readonly number[]; skip?: readonly number[]; bare?: boolean } = {}): NativeBackend & { asked: { games: number[]; skips_of: number | undefined }[] } => {
-  const real = showdownBattleBackend(engine) as unknown as BattleBackend;
-  const natural: BattleBackend = change.differs !== true ? real : { ...real, start: (batch) => real.start(batch).map((r) => (r.ok ? { ...r, result: { ...r.result, output: { ...r.result.output, draws: [] } } } : r)) as never };
-  const host = nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => natural, forcedBackend: () => real });
-  const asked: { games: number[]; skips_of: number | undefined }[] = [];
-  return {
-    ...host,
-    asked,
-    async *play(entries, tools, ctx) {
-      asked.push({ games: entries.map((entry) => entry.game), skips_of: ctx.skips_of });
-      const left = new Set(change.skip);
-      for (const { game } of entries.filter((entry) => left.has(entry.game))) yield { plan_index: game, skipped: "reader_capacity" };
-      for await (const played of host.play(entries.filter((entry) => !left.has(entry.game)), tools, ctx)) {
-        if (!("decisions" in played) || change.bare === true) yield played;
-        else {
-          const tensor_sha256 = change.wrong?.includes(played.plan_index) === true ? "f".repeat(64) : DIGEST;
-          yield { ...played, decisions: played.choices.map((c) => ({ player: c.player, request_seq: c.request_seq, tensor_sha256 })) as never };
-        }
-      }
-    },
-  };
-};
-/** Games 0, 2 and 4 of the six are played natively. */
-const even = (plan: readonly { game: number }[], s: Standing) => new Set(s.mode === "native" ? plan.filter((e) => e.game % 2 === 0).map((e) => e.game) : []);
-const common = (backend: NativeBackend) => ({
-  options: { engine, config, generation: 1, policy_id: POLICY, client: client(), pool },
-  routed_policy_id: ROUTED,
-  standing: newStanding(ledger),
-  backend,
-  forms: { forms: [] } as never,
-  classes,
-  writers: 2,
-  route: even,
-  entities: () => TEAM,
-});
-type Change = Partial<Omit<NativeShareInput, "order">> & { order?: Partial<ShareOrder> };
-/** The input for one share of a full audit, with an order that agrees with what the machine computes. */
-async function input(name: string, shares: number, share: number, backend: NativeBackend = standIn(), change: Change = {}): Promise<NativeShareInput> {
-  const base = { ...common(backend), ...(change.options === undefined ? {} : { options: change.options }), attempt: 1, pair, code_commit };
-  const { play, ...own } = await ownNativeOrder(base);
-  const order = { schema_version: 1, data_class: "synthetic", ...own, shares, play: { kind: "native", backend_commit: play.backend_commit, admission_hash: play.admission_hash, audit: { kind: "full" }, shadow_games: [...play.native_games] }, ...change.order } as ShareOrder;
-  return { ...base, share, dir: join(dir, name), audit: { digest }, ...change, order };
-}
-/** The tiny config with the candidate feature set, its feature configs and a worker that states the set. */
-function featured() {
-  const withSet = (hash: string) => readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends }, model: { ...(raw as unknown as { model: { encoder: object } }).model, encoder: { ...(raw as unknown as { model: { encoder: object } }).model.encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } } } } });
-  let hash = "";
-  try {
-    featureSetup(engine, withSet("0".repeat(64)));
-  } catch (error) {
-    hash = /computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string;
-  }
-  const config = withSet(hash);
-  const features = (featureSetup(engine, config) as NonNullable<ReturnType<typeof featureSetup>>).configs;
-  return { config, features, worker: Object.assign(client(), { featureSet: { feature_set: "probe-damage/1", feature_set_hash: hash } }) };
-}
-
+const input = (name: string, shares: number, share: number, backend?: NativeBackend, change?: Change): Promise<NativeShareInput> => shareInput(join(dir, name), shares, share, backend, change);
 const files = (path: string): string[] => (existsSync(path) ? readdirSync(path).sort() : []);
 const native = (order: ShareOrder) => order.play as Extract<ShareOrder["play"], { kind: "native" }>;
 
@@ -142,7 +55,7 @@ describe("one share of a native generation", () => {
   it("leaves the native games' training examples and recorded digests for whoever joins the shares", async () => {
     const ordered = await input("left", 3, 1);
     await playNativeShare(ordered);
-    expect(files(ordered.dir)).toEqual(["episodes", "game-rows.jsonl", "spool", "tensor-digests.jsonl"]);
+    expect(files(ordered.dir)).toEqual(["episodes", "game-rows.jsonl", "shadow-evidence.jsonl", "spool", "tensor-digests.jsonl", "written-seats.jsonl"]);
     const [entry] = readShardFile(join(ordered.dir, "game-rows.jsonl")).filter(({ game }) => game === 4);
     const own = (entry as PlayedEntry).stored?.filter((ref) => ref.behaviour_policy_id === POLICY).map(({ hash }) => `${hash}.jsonl`);
     expect(files(join(ordered.dir, "spool"))).toEqual(own?.sort());

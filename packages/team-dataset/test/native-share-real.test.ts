@@ -9,7 +9,7 @@
 // Elsewhere the suite is skipped.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,8 @@ import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetPoolSource } from "../src/loop-pool.ts";
 import { defaultAuditPort, type DigestPort } from "../src/native-audit-port.ts";
 import { auditedSeat, defaultWaveHost, nativeRunnerWith, waveSampling } from "../src/native-run.ts";
+import { type NativeSummary, playNativeGeneration } from "../src/native-generation.ts";
+import { priorsDir } from "../src/native-rescore-priors.ts";
 import { nativeRouting } from "../src/native-seam.ts";
 import { type NativeOrderInput, type NativeShare, ownNativeOrder, playNativeShare } from "../src/native-share.ts";
 import { nativeSheetConfig } from "../src/native-sheet-config.ts";
@@ -99,6 +101,7 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
   let dir: string;
   let argv: (out: string) => string[];
   const whole: Compared[] = [];
+  const gathered: NativeSummary[] = [];
   const shares: { played: NativeShare; compared: Compared[]; dir: string; manifest: ShareManifest }[] = [];
 
   /** Plays through the play script's own command line, with `runner` in the place of the native runner: the shares get the very context a whole generation gets. */
@@ -107,9 +110,9 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
     expect(code).toBe(0);
   };
 
-  /** What `native-run.ts` builds for a generation on the wave path, for one share: a host, a service and an audit of its own. */
-  const shareRunner = (share: number): NativeGenerationRunner => async (context: NativeGenerationContext) => {
-    const { engine, config, generation, pool, policy_id, routed_policy_id } = context;
+  /** What `native-run.ts` builds for a generation on the wave path, for one process: a host, a service and an audit of its own. */
+  const processRunner = (work: (process: { context: NativeGenerationContext; input: NativeOrderInput; audit: DigestPort; compared: Compared[]; environmentPath: string }) => Promise<void>): NativeGenerationRunner => async (context: NativeGenerationContext) => {
+    const { engine, config, generation, pool, policy_id } = context;
     const native = battleBackendOf(config) as NonNullable<ReturnType<typeof battleBackendOf>>;
     const standing = resumeStanding(context.state as ResumeInput);
     const command = (format: string): ReturnType<typeof nativeServerCommand> =>
@@ -135,6 +138,23 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
         pair: { preview: context.pair.preview, battle: context.pair.battle, of_generation: 0 },
         code_commit: run("git", ["-C", ROOT, "rev-parse", "HEAD"]).trim(),
       };
+      await work({ context, input, audit, compared, environmentPath });
+      return { training_set_hash: "", examples: 0, summary: {} };
+    } finally {
+      await backend.close();
+      await audit.close();
+    }
+  };
+
+  const playedWith = async ({ context, input, audit }: { context: NativeGenerationContext; input: NativeOrderInput; audit: DigestPort }) => ({
+    routed_policy_id: context.routed_policy_id, writers: WRITERS, classes: readInteractionClasses(json(ROOT, "config/differential/battle-interaction-classes.v1.json")),
+    ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(input.options.config, WRITERS, input.options.generation) }),
+    audit: { digest: (observation: Parameters<DigestPort["digest"]>[0], extras: Parameters<DigestPort["digest"]>[1]) => audit.digest(observation, extras), seat: auditedSeat(context.policy_id, context.routed_policy_id) },
+  });
+
+  const shareRunner = (share: number): NativeGenerationRunner =>
+    processRunner(async ({ context, input, audit, compared, environmentPath }) => {
+      const { standing, backend } = input;
       const own = await ownNativeOrder(input);
       const { play: mine, ...rest } = own;
       const plan = json<GamePlan[]>(dir, "whole", "plan.json").filter(({ game }) => mine.native_games.includes(game));
@@ -146,20 +166,38 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
       });
       const target = join(dir, `share-${share}`);
       const played = await playNativeShare({
-        ...input, order, share, dir: target, routed_policy_id, writers: WRITERS, classes: readInteractionClasses(json(ROOT, "config/differential/battle-interaction-classes.v1.json")),
-        ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(config, WRITERS, generation) }), audit: { digest: (observation, extras) => audit.digest(observation, extras), seat: auditedSeat(policy_id, routed_policy_id) },
+        ...input, order, share, dir: target, ...(await playedWith({ context, input, audit })), priors_dir: priorsDir(context.out, 1),
       });
       const environment = playEnvironment(json(environmentPath));
       const manifest = await nativeShareManifest({ order, share, dir: target, played, environment });
       // Held to the environment the whole generation was played in.
       await checkShare(manifest, { order, own, share, environment: playEnvironment(json(dir, "whole", "inference-env.json")), dir: target });
       shares[share] = { played, compared, dir: target, manifest };
-      return { training_set_hash: "", examples: 0, summary: {} };
-    } finally {
-      await backend.close();
-      await audit.close();
-    }
-  };
+    });
+
+  /** Puts the two shares together: no game is played, but the caps, the audit's floor, the re-score and the shadow are the whole generation's. */
+  const gatherRunner: NativeGenerationRunner = processRunner(async ({ context, input, audit }) => {
+    const { attempt: _attempt, pair, code_commit, ...rest } = input;
+    const ran = await playNativeGeneration({
+      ...rest, ...(await playedWith({ context, input, audit })), out: context.out, now: () => 1_800_000_000, rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> },
+      audit: { ...(await playedWith({ context, input, audit })).audit, mode: "sampled", stride: STRIDE },
+      shares: {
+        shares: SHARES, pair, code_commit, environment: playEnvironment(json(dir, "whole", "inference-env.json")),
+        order: (proposed) => Promise.resolve(proposed),
+        collect: () => {
+          const copies = shares.map(({ dir: from, manifest }, share): [number, { manifest: unknown; dir: string }] => {
+            const copy = join(dir, `copy-${share}`);
+            cpSync(from, copy, { recursive: true });
+            return [share, { manifest, dir: copy }];
+          });
+          return Promise.resolve(new Map(copies));
+        },
+        failures: () => Promise.resolve([]),
+        replay: () => Promise.reject(new Error("no game was left out")),
+      },
+    });
+    gathered.push(ran.summary);
+  });
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "areneon-share-real-"));
@@ -213,6 +251,8 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
       mkdirSync(out);
       await play(out, shareRunner(share));
     }
+    mkdirSync(join(dir, "gathered"));
+    await play(join(dir, "gathered"), gatherRunner);
   }, 2_400_000);
   afterAll(() => {
     vi.unstubAllEnvs();
@@ -247,6 +287,19 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
     expect([...ours.keys()].sort()).toEqual(keys);
     expect([...theirs.keys()].sort()).toEqual(keys);
     for (const key of keys) expect(theirs.get(key), key).toBe(ours.get(key));
+  });
+
+  it("puts the shares together into the files of the whole generation, with its audit, re-score and shadow", () => {
+    const filesOf = (name: string): string[] => (readdirSync(join(dir, name), { recursive: true, encoding: "utf8" }) as string[]).filter((path) => path.includes(".") && !path.startsWith("inference-env")).sort();
+    const files = filesOf("whole");
+    expect(files).toContain("stream.jsonl");
+    expect(filesOf("gathered")).toEqual(files);
+    for (const file of files) expect(sha(readFileSync(join(dir, "gathered", file), "utf8")), file).toBe(sha(readFileSync(join(dir, "whole", file), "utf8")));
+    const [{ native, audit_floor, tensor_audit, rescore, events }] = gathered as [NativeSummary];
+    const alone = json<NativeSummary>(dir, "whole-summary.json");
+    expect({ native, audit_floor, events, checked: tensor_audit.checked }).toEqual({ native: alone.native, audit_floor: alone.audit_floor, events: alone.events, checked: alone.tensor_audit.checked });
+    expect(rescore?.sampled).toBeGreaterThan(0);
+    expect({ ...rescore, ms: 0 }).toEqual({ ...alone.rescore, ms: 0 });
   });
 
   it("compares the same decisions in the sampled audit, on the same tensors", () => {
