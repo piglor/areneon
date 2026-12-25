@@ -6,8 +6,8 @@ fixed before any run, and the notebook prints them before it measures anything.
 
 1. **Should the learner that shares its parts be the recommended default?** `--learner-shared-parts` scores a turn's real
    candidates alone and computes each different action once. Both learners train on the games of one played generation, in parts
-   of 64, 128 and 256 decisions, today's learner also with CUDA graphs. The answer is yes when the new one is faster than today's
-   fastest setting, repeats bit for bit, needs no more memory and agrees with today's gradients.
+   of 64, 128 and 256 decisions, today's learner also with CUDA graphs; the fastest setting of each side is then timed on all games. The answer is yes when
+   the new one is faster, repeats bit for bit, reserves no more memory and agrees with today's gradients.
 2. **Does it pay to encode finished games while others are still played?** The training loop runs four times on the same games:
    without the early loader, twice with it, and without it again. The answer is yes when load and play together get shorter in
    both pairs and play takes at most 5% longer.

@@ -122,7 +122,7 @@ def test_every_step_is_run_once_on_the_same_games_and_the_check_reads_the_first_
     asked = (one.store.load("paths") or {})["asked"]
     given = dict(zip(asked[::2], asked[1::2], strict=True))
     assert given["--run-dir"].endswith("speed-test-learner-paths-plain-1/run")
-    assert given["--micro-batches"] == "64,128,256" and given["--micro-batch"] == "64"
+    assert given["--micro-batches"] == "64,128,256" and given["--seconds"] == str(25 * 60)
     assert given["--resident-mb"] == "4096" and given["--generation"] == "2"
     configs = {path.read_text() for path in tmp_path.glob(".tmp/*/config.json")}
     assert len(configs) == 1
@@ -131,7 +131,7 @@ def test_every_step_is_run_once_on_the_same_games_and_the_check_reads_the_first_
     assert capsys.readouterr().out.count("already finished") == 5
     assert (
         "--resident-mb"
-        not in lp.check_step(tmp_path, session(cpu=True).stage("plain-1"), [64]).argv
+        not in lp.check_step(tmp_path, session(cpu=True).stage("plain-1"), [64], 9).argv
     )
     lp.clean(tmp_path)
     assert not list(tmp_path.glob(".tmp/*"))
@@ -165,6 +165,23 @@ def test_a_step_that_fails_says_why_and_the_next_ones_still_run(
     assert one.store.load("early-1") is not None
     one.run_all()  # Run all once more, and now it works
     assert one.finished and lp.block(one)["without_result"] == {}
+
+
+def test_a_check_that_was_ended_still_gives_the_answer_it_printed(
+    session: Callable[..., lp.Session], tmp_path: Path
+) -> None:
+    one = session()
+    one.run("plain-1")
+    program = tmp_path / lp.CHECK
+    program.write_text("print('{\"complete\": false}')\nraise SystemExit(3)\n")
+    one.run("paths")
+    found = one.store.load("paths") or {}
+    assert found["complete"] is False and "exit status 3" in found["stopped"]
+    assert lp.block(one)["questions"]["shared_parts"]["answer"] == "not decided"
+    (one.store.directory / "paths.json").unlink()
+    program.write_text("raise SystemExit('no such file')\n")
+    one.run("paths")
+    assert "no such file" in lp.block(one)["without_result"]["paths"]["void"]
 
 
 def test_the_time_limit_stops_a_step_and_leaves_out_what_does_not_fit(
@@ -210,17 +227,23 @@ def _check(**changed: Any) -> dict[str, Any]:
     near = {"shared": {"gradient_apart": 1e-6}, "other_micro_batch": {"gradient_apart": 1e-6}}
 
     def ran(path: str, size: int, lasting: float, mib: int) -> dict[str, Any]:
-        return {"path": path, "micro_batch": size, "seconds": [99.0, lasting], "allocated_mib": mib}
+        return {
+            "path": path,
+            "micro_batch": size,
+            "seconds": [99.0, lasting],
+            "allocated_mib": 1,
+            "reserved_mib": mib,
+        }
 
     return {
         "agreement": {"widest": near, "narrowest": near},
         "repeat": {"step": True, "update_shared": True},
         "not_repeatable": [],
-        "updates": {
+        "finals": {
             "ran": [
-                ran("today", 64, 40, 9000), ran("graphs", 256, 20, 12000), ran("graphs", 256, 21, 12100),
-                ran("shared", 64, 19, 5000), ran("shared", 256, 17, 9000), ran("shared", 256, 18, 9100),
-                {"path": "today", "micro_batch": 256, "failed": "out of memory"},
+                ran("graphs", 256, 20, 12000), ran("shared", 128, 17, 9000),
+                ran("shared", 128, 18, 9100), ran("graphs", 256, 21, 12100),
+                {"path": "today", "micro_batch": 256, "out_of_memory": True},
             ]
         },
         **changed,
@@ -230,16 +253,16 @@ def _check(**changed: Any) -> dict[str, Any]:
 def test_the_answer_is_yes_only_when_every_condition_holds() -> None:
     found = lp.read_paths(DECLARED, _check())
     assert found["answer"] == "yes" and set(found["holds"].values()) == {True}
-    assert (found["shared"]["micro_batch"], found["shared"]["mib"]) == (256, 9100)
-    assert (found["today"]["path"], found["today"]["mib"]) == ("graphs", 12100)
+    assert (found["shared"]["micro_batch"], found["shared"]["reserved_mib"]) == (128, 9100)
+    assert (found["today"]["path"], found["today"]["reserved_mib"]) == ("graphs", 12100)
     assert found["time_permille"] == 900, "its slowest, 18 s, against today's fastest, 20 s"
 
 
 def test_one_condition_that_does_not_hold_makes_it_no() -> None:
     far = {"shared": {"gradient_apart": 1e-4}, "other_micro_batch": {"gradient_apart": 1e-6}}
     slow, heavy = _check(), _check()
-    slow["updates"]["ran"][5]["seconds"][-1] = 18.1
-    heavy["updates"]["ran"][5]["allocated_mib"] = 12101
+    slow["finals"]["ran"][2]["seconds"][-1] = 18.1
+    heavy["finals"]["ran"][2]["reserved_mib"] = 12101
     for name, check in {
         "faster": slow,
         "memory": heavy,
@@ -256,12 +279,12 @@ def test_one_condition_that_does_not_hold_makes_it_no() -> None:
 def test_what_was_not_measured_is_not_decided() -> None:
     check = _check(repeat={})
     del check["agreement"]
-    for update in check["updates"]["ran"]:
-        update.pop("allocated_mib", None)
+    for update in check["finals"]["ran"]:
+        update.pop("reserved_mib", None)
     found = lp.read_paths(DECLARED, check)
     assert found["answer"] == "not decided"
     assert found["holds"] == {"faster": True, "repeats": None, "memory": None, "agrees": None}
-    only = _check(updates={"ran": [{"path": "today", "micro_batch": 64, "seconds": [1, 1]}]})
+    only = _check(finals={"ran": [{"path": "today", "micro_batch": 64, "seconds": [1, 1]}]})
     assert lp.read_paths(DECLARED, only)["holds"]["faster"] is None
 
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import statistics
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -37,6 +38,8 @@ PREFIX = "learner-paths-"
 SMOKE_SHARE = 4
 #: The loop's own setting for the learner's store (`speed_test.checkpoint_step`).
 RESIDENT_MB = 4096
+#: How long the check may go on after its own time limit, to finish what runs and to print its answer.
+ANSWER_SECONDS = 120
 YES, NO, OPEN = "yes", "no", "not decided"
 
 
@@ -58,13 +61,14 @@ def limited(step: base.Step, seconds: float) -> base.Step:
     return replace(step, argv=("timeout", "--kill-after=30", str(max(1, int(seconds))), *step.argv))
 
 
-def check_step(root: Path, stage: st.Stage, sizes: Sequence[int]) -> base.Step:
-    """The comparison of both learners on the second generation of a finished run; it changes nothing in the run."""
+def check_step(root: Path, stage: st.Stage, sizes: Sequence[int], seconds: float) -> base.Step:
+    """The comparison of both learners on the second generation of a finished run; it changes nothing in the run. What
+    would take longer than `seconds` it leaves out and names."""
     loop = st.checkpoint_step(stage)
     argv = [loop.argv[0], CHECK, "--run-dir", str(stage.ctx.run_dir)]
     argv += ["--engine-data", str(base.engine_data(root)), "--generation", "2"]
-    argv += ["--micro-batch", str(st.LEARNER_MICRO_BATCH)]
-    argv += ["--micro-batches", ",".join(map(str, sizes))]
+    argv += ["--micro-batches", ",".join(map(str, sizes)), "--seconds", str(int(seconds))]
+    argv += ["--load-processes", str(max(1, (os.cpu_count() or 1) // 2))]
     if stage.held:  # there is a GPU, and the loop's learner has a store on it
         argv += ["--resident-mb", str(RESIDENT_MB)]
     env = {**loop.env, "PYTHONPATH": f"{root}:{root / 'ml'}"}
@@ -125,11 +129,22 @@ class Session:
         return step if math.isinf(self.deadline) else limited(step, self._left())
 
     def paths(self, _name: str) -> dict[str, Any]:
-        """Both learners on the games of the first run."""
+        """Both learners on the games of the first run. The check prints its answer also when an error or the time limit
+        ends it; that answer then counts, with the reason beside it."""
         stage = self.stage("plain-1")
         log = stage.ctx.run_dir.parent / "paths" / st.TRAINING_LOG
+        log.unlink(missing_ok=True)  # an earlier try's answer is not this one's
+        rule = self.declared["steps"]["paths"]
         sizes = self.declared["shared_parts"]["sizes"]
-        st.logged(log)(self._limited(check_step(self.root, stage, sizes)))
+        seconds = max(1.0, min(60 * rule["most_minutes"], self._left() - ANSWER_SECONDS))
+        step = limited(check_step(self.root, stage, sizes, seconds), seconds + ANSWER_SECONDS)
+        try:
+            st.logged(log)(step)
+        except st.CommandFailed as error:
+            try:
+                return {**last_json(log), "stopped": str(error)}
+            except (Refused, ValueError):
+                raise error from None
         return last_json(log)
 
     def _expected_seconds(self, name: str) -> float:
@@ -190,17 +205,16 @@ class Session:
 
 
 def _settings(ran: Sequence[Mapping[str, Any]]) -> dict[tuple[str, int], dict[str, Any]]:
-    """The lasting (second) update's times of each path and micro-batch, with the highest memory seen."""
+    """The lasting (last) update's times of each path and micro-batch, with the most memory allocated and reserved."""
     out: dict[tuple[str, int], dict[str, Any]] = {}
     for update in ran:
-        if "seconds" not in update:
-            continue  # it ran out of memory, or its time was up: the block has the reason
-        found = out.setdefault(
-            (update["path"], update["micro_batch"]), {"seconds": [], "mib": None}
-        )
+        if not update.get("seconds"):
+            continue  # it ran out of memory: the block says so
+        found = out.setdefault((update["path"], update["micro_batch"]), {"seconds": []})
         found["seconds"].append(update["seconds"][-1])
-        if "allocated_mib" in update:
-            found["mib"] = max(found["mib"] or 0, update["allocated_mib"])
+        for key in ("allocated_mib", "reserved_mib"):
+            if key in update:
+                found[key] = max(found.get(key, 0), update[key])
     return out
 
 
@@ -211,7 +225,7 @@ def _named(setting: tuple[str, int], found: Mapping[str, Any]) -> dict[str, Any]
 def read_paths(declared: Mapping[str, Any], check: Mapping[str, Any]) -> dict[str, Any]:
     """The first question's answer with each condition: true, false, or None when it was not measured."""
     rule = declared["shared_parts"]
-    settings = _settings(check.get("updates", {}).get("ran", []))
+    settings = _settings(check.get("finals", {}).get("ran", []))
     shared = {key: found for key, found in settings.items() if key[0] == "shared"}
     today = {key: found for key, found in settings.items() if key[0] != "shared"}
     holds: dict[str, bool | None] = dict.fromkeys(("faster", "repeats", "memory", "agrees"))
@@ -224,8 +238,8 @@ def read_paths(declared: Mapping[str, Any], check: Mapping[str, Any]) -> dict[st
         fastest = min(second for found in today.values() for second in found["seconds"])
         out["time_permille"] = round(1000 * slowest / fastest)
         holds["faster"] = slowest * 1000 <= rule["faster_permille"] * fastest
-        if shared[ours]["mib"] is not None and today[theirs]["mib"] is not None:
-            holds["memory"] = shared[ours]["mib"] <= today[theirs]["mib"]
+        if "reserved_mib" in shared[ours] and "reserved_mib" in today[theirs]:
+            holds["memory"] = shared[ours]["reserved_mib"] <= today[theirs]["reserved_mib"]
     repeat = check.get("repeat", {})
     if "step" in repeat and "update_shared" in repeat and "not_repeatable" in check:
         same = repeat["step"] is True and repeat["update_shared"] is True
@@ -331,7 +345,7 @@ def headline(result: Mapping[str, Any]) -> str:
     lines.append(f"2. {early['question']} {early['answer'].upper()}.")
     if "play_permille" in early:
         lines.append(
-            f"   {early['load_saved_seconds']} seconds of load saved for each generation; play took "
+            f"   {early['load_saved_seconds']} seconds of load saved for each generation of this size; play took "
             f"{early['play_permille'] / 10:.0f}% of its time without it ({early['pairs']} pair(s))."
         )
     if result["smoke"]:

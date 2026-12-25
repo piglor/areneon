@@ -61,7 +61,8 @@ jobs:
           jq -e '[.questions[] | (.rule | length) > 0 and (.answer | IN("yes", "no", "not decided"))] | all' first.json
           # every figure that is read was there to be read; without a GPU there is no memory figure
           jq -e '.questions.shared_parts.holds | .faster != null and .repeats == true and .agrees != null and .memory == null' first.json
-          jq -e '[.steps.paths.updates.ran[] | select(.path == "shared" and .seconds) | .micro_batch] | unique == [64, 128, 256]' first.json
+          jq -e '[.steps.paths.screening.ran[] | select(.path == "shared" and .seconds) | .micro_batch] | unique == [64, 128, 256]' first.json
+          jq -e '.steps.paths | .complete and (has("stopped") | not) and .left_out == []' first.json
           jq -e '.questions.early_load | .pairs == 2 and all(.seconds[]; .play > 0 and .load > 0 and .train > 0 and .wall > 0)' first.json
           # the early loader worked where it was asked for, and nowhere else
           jq -e '[.steps | .["early-1"], .["early-2"] | .generations[-1].early_load.used] | length == 2 and all(.[]; . > 0)' first.json
