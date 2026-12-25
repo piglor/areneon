@@ -1,25 +1,10 @@
 name: learning-rate-pilot-smoke
 
-# Runs notebooks/learning-rate-pilot.ipynb from its first cell to its last on a runner with no GPU, in its smoke mode: the pinned
-# commit is fetched, everything is installed as on a rented machine, and each setting is trained for two generations with a small
-# network, checked, copied and matched on the CPU. One of them is cut off and goes on from its stored
-# copy. A last run proves that a finished setting is not trained again. The first and the last run are those of a program that
-# has no browser and fetches the files.
-# Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
+# REHEARSAL ONLY, never merged: does the extra match after the training leave the training as it is? The merged notebook's smoke
+# is played twice as it is and once with the added cell, on one machine; the networks' hashes have to be the same three times.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/learning-rate-pilot-smoke.yml
-      - config/evaluation/rate-pilot-teams.json
-      - config/experiments/learning-rate-pilot.json
-      - config/training/colab-speed-test-inputs.json
-      - notebooks/learning-rate-pilot.ipynb
-      - scripts/learning_rate_pilot.py
-      - scripts/native_profile.py
-      - scripts/speed_test.py
-      - tests/scripts/run_notebook.py
-      - tests/scripts/test_learning_rate_pilot_notebook.py
-  workflow_dispatch:
+  push:
+    branches: [1808-pilot-rehearsal]
 
 permissions:
   contents: read
@@ -31,64 +16,39 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      # As root, like a rented runtime: the install uses apt-get and the system Python.
-      - name: the notebook from its first cell to its last in smoke mode
+      - name: the smoke twice without the added cell and once with it
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
-          df -h . && nproc && free -g
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true WITHOUT_BROWSER=true 2>&1 | tee steady.log
-          grep -F 'THE SMOKE IS FINISHED.' steady.log
-          grep -A1 -F '=== RESULT JSON BEGIN ===' steady.log | tail -1 > steady.json
-          jq -e '.smoke and .finished and .setting == "steady" and .failed_starts == [] and .failed_smoke_starts == [] and (has("stopped_by") | not)' steady.json
-          diff <(jq -S . steady.json) <(jq -S . learning-rate-pilot.json)
-      # Like a runtime that is taken away: every process dies at once, and only the stored copy is left.
-      - name: the other setting is cut off after generation 1 and goes on from its copy
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/runtime"
-          notebook=(/usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py"
-            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true 'SETTING="rising"')
-          # its own process namespace, so that killing its first process ends everything it started
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 PYTHONUNBUFFERED=1 sh -c \
-            'echo $$ > first.pid; exec unshare --pid --fork --mount-proc --kill-child=KILL "$@"' sh "${notebook[@]}" > cut.log 2>&1 &
-          until grep -qF 'stored generation 1,' cut.log; do
-            kill -0 $! || { cat cut.log; echo "it ended before generation 1 was stored" >&2; exit 1; }
-            sleep 1
+          for round in plain plain-again extra; do
+            sudo rm -rf pilot-smoke areneon/.tmp/learning-rate-pilot learning-rate-pilot.json
+            sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 -u "$GITHUB_WORKSPACE/rehearsal/cells.py" \
+              "$GITHUB_WORKSPACE/rehearsal/${round%-again}.json" 2>&1 | tee "$round.log"
+            grep -F 'THE SMOKE IS FINISHED.' "$round.log"
+            jq -S '[.generations[] | del(.seconds)]' pilot-smoke/64/rate-pilot-steady-6101.json > "$round.rows"
+            jq -S 'del(.machine) | .hours = 0 | .generations |= map(del(.[1]))' learning-rate-pilot.json > "$round.block"
           done
-          sudo kill -KILL "$(cat first.pid)"
-          wait $! || true
-          cat cut.log
-          if grep -F 'stored generation 2,' cut.log; then echo "it was cut off too late to prove anything" >&2; exit 1; fi
-          run=$(sudo find areneon/.tmp/learning-rate-pilot/smoke -mindepth 1 -maxdepth 1 -name 'rate-pilot-rising-6101-*')
-          test -n "$run"
-          sudo test -d "$run/run"
-          sudo rm -rf "$run"
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 "${notebook[@]}" 2>&1 | tee rising.log
-          grep -F 'goes on after generation 1' rising.log
-          if grep -F 'stored generation 1,' rising.log; then echo "generation 1 was trained again" >&2; exit 1; fi
-          grep -A1 -F '=== RESULT JSON BEGIN ===' rising.log | tail -1 > rising.json
-          jq -e '.smoke and .finished and .setting == "rising" and (has("stopped_by") | not) and [.generations[][0]] == [1, 2]' rising.json
-          # a finished setting leaves no network and no packed copy
-          left=$(sudo find . \( -path '*/.tmp/learning-rate-pilot/*' -name '*.safetensors' \) -o -path '*/pilot-smoke/*.tar.gz')
-          test -z "$left" || { echo "left behind: $left" >&2; exit 1; }
-      - name: a rerun trains nothing again and gives the same block
+          jq -c '.[] | [.generation, .checkpoints]' plain.rows plain-again.rows extra.rows
+      - name: the extra match was played and left the run alone
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/runtime"
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 300 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true WITHOUT_BROWSER=true 2>&1 | tee again.log
-          grep -F 'already finished' again.log
-          grep -A1 -F '=== RESULT JSON BEGIN ===' again.log | tail -1 > again.json
-          diff <(jq -S 'del(.machine)' steady.json) <(jq -S 'del(.machine)' again.json)
+          jq . pilot-results/extra-rate-pilot-steady-6101-smoke.json
+          jq -e '.the_run_is_untouched and (has("failed") | not) and .last_against_middle.argmax.games == 8 and (.losses | keys == ["1", "2"])' \
+            pilot-results/extra-rate-pilot-steady-6101-smoke.json
+          left=$(sudo find . -path '*/.tmp/learning-rate-pilot/*' -name '*.safetensors')
+          test -z "$left" || { echo "left behind: $left" >&2; exit 1; }
+      - name: two plain runs give the same networks and the same block
+        run: cd "$RUNNER_TEMP/runtime" && diff plain.rows plain-again.rows && diff plain.block plain-again.block
+      - name: the run with the added cell gives the same networks and the same block
+        if: ${{ !cancelled() }}
+        run: cd "$RUNNER_TEMP/runtime" && diff plain.rows extra.rows && diff plain.block extra.block
       - name: what the training loop said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*learning-rate-pilot*' -name '*.log' -exec tail -n 60 {} +
