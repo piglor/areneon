@@ -338,9 +338,9 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     const unlock = lockPush(dir);
     try {
       if (command === "push-evaluations") {
+        const verified = verifiedDatasets(dir, datasets, deps); // first: with a private dataset not even a claim is stored
         await takeClaim(store, run); // a machine that was replaced stores nothing more
         const stored: Record<string, number> = {};
-        const verified = verifiedDatasets(dir, datasets, deps);
         for (const root of evaluationRoots(dir)) stored[root] = await pushEvaluation(store, run, root, verified, undefined, campaignPorts(dir, deps));
         deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
         return 0;
