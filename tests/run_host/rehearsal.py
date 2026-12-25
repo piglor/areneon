@@ -16,6 +16,10 @@ names:
 7. a second run is published with the way it is started, and ``scripts/continue_run.py`` starts it.
    Its machine is lost: everything of it is killed and deleted. The same command goes on from the
    stand-in bucket to the last generation. Then the first machine comes back, and is refused.
+8. ``systemd`` only, on the first machine of that second run: its watchdog is killed as in a crash,
+   and the service starts it again. Its watchdog is ended by ``kill``, the run by
+   ``scripts/stop_run.py``, and at the end the run finishes: each time nothing starts again for
+   longer than the restart delay, and after ``stop_run`` not after a restart of the manager either.
 
 No GPU, no native engine and no credential: the bucket is a directory. It is for a machine that
 plays nothing else: only its own run is killed, but "nothing is left" looks at every process.
@@ -58,7 +62,9 @@ STAND_IN = ROOT / "packages/team-dataset/test/stand-in-bucket.ts"
 #: The run that changes its machine.
 MOVED = "moved"
 MOVED_RUN = ROOT / ".tmp/runs/moved"
-MOVED_END = 6
+MOVED_END = 30
+#: Longer than the restart delays of the two services.
+QUIET = 75.0
 
 
 def sh(*argv: str, **env: str) -> str:
@@ -301,7 +307,11 @@ def publish() -> str:
     dataset = config["team_dataset"]["path"]
     config["seeds"]["run_key"] = MOVED
     config["team_dataset"]["path"] = f".tmp/inputs/{MOVED}/dataset"
-    limits = json.loads((FILES / "limits.json").read_text()) | {"run_key": MOVED}
+    limits = json.loads((FILES / "limits.json").read_text()) | {
+        **{"run_key": MOVED, "max_generations": MOVED_END, "calibration_generation": MOVED_END},
+        **{"collapse_generations": [MOVED_END + 1], "plateau_every": MOVED_END + 1},
+        "max_unpushed_generations": MOVED_END + 1,
+    }
     (FILES / "moved.json").write_text(json.dumps(config))
     (FILES / "limits-moved.json").write_text(json.dumps(limits))
     commit = sh("git", "rev-parse", "HEAD").strip()
@@ -327,12 +337,15 @@ class Machine:
         text = "".join(f"{n}='{value}'\n" for n, value in made.items() if n.startswith("AWS_"))
         self.bucket = {n: value for n, value in made.items() if not n.startswith("AWS_")}
         if services:
-            words = [f"{n}={value}" for n, value in self.bucket.items()]
-            sh("systemctl", "--user", "set-environment", *words)
+            self.give_bucket()
         for which in ("inputs", "results"):
             path = FILES / f"{which}-{MOVED}.env"
             path.write_text(text)
             path.chmod(0o600)
+
+    def give_bucket(self) -> None:
+        words = [f"{n}={value}" for n, value in self.bucket.items()]
+        sh("systemctl", "--user", "set-environment", *words)
 
     def ask(self) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **self.bucket}
@@ -398,6 +411,74 @@ class Machine:
         shutil.rmtree(ROOT / ".tmp/inputs" / MOVED)
 
 
+def moved_watchdog() -> int:
+    try:
+        return int(json.loads(Path(f"{MOVED_RUN}.watch/watch.json").read_text())["pid"])
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+def plays(machine: Machine, before: int) -> bool:
+    """Whether another watchdog than ``before`` lives; a service that gave up ends the rehearsal."""
+    machine.ended()
+    now = moved_watchdog()
+    return now not in (0, before) and Path(f"/proc/{now}").exists()
+
+
+def stays_quiet(what: str, units: list[str]) -> None:
+    """Nothing of the run starts for longer than the restart delay."""
+    until(f"the run has ended: {what}", lambda: processes(LEFT) == [], 60)
+    shown = [
+        "systemctl",
+        "--user",
+        "show",
+        "--property=ActiveState,NRestarts,ExecMainStartTimestamp",
+    ]
+    before = sh(*shown, *units)
+    end = time.monotonic() + QUIET
+    while time.monotonic() < end:
+        if processes(LEFT) or sh(*shown, *units) != before:
+            raise SystemExit(f"rehearsal: something started again: {what}")
+        time.sleep(1)
+    if "activ" in before.replace("inactive", ""):
+        raise SystemExit(f"rehearsal: a service is not at rest: {what}: {before}")
+    say(f"nothing started again for {QUIET:.0f} s: {what}")
+
+
+def crash_and_stops(machine: Machine) -> None:
+    """A crash comes back; a deliberate end does not."""
+    run, push = machine.units()
+    until("the second run plays", lambda: plays(machine, 0))
+    until("its first generation is in the bucket", lambda: stored() > 0)
+    before = moved_watchdog()
+    os.kill(before, signal.SIGKILL)
+    until("the crashed run came back by itself", lambda: plays(machine, before))
+    os.kill(moved_watchdog(), signal.SIGTERM)
+    stays_quiet("its watchdog was ended by kill", [run])
+    before = moved_watchdog()
+    machine.go()
+    until("the one command goes on with it", lambda: plays(machine, before))
+    done = subprocess.run(
+        [".venv/bin/python", "-m", "scripts.stop_run", "--run-key", MOVED],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    say(f"stop_run ended with {done.returncode}:\n{done.stderr}")
+    if done.returncode != 0:
+        raise SystemExit("rehearsal: the run was not stopped")
+    newest = len(list((MOVED_RUN / "generations").glob("g[0-9]*")))
+    assert stored() >= newest - 1  # the newest may have been stopped before its metrics
+    stays_quiet("stop_run", [run, push])
+    sh("sudo", "systemctl", "restart", f"user@{os.getuid()}.service")
+    until("the account's service manager runs", Systemd.manager_runs, 60)
+    machine.give_bucket()
+    stays_quiet("stop_run, and the machine restarted", [run, push])
+    before = moved_watchdog()
+    machine.go()
+    until("the one command goes on with it again", lambda: plays(machine, before))
+
+
 def put_aside(name: str) -> None:
     (FILES / name).mkdir()
     for path in MOVED_RUN.parent.glob(f"{MOVED}*"):
@@ -412,6 +493,8 @@ def stored() -> int:
 def moved(services: bool) -> None:
     machine = Machine(publish(), services)
     assert "starts from the beginning" in machine.go()
+    if services:
+        crash_and_stops(machine)
     until("two generations are in the bucket", lambda: stored() > 1 or machine.ended())
     machine.lose()
     held = stored()
@@ -419,6 +502,8 @@ def moved(services: bool) -> None:
         raise SystemExit("rehearsal: the run ended before its machine was lost")
     assert f"goes on after {held} generations pulled" in machine.go()
     until("the run and its push ended on the new machine", machine.ended)
+    if services:
+        stays_quiet("the run is finished", machine.units())
     assert stored() == MOVED_END + 1
     assert (MOVED_RUN / f"metrics/g{MOVED_END:06d}.json").is_file()
     put_aside("new")
