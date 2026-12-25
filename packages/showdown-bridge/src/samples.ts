@@ -1200,6 +1200,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.peak_accelerator_reserved_bytes = 4_294_967_296;
       r.device_memory_at_end = { in_use: 7_516_192_768, total: 17_179_869_184 };
     }),
+    "run-metrics/learner-passes": runMetricsWith((r) => {
+      r.learner_passes = {
+        battle: { store: "held", passes: 32, candidates: 37_824, padded_candidates: 175_616, width_median: 342, width_max: 530, mean_median: 78, mean_max: 91 },
+        preview: { store: "too_big", passes: 4, candidates: 11_520, padded_candidates: 11_520, width_median: 360, width_max: 360, mean_median: 360, mean_max: 360 },
+      };
+    }),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
     "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
@@ -1755,6 +1761,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/fractional-ms": runMetricsWith((r) => (r.phase_ms = { ...runMetrics.phase_ms, play: 1.5 })),
     "run-metrics/negative-reserved": runMetricsWith((r) => (r.peak_accelerator_reserved_bytes = -1)),
     "run-metrics/device-memory-extra-field": runMetricsWith((r) => (r.device_memory_at_end = { in_use: 1, total: 2, free: 1 })),
+    "run-metrics/learner-passes-unknown-store": runMetricsWith((r) => {
+      r.learner_passes = { battle: { store: "maybe", passes: 1, candidates: 1, padded_candidates: 1, width_median: 1, width_max: 1, mean_median: 1, mean_max: 1 } };
+    }),
     "run-metrics/profile-unknown-field": runMetricsWith((r) => (r.profile = { ...profileSample(), kernel: 1 })),
     "run-metrics/profile-fractional-ms": runMetricsWith((r) => {
       const profile = profileSample();

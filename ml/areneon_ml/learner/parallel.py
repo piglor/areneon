@@ -159,18 +159,26 @@ def _check_piece(piece: tuple[int, int, int]) -> _Piece:
 def _check_lines(piece: tuple[int, int, int]) -> _Piece:
     start, end, first = piece
     torch.set_num_threads(1)
-    checker = StreamChecker(_SHARED["manifest"], _SHARED.get("private_pool", False))
-    collector = _Collector(
-        _SHARED["encoders"],
-        _SHARED.get("shaping", False),
-        _SHARED.get("aux_moves", False),
-        _SHARED.get("groups"),
-        _SHARED.get("aux_opponent", ()),
-    )
-    result = _Piece(collector.collected(), checker.seen, checker.classes)
     with Path(_SHARED["path"]).open("rb") as handle:
         handle.seek(start)
         data = handle.read(end - start)
+    return check_bytes(
+        data,
+        first,
+        StreamChecker(_SHARED["manifest"], _SHARED.get("private_pool", False)),
+        _Collector(
+            _SHARED["encoders"],
+            _SHARED.get("shaping", False),
+            _SHARED.get("aux_moves", False),
+            _SHARED.get("groups"),
+            _SHARED.get("aux_opponent", ()),
+        ),
+    )
+
+
+def check_bytes(data: bytes, first: int, checker: StreamChecker, collector: _Collector) -> _Piece:
+    """Check and encode whole stream lines, the first being line ``first`` of the stream."""
+    result = _Piece(collector.collected(), checker.seen, checker.classes)
     for number, raw_line in enumerate(data.split(b"\n")[:-1], start=first):
         try:
             text = raw_line.decode("utf-8") + "\n"
@@ -397,7 +405,9 @@ def parallel_trajectories(  # noqa: PLR0913
         raise LearnerDataError(str(exc)) from exc
     stopwatch.end("validate", mark)
     pieces = [(points[i], points[i + 1], marks[i] + 1) for i in range(len(points) - 1)]
-    _SHARED.update(
+    results = run_pieces(
+        pieces,
+        workers,
         manifest=manifest,
         encoders=encoders,
         path=str(path),
@@ -407,17 +417,26 @@ def parallel_trajectories(  # noqa: PLR0913
         groups=groups,
         aux_opponent=aux_opponent,
     )
+    return join_pieces(results, manifest, private_pool)
+
+
+def run_pieces(pieces: list[tuple[int, int, int]], workers: int, **shared: Any) -> list[_Piece]:
+    """The pieces ``(start, end, first line)`` of a stream file, checked and encoded by workers.
+
+    ``shared`` is what the workers inherit by fork: the stream's ``path``, its ``manifest``, the
+    ``encoders`` and the options of ``parallel_trajectories``.
+    """
+    _SHARED.update(shared)
     try:
         context = multiprocessing.get_context("fork")
         # An executor, not a Pool: a worker the operating system kills (the out-of-memory
         # killer) raises BrokenProcessPool here, where a Pool would wait for it forever.
         with ProcessPoolExecutor(min(workers, len(pieces)), mp_context=context) as pool:
-            results = [unpack_piece(data) for data in pool.map(_run_piece, pieces)]
+            return [unpack_piece(data) for data in pool.map(_run_piece, pieces)]
     except BrokenProcessPool as exc:
         raise LearnerDataError("a load worker died before it finished its piece") from exc
     finally:
         _SHARED.clear()
-    return _join(results, manifest, private_pool)
 
 
 def _coarsen(points: list[int]) -> list[int]:
@@ -430,7 +449,7 @@ def _coarsen(points: list[int]) -> list[int]:
     return kept
 
 
-def _join(
+def join_pieces(
     results: list[_Piece], manifest: dict[str, Any], private_pool: bool = False
 ) -> list[Trajectory] | None:
     """Put the pieces back together the way one pass over the whole stream would have."""
