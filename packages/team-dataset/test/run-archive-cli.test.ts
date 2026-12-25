@@ -396,6 +396,8 @@ describe("the results archive command", () => {
     expect(said.at(-1)).toContain('"generations":1');
     expect(await again("--slim")).toBe(0);
     expect(said.at(-1)).toContain('"slim":true');
+    expect(await again("--to-go-on")).toBe(0);
+    expect(await again("--to-go-on", "--slim")).toBe(2);
     expect(await again("--to-generation", "x")).toBe(2);
   });
 

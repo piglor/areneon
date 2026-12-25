@@ -106,6 +106,7 @@ def test_the_first_machine_a_new_one_and_a_restarted_one_take_the_same_command(
     ]
     pull = next(words for words in new.ran if "pull" in words)
     assert pull[pull.index("--out") + 1] == str(new.run_dir)
+    assert "--to-go-on" in pull
 
     new.ran.clear()
     new.commit(3)  # one more, not stored yet

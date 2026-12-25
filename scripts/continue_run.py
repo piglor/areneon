@@ -152,6 +152,7 @@ def restore(place: Place, bucket: str, run: Run) -> str:
     if stored == 0:
         return "starts from the beginning: the bucket holds nothing of it"
     words = ["pull", "--run-key", place.key, "--out", str(place.run), "--bucket", bucket]
+    words += ["--to-go-on"]
     run(place.using("results", RESULTS_COMMAND, *words))
     return f"goes on after {stored} generations pulled from the bucket"
 
