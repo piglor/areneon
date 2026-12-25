@@ -49,6 +49,7 @@ export interface RunMetrics {
   tensor_audit?: TensorAudit;
   sheet_blocks?: SheetBlocks;
   device_memory_at_end?: DeviceMemory;
+  learner_passes?: LearnerPasses;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.
@@ -252,4 +253,28 @@ export interface SheetBlocks {
 export interface DeviceMemory {
   in_use: Count;
   total: Count;
+}
+/**
+ * Optional, a diagnostic outside every hash: what the learner's minibatches held, one entry for each network that trained. A pass is what goes through the network at once: a minibatch, or a chunk of one with learner_micro_batch. store says whether the role's decisions were held on the learner's device: off (not asked for), held, or too_big (asked for, but over the budget, so they were copied for each pass). candidates is the sum over the passes of their decisions' own candidates, and padded_candidates the same after every decision of a pass is padded to its widest. width is the widest decision of a pass, mean the candidates of a pass over its decisions, rounded down; each with its median (the lower of two) and its largest over the passes.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "LearnerPasses".
+ */
+export interface LearnerPasses {
+  battle?: RolePasses;
+  preview?: RolePasses;
+}
+/**
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "RolePasses".
+ */
+export interface RolePasses {
+  store: "off" | "held" | "too_big";
+  passes: Count;
+  candidates: Count;
+  padded_candidates: Count;
+  width_median: Count;
+  width_max: Count;
+  mean_median: Count;
+  mean_max: Count;
 }
