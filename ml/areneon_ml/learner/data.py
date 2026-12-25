@@ -20,7 +20,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from areneon_contracts.training import (
     TrainingStreamError,
@@ -44,6 +44,9 @@ from areneon_ml.learner.situation import (
 from areneon_ml.model.encoder import EncodedQuery, Encoder, EncoderSession
 from areneon_ml.model.network import ROLES
 from areneon_ml.worker.view import IncrementalView
+
+if TYPE_CHECKING:
+    from areneon_ml.learner.early import EarlyLoad
 
 
 class LearnerDataError(ValueError):
@@ -342,6 +345,7 @@ def trajectories(  # noqa: PLR0913
     groups: Groups | None = None,
     aux_opponent: tuple[str, ...] = (),
     routed_behaviour_policy_id: str | None = None,
+    early: EarlyLoad | None = None,
 ) -> list[Trajectory]:
     """The trajectories of a learner-ready stream played by ``behaviour_policy_id``.
 
@@ -372,8 +376,20 @@ def trajectories(  # noqa: PLR0913
 
     ``groups`` (``clone.situation_weights``, ADR-010 erratum A13.2) reads each Battle step's
     situation group from the example alone (``Step.group``).
+
+    ``early`` holds the Episodes encoded while the set was still being played
+    (``learner/early.py``), for a stream file only. Those whose bytes are the stream's are taken
+    from it and the rest is read here: the same trajectories, tensor for tensor, and the same
+    refusals. Its workers have ended afterwards, whatever happens.
     """
     _ready(manifest, behaviour_policy_id, routed_behaviour_policy_id)
+    if early is not None and isinstance(stream, Path):
+        from areneon_ml.learner.early import Options  # noqa: PLC0415
+
+        options = Options(private_pool, shaping, aux_moves, groups, aux_opponent)
+        ready = early.trajectories(stream, manifest, encoders, processes, options)
+        if ready is not None:
+            return ready
     if processes > 1 and isinstance(stream, Path):
         from areneon_ml.learner.parallel import parallel_trajectories  # noqa: PLC0415
 

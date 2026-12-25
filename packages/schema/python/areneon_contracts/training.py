@@ -812,6 +812,23 @@ class StreamChecker:
         self.classes: set[str] = set()
         self._reader = ExampleReader()
 
+    @classmethod
+    def of_episode(cls, episode: str, before: StreamChecker | None = None) -> StreamChecker:
+        """The per-line rules for one Episode of a learner-ready set that has no manifest yet.
+
+        The rules over the whole stream (``finish``) need that manifest: a reader that has it
+        takes this checker's ``seen`` and ``classes``. ``before`` is the checker of an earlier
+        Episode, whose reader is taken over with what it remembers.
+        """
+        checker = cls.__new__(cls)
+        checker.ready = True
+        checker.manifest = {}
+        checker.known = {episode}
+        checker.seen = set()
+        checker.classes = set()
+        checker._reader = ExampleReader() if before is None else before._reader
+        return checker
+
     def line(self, number: int, text: str) -> tuple[dict[str, Any], BaseModel]:
         """Check one line (numbered from 1 in the whole stream); its raw value and typed model."""
         try:
@@ -912,6 +929,18 @@ def stream_lines(path: Path) -> Iterator[str]:
                 raise TrainingStreamError("the stream is not UTF-8") from error
 
 
+def _check_file(manifest: dict[str, Any], digest: str, ended: bool, lines: int) -> None:
+    """The file-level refusals, in their order: the digest, the last newline, the line count."""
+    if digest != manifest["stream_sha256"]:
+        raise TrainingStreamError("the stream does not hash to its TrainingSet's stream_sha256")
+    if not ended:
+        raise TrainingStreamError("the stream's last line must end with a newline")
+    if lines != manifest["examples"]:
+        raise TrainingStreamError(
+            f"the stream has {lines} lines, its TrainingSet says {manifest['examples']}"
+        )
+
+
 def check_stream_digest(
     path: Path, manifest: object, marks: Sequence[int] = (), private_pool: bool = False
 ) -> list[int]:
@@ -938,14 +967,7 @@ def check_stream_digest(
             position += len(chunk)
             last = chunk[-1:]
     before.extend(newlines for _ in pending)  # a mark at or past the end
-    if digest.hexdigest() != manifest["stream_sha256"]:
-        raise TrainingStreamError("the stream does not hash to its TrainingSet's stream_sha256")
-    if last != b"\n":
-        raise TrainingStreamError("the stream's last line must end with a newline")
-    if newlines != manifest["examples"]:
-        raise TrainingStreamError(
-            f"the stream has {newlines} lines, its TrainingSet says {manifest['examples']}"
-        )
+    _check_file(manifest, digest.hexdigest(), last == b"\n", newlines)
     return before
 
 
@@ -972,6 +994,54 @@ def _episode_of(line: bytes) -> bytes | None:
     """
     found = _EPISODE_KEY.search(line)
     return None if found is None else found.group(1)
+
+
+@dataclass(frozen=True)
+class EpisodeSpan:
+    """Consecutive lines of a stream file that name one Episode (None: a line that names none)."""
+
+    episode: str | None
+    #: The bytes ``[start, end)`` of the file.
+    start: int
+    end: int
+    #: The number, from 1, of the first line.
+    first: int
+
+
+def stream_episodes(path: Path, manifest: object, private_pool: bool = False) -> list[EpisodeSpan]:
+    """The checks of ``check_stream_digest`` and, from the same read, where each Episode lies.
+
+    The spans cover the file in its order. An Episode in two spans is a stream that does not
+    list its Episodes together.
+    """
+    _check_manifest(manifest, private_pool)
+    assert isinstance(manifest, dict)
+    digest = hashlib.sha256()
+    spans: list[EpisodeSpan] = []
+    episode: bytes | None = None
+    start = position = number = 0
+    first = 1
+    raw = b""
+
+    def close() -> None:
+        name = None if episode is None else episode.decode("ascii")
+        spans.append(EpisodeSpan(name, start, position, first))
+
+    with path.open("rb") as handle:
+        for raw in handle:
+            digest.update(raw)
+            named = _episode_of(raw)
+            number += 1
+            if number > 1 and named != episode:
+                close()
+                start, first = position, number
+            episode = named
+            position += len(raw)
+    if number:
+        close()
+    ended = raw.endswith(b"\n")
+    _check_file(manifest, digest.hexdigest(), ended, number if ended else number - 1)
+    return spans
 
 
 def stream_split_points(path: Path, parts: int) -> list[int]:
