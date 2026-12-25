@@ -106,6 +106,8 @@ class Peaks:
     passes: dict[str, Any] | None = None
     #: The ``early_load`` value of a run with ``--early-load-workers`` (``EarlyReport.record``).
     early_load: dict[str, Any] | None = None
+    #: The learner ran with ``--learner-shared-parts``.
+    shared_parts: bool = False
 
 
 def build_metrics(
@@ -157,6 +159,8 @@ def build_metrics(
         record["device_memory_at_end"] = peaks.device
     if peaks.passes:
         record["learner_passes"] = peaks.passes
+    if peaks.shared_parts:
+        record["learner_shared_parts"] = True
     if peaks.early_load is not None:
         record["early_load"] = peaks.early_load
     validate("run-metrics", record)

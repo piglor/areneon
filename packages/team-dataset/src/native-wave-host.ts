@@ -24,6 +24,11 @@ export class WaveHostError extends Error {
   override name = "WaveHostError";
 }
 
+/** The host answered well and skipped more games than an attempt may: a defect to look at, not a host that failed. */
+export class WaveSkipCapError extends WaveHostError {
+  override name = "WaveSkipCapError";
+}
+
 export type { WaveRequest } from "./native-wave-request.ts";
 
 /**
@@ -271,7 +276,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         } else if (event.kind === "skipped") {
           take(event.skipped.plan_index, "skip");
           // The host holds its own share to the cap; the generation's cap is held here, over all the hosts' shares.
-          if (++skips > skipCap(ctx.skips_of ?? entries.length)) throw new WaveHostError("the wave host skipped more games than the attempt's cap allows");
+          if (++skips > skipCap(ctx.skips_of ?? entries.length)) throw new WaveSkipCapError("the wave host skipped more games than the attempt's cap allows");
           // A skipped game's damage-aware seat has no report to wait for.
           const seats = (request.entries.find((e) => e.game === event.skipped.plan_index) as WaveRequest["entries"][number]).seats;
           options.counters?.skipSeats((seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0));

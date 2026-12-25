@@ -551,6 +551,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "sheet_blocks": sheets,
         "learner_passes": {"battle": {"store": "held"}},
         "early_load": {"episodes": 9, "used": 8},
+        "learner_shared_parts": True,
         "peak_accelerator_memory_bytes": 5,
         "peak_accelerator_reserved_bytes": 6,
         "device_memory_at_end": {"in_use": 7, "total": 8},
@@ -563,6 +564,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
     assert facts["audit"] is None and second["audit"]["checked"] == 50
     assert facts["passes"] is None and second["passes"] == {"battle": {"store": "held"}}
     assert facts["early_load"] is None and second["early_load"]["used"] == 8
+    assert (facts["shared_parts"], second["shared_parts"]) == (False, True)
     assert second["memory"] == {
         "peak_accelerator_memory_bytes": 5,
         "peak_accelerator_reserved_bytes": 6,
@@ -1616,3 +1618,47 @@ def test_the_smokes_training_step_holds_what_the_check_found(tmp_path: Path) -> 
     at = asked[0].index("--learner-micro-batch")
     assert asked[0][at + 1] == "64"
     assert "memory_check" not in st.train(st.Stage(ctx, {}), loop)
+
+
+def test_the_reason_of_a_node_program_is_its_error_and_not_the_frames_below_it(
+    tmp_path: Path,
+) -> None:
+    frames = "".join(f"    at f{n} (file:///a/long/path/{'x' * 80}.ts:{n}:1)\n" for n in range(40))
+    wrote = f"3 of 9 done\n\nPracticeError: a game process failed\n{frames}\nNode.js v24.11.0\n"
+    program = f"import sys; sys.stderr.write({wrote!r}); sys.exit(1)"
+    with pytest.raises(st.CommandFailed) as caught:
+        st.logged(tmp_path / "x.log")(base.Step("the games", (sys.executable, "-c", program)))
+    assert str(caught.value).startswith("PracticeError: a game process failed (exit status 1 of")
+    assert caught.value.last == "3 of 9 done\n\nPracticeError: a game process failed"
+    assert caught.value.name == "the games"
+    assert "Node.js v24.11.0" in (tmp_path / "x.log").read_text(), "the log keeps everything"
+
+
+def test_a_tick_is_called_while_a_command_runs_and_can_end_it(tmp_path: Path) -> None:
+    def too_long() -> None:
+        raise TimeoutError("the time is up")
+
+    program = "import os, time; print(os.getpid(), flush=True); time.sleep(60)"
+    with pytest.raises(TimeoutError):
+        st.logged(tmp_path / "x.log", too_long)(base.Step("s", (sys.executable, "-c", program)))
+    said = (tmp_path / "x.log").read_text().split()
+    assert not said or not Path(f"/proc/{said[-1]}").exists()
+
+
+def test_a_command_that_ignores_the_request_to_end_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def too_long() -> None:
+        if "ready" in log.read_text():
+            raise TimeoutError("the time is up")
+
+    log = tmp_path / "x.log"
+    monkeypatch.setattr(st, "END_SECONDS", 0.5)
+    program = (
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "print('ready', flush=True); time.sleep(30)"
+    )
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        st.logged(log, too_long)(base.Step("s", (sys.executable, "-c", program)))
+    assert time.monotonic() - started < 15

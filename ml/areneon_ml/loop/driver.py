@@ -124,6 +124,8 @@ from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 
 StageHook = Callable[[int, str], None]
 Clock = Callable[[], float]
+#: The file of a generation that was trained with ``--learner-shared-parts``; others have none.
+LEARNER_PATH = "learner-path.json"
 #: What the run says when the check with its own model moves its play to Showdown.
 _CHECK_WORDS = {
     "check_overdue": "WARNING: the check with this run's own model is overdue. The next "
@@ -331,6 +333,10 @@ class Loop:
         #: as CUDA graphs, as the run config's ``learner.cuda_graphs`` does; bit-identical to the
         #: eager path, so it leaves every hash as it is.
         self.learner_cuda_graphs = False
+        #: ``--learner-shared-parts`` (operational): see ``Learner.shared_parts``. It changes the
+        #: rounding, so a run that goes on keeps its choice unless ``switch_learner_path`` is set.
+        self.learner_shared_parts = False
+        self.switch_learner_path = False
         #: ``--keep-records`` (operational): keep a copy of the run's changing records beside the
         #: run before each generation, for the results push (``loop.kept_records``).
         self.keep_records = False
@@ -400,6 +406,7 @@ class Loop:
             self.learner_micro_batch,
             resident,
             cuda_graphs=self._cuda_graphs,
+            shared_parts=self.learner_shared_parts,
         )
 
     @property
@@ -415,6 +422,11 @@ class Loop:
         if self._cuda_graphs and self.learner_micro_batch is None:
             raise ConfigRefusedError(
                 "cuda_graphs needs --learner-micro-batch: the graphs capture micro-batch steps"
+            )
+        if self._cuda_graphs and self.learner_shared_parts:
+            raise ConfigRefusedError(
+                "cuda_graphs and --learner-shared-parts exclude each other: a graph is captured "
+                "for one shape, and those of shared parts follow the decisions"
             )
         with layout.run_lock(self.run_dir):
             try:
@@ -433,6 +445,8 @@ class Loop:
         layout.discard_stale_checkpoint_files(self.run_dir)
         newest = layout.latest_complete(self.run_dir)
         result = RunResult(None if newest is None else newest.generation, discarded)
+        if newest is not None and newest.generation > 0:
+            self._keep_learner_path(newest)
         if self.native is not None:
             cut_torn_line(self.run_dir)
             settle(self.run_dir)
@@ -470,6 +484,22 @@ class Loop:
             self._frozen = self._generation(self._frozen, result)
             result.generations.append(self._frozen)
         return result
+
+    def _keep_learner_path(self, newest: layout.Committed) -> None:
+        """Refuse to go on with another learner path than the newest generation was trained with,
+        unless the operator asked for the switch. The generation itself says which one it was, so
+        a run that was stopped right after its commit, before its metrics, knows it too."""
+        generation, before = newest.generation, (newest.path / LEARNER_PATH).exists()
+        if before == self.learner_shared_parts:
+            return
+        words = {True: "with --learner-shared-parts", False: "without --learner-shared-parts"}
+        told = (
+            f"generation {generation} was trained {words[before]}, and this start is "
+            f"{words[self.learner_shared_parts]}, which rounds the weights differently"
+        )
+        if not self.switch_learner_path:
+            raise ConfigRefusedError(f"{told}; --switch-learner-path allows the change")
+        print(f"{told}: changed from generation {generation + 1} on", file=sys.stderr)
 
     @property
     def frozen(self) -> Frozen:
@@ -752,6 +782,8 @@ class Loop:
         result.reports[generation] = report.as_dict()
         with timing.phase("write"):
             layout.write_json(work / "train-report.json", report.as_dict())
+            if self.learner_shared_parts:
+                layout.write_json(work / LEARNER_PATH, {"learner_shared_parts": True})
         self._on_stage(generation, "trained")
         teams = sorted(set(previous.team_hashes) | set(summary["team_hashes"]))
         sealing = Sealing(
@@ -1193,6 +1225,7 @@ class Loop:
                     timing.device_memory_at_end,
                     timing.passes,
                     timing.early_load,
+                    self.learner_shared_parts,
                 ),
             ),
         )

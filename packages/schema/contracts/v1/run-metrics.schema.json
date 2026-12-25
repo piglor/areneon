@@ -73,6 +73,10 @@
       "minimum": 1,
       "maximum": 1048576
     },
+    "learner_shared_parts": {
+      "description": "Optional, written only when the run was started with --learner-shared-parts (operational, not a config field): the learner scored real candidates alone and computed each different slot action of a decision once, which rounds the weights differently. Absent: every padded candidate in full. A run that goes on refuses to change this silently.",
+      "const": true
+    },
     "device": {
       "description": "The learner's device, as the run config names it.",
       "enum": [

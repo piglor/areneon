@@ -99,6 +99,8 @@ export interface ShareCheck {
   environment: ShareManifest["environment"];
   /** The directory that holds the share's files and nothing else (the manifest is not in it). */
   dir: string;
+  /** Hand the share back also when its shadow found a difference: the gatherer decides on it from the evidence. Everything else is still refused. */
+  differing?: boolean;
 }
 
 /** Reads a share's manifest and refuses it unless it is the share asked for, whole, clean and synthetic. Hands the manifest back. */
@@ -115,7 +117,7 @@ export async function checkShare(value: unknown, input: ShareCheck): Promise<Sha
   refuseUnless(same(manifest.environment.processor, input.environment.processor), "other-processor");
   refuseUnless(same(comparedEnvironment(manifest.environment), comparedEnvironment(input.environment)), "other-environment");
   checkGames(manifest, gamesOfShare(order, share));
-  checkOutcome(manifest, order, input.own);
+  checkOutcome(manifest, order, input.own, input.differing === true);
   await checkFiles(manifest.parts, input.dir);
   return manifest;
 }
@@ -131,7 +133,7 @@ function checkGames({ games }: ShareManifest, asked: readonly number[]): void {
   refuseUnless(listed.length === mine.size, "game-missing");
 }
 
-function checkOutcome({ games, play }: ShareManifest, order: ShareOrder, own: OwnOrder): void {
+function checkOutcome({ games, play }: ShareManifest, order: ShareOrder, own: OwnOrder, differing: boolean): void {
   if (play.kind !== "native" || order.play.kind !== "native" || own.play.kind !== "native") return;
   const { audit, extra_audit: extra, shadow } = play;
   refuseUnless(audit.mismatched === 0, "audit-difference");
@@ -143,7 +145,7 @@ function checkOutcome({ games, play }: ShareManifest, order: ShareOrder, own: Ow
   else refuseUnless(audit.checked > 0 || !own.play.native_games.some((game) => game % setting.stride === 0 && played.has(game)), "audit-incomplete");
   const asked = order.play.shadow_games.filter((game) => played.has(game));
   refuseUnless(same([...shadow.replayed, ...shadow.reference_limit].sort((a, b) => a - b), asked), "shadow-not-as-ordered");
-  refuseUnless(shadow.differing.length === 0, "shadow-difference");
+  refuseUnless(differing || shadow.differing.length === 0, "shadow-difference");
 }
 
 const SPOOL = "training-spool/2";
@@ -153,6 +155,8 @@ const FORMATS: Record<string, { records: (text: string) => string[]; labelled: (
   // The first line, and only that, is the header.
   [SPOOL]: { records: lines, labelled: (record, at) => (at === 0 ? record.format === SPOOL : record.observation?.data_class === "synthetic") },
   "game-rows/1": { records: lines, labelled: () => true }, // seeds, policy ids and results: no team, no label
+  "written-seats/1": { records: lines, labelled: () => true }, // hashes, request numbers and counts
+  "shadow-evidence/1": { records: lines, labelled: () => true }, // counts by species, move, item and ability of synthetic teams
   "tensor-digests/1": { records: lines, labelled: () => true }, // request numbers and hashes
 };
 interface Labelled {
