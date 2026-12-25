@@ -27,7 +27,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import type { ObjectStore } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, generationName, isGrowingRunFile, type RunArchiveIndex, runArchiveIndexHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
-import { evaluationsPrefix, indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
+import { claimsPrefix, evaluationsPrefix, indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
 import { evaluationPath, storedEvaluations } from "./run-archive-evaluation.ts";
 import { confirmedBy, storedIndex, writePushState } from "./run-archive-push.ts";
 import { EVENT_LOG, runFiles } from "./run-archive-records.ts";
@@ -61,7 +61,7 @@ export const isBulkFile = (path: string): boolean => BULK.test(path);
 /** Every object of a run, sorted. */
 export async function runObjects(store: ObjectStore, runKey: string): Promise<string[]> {
   const found: string[] = [];
-  for (const prefix of [evaluationsPrefix, indexesPrefix, partsPrefix, stopsPrefix, watchPrefix]) found.push(...(await store.list(prefix(runKey))));
+  for (const prefix of [claimsPrefix, evaluationsPrefix, indexesPrefix, partsPrefix, stopsPrefix, watchPrefix]) found.push(...(await store.list(prefix(runKey))));
   return found.sort();
 }
 

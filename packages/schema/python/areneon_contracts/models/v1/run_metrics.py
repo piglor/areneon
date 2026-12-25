@@ -126,6 +126,20 @@ class DeviceMemory(BaseModel):
     total: Count
 
 
+class RolePasses(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    store: Literal["off", "held", "too_big"]
+    passes: Count
+    candidates: Count
+    padded_candidates: Count
+    width_median: Count
+    width_max: Count
+    mean_median: Count
+    mean_max: Count
+
+
 class TensorAudit(BaseModel):
     """
     The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A generation whose every game was played on Showdown has the record too, with checked 0. A diagnostic outside every hash.
@@ -234,6 +248,18 @@ class WorkerProfile(BaseModel):
     per_process: Annotated[list[WorkerFigures], Field(max_length=65536, min_length=0)]
 
 
+class LearnerPasses(BaseModel):
+    """
+    Optional, a diagnostic outside every hash: what the learner's minibatches held, one entry for each network that trained. A pass is what goes through the network at once: a minibatch, or a chunk of one with learner_micro_batch. store says whether the role's decisions were held on the learner's device: off (not asked for), held, or too_big (asked for, but over the budget, so they were copied for each pass). candidates is the sum over the passes of their decisions' own candidates, and padded_candidates the same after every decision of a pass is padded to its widest. width is the widest decision of a pass, mean the candidates of a pass over its decisions, rounded down; each with its median (the lower of two) and its largest over the passes.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    battle: RolePasses | MISSING = MISSING
+    preview: RolePasses | MISSING = MISSING
+
+
 class Profile(BaseModel):
     """
     Optional (ADR-028 section 1, #1191), written only by a run started with --profile; diagnostics only, never read by the loop, the loader or the learner. Where one generation's time went. All times are whole milliseconds (rounded down per process). decisions: Episode decision entries of the generation's games, both seats, baseline seats included.
@@ -301,3 +327,4 @@ class RunMetrics(BaseModel):
     tensor_audit: TensorAudit | MISSING = MISSING
     sheet_blocks: SheetBlocks | MISSING = MISSING
     device_memory_at_end: DeviceMemory | MISSING = MISSING
+    learner_passes: LearnerPasses | MISSING = MISSING

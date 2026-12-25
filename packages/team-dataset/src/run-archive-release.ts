@@ -12,6 +12,7 @@ import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { campaignCanGoOn } from "@areneon/showdown-bridge";
 import { type ArchivedRun, newestGeneration, RunArchiveError } from "./run-archive.ts";
 import { CAMPAIGN, type CampaignPorts, campaignState } from "./run-archive-campaign.ts";
+import { takeClaim } from "./run-archive-claim.ts";
 import { evaluationPath, evaluationRoots, pushEvaluation, unknownBeside } from "./run-archive-evaluation.ts";
 import { lockFile, pushCommitted, readPushState } from "./run-archive-push.ts";
 import { watchDir, WatchLog } from "./run-archive-watch.ts";
@@ -50,6 +51,17 @@ function unusable(error: ObjectStoreError): ObjectStore {
   return { putIfAbsent: refuse, get: refuse, head: refuse, list: refuse, overwriteCurrent: refuse };
 }
 
+/** Why the bucket would not take this machine's claim; null when the machine has the run. */
+async function claimRefused(store: ObjectStore, run: ArchivedRun): Promise<ObjectStoreError | null> {
+  try {
+    await takeClaim(store, run);
+    return null;
+  } catch (error) {
+    if (error instanceof ObjectStoreError) return error;
+    throw error;
+  }
+}
+
 export interface ReleaseVerdict {
   /** What would be lost with the machine, in words for its owner. */
   readonly losses: readonly string[];
@@ -68,7 +80,9 @@ export async function releaseLosses(input: ReleaseInput): Promise<ReleaseVerdict
     unlock();
   }
   const state = campaign === null ? "passed" : campaignState(campaign);
-  const store = input.unusable === null ? input.store : unusable(input.unusable);
+  // A machine that was replaced stores nothing more: its hours are not the run's any longer. The refusal ends the command.
+  const refused = input.unusable ?? (await claimRefused(input.store, run));
+  const store = refused === null ? input.store : unusable(refused);
   const { say } = input;
   const stopFile = join(watchDir(run.dir), "stop.json");
   const losses: string[] = [];
