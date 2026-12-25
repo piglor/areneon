@@ -55,7 +55,8 @@ def problems(units: Mapping[str, Mapping[str, Any]], lost_lines: int) -> list[st
         out.append("a service's own check did not pass")
     if len({unit["check"]["environment"] for unit in units.values()}) != 1:
         out.append("the services did not run in the same environment")
-    if lost_lines or not all(u["writing_after_the_games"] for u in units.values()):
+    waits = [(u["writing_after_the_games"], u["episodes"]) for u in units.values()]
+    if lost_lines or any(len(found) != len(generations) for found, generations in waits):
         out.append("lines of the phase log were lost")
     return out
 

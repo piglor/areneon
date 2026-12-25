@@ -106,6 +106,7 @@ def test_without_a_clear_gain_two_writers_stay(read: Callable[..., Any], other: 
         ({"check": {"passed": False, "environment": "e"}}, "own check did not pass"),
         ({"check": {"passed": True, "environment": "f"}}, "the same environment"),
         ({"writing_after_the_games": []}, "lines of the phase log were lost"),
+        ({"writing_after_the_games": [2.0]}, "lines of the phase log were lost"),
     ],
 )
 def test_nothing_is_decided_from_runs_that_cannot_be_compared(
