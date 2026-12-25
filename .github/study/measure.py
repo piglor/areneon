@@ -55,6 +55,37 @@ else:
             "s, 4 processes",
         )
         found += got
+        from collections import defaultdict
+        from areneon_ml.learner.data import Collected
+        from areneon_ml.learner.parallel import _Piece, pack_piece, unpack_piece
+
+        games = defaultdict(list)
+        for t in got:
+            games[t.episode].append(t)
+        blobs = [
+            pack_piece(
+                _Piece(
+                    Collected([e], {e: ts_[0].score}, {(e, t.role): list(t.steps) for t in ts_}),
+                    {e},
+                    set(),
+                )
+            )
+            for e, ts_ in games.items()
+        ]
+        t0 = time.time()
+        for b in blobs:
+            unpack_piece(b)
+        print(
+            "EARLY",
+            json.dumps(
+                {
+                    "episodes": len(blobs),
+                    "kept_mib": sum(map(len, blobs)) >> 20,
+                    "largest_kib": max(map(len, blobs)) >> 10,
+                    "unpack_s": round(time.time() - t0, 2),
+                }
+            ),
+        )
 steps = {r: [s.query for t in found if t.role == r for s in t.steps] for r in ROLES}
 nets = {r: init_network(r, game, config.model, 1) for r in ROLES}
 MB = config.ppo.minibatch_size

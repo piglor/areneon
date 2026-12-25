@@ -32,7 +32,8 @@ for line in log.read_text().splitlines():
     row = json.loads(line)
     if row["wall_ms"] >= 500:
         print("PHASE", row["process"], row["phase"], round(row["wall_ms"] / 1000, 1))
-real = root / "config/training/colab-speed-test-inputs.json"
+real = root / ".tmp/study-config.json"
+real.write_text(json.dumps(ns["config"]))
 engine = next(root.glob("fixtures/showdown/gen9championsvgc2026regmd/engine-data-2.json"))
 env = {
     "PYTHONPATH": f"{root}/ml:{root}/packages/schema/python:{root}",
