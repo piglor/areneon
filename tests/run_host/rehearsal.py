@@ -522,6 +522,8 @@ def crash_and_stops(machine: Machine) -> None:
     """A crash comes back; a deliberate end does not."""
     run, push = machine.units()
     until("the second run plays", lambda: plays(machine, 0))
+    for unit in (UNIT, run):
+        assert "continue" in sh("systemctl", "--user", "show", unit, "--property=OOMPolicy")
     until("its first generation is in the bucket", lambda: machine.stored() > 0)
     before = machine.watchdog()
     os.kill(before, signal.SIGKILL)
