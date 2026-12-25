@@ -61,21 +61,8 @@ is decided by it.
 | `KEEP_PROGRESS_IN_DRIVE` | `False` | see "Keeping the progress in Drive" |
 | `MAX_HOURS` | `10.0` | the training stops after this time; if it hangs, the block is printed one hour later |
 | `KEEP_RUNTIME` | `False` | `True`: the runtime does not end by itself, and costs units until you end it |
-| `WITHOUT_BROWSER` | `False` | see "Running it without a browser" |
-| `MICRO_BATCH` | `64` | the learner takes each minibatch in parts of this many decisions, to stay within the GPU's memory; it changes only the rounding of the weights and the speed, but blocks with different numbers are not compared |
 
-`MICRO_BATCH`, `COMMIT` and `MODULE` belong together: do not change them.
-
-## Running it without a browser
-
-A program that runs the cells in order on a machine with an L4 sets `WITHOUT_BROWSER = True` and leaves
-`KEEP_PROGRESS_IN_DRIVE` off, because Drive asks a person. Everything to keep is then beside the clone: the finished steps in
-`pilot-results/`, the logs of a stop in `pilot-results/evidence/`, and the printed block as `learning-rate-pilot.json`. None of
-them holds a network or a game. After a stop the program that runs the cells ends with an error.
-
-**With `WITHOUT_BROWSER = True` the notebook never ends the machine.** The program that started it has to: allow it `MAX_HOURS`
-and an hour and a half more, and end it in every case, or it keeps costing money. The networks are not fetched, so a machine
-that is lost costs the whole setting.
+`COMMIT` and `MODULE` belong together: do not change them.
 
 ## Time and cost
 
@@ -118,9 +105,8 @@ minutes later: end it yourself and choose the right one.
 ## If a step fails
 
 The steps after it are left out. The block is still printed, with what was finished, the reason (`stopped_by`) and the last
-lines of the log (`log`), and the runtime ends 60 minutes later. The whole logs, the times of each phase and the GPU's use are
-copied to `pilot-results/evidence` on the machine, without networks or games. Send the block back also then. While the runtime
-lasts, Run all goes on from the last finished generation.
+lines of the log (`log`), and the runtime ends 60 minutes later. Send the block back also then. While the runtime lasts, Run all
+goes on from the last finished generation.
 
 ## What comes back
 
@@ -131,10 +117,7 @@ lasts, Run all goes on from the last finished generation.
 - `alarms`: every alarm of the check for a collapsed network, also those that ended nothing.
 - `pins` and the hashes of the declaration and the evaluation teams: blocks are only compared when these are the same.
 - `machine`: the machine of this session.
-- `micro_batch`: the parts the learner took its minibatches in.
-- `failed_starts`: every start of the training loop that failed, also one that a later start made good: the exit status, the last
-  it wrote, the generation and phase it was in, the GPU's memory, and the free disk and main memory.
-- `stopped_by`, `stop_details`, `log`, `files_kept`: why it stopped, when it did, and the names of the logs that were kept.
+- `stopped_by`, `stop_details`, `log`: why it stopped, when it did.
 
 There is no verdict in one block. The two blocks, each saved as a file, are compared with:
 
