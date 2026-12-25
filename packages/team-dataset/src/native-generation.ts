@@ -12,10 +12,8 @@ import type { FormTable, InteractionClasses } from "@areneon/differential/battle
 import {
   type AttemptPlay,
   type AttemptRecord,
-  gameEntities,
   GenerationAbort,
   type GenerationPorts,
-  routePlan,
   runGeneration,
   runShadow,
   type ShadowInput,
@@ -38,12 +36,12 @@ import {
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
 import { jcs, type Json, phasedAsync, type SheetBuild, startPhase } from "@areneon/showdown-bridge";
-import { poolHash } from "./differential-battle.ts";
-import { type AuditFloorSeen, auditToFloor, keepingDigests } from "./native-audit-floor.ts";
+import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
+import { nativeRouting, nativeSeam } from "./native-seam.ts";
 
 /** A full tensor audit of a generation with native games checked no decision. */
 export class NativeAuditEmptyError extends Error {
@@ -173,17 +171,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   };
   const startEvents = input.standing.events.length;
 
-  const entitiesOf = input.entities ?? ((entry) => gameEntities(pool.teams[entry.teams.p1] as never, pool.teams[entry.teams.p2] as never, input.forms));
-  const sideId = (entry: (typeof plan)[number], seat: "p1" | "p2"): string => (entry.opponent !== "self" && entry.policy_seat !== seat ? entry.opponent.policy_id : options.policy_id);
-  // The default router's counts of its latest call: the committed attempt's routing is the latest (a rerun routes again from the revised standing).
-  let routing: RouteCounts | null = null;
-  const route =
-    input.route ??
-    ((entries, standing) => {
-      const { routes, counts } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool), ...(input.native_actors === undefined ? {} : { native_actors: input.native_actors }), ...(input.sheet === undefined ? {} : { sheet: input.sheet }), opponent_sheet: input.options.config.model.encoder.options?.opponent_sheet !== undefined });
-      routing = counts;
-      return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
-    });
+  const routing = nativeRouting(input);
 
   /** The probe-rows shadow of an attempt, in this process: the sampled native games' Episodes against the pinned probe's rows. */
   const rowsShadow = async (attempt: number, dir: string, playedIds: readonly string[], written: NativeAttemptResult): Promise<ProbeRowsSeen> => {
@@ -205,60 +193,37 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const dir = attemptDir(attempt);
       mkdirSync(join(dir, "episodes"), { recursive: true });
       const ledger_hash = admissionHash(standing.ledger);
-      const routed = route(plan, standing);
-      const natives = plan.filter((e) => routed.has(e.game)).map((e) => ({ id: backend.id(e), entities: entitiesOf(e) }));
-      let digestMs = 0;
-      let checked = 0;
-      const kept: { written?: NativeAttemptResult } = {};
+      const routed = routing.route(plan, standing);
+      const natives = plan.filter((e) => routed.has(e.game)).map((e) => ({ id: backend.id(e), entities: routing.entities(e) }));
       // Each Episode's persisted bytes are verified once, by its writer, which leaves its training examples here: the training pass and the re-score read these, not the Episode again. Scratch: removed below, whatever happens.
       const spool = join(dir, "spool");
       // Nothing an earlier run of this attempt left (a killed one) is read: the spool is made by this attempt's writers or not at all.
       rmSync(spool, { recursive: true, force: true });
       const digest = audit.digest;
-      const timedDigest = async (...asked: Parameters<NonNullable<typeof digest>>): Promise<string> => {
-        const t0 = performance.now();
-        try {
-          return await (digest as NonNullable<typeof digest>)(...asked);
-        } finally {
-          digestMs += performance.now() - t0;
-        }
-      };
       let floor: AuditFloorSeen | null = null;
       let floorSheetMs = 0;
-      const recorded: Parameters<typeof keepingDigests>[1] = new Map();
-      const native = {
+      const { native, seen: kept, recorded, digest: timedDigest } = nativeSeam({
+        backend,
+        ctx: { generation, attempt, ledger_hash },
+        routed,
         spool,
-        route: () => routed,
         writers: input.writers,
         ...(input.sheet_build === undefined ? {} : { sheet_build: input.sheet_build }),
-        sheet_hashes: backend.sheet_hashes === true,
-        ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
-        play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => {
-          const played = backend.play(entries, tools, { generation, attempt, ledger_hash });
-          return audit.mode === "sampled" ? keepingDigests(played, recorded) : played;
-        },
         ...(audit.mode === "off" || digest === undefined
           ? {}
-          : {
-              audit: {
-                digest: timedDigest,
-                ...(audit.seat === undefined ? {} : { seat: audit.seat }),
-                ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}),
-              },
-            }),
-        on_written: (result: NativeAttemptResult) => {
-          kept.written = result;
-          checked = result.audit.checked;
-        },
-      };
+          : { audit: { digest, ...(audit.seat === undefined ? {} : { seat: audit.seat }), ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}) } }),
+        keep_digests: audit.mode === "sampled",
+      });
+      let checked: number;
       // The attempt's played priors are the ones this play leaves: a directory an earlier run of the attempt left is not read.
       rmSync(priorsDir(out, attempt), { recursive: true, force: true });
       let result: GenerationResult;
       try {
         result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined && options.sheet === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
+        checked = kept.written?.audit.checked ?? 0;
         if (audit.mode === "sampled" && kept.written !== undefined) {
           const floorEnded = startPhase("play", "audit_floor");
-          const seen = await auditToFloor({ written: kept.written, recorded, stride: audit.stride as number, seat: audit.seat ?? (() => true), digest: timedDigest, episodes_dir: join(dir, "episodes"), known_synthetic: pool.known_synthetic, ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...sheetFormats(options.config) } }), ...(audit.floor === undefined ? {} : { floor: audit.floor }) });
+          const seen = await auditToFloor({ written: kept.written, recorded, stride: audit.stride as number, seat: audit.seat ?? (() => true), digest: timedDigest as NonNullable<typeof timedDigest>, episodes_dir: join(dir, "episodes"), known_synthetic: pool.known_synthetic, ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...sheetFormats(options.config) } }), ...(audit.floor === undefined ? {} : { floor: audit.floor }) });
           floorEnded();
           checked = seen.checked;
           floorSheetMs = seen.sheet_ms;
@@ -299,7 +264,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
             rmSync(priorsDir(out, attempt), { recursive: true, force: true });
           }
         }
-        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
+        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
         return attemptPlay(shadowed);
       } finally {
         rmSync(spool, { recursive: true, force: true });
@@ -368,7 +333,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       audit_floor: kept.audit.floor,
       sheet_blocks: kept.sheets,
       native: counts,
-      routing,
+      routing: routing.counts(),
       ledger_delta: ledgerDelta(input.root_ledger ?? input.standing.ledger, ran.standing.ledger),
       shadow: shadowSeen,
       probe_rows: rowsSeen,
