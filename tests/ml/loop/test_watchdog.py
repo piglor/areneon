@@ -395,7 +395,8 @@ def test_a_stop_says_loudly_when_no_push_takes_it_off_the_machine(tmp_path: Path
         assert state["push_silent"] == why
         loud = f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}"
         assert (loud in said) == (why is not None)
-        assert ("release" in said[-1]) == (why is not None)
+        assert ("release" in said[-2]) == (why is not None)
+        assert said[-1] == f"watchdog: {watchdog.RENT}"
         accept = "watchdog: to accept this stop and go on, once its cause is dealt with: "
         assert any(line.startswith(accept) for line in said)
 
@@ -410,7 +411,7 @@ def test_the_last_generation_of_a_finished_run_is_judged_too(tmp_path: Path) -> 
     write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
     found, said = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == watchdog.EXIT_STOPPED
-    assert said[-3:-1] == [
+    assert said[-4:-2] == [
         "watchdog: stopping the run at generation 1: forfeits",
         "watchdog: the run ended after forfeits",
     ]
@@ -466,6 +467,8 @@ code, commits = None, 0
 if faults.exists() and (left := json.loads(faults.read_text())):
     (code, commits), *left = left
     faults.write_text(json.dumps(left))
+while (run.parent / "waits").exists():
+    time.sleep(0.05)
 for g in range(1, int(args["--generations"]) + 1):
     if code is not None and commits == 0:
         print("areneon_ml.loop: a helper hangs", file=sys.stderr, flush=True)
@@ -520,6 +523,8 @@ def start(host: Path, *extra: str, environ: dict[str, str] | None = None) -> int
 
 def test_the_command_runs_the_loop_to_its_end(host: Path) -> None:
     assert start(host, "--forfeit-at", "0") == 0
+    lines = (host / "run.watch" / watchdog.LOG).read_text().splitlines()
+    assert lines[-1].endswith(watchdog.RENT)
     assert (host / "run/generations/g000003").is_dir()
 
 
@@ -562,7 +567,15 @@ def test_a_run_that_makes_no_progress_in_three_starts_is_stopped(host: Path) -> 
 
 
 def test_a_finished_run_can_be_asked_for_again_and_again(host: Path) -> None:
+    assert start(host, "--forfeit-at", "0") == 0
+    kept = [host / "run.watch" / name for name in (watchdog.WATCH, watchdog.RUN_LOG)]
+    before = [path.read_bytes() for path in kept]
     assert [start(host, "--forfeit-at", "0") for _ in range(5)] == [0] * 5
+    assert [path.read_bytes() for path in kept] == before  # nothing was started
+    said = (host / "run.watch" / watchdog.LOG).read_text().splitlines()[-1]
+    assert "finished before: nothing is started" in said
+    assert start(host, "--forfeit-at", "0", "--generations", "4") == 0  # more: it goes on
+    assert (host / "run/generations/g000004").is_dir()
 
 
 def test_every_new_generation_gives_new_tries(host: Path) -> None:
@@ -670,7 +683,8 @@ def test_a_later_start_goes_on_from_what_the_earlier_ones_used(host: Path) -> No
     assert start(host, "--forfeit-at", "0") == 0
     path = host / "run.watch" / watchdog.WATCH
     plateau = {"done": 50, "missed": 1, "results": [[25, 600_000]]}
-    state = json.loads(path.read_text()) | {"used_seconds": 36_000, "plateau": plateau}
+    change = {"used_seconds": 36_000, "plateau": plateau, "exit_code": None}
+    state = json.loads(path.read_text()) | change
     path.write_text(json.dumps(state))
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
     assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "max_hours"
@@ -952,6 +966,86 @@ def outside(host: Path) -> Iterator[subprocess.Popen[bytes]]:
         yield child
 
 
+def end_early(host: Path, *, crash: bool = False, all_at_once: bool = False) -> None:
+    """One start that is ended before it commits anything: in order, or by a kill it cannot see."""
+    (host / "waits").touch()
+    pids = host / "run/pids.json"
+    pids.unlink(missing_ok=True)
+
+    def playing() -> bool:  # and this watchdog has written its state: the last one's is dead
+        written = (host / "run.watch" / watchdog.WATCH).exists() and alive(state_of(host)["pid"])
+        return written and pids.exists() and pids.read_text().endswith("]")
+
+    with watching(host, playing, "0") as child:
+        if all_at_once:  # what a service manager and a machine that shuts down do
+            os.kill(json.loads(pids.read_text())[0], signal.SIGTERM)
+        os.kill(child.pid, signal.SIGKILL if crash else signal.SIGTERM)
+        child.wait(30)
+        assert child.returncode == (-signal.SIGKILL if crash else 128 + signal.SIGTERM)
+        wait_until(lambda: not any(map(alive, json.loads(pids.read_text()))))
+    (host / "waits").unlink()
+
+
+@pytest.mark.parametrize("all_at_once", [False, True])
+def test_a_run_that_is_ended_in_order_keeps_its_tries(host: Path, all_at_once: bool) -> None:
+    for _ in range(4):
+        end_early(host, all_at_once=all_at_once)
+    assert state_of(host)["tries"]["count"] == 0
+    assert start(host, "--forfeit-at", "0") == 0
+
+
+def test_a_run_whose_watchdog_is_killed_three_times_is_still_stopped(host: Path) -> None:
+    for _ in range(3):
+        end_early(host, crash=True)
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "no_progress"
+
+
+def test_an_end_in_order_takes_no_crash_back(host: Path) -> None:
+    for crash in (True, False, True, False, False):
+        end_early(host, crash=crash)
+    assert state_of(host)["tries"]["count"] == 2
+    faults(host, (4, 0), (4, 0))
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED  # the third
+    assert len(json.loads((host / "faults.json").read_text())) == 1
+
+
+@pytest.mark.parametrize(
+    ("ended", "count"), [(None, 0), (143, 0), (-signal.SIGTERM, 0), (4, 1), (137, 1), (0, 1)]
+)
+def test_only_a_run_that_still_played_is_ended_in_order(
+    tmp_path: Path, ended: int | None, count: int
+) -> None:
+    found, _ = watch(tmp_path, FakeChild())
+    found.tries = watchdog.Tries(0, 1)
+
+    def told(_seconds: float) -> None:
+        found.child.poll = lambda: ended  # type: ignore[method-assign]
+        raise SystemExit(143)
+
+    found.sleep = told
+    with pytest.raises(SystemExit):
+        found.run()
+    state = state_of(tmp_path)
+    assert state["tries"]["count"] == count
+    assert state["exit_code"] is None
+
+
+def test_an_end_while_a_generation_is_judged_does_not_call_it_judged(tmp_path: Path) -> None:
+    found, _ = watch(tmp_path, FakeChild())
+    found.tries = watchdog.Tries(0, 1)
+
+    def told() -> None:
+        found.judge.done = 7
+        raise SystemExit(143)
+
+    found._find = told  # type: ignore[method-assign]
+    with pytest.raises(SystemExit):
+        found.run()
+    state = state_of(tmp_path)
+    assert (state["judged_generation"], state["tries"]["count"]) == (0, 0)
+
+
 def test_a_stop_is_not_forgotten_when_the_watchdog_dies_while_it_ends_the_run(
     host: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1153,3 +1247,16 @@ def test_a_run_without_the_memory_guard_needs_the_watchdogs_own_word(
     assert "--allow-no-memory-guard" in said
     assert start(host, "--no-memory-guard", "--allow-no-memory-guard", "--check-only") == 0
     assert start(host, "--check-only") == 0
+
+
+def test_an_end_from_outside_says_that_the_rent_goes_on(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def killed(*_args: object) -> int | None:
+        raise SystemExit(143)
+
+    monkeypatch.setattr(watchdog, "_once", killed)
+    with pytest.raises(SystemExit) as ended:
+        start(host)
+    assert ended.value.code == 143
+    assert (host / "run.watch" / watchdog.LOG).read_text().strip().endswith(watchdog.RENT)
