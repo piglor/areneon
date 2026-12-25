@@ -358,7 +358,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         await dones.catch(() => undefined);
       }
     },
-    environment: () => (live === undefined ? undefined : JSON.parse(readFileSync(join(live.directory, "inference-env.json"), "utf8"))),
+    environment: () => (live === undefined || broken !== undefined || live.isEnded() ? undefined : JSON.parse(readFileSync(join(live.directory, "inference-env.json"), "utf8"))),
     close: () => Promise.resolve(), // the run's host ends with the run
   };
 

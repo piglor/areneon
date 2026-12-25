@@ -111,6 +111,12 @@ describe("a play unit", () => {
     expect(existsSync(input.scratch)).toBe(false);
   });
 
+  it("stores a host failure when the service of a share without native games is gone", async () => {
+    const { input } = await unit({ service_environment: () => undefined });
+    await expect(playUnitTask(input)).rejects.toThrow(NativeHostFailure);
+    expect(exchange().failures(1)).toMatchObject([{ rule: "host_failure" }]);
+  });
+
   it.each([
     ["tensor_difference", { wrong: [0] }, NativeAuditError],
     ["host_failure", { crash: true }, NativeHostFailure],
