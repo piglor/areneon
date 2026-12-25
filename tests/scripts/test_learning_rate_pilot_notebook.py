@@ -241,6 +241,10 @@ class Colab:
         smoke, generations = session.stage.smoke, session.stage.declaration["generations"]
         self.did.append("smoke" if smoke else f"play {run.key}")
         self.copies = session.copies
+        if smoke:
+            sizes = [{"micro_batch": n, "fits": True, "enough": True} for n in (64, 128, 256)]
+            known = {"left_mib": None}  # as on a machine without a GPU
+            session.store.save(f"memory-{run.key}", {"sizes": [one | known for one in sizes]})
         if smoke and self.smoke_start_fails:
             session.store.save(f"failed-{run.key}", {"starts": [{"reason": "odd"}]})
         if (stop := self.stop_in_smoke if smoke else self.stop) is not None:
