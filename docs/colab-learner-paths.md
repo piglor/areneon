@@ -63,8 +63,9 @@ answered first.
 
 ## Cost
 
-Google publishes no fixed unit rate. Users report about 1.5 to 1.7 units an hour for an L4; our own earlier runs cost 4 to 5 an
-hour. For 90 minutes that is 3 to 8 units, and at most 12 for the 2.4 hours after which the runtime is ended.
+Google publishes no fixed unit rate. In December 2026 our account showed 2.73 units an hour for an L4. At that rate 90 minutes cost
+about 4 units, and the 2.4 hours after which the notebook ends the runtime about 7. A runtime that another program ends after
+2.9 hours costs at most about 8.
 
 ## Which machines it accepts
 
