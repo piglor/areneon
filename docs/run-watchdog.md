@@ -32,6 +32,7 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | Stop | When |
 | --- | --- |
 | `max_hours` | All starts of the run on this machine together have used the hours |
+| `superseded` | Another machine claimed the run, and the push ended because of it ("Two machines" in `docs/run-results.md`). The run cannot go on here |
 | `disk` | The disk is fuller than `disk_used_permille` |
 | `no_progress` | Three starts in a row brought no new committed generation. The fault of each is in `watchdog.log` |
 | `run_refused` | The run refused its own config (exit code 3). Set it right before you accept the stop |
@@ -246,7 +247,7 @@ again, and follow "Giving up the machine" in `docs/run-results.md`.
 To go on, read why it stopped, deal with the cause, and give the command that the end of `watchdog.log` and
 `scripts/run_status.py` print. It accepts this one stop by its number and starts the run as it was started before (a container's
 loop is not started with it). By hand: `.venv/bin/python -m scripts.start_run --accept-stop 1 --run-dir <run>` renames `stop.json`
-to `accepted-stop-1.json` (the next one is number 2, and so on), and then the start command. After `max_hours` a run cannot go on. The push stores that the stop was accepted. Never
+to `accepted-stop-1.json` (the next one is number 2, and so on), and then the start command. After `max_hours` a run cannot go on, and after `superseded` not on this machine. The push stores that the stop was accepted. Never
 delete the record or move it elsewhere: the watchdog counts the stops, and refuses the start as `stop_not_accepted`.
 
 Never remove `<run-dir>.watch/` either: it holds the hours used. A run that has generations is not started without it:

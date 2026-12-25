@@ -355,6 +355,8 @@ bucket until you decide.
     --bucket <results bucket> --follow --until-generation <GENERATIONS> > ".tmp/push-$RUN.log" 2>&1 &
   ```
 
+  The first push also claims the run for this machine.
+
 - [ ] With K above 1, do the same for the next run. With K = 1, start the next run when this one has ended and step 7
   allows it. All runs stay on this machine: the final matches need them.
 
@@ -370,7 +372,7 @@ RUN=<run_key>
   --inputs-bucket <inputs bucket> --results-bucket <results bucket>
 ```
 
-It fetches the inputs if they are not here. If the results bucket holds a part of the run and this machine has none, it
+It fetches the inputs if they are not here and claims the run for this machine. If the results bucket holds a part of the run and this machine has none, it
 pulls it. Then it checks the start and starts the run and its push as two services, which start again after a crash and when the
 machine restarts. Give the same command
 
@@ -381,8 +383,10 @@ machine restarts. Give the same command
 `--generations 12` ends the run earlier; give the command again without it to go on. `--no-service` starts nothing and prints the two
 commands, for a machine without systemd. When the results credential was renewed: `systemctl --user restart areneon-push-$RUN`.
 
-**Only one machine may play a run.** The command refuses to go on where the bucket is ahead of this machine, because another one then
-went on with the run. It cannot see a machine that plays but has stored nothing new yet, so end the old one first.
+**Only one machine may play a run, the one that claimed it last.** If the old machine is still there or comes back, its push sees the
+new claim within a minute, stores nothing more and ends. Its watchdog then stops the run with the cause `superseded`. The new machine is
+not disturbed. The old one goes on costing money until you destroy it. The command also refuses to go on where the bucket is
+ahead of this machine.
 
 After a stop of the watchdog it does not go on by itself: accept the stop first (step 6). This command has not run on a rented
 machine yet; try it on a trial run.
@@ -413,6 +417,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | What you see | What to do |
 | --- | --- |
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on with the command that `.venv/bin/python -m scripts.run_status` prints, once the cause is dealt with, or go to step 7 |
+| The stop's cause is `superseded` | Another machine went on with the run. Destroy this one; nothing on it is needed. If that was a mistake, see "Two machines" in `docs/run-results.md` |
 | `push_silent` has a reason | Read the push's log, start the push again |
 | The machine was restarted, also by the provider | Started with the one command: both come back by themselves; if not, give it again. Started by hand: start the push again (step 5), it never comes back by itself. Start the watchdog command again too, unless a systemd service does it |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |

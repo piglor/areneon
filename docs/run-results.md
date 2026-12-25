@@ -42,6 +42,26 @@ committed now and ends. It can be stopped and started at any time; a second one 
 it were read back from the bucket with the right hashes. If a confirmed index later is gone from the bucket or is
 another one, the push says `confirmed_lost`, removes the file and ends: nothing counts as confirmed any more.
 
+## Two machines
+
+A run belongs to the machine that claimed it last. A claim is a small numbered file in the bucket, written once. The first `push`
+on a machine makes one, and so does
+
+```bash
+node packages/team-dataset/scripts/run-archive.ts claim --run-dir .tmp/inputs/my-run --for .tmp/runs/my-run --bucket <results bucket>
+```
+
+which a new machine gives before it pulls the run (`scripts/continue_run.py` does it for you). `--run-dir` is a directory with the
+run config, `--for` is where the run is or will be. The machine keeps its claim in `<run-dir>.claim.json`; the same command given
+again changes nothing.
+
+The push looks for a higher claim in every round and before every index. When there is one, it stores nothing more, says `superseded`
+and ends with exit code 3. The watchdog then stops the run on that machine. What the bucket holds stays good either way: a
+generation is stored once, and the next one names it.
+
+To take a run back to a machine that was replaced, move everything named `<run-dir>*` on it away and give the one command of
+`docs/rented-run.md` there, or `claim`, the pull and the start. The other machine then stops.
+
 ## What is stored
 
 Under `results/<run_key>/`, every object written once:
@@ -54,6 +74,7 @@ Under `results/<run_key>/`, every object written once:
 - `stops/000003.json`: the first record with a stop, a second time. When both were read back, the push says so in
   `<run-dir>.push/stop-stored.json`.
 - `evaluations/progress-000000.json`: the results of the run's evaluations, see below.
+- `claims/000002.json`: which machine goes on with the run, see "Two machines".
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
 
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
