@@ -18,7 +18,6 @@ import os
 import random
 import re
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -42,7 +41,6 @@ Refused = base.Refused
 ROOT = Path(__file__).resolve().parents[1]
 DESIGN = "config/experiments/preview-labels.json"
 TRAINER = "scripts/preview_labels_train.py"
-SOURCES = ("packages/team-dataset/src/preview-practice", "packages/team-dataset/src/preview-labels")
 DRIVE_FOLDER = "areneon-preview-labels"
 INPUTS_NAME = "preview-labels-inputs.zip"
 PACK_COMMAND = "uv run --no-sync python scripts/preview_labels.py pack"
@@ -142,33 +140,15 @@ def _nothing() -> None:
     pass
 
 
-def timed_step(step: base.Step, minutes: float) -> str:
-    """Runs one command with its output shown, for no longer than `minutes`."""
-    print(f"== {step.name}", flush=True)
-    try:
-        subprocess.run(
-            list(step.argv),
-            cwd=step.cwd,
-            env={**os.environ, **step.env},
-            check=True,
-            timeout=minutes * 60,
-        )
-    except subprocess.TimeoutExpired:
-        raise NotFinished(f"the time of this session is up during: {step.name}") from None
-    return ""
+def timed_step(steps: pp.Steps, step: base.Step, minutes: float) -> str:
+    """Runs one command with its output shown and logged, for no longer than `minutes`."""
+    until = time.monotonic() + minutes * 60
 
+    def tick() -> None:
+        if time.monotonic() >= until:
+            raise NotFinished(f"the time of this session is up during: {step.name}")
 
-def retried(action: Callable[[], object], what: str, attempts: int = 10, pause: float = 30) -> None:
-    """Writes to the results folder, tried again for a few minutes when Drive refuses."""
-    for attempt in range(1, attempts + 1):
-        try:
-            action()
-            return
-        except OSError as exc:
-            print(f"{what} could not be saved ({exc}), attempt {attempt} of {attempts}")
-            if attempt < attempts:
-                time.sleep(pause)
-    raise Refused(f"{what} could not be saved in the results folder")
+    return steps.run(step, tick)
 
 
 # ---- memory ----
@@ -251,10 +231,9 @@ class Run:
     started: float
     units_per_hour: float
     max_hours: float
+    steps: pp.Steps
     #: The smoke's tiny network may be trained on a CPU; the real one is not.
     train_on_cpu: bool = False
-    call: Callable[[base.Step, float], str] = timed_step
-    shell: base.Runner = base.shell
     #: Between two attempts to write to the results folder.
     pause: float = 30
     #: Datasets made on this runtime: id to hash.
@@ -287,7 +266,7 @@ class Run:
         return value
 
     def save(self, action: Callable[[], object], what: str) -> None:
-        retried(action, what, pause=self.pause)
+        pp.retried(action, what, pause=self.pause)
 
     def time_for(self, what: str) -> float:
         """The minutes that are left; asked before every step that costs time."""
@@ -297,7 +276,7 @@ class Run:
 
     def step(self, step: base.Step) -> None:
         """One command that costs time, within what is left of the session."""
-        self.call(step, self.time_for(step.name))
+        timed_step(self.steps, step, self.time_for(step.name))
 
     def process_count(self, workers: int) -> int:
         """As many game processes as the processors and the free memory allow."""
@@ -348,7 +327,10 @@ class Run:
             try:
                 with MemoryWatch() as memory:
                     done = pp.play(
-                        stage, minutes, keeper.tick_while_playing if task.keep else _nothing
+                        stage,
+                        minutes,
+                        keeper.tick_while_playing if task.keep else _nothing,
+                        self.steps,
                     )
             finally:
                 if task.keep and not keeper.finish(pause=self.pause):
@@ -434,7 +416,8 @@ def make_teams(run: Run) -> None:
             shutil.rmtree(out, ignore_errors=True)
             run.step(generate_step(run, name, spec, made, out))
         run.time_for(f"checking the teams of {name}")
-        found = pp.dataset_hash(run.code, run.node_bin, out, run.design["format_id"], run.shell)
+        shell = run.steps.shell(f"checking the teams of {name}")
+        found = pp.dataset_hash(run.code, run.node_bin, out, run.design["format_id"], shell)
         if found != spec["dataset_hash"]:
             wrong[name] = found
         run.datasets[name] = found
@@ -814,28 +797,21 @@ def identity(root: Path) -> str:
         root / "scripts/preview_labels_gates.py",
         root / "scripts/preview_labels.py",
     ]
-    files += sorted(path for folder in SOURCES for path in (root / folder).glob("*.ts"))
+    files += [root / name for name in pp.driver_files(root).own]
     digest = hashlib.sha256()
     for path in files:
         digest.update(path.name.encode() + b"\0" + path.read_bytes())
     return f"run-{digest.hexdigest()[:12]}"
 
 
-def place_driver(root: Path, code: Path) -> None:
-    """Puts this commit's driver into the older checkout. Nothing else of that checkout changes."""
-    for folder in SOURCES:
-        shutil.rmtree(code / folder, ignore_errors=True)
-        shutil.copytree(root / folder, code / folder)
-    shutil.copyfile(root / pp.SCRIPT, code / pp.SCRIPT)
-
-
 def install_trainer(
-    code: Path, call: Callable[[base.Step], str] = base.run_step, shell: base.Runner = base.shell
+    code: Path, steps: pp.Steps, shell: base.Runner = base.shell
 ) -> tuple[Path, str]:
     """The interpreter that trains, and its device: a second environment with this driver's CUDA, or the policy worker's on a CPU."""
     try:
         index = base.cuda_index(shell(["nvidia-smi"]))
-    except (Refused, OSError):
+    except (Refused, OSError) as exc:
+        print("no GPU to train on:", exc)
         return code / ".venv/bin/python", "cpu"
     python = code / ".tmp/gpu-venv/bin/python"
     marker = code / ".tmp/preview-labels-trainer"
@@ -860,7 +836,7 @@ def install_trainer(
             ("the trainer's requirements", (*pip, *base.runtime_requirements(code))),
             ("the project's own packages", (*pip, *own)),
         ):
-            call(base.Step(name, argv, str(code)))
+            steps.run(base.Step(name, argv, str(code)))
         marker.touch()
     return python, "cuda"
 
