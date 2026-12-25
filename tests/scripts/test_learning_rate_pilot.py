@@ -584,7 +584,7 @@ def test_a_failed_start_says_how_far_it_came_and_what_the_gpu_held(stage: lp.Sta
     lp.metrics_file(folder / "run", 1).write_text(
         json.dumps({"generation": 1, "peak_accelerator_memory_bytes": 7, "phase_ms": {}})
     )
-    error = lp.st.CommandFailed("the training loop", 5, 90.0, "out of memory")
+    error = st.CommandFailed("the training loop", 5, 90.0, "out of memory")
     facts = lp.failed_start(stage.root, folder, error)
     assert facts["reason"] == "out of memory (exit status 5 of: the training loop)"
     assert (facts["exit_status"], facts["minutes"]) == (5, 1.5)
