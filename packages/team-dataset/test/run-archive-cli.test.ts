@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
-import { claimKey, deleteProbeKey, evaluationKey, indexKey, openRun, watchKey } from "../src/run-archive.ts";
+import { claimKey, deleteProbeKey, evaluationKey, indexKey, openRun, stopsPrefix, watchKey, watchPrefix } from "../src/run-archive.ts";
 import { takeClaim } from "../src/run-archive-claim.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
 import { lockFile, lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
@@ -127,6 +127,45 @@ describe("the results archive command", () => {
     expect(said.at(-1)).toContain('"confirmed_generation":1');
     const record = JSON.parse(Buffer.from((await store.get(watchKey(RUN_KEY, 0))) as Uint8Array).toString()) as { stop: object };
     expect(record.stop).toEqual({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 });
+  });
+
+  it("goes on after the last generation until the watchdog has judged it, and stores the stop that may give", async () => {
+    const dir = makeRun(root, 2);
+    const watch = (name: string, text: string): string => put(`${dir}.watch`, name, text);
+    watch("watch.json", watchState({ exit_code: null, judged_generation: 0 }));
+    let rounds = 0;
+    const sleep = (): Promise<void> => {
+      rounds += 1;
+      watch("stop.json", stopRecord());
+      watch("watch.json", watchState({ exit_code: 20, judged_generation: 1, used_seconds: 90 }));
+      return Promise.resolve();
+    };
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"), { sleep })).toBe(0);
+    expect(rounds).toBe(1);
+    const newest = (await store.list(watchPrefix(RUN_KEY))).at(-1) as string;
+    expect(JSON.parse(Buffer.from((await store.get(newest)) as Uint8Array).toString())).toMatchObject({ judged_generation: 1, used_seconds: 90, stop: { cause: "collapse" } });
+  });
+
+  it("stores a stop that came while the last judgement was read", async () => {
+    const dir = makeRun(root, 2);
+    put(`${dir}.watch`, "watch.json", watchState({ exit_code: null, judged_generation: 1 }));
+    const late = Object.assign(Object.create(store) as InMemoryObjectStore, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: async (key: string, body: Uint8Array) => {
+        await store.putIfAbsent(key, body);
+        if (key === watchKey(RUN_KEY, 0)) put(`${dir}.watch`, "stop.json", stopRecord());
+      },
+    });
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"), { openStore: () => late })).toBe(0);
+    expect(await store.list(stopsPrefix(RUN_KEY))).toHaveLength(1);
+  });
+
+  it("does not wait for a judgement that will not come: the run has ended, or nobody watched it", async () => {
+    const dir = makeRun(root, 2);
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"))).toBe(0);
+    put(`${dir}.watch`, "watch.json", watchState({ exit_code: 0, judged_generation: 0, used_seconds: 90 }));
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "1"))).toBe(0);
   });
 
   it("does not wait for the metrics of a stopped run's last generation once nothing of the run lives", async () => {

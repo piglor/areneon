@@ -591,11 +591,9 @@ def finished_stays_finished(machine: Machine) -> None:
     restart_manager(KEY, machine.key)
     until("both services ended again", lambda: ended_with(machine.units(), ["0", "0"]))
     stays_quiet("the run is finished, and the machine restarted", machine.units())
-    now = set((FILES / "bucket").rglob("*"))
-    # A push that ended before the watchdog judged the last generation stores that now.
-    new = [path.relative_to(FILES / "bucket").as_posix() for path in now - bucket]
-    if bucket - now or len(new) > 1 or any("/watch/" not in path for path in new):
-        raise SystemExit(f"rehearsal: a finished run changed the bucket: {new}")
+    changed = bucket ^ set((FILES / "bucket").rglob("*"))
+    if changed:
+        raise SystemExit(f"rehearsal: a finished run changed the bucket: {sorted(changed)}")
     machine.stop()  # the files of the first machine come here next
 
 
