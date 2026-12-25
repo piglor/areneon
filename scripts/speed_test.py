@@ -820,6 +820,7 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 "sheet_blocks": metrics.get("sheet_blocks"),
                 "passes": metrics.get("learner_passes"),
                 "early_load": metrics.get("early_load"),
+                "shared_parts": metrics.get("learner_shared_parts", False),
                 "gpu_memory": {
                     "allocated": metrics.get("peak_accelerator_memory_bytes"),
                     "reserved": metrics.get("peak_accelerator_reserved_bytes"),

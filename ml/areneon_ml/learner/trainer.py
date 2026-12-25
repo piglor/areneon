@@ -490,6 +490,7 @@ class Learner:
         fused_adam: bool = False,
         cuda_graphs: bool = False,
         graph_scoring: bool = True,
+        shared_parts: bool = False,
     ) -> None:
         _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
         _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
@@ -529,6 +530,14 @@ class Learner:
         #: With ``cuda_graphs``: capture the scoring passes too (the default); off captures the
         #: micro-batch steps alone (a measurement of what the scoring capture adds).
         self.graph_scoring = graph_scoring
+        #: Operational (``--learner-shared-parts``, not a config field): the Battle networks score
+        #: real candidates alone and compute each slot action of a decision once
+        #: (``PolicyNetwork.shared_parts``), in every pass of the learner. The same function up to
+        #: float rounding, as a micro-batch is. Its shapes follow the decisions, so no graph can
+        #: be captured of it.
+        self.shared_parts = shared_parts
+        if shared_parts and cuda_graphs:
+            raise LearnerError("cuda_graphs cannot capture shared parts: their shapes vary")
         self._graphs: graphs.StepGraphs | None = None
         self._coefficients: dict[float, torch.Tensor] = {}
         if cuda_graphs:
@@ -564,6 +573,8 @@ class Learner:
                 anchor = anchors[role].to(device).eval()
                 anchor.requires_grad_(False)
                 self.anchors[role] = anchor
+        for network in (*self.networks.values(), *self.anchors.values()):
+            network.shared_parts = shared_parts
         ppo = config.ppo
 
         def adam(parameters: Sequence[torch.nn.Parameter]) -> torch.optim.Adam:
