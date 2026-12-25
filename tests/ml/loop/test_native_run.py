@@ -135,11 +135,12 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
 ) -> None:
     player = NativePlayer()
     made = make_loop(tmp_path, player=player)
-    made.native = NativeRun({}, {}, wave=True, routed=1, workers=3, threads=2)
+    made.native = NativeRun({}, {}, wave=True, routed=1, workers=3, threads=2, units=2)
     made.run(1)
     found = player.requests[0].native
     assert found is not None
     assert (found.wave, found.routed, found.workers, found.threads) == (True, 1, 3, 2)
+    assert found.units == 2
     assert player.states[0]["threads"] == 2
 
 

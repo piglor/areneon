@@ -14,6 +14,7 @@ from areneon_ml.loop.native_install import (
     NativeInstallError,
     WorkerBuild,
     check_service_python,
+    check_unit_gpus,
     check_worker_build,
     worker_build,
 )
@@ -133,6 +134,20 @@ def test_the_gpu_the_command_names_is_the_one_that_is_looked_for(
         return
     with pytest.raises(NativeInstallError, match=f"finds no usable GPU '{asked}'"):
         check_service_python(command)
+
+
+def test_several_units_need_a_gpu_each_and_a_command_that_names_none(tmp_path: Path) -> None:
+    command = python(tmp_path, "import sys\nprint(1, int(sys.argv[-1] in ('cuda:0', 'cuda:1')))")
+    check_unit_gpus(command, 2)
+    check_unit_gpus([*command, "--device", "cuda"], 2)
+    with pytest.raises(NativeInstallError, match="finds no usable GPU 'cuda:2'"):
+        check_unit_gpus(command, 3)
+    for named in (
+        [*command, "--device=cuda:1"],
+        ["env", "CUDA_VISIBLE_DEVICES=0", *command],
+    ):
+        with pytest.raises(NativeInstallError, match="the service command names a GPU"):
+            check_unit_gpus(named, 2)
 
 
 def test_a_python_that_is_not_there_is_refused() -> None:
