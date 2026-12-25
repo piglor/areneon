@@ -36,11 +36,16 @@ CHECK = "scripts/learner_path_check.py"
 PREFIX = "learner-paths-"
 #: A smoke's runs have this share of the games.
 SMOKE_SHARE = 4
+#: And a small early loader: the loop refuses to play when what it keeps free for its parts does not fit the memory, and
+#: a CI runner has 16 GB.
+SMOKE_EARLY_LOAD = {"early_load_workers": 1, "early_load_mb": 512}
 #: The loop's own setting for the learner's store (`speed_test.checkpoint_step`).
 RESIDENT_MB = 4096
 #: How long the check may go on after its own time limit, to finish what runs and to print its answer.
 ANSWER_SECONDS = 120
 YES, NO, OPEN = "yes", "no", "not decided"
+#: How often the check times each side's fastest setting on all games.
+FINALS = 2
 
 
 def declaration(root: Path) -> dict[str, Any]:
@@ -51,9 +56,18 @@ def smoke(declared: Mapping[str, Any]) -> dict[str, Any]:
     """The same steps with a quarter of the games, for a check of the whole notebook."""
     out: dict[str, Any] = json.loads(json.dumps(declared))
     out["games"] //= SMOKE_SHARE
+    out.update(SMOKE_EARLY_LOAD)
     for step in out["steps"].values():
         step["expected_minutes"] = 1
     return out
+
+
+def early_options(declared: Mapping[str, Any]) -> tuple[str, ...]:
+    """The loop's options for the early loader; without a declared memory limit the loop's own one holds."""
+    options: tuple[str, ...] = ("--early-load-workers", str(declared["early_load_workers"]))
+    if "early_load_mb" in declared:
+        options += ("--early-load-mb", str(declared["early_load_mb"]))
+    return options
 
 
 def limited(step: base.Step, seconds: float) -> base.Step:
@@ -118,7 +132,7 @@ class Session:
         run = st.logged(stage.ctx.run_dir.parent / st.TRAINING_LOG)
         extra: tuple[str, ...] = ()
         if self.declared["steps"][name]["early_load"]:
-            extra = ("--early-load-workers", str(self.declared["early_load_workers"]))
+            extra = early_options(self.declared)
 
         def with_extra(step: base.Step) -> str:
             return run(self._limited(replace(step, argv=(*step.argv, *extra))))
@@ -237,19 +251,23 @@ def read_paths(declared: Mapping[str, Any], check: Mapping[str, Any]) -> dict[st
         slowest = max(shared[ours]["seconds"])
         fastest = min(second for found in today.values() for second in found["seconds"])
         out["time_permille"] = round(1000 * slowest / fastest)
-        holds["faster"] = slowest * 1000 <= rule["faster_permille"] * fastest
+        if len(shared[ours]["seconds"]) == len(today[theirs]["seconds"]) == FINALS:
+            holds["faster"] = slowest * 1000 <= rule["faster_permille"] * fastest
         if "reserved_mib" in shared[ours] and "reserved_mib" in today[theirs]:
             holds["memory"] = shared[ours]["reserved_mib"] <= today[theirs]["reserved_mib"]
     repeat = check.get("repeat", {})
     if "step" in repeat and "update_shared" in repeat and "not_repeatable" in check:
         same = repeat["step"] is True and repeat["update_shared"] is True
         holds["repeats"] = same and not check["not_repeatable"]
-    if "agreement" in check:
-        holds["agrees"] = all(
-            found["shared"]["gradient_apart"]
-            <= rule["gradient_times"] * found["other_micro_batch"]["gradient_apart"]
-            for found in check["agreement"].values()
-        )
+    near = {
+        name: found["shared"]["gradient_apart"]
+        <= rule["gradient_times"] * found["other_micro_batch"]["gradient_apart"]
+        for name, found in check.get("agreement", {}).items()
+    }
+    if False in near.values():
+        holds["agrees"] = False
+    elif {"widest", "narrowest"} <= near.keys():
+        holds["agrees"] = True
     # today's learner may have a faster setting than the ones there was time for
     untried = [name for name in check.get("left_out", []) if "shared" not in name]
     if untried:
@@ -277,6 +295,12 @@ def read_early(
         (plain, early) for plain, early in declared["pairs"] if plain in seen and early in seen
     ]
     out: dict[str, Any] = {"answer": OPEN, "seconds": seen, "pairs": len(pairs)}
+    # how many Episodes the option had ready, of all: one that took nothing is the same run as without it
+    ready: dict[str, list[int] | None] = {}
+    for _, early in pairs:
+        took = runs[early]["generations"][-1].get("early_load")
+        ready[early] = None if took is None else [took["used"], took["episodes"]]
+    out["ready"] = ready
     if not pairs:
         return out
 
@@ -288,7 +312,8 @@ def read_early(
 
     plains, earlies = [plain for plain, _ in pairs], [early for _, early in pairs]
     out["load_saved_seconds"] = round(mean(plains, "load") - mean(earlies, "load"), 1)
-    out["play_permille"] = round(1000 * mean(earlies, "play") / mean(plains, "play"))
+    play = 1000 * mean(earlies, "play") / mean(plains, "play")
+    out["play_permille"] = round(play)
     if len(pairs) < len(declared["pairs"]):
         return out
     spreads = [
@@ -298,8 +323,13 @@ def read_early(
     out["same_kind_permille"] = round(max(spreads))
     if max(spreads) > rule["same_kind_permille"]:
         return out
+    if any(
+        took is None or took[0] * 1000 < rule["ready_permille"] * took[1] or not took[1]
+        for took in ready.values()
+    ):
+        return out
     shorter = all(both(early) < both(plain) for plain, early in pairs)
-    out["answer"] = YES if shorter and out["play_permille"] <= rule["play_permille"] else NO
+    out["answer"] = YES if shorter and play <= rule["play_permille"] else NO
     return out
 
 
@@ -356,6 +386,10 @@ def headline(result: Mapping[str, Any]) -> str:
             f"   {early['load_saved_seconds']} seconds of load saved for each generation of this size; play took "
             f"{early['play_permille'] / 10:.0f}% of its time without it ({early['pairs']} pair(s))."
         )
+        lines += [
+            f"   {name}: {'no record of what was ready early' if took is None else f'{took[0]} of {took[1]} Episodes were ready early'}."
+            for name, took in early["ready"].items()
+        ]
     if result["smoke"]:
         lines.append("THIS WAS A SMOKE: its few games say nothing about either.")
     return "\n".join(lines)

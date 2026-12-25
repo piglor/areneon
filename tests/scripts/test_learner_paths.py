@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from areneon_ml.learner.config import read_run_config
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB
 from areneon_ml.loop.__main__ import _parser
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
@@ -137,12 +138,14 @@ def test_every_step_is_run_once_on_the_same_games_and_the_check_reads_the_first_
     assert not list(tmp_path.glob(".tmp/*"))
 
 
-def test_the_loop_knows_the_option_of_the_early_loader_and_the_store_is_the_loops_own() -> None:
-    known = _parser().parse_args(
-        ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "2",
-         "--early-load-workers", str(DECLARED["early_load_workers"])]
-    )  # fmt: skip
-    assert known.early_load_workers == 4
+def test_the_loop_knows_the_options_of_the_early_loader_and_the_store_is_the_loops_own() -> None:
+    run = ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "2"]
+    known = _parser().parse_args([*run, *lp.early_options(DECLARED)])
+    assert (known.early_load_workers, known.early_load_mb) == (4, DEFAULT_LIMIT_MB)
+    small = _parser().parse_args([*run, *lp.early_options(lp.smoke(DECLARED))])
+    assert (small.early_load_workers, small.early_load_mb) == (1, 512), (
+        "a small CI runner has no room for more beside what the loop keeps free for its other parts"
+    )
     assert (
         f'"--learner-resident-mb", "{lp.RESIDENT_MB}"'
         in (ROOT / "scripts/speed_test.py").read_text()
@@ -288,6 +291,23 @@ def test_what_was_not_measured_is_not_decided() -> None:
     assert lp.read_paths(DECLARED, only)["holds"]["faster"] is None
 
 
+def test_a_side_that_was_timed_only_once_on_all_games_is_not_faster_or_slower() -> None:
+    for lost in (0, 1):  # one of today's, one of the shared parts'
+        check = _check()
+        cut = check["finals"]["ran"][lost]
+        cut |= {"out_of_memory": True}
+        del cut["seconds"]
+        found = lp.read_paths(DECLARED, check)
+        assert found["holds"]["faster"] is None and found["answer"] == "not decided"
+
+
+def test_gradients_agree_only_when_both_comparisons_were_made() -> None:
+    whole = _check()["agreement"]
+    for made in ({}, {"widest": whole["widest"]}):
+        found = lp.read_paths(DECLARED, _check(agreement=made))
+        assert found["holds"]["agrees"] is None and found["answer"] == "not decided"
+
+
 def test_there_is_no_yes_when_todays_learner_was_not_tried_in_every_setting(tmp_path: Path) -> None:
     assert lp.read_paths(DECLARED, _check(left_out=["screening shared at 256"]))["answer"] == "yes"
     short = _check(left_out=["screening shared at 256", "screening graphs at 256"])
@@ -323,8 +343,9 @@ def test_the_answer_of_the_real_check_can_be_read(tmp_path: Path) -> None:
 # ---- the second question ----
 
 
-def _runs(tmp_path: Path, **seconds: tuple[float, float]) -> dict[str, Any]:
-    """Runs whose figures come from the loop's own metrics, with the play and load seconds given."""
+def _runs(tmp_path: Path, ready: int = 1268, /, **seconds: tuple[float, float]) -> dict[str, Any]:
+    """Runs whose figures come from the loop's own metrics, with the play and load seconds given. Of the 1280 Episodes
+    `ready` were encoded early in the second generation of a run with the option."""
     out: dict[str, Any] = {}
     for name, (play, load) in seconds.items():
         run_dir = tmp_path / name
@@ -332,6 +353,10 @@ def _runs(tmp_path: Path, **seconds: tuple[float, float]) -> dict[str, Any]:
         (run_dir / "metrics").mkdir(parents=True)
         for generation in (1, 2):
             metrics = json.loads(METRICS.read_text()) | {"generation": generation}
+            if not name.startswith("early"):
+                del metrics["early_load"]
+            elif generation == 2:
+                metrics["early_load"]["used"] = ready
             metrics["phase_ms"] |= {"play": round(play * 1000), "load": round(load * 1000)}
             (run_dir / f"metrics/g{generation:06d}.json").write_text(json.dumps(metrics))
         out[name.replace("_", "-")] = st.learner_facts(run_dir)
@@ -354,6 +379,28 @@ def test_the_early_loader_is_read_by_the_limits_set_before_the_run(tmp_path: Pat
     half = answer(plain_1=(100, 30), early_1=(100, 5))
     assert half["answer"] == "not decided" and half["pairs"] == 1
     assert answer(plain_1=(100, 30))["answer"] == "not decided"
+
+
+def test_an_option_that_took_nothing_is_not_judged_by_the_chance_of_the_clock(
+    tmp_path: Path,
+) -> None:
+    better = {"plain_1": (100, 30), "plain_2": (102, 30), "early_1": (100, 5), "early_2": (101, 5)}
+    for ready, wanted in ((0, "not decided"), (639, "not decided"), (640, "yes")):
+        found = lp.read_early(DECLARED, _runs(tmp_path, ready, **better))
+        assert found["answer"] == wanted
+        assert found["ready"] == {name: [ready, 1280] for name in ("early-1", "early-2")}
+    runs = _runs(tmp_path, **better)
+    runs["early-2"]["generations"][-1]["early_load"] = None
+    unknown = lp.read_early(DECLARED, runs)
+    assert unknown["answer"] == "not decided" and unknown["ready"]["early-2"] is None
+
+
+def test_the_limits_are_compared_before_rounding(tmp_path: Path) -> None:
+    runs = {"plain_1": (1000.0, 300.0), "plain_2": (1000.0, 300.0)}
+    over = lp.read_early(
+        DECLARED, _runs(tmp_path, **runs, early_1=(1050.4, 5), early_2=(1050.4, 5))
+    )
+    assert over["play_permille"] == 1050 and over["answer"] == "no"
 
 
 # ---- the block ----
