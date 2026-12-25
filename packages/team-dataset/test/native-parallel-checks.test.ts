@@ -5,8 +5,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BackendAdmission } from "@areneon/differential";
-import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding, runShadow, type ShadowInput, type ShadowReport } from "@areneon/native-engine-bridge";
 import { activeFormatSample, actorRule, GOLDEN_FORMAT, loadEngine, type PolicyClient, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -24,7 +22,7 @@ const POLICY = `policy:${"c".repeat(64)}`;
 const TEAM = entitiesOf(traceNamed("x"));
 let pool: TrainingPool;
 let dir: string;
-let ledger: BackendAdmission;
+let ledger: ReturnType<typeof ledgerOf>;
 beforeAll(() => {
   pool = trainingTeamPool(engine, config.generation.excluded_abilities);
   dir = mkdtempSync(join(tmpdir(), "areneon-parallel-checks-"));
@@ -55,7 +53,7 @@ const worker = (happened: Happened, before: () => Promise<void> = () => Promise.
 
 /** Showdown as the native engine; in an attempt `corrupt` names, its games' last recorded step is another. */
 const standIn = (corrupt: (attempt: number) => boolean = () => false): NativeBackend => {
-  const real = showdownBattleBackend(engine) as unknown as BattleBackend;
+  const real = showdownBattleBackend(engine) as never;
   const backend = nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => real, forcedBackend: () => real });
   let attempt = 0;
   return {
