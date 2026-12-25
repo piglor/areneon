@@ -41,6 +41,7 @@ import { playGeneration } from "@areneon/showdown-bridge";
 import { jcs, type Json, phasedAsync, type SheetBuild, startPhase } from "@areneon/showdown-bridge";
 import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
+import { isHostFailure } from "./native-wave-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
@@ -118,6 +119,11 @@ function sheetBlocksOf(written: NativeAttemptResult | undefined, floorMs: number
   return { decisions, recomputed: written.sheets.recomputed, ms: written.sheets.ms + Math.round(floorMs) };
 }
 
+/** An attempt that its native host did not survive. The message is the host's, with the end of its stderr. */
+export interface HostFailureSeen {
+  attempt: number;
+  message: string;
+}
 export interface NativeSummary {
   committed_attempt: number;
   attempts: AttemptRecord[];
@@ -143,6 +149,8 @@ export interface NativeSummary {
   probe_rows: ProbeRowsSeen[];
   /** What the committed attempt's batch-1 re-score saw (decisions, sampled, differing, tolerated, mismatches, ms); null when it ran none. Outside every hash. */
   rescore: RescoreSeen | null;
+  /** The attempts whose native host crashed, hung or answered something invalid, with its own words; absent when none did. */
+  host_failures?: HostFailureSeen[];
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   shadow: { attempt: number; battles: number; steps: number; reference_limit: number; count_mismatches: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
@@ -209,6 +217,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     if (joined.differs !== undefined) return Promise.resolve(joinEvidence(shadowInput, shadowInput.games.map(({ id }) => id), joined.differs));
     return joined.shares === undefined ? runShadow(shadowInput) : Promise.resolve(gatheredShadow(shadowInput, joined.shares));
   };
+  const hostFailures: HostFailureSeen[] = [];
   const ports: GenerationPorts = {
     now: input.now,
     async play({ attempt, standing }): Promise<AttemptPlay> {
@@ -274,6 +283,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
         if (error instanceof NativeAuditError) return { ...attemptPlay([]), canary_failed: true };
+        // The host crashed, hung or answered something invalid: nothing of the attempt is kept, and it is played again on Showdown (a `mode` event says so).
+        if (isHostFailure(error)) {
+          hostFailures.push({ attempt, message: error.message });
+          return { ...attemptPlay([]), host_failed: true };
+        }
         throw error;
       }
       try {
@@ -386,6 +400,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       shadow: shadowSeen,
       probe_rows: rowsSeen,
       rescore: kept.rescore,
+      ...(hostFailures.length === 0 ? {} : { host_failures: hostFailures }),
     },
   };
 }

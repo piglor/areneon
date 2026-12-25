@@ -45,7 +45,7 @@ process.exitCode = await runSession({
     try {
       await playUnitTask({
         ...rest, options: { ...options, client: client() }, task, pair, code_commit, audit: { digest },
-        environment_path: join(request.out, "inference-env.json"), service_environment: () => environment, scratch: join(request.out, "replay"), machine: () => environment,
+        environment_path: join(request.out, "inference-env.json"), service_environment: () => environment, service_started: () => true, scratch: join(request.out, "replay"), machine: () => environment,
       });
       return 0;
     } catch (error) {
