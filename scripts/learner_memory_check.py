@@ -71,10 +71,11 @@ class Checked(Learner):
         report = super().train(trajectories, labels, teacher)
         if not Checked.checked:
             Checked.checked = True
-            kept = self.generation, self.generator.get_state(), self.micro_batch
+            kept = self.generation, self.generator.get_state(), self.micro_batch, self._passes
             Checked.out.write_text(json.dumps([self.measure(trajectories, n) for n in SIZES]))
             self.generation, self.micro_batch = kept[0], kept[2]
             self.generator.set_state(kept[1])
+            self._passes = kept[3]  # the run's metrics count its own minibatches, not these
         return report
 
     def measure(self, trajectories: Sequence[Trajectory], size: int) -> dict[str, Any]:
