@@ -13,7 +13,7 @@ const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 /** Everything that names the backend: the TS package and its entry point, the Python loop package and the native module binding. */
 // Words, not import shapes: a relative, multi-name or parenthesized Python import, an importlib string and a TS specifier all name it.
 // The fragments ("engine-bridge", a string ending in "native-" and then a plus) catch a specifier built by concatenation.
-export const NATIVE_NAMES = /native-engine-bridge|engine-bridge|native-["'`]\s*\+|nativeBattleBackend|\bnative_play\b|areneon[-_]loop|native_module|native-run|native-host|native-generation|\/native-share|\/native-seam|native_run|playNativeGeneration|playNativeShare|nativeGenerationRunner|nativeHost\b/;
+export const NATIVE_NAMES = /native-engine-bridge|engine-bridge|native-["'`]\s*\+|nativeBattleBackend|\bnative_play\b|areneon[-_]loop|native_module|native-run|native-host|native-generation|\/native-share|\/native-seam|\/share-gather|native_run|playNativeGeneration|playNativeShare|nativeGenerationRunner|nativeHost\b/;
 
 /** The evaluation kinds, by path: any source whose path has one of these words is an evaluation, comparison or admission-sampling path. */
 export const EVALUATION_KINDS: Record<string, RegExp> = {
@@ -49,6 +49,7 @@ export const ALLOWED_USERS = new Set([
   // One share of a generation, what it has in common with playing a whole one, and its manifest (a type of the share): training play like native-generation.ts.
   "packages/team-dataset/src/native-share.ts",
   "packages/team-dataset/src/native-seam.ts",
+  "packages/team-dataset/src/share-gather.ts",
   "packages/team-dataset/src/share-manifest-writer.ts",
   // The wave host port and the backend over it (ADR-032 L5a): the same reach as native-host.ts.
   "packages/team-dataset/src/native-wave-host.ts",
@@ -203,7 +204,7 @@ describe("the native backend is reachable only from the training play script", (
       cases.push(["packages/team-dataset/src/progress-pool.ts", `import { ${name} } from "./x.ts";`, "progress"]);
       cases.push(["packages/showdown-bridge/src/search-actor.ts", `const r = ${name}(o);`, "search"]);
     }
-    for (const mod of ["native-run", "native-host", "native-generation", "native-share", "native-seam"]) cases.push(["packages/team-dataset/src/progress-pool.ts", `import { x } from "./${mod}.ts";`, "progress"]);
+    for (const mod of ["native-run", "native-host", "native-generation", "native-share", "native-seam", "share-gather"]) cases.push(["packages/team-dataset/src/progress-pool.ts", `import { x } from "./${mod}.ts";`, "progress"]);
     cases.push(["ml/areneon_ml/progress/run.py", "from areneon_ml.loop.native_run import NativeRun\n", "progress"]);
     for (const [file, text, kind] of cases) expect(scanSource(file, text).map((f) => f.what), file).toContain(`${kind} source names the native backend`);
   });

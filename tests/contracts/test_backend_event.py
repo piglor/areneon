@@ -127,6 +127,8 @@ def with_change(index: int, **change: Any) -> list[dict[str, Any]]:
             lambda: with_change(2, cause="canary_failure", backend_mode="native"),
             "switches to showdown",
         ),
+        (lambda: with_change(2, cause="host_failure"), "ok"),
+        (lambda: with_change(0, cause="host_failure"), "does not take that cause"),
         (lambda: with_change(0, cause="canary_failure"), "does not take that cause"),
         (lambda: with_change(1, cause="canary_failure"), "does not take that cause"),
         (lambda: with_change(1, generations=[2, 1]), "sorted and unique"),

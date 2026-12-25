@@ -495,6 +495,8 @@ export interface GenerationOptions {
    * Absent, the games this process plays. A part cannot see the other parts' skips, so whoever joins them counts all of them again.
    */
   skips_of?: { planned: number; native: number };
+  /** Every game's entry, when all of them were played elsewhere and their files are already in this generation's directories: nothing is played here. */
+  played?: readonly PlayedEntry[];
   /** The entries of the games of the other shards, played by other game processes. */
   others?: Promise<readonly PlayedEntry[]>;
   pool: TrainingPool;
@@ -1491,7 +1493,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   const regimes = checkRegimes(options, plan);
   const stop = new AbortController();
   const activity = options.activity ?? { busy: 0 };
-  const here = playEntries({ ...options, signal: stop.signal, activity }, options.shard);
+  const here = options.played === undefined ? playEntries({ ...options, signal: stop.signal, activity }, options.shard) : Promise.resolve([...options.played]);
   const there = options.others ?? Promise.resolve([]);
   here.catch(() => stop.abort()); // a failure of either side ends the other's games at once (#1100)
   there.catch(() => stop.abort());

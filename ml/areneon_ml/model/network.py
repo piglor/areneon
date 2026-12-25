@@ -17,8 +17,9 @@ token [S4]; the value head reads the aggregation token only.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
+from functools import partial
 from typing import Any, cast
 
 import torch
@@ -218,8 +219,15 @@ class Attention(nn.Module):
     def forward(
         self, query: torch.Tensor, memory: torch.Tensor, key_mask: torch.Tensor
     ) -> torch.Tensor:
+        out: torch.Tensor = self.out(self.mix(self.query(query), memory, key_mask))
+        return out
+
+    def mix(
+        self, query: torch.Tensor, memory: torch.Tensor, key_mask: torch.Tensor
+    ) -> torch.Tensor:
+        """The attended values [B, N, d] of queries that ``self.query`` has projected."""
         q, k, v = (
-            self._split(self.query(query)),
+            self._split(query),
             self._split(self.key(memory)),
             self._split(self.value(memory)),
         )
@@ -227,8 +235,7 @@ class Attention(nn.Module):
         scores = scores.masked_fill(~key_mask[:, None, None, :], torch.finfo(scores.dtype).min)
         mixed = torch.softmax(scores, dim=-1) @ v
         b, _, n, _ = mixed.shape
-        out: torch.Tensor = self.out(mixed.transpose(1, 2).reshape(b, n, -1))
-        return out
+        return mixed.transpose(1, 2).reshape(b, n, -1)
 
 
 class Block(nn.Module):
@@ -278,8 +285,19 @@ def _gather(tokens: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
     return padded[rows, index + 1]
 
 
+def _rows_of(own: torch.Tensor, tokens: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+    """``_gather`` for a flat list: row ``index[k]`` of ``tokens[own[k]]``; -1 gives zeros."""
+    padded = torch.cat([torch.zeros_like(tokens[:, :1]), tokens], dim=1)
+    return padded.flatten(0, 1).index_select(0, own * padded.shape[1] + index + 1)
+
+
 class PolicyNetwork(nn.Module):
     """One role's network. Build with ``GameData`` (vocabulary sizes and attribute tables)."""
+
+    #: Set by the learner only (``--learner-shared-parts``): score a Battle batch's real candidates
+    #: alone and compute each different slot action of a decision once (``_shared_logits``). The
+    #: same function up to float rounding, and not a part of the checkpoint.
+    shared_parts = False
 
     def __init__(  # noqa: PLR0912, PLR0915
         self, role: str, game: GameData, config: ModelConfig, *, value_only: bool = False
@@ -609,42 +627,115 @@ class PolicyNetwork(nn.Module):
         )
         return added, torch.where(some_mega, self.threat_pool(flipped), zero)
 
-    def _battle_candidates(
-        self, batch: Batch, mons: torch.Tensor, mega: torch.Tensor | None = None
-    ) -> torch.Tensor:
+    def _check_candidates(self, batch: Batch) -> None:
         if batch.cand_tok.shape[-1] != len(self.layout.cand_tok):
             raise ValueError("the batch's candidate tokens are not this network's layout")
         if batch.cand_cat.shape[-1] != len(self.layout.cand_cat):
             raise ValueError("the batch's candidate columns are not this network's layout")
+
+    def _battle_candidates(
+        self, batch: Batch, mons: torch.Tensor, mega: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        self._check_candidates(batch)
         slots = []
         for s in range(SLOTS):
-            cat, tok = batch.cand_cat[:, :, s], batch.cand_tok[:, :, s]
-            extra = [
-                self.embed(kind, cat[..., BASE_CAND_COLUMNS + i])
-                for i, (_, kind) in enumerate(self.layout.cand_cat[BASE_CAND_COLUMNS:])
-            ]
-            parts = [
-                self.embed("action", cat[..., 0]),
-                self.embed("move", cat[..., 1]),
-                self.embed("move_slot", cat[..., 2]),
-                self.embed("target", cat[..., 3]),
-                self.embed("event", cat[..., 4]),
-                _gather(mons, tok[..., 0]),
-                _gather(mons, tok[..., 1]),
-                *extra,
-            ]
-            if self.targeted:
-                parts.append(_gather(mons, tok[..., BASE_CAND_TOKENS]))
-            if self.cand_features is not None:
-                if batch.cand_num is None:
-                    raise ValueError("this network reads candidate features; the batch has none")
-                parts.append(self.cand_features(batch.cand_num[:, :, s]))
-            if mega is not None:  # a Mega part sees how the Evolution changes what comes in
-                evolves = cat[..., 4] == 1 + EVENTS.index("mega")
-                parts.append(_gather(mega, tok[..., 0]) * evolves[..., None])
-            slots.append(self.slot_parts[s](torch.cat(parts, -1)))
+            num = None if batch.cand_num is None else batch.cand_num[:, :, s]
+            slots.append(
+                self._slot_part(
+                    s, batch.cand_cat[:, :, s], batch.cand_tok[:, :, s], num, _gather, mons, mega
+                )
+            )
         out: torch.Tensor = self.candidate(torch.cat(slots, -1))
         return out
+
+    def _slot_part(  # noqa: PLR0913, PLR0917
+        self,
+        s: int,
+        cat: torch.Tensor,
+        tok: torch.Tensor,
+        num: torch.Tensor | None,
+        gather: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+        mons: torch.Tensor,
+        mega: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """The part of slot ``s``'s actions [..., d]; ``gather`` reads the tokens they name."""
+        extra = [
+            self.embed(kind, cat[..., BASE_CAND_COLUMNS + i])
+            for i, (_, kind) in enumerate(self.layout.cand_cat[BASE_CAND_COLUMNS:])
+        ]
+        parts = [
+            self.embed("action", cat[..., 0]),
+            self.embed("move", cat[..., 1]),
+            self.embed("move_slot", cat[..., 2]),
+            self.embed("target", cat[..., 3]),
+            self.embed("event", cat[..., 4]),
+            gather(mons, tok[..., 0]),
+            gather(mons, tok[..., 1]),
+            *extra,
+        ]
+        if self.targeted:
+            parts.append(gather(mons, tok[..., BASE_CAND_TOKENS]))
+        if self.cand_features is not None:
+            if num is None:
+                raise ValueError("this network reads candidate features; the batch has none")
+            parts.append(self.cand_features(num))
+        if mega is not None:  # a Mega part sees how the Evolution changes what comes in
+            evolves = cat[..., 4] == 1 + EVENTS.index("mega")
+            parts.append(gather(mega, tok[..., 0]) * evolves[..., None])
+        out: torch.Tensor = self.slot_parts[s](torch.cat(parts, -1))
+        return out
+
+    def _shared_logits(
+        self,
+        batch: Batch,
+        trunk: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None],
+    ) -> torch.Tensor:
+        """The Battle logits [B, N] without work on padding or on a repeated slot action.
+
+        A decision's candidates are pairs of a few slot actions, and ``candidate`` is linear in
+        the pair: each action's half of it is computed once and the halves are added. On CUDA
+        every operation here that several rows may write to is one that PyTorch's deterministic
+        mode (``configure_learner``) covers: the backward pass of ``index_select`` (an
+        ``index_add``) and of an embedding, and ``index_copy``, which writes each row once.
+        """
+        self._check_candidates(batch)
+        x, mask, state, mons, mega = trunk
+        b, n = batch.cand_mask.shape
+        d = x.shape[-1]
+        flat = batch.cand_mask.flatten().nonzero()[:, 0]
+        own = flat // n
+        halves = []
+        for s in range(SLOTS):
+            cat = batch.cand_cat[:, :, s].flatten(0, 1)[flat]
+            tok = batch.cand_tok[:, :, s].flatten(0, 1)[flat]
+            keys = [own[:, None], cat, tok]
+            num = None
+            if batch.cand_num is not None:  # equal numbers by their bits
+                num = batch.cand_num[:, :, s].flatten(0, 1)[flat]
+                keys.append(num.contiguous().view(torch.int32).long())
+            rows, back = torch.unique(torch.cat(keys, 1), dim=0, return_inverse=True)
+            who, cat, tok, bits = rows.split(
+                [1, cat.shape[1], tok.shape[1], 0 if num is None else num.shape[1]], 1
+            )
+            if num is not None:
+                num = bits.int().view(torch.float32)
+            gather = partial(_rows_of, who[:, 0])
+            part = self._slot_part(s, cat, tok, num, gather, mons, mega)
+            half = nn.functional.linear(part, self.candidate.weight[:, s * d : (s + 1) * d])
+            halves.append(half.index_select(0, back))
+        c = sum(halves[1:], halves[0]) + self.candidate.bias
+        c = c + self.pending(batch.pending.flatten()[flat][:, None])
+        # Each decision's keys and values serve all of its candidates: back to [B, N, d] for the
+        # attention's own weights, whose cost is small, and to the list again.
+        query = self.cross.query(self.norm_candidate(c))
+        wide = query.new_zeros(b * n, d).index_copy(0, flat, query).view(b, n, d)
+        mixed = self.cross.mix(wide, self.norm_memory(x), mask)
+        c = c + self.cross.out(mixed.flatten(0, 1).index_select(0, flat))
+        agg = state.index_select(0, own)
+        scores = self.score(torch.cat([c, agg, c * agg], -1)).squeeze(-1)
+        lowest = scores.new_full((b * n,), torch.finfo(scores.dtype).min)
+        logits: torch.Tensor = lowest.index_copy(0, flat, scores).view(b, n)
+        return logits
 
     def _preview_candidates(
         self, batch: Batch, mons: torch.Tensor, mega: torch.Tensor | None = None
@@ -781,6 +872,8 @@ class PolicyNetwork(nn.Module):
     ) -> PolicyOutput:
         x, mask, state, mons, mega = trunk
         value = self._value(batch, state)
+        if self.shared_parts and self.role == "battle":
+            return PolicyOutput(logits=self._shared_logits(batch, trunk), value=value)
         if self.factored:
             logits = self._factored_logits(batch, mons)
             logits = logits.masked_fill(~batch.cand_mask, torch.finfo(logits.dtype).min)

@@ -6,7 +6,7 @@
 // Replay and recording are ports: the training loop (N7) supplies Showdown's replay of a plan entry and the native game's recorded
 // steps; this module holds the comparison, the tally and the classification. A replay the pinned reference cannot take (the TS
 // enumerator's two-reviver limit) is `REFERENCE_LIMIT`: those games are not compared, their entities are revoked, no taint follows.
-import { addItem, type BackendAdmission, type CorpusTally, LEVEL_2_RULE, sha256Jcs, type SizeRule } from "@areneon/differential";
+import { addItem, type BackendAdmission, type CorpusSpec, type CorpusTally, LEVEL_2_RULE, sha256Jcs, type SizeRule } from "@areneon/differential";
 import {
   addBattles,
   type BattleBackend,
@@ -95,6 +95,15 @@ export interface ShadowReport {
 /** The id of an attempt's shadow corpus. */
 export const shadowCorpusId = (generation: number, attempt: number): string => `shadow-g${String(generation).padStart(6, "0")}-a${String(attempt).padStart(3, "0")}`;
 
+/** How the ledger names the corpus of an attempt's shadow sample. */
+export const shadowCorpus = ({ generation, attempt, plan_hash }: Pick<ShadowInput, "generation" | "attempt" | "plan_hash">, sample: readonly string[]): CorpusSpec => ({
+  id: shadowCorpusId(generation, attempt),
+  kind: "shadow",
+  seed: sha256Jcs({ generation, attempt, games: [...sample] }),
+  pool: plan_hash,
+  battles: sample.length,
+});
+
 /** A sample drawn elsewhere, in the games' order: every id one of the games, named once. */
 function givenSample(sample: readonly string[], byId: ReadonlyMap<string, ShadowGame>): string[] {
   const named = new Set(sample);
@@ -117,8 +126,7 @@ export async function runShadow(input: ShadowInput): Promise<ShadowReport | null
     else if (replay.battle_id !== id) throw new ShadowError("a replay names another battle than the plan entry it replays");
     else traces.push(replay);
   }
-  const seed = sha256Jcs({ generation: input.generation, attempt: input.attempt, games: sample });
-  const corpus = newBattleCorpus({ id: shadowCorpusId(input.generation, input.attempt), kind: "shadow", seed, pool: input.plan_hash, battles: sample.length }, input.classes);
+  const corpus = newBattleCorpus(shadowCorpus(input, sample), input.classes);
   const recorded = new Map(traces.map((t) => [t.battle_id, input.recorded(t.battle_id)]));
   addBattles(corpus, input.classes, recordedBattleBackend(recorded, input), traces, input.batch_size ?? 16);
   for (const id of limited) {
