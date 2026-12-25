@@ -20,6 +20,7 @@ across machines or torch builds, and a CUDA learner is not bit-reproducible.
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import time
@@ -331,6 +332,10 @@ class Loop:
         #: as CUDA graphs, as the run config's ``learner.cuda_graphs`` does; bit-identical to the
         #: eager path, so it leaves every hash as it is.
         self.learner_cuda_graphs = False
+        #: ``--learner-shared-parts`` (operational): see ``Learner.shared_parts``. It changes the
+        #: rounding, so a run that goes on keeps its choice unless ``switch_learner_path`` is set.
+        self.learner_shared_parts = False
+        self.switch_learner_path = False
         #: ``--keep-records`` (operational): keep a copy of the run's changing records beside the
         #: run before each generation, for the results push (``loop.kept_records``).
         self.keep_records = False
@@ -400,6 +405,7 @@ class Loop:
             self.learner_micro_batch,
             resident,
             cuda_graphs=self._cuda_graphs,
+            shared_parts=self.learner_shared_parts,
         )
 
     @property
@@ -415,6 +421,11 @@ class Loop:
         if self._cuda_graphs and self.learner_micro_batch is None:
             raise ConfigRefusedError(
                 "cuda_graphs needs --learner-micro-batch: the graphs capture micro-batch steps"
+            )
+        if self._cuda_graphs and self.learner_shared_parts:
+            raise ConfigRefusedError(
+                "cuda_graphs and --learner-shared-parts exclude each other: a graph is captured "
+                "for one shape, and those of shared parts follow the decisions"
             )
         with layout.run_lock(self.run_dir):
             try:
@@ -433,6 +444,8 @@ class Loop:
         layout.discard_stale_checkpoint_files(self.run_dir)
         newest = layout.latest_complete(self.run_dir)
         result = RunResult(None if newest is None else newest.generation, discarded)
+        if newest is not None and newest.generation > 0:
+            self._keep_learner_path(newest.generation)
         if self.native is not None:
             cut_torn_line(self.run_dir)
             settle(self.run_dir)
@@ -470,6 +483,31 @@ class Loop:
             self._frozen = self._generation(self._frozen, result)
             result.generations.append(self._frozen)
         return result
+
+    def _keep_learner_path(self, generation: int) -> None:
+        """Refuse to go on with another learner path than the newest generation was trained with,
+        unless the operator asked for the switch; say so when there is no record to compare."""
+        path = self.run_dir / "metrics" / f"g{generation:06d}.json"
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except OSError:
+            print(
+                f"generation {generation} has no metrics file: whether it was trained with "
+                "--learner-shared-parts is not known, and this run cannot be checked against it",
+                file=sys.stderr,
+            )
+            return
+        before = bool(record.get("learner_shared_parts", False))
+        if before == self.learner_shared_parts:
+            return
+        words = {True: "with --learner-shared-parts", False: "without --learner-shared-parts"}
+        told = (
+            f"generation {generation} was trained {words[before]}, and this start is "
+            f"{words[self.learner_shared_parts]}, which rounds the weights differently"
+        )
+        if not self.switch_learner_path:
+            raise ConfigRefusedError(f"{told}; --switch-learner-path allows the change")
+        print(f"{told}: changed from generation {generation + 1} on", file=sys.stderr)
 
     @property
     def frozen(self) -> Frozen:
@@ -1190,6 +1228,7 @@ class Loop:
                     timing.device_memory_at_end,
                     timing.passes,
                     timing.early_load,
+                    self.learner_shared_parts,
                 ),
             ),
         )

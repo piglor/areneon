@@ -39,6 +39,10 @@ export interface RunMetrics {
    */
   learner_micro_batch?: number;
   /**
+   * Optional, written only when the run was started with --learner-shared-parts (operational, not a config field): the learner scored real candidates alone and computed each different slot action of a decision once, which rounds the weights differently. Absent: every padded candidate in full. A run that goes on refuses to change this silently.
+   */
+  learner_shared_parts?: true;
+  /**
    * The learner's device, as the run config names it.
    */
   device: "cpu" | "cuda";

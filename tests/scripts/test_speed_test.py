@@ -551,6 +551,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "sheet_blocks": sheets,
         "learner_passes": {"battle": {"store": "held"}},
         "early_load": {"episodes": 9, "used": 8},
+        "learner_shared_parts": True,
         "peak_accelerator_memory_bytes": 5,
         "peak_accelerator_reserved_bytes": 6,
         "device_memory_at_end": {"in_use": 7, "total": 8},
@@ -563,6 +564,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
     assert facts["audit"] is None and second["audit"]["checked"] == 50
     assert facts["passes"] is None and second["passes"] == {"battle": {"store": "held"}}
     assert facts["early_load"] is None and second["early_load"]["used"] == 8
+    assert (facts["shared_parts"], second["shared_parts"]) == (False, True)
     at_end = {"in_use": 7, "total": 8}
     assert second["gpu_memory"] == {"allocated": 5, "reserved": 6, "at_end": at_end}
     assert facts["sheet_blocks"] is None and second["sheet_blocks"] == sheets
