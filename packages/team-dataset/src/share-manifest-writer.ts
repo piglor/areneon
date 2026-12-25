@@ -26,14 +26,22 @@ export class ShareFileError extends Error {
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const DEVICE = ["gpu_name", "sm_count", "compute_capability", "driver_version", "cuda_runtime_version", "cublas_version", "cudnn_version"] as const;
 
-/**
- * The environment of a share from the parsed `inference-env.json`. How the service is run (its workers, the cards the machine has, its transport) is left
- * out: it must not change a number, and machines that differ in it play for the same run. The values themselves are checked by `readShareManifest`.
- */
+/** The environment of a share from the parsed `inference-env.json`, for games the inference service played. */
 export function playEnvironment(file: unknown): Environment {
   if (!isObject(file)) throw new ShareEnvironmentError("the environment file is not an object");
-  const { processor, r_inv: rInv, gpu_name: gpu, cublas_workspace_config: workspace } = file;
+  const { r_inv: rInv } = file;
   if (!isObject(rInv) || rInv.result !== "passed") throw new ShareEnvironmentError("the row-invariance check did not pass");
+  return { ...machineEnvironment(file), graph_config_hash: file.graph_config_hash, r_inv: { queries: rInv.queries, report_sha256: rInv.report_sha256 } } as Environment;
+}
+
+/**
+ * What of it does not come from the inference service: the environment of a share played on Showdown. How the service is run (its workers, the cards the
+ * machine has, its transport) is left out: it must not change a number, and machines that differ in it play for the same run. The values themselves are
+ * checked by `readShareManifest`.
+ */
+export function machineEnvironment(file: unknown): Environment {
+  if (!isObject(file)) throw new ShareEnvironmentError("the environment file is not an object");
+  const { processor, gpu_name: gpu, cublas_workspace_config: workspace } = file;
   if (!isObject(processor) || typeof processor.model !== "string" || !Array.isArray(processor.instruction_sets) || processor.instruction_sets.length === 0) {
     throw new ShareEnvironmentError("the processor is not known");
   }
@@ -48,8 +56,6 @@ export function playEnvironment(file: unknown): Environment {
     float32_matmul_precision: file.float32_matmul_precision,
     matmul_allow_tf32: file.matmul_allow_tf32,
     cudnn_allow_tf32: file.cudnn_allow_tf32,
-    graph_config_hash: file.graph_config_hash,
-    r_inv: { queries: rInv.queries, report_sha256: rInv.report_sha256 },
   } as Environment;
 }
 
