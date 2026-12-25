@@ -1258,6 +1258,22 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
         raise ConfigRefusedError(str(error)) from error
 
 
+def _check_units(args: argparse.Namespace) -> None:
+    """Refuses a number of play units this run cannot have."""
+    if not 1 <= args.native_units <= MAX_UNITS:
+        raise ConfigRefusedError(f"--native-units is a whole number from 1 to {MAX_UNITS}")
+    if args.native_units > 1 and args.parallel_checks:
+        raise ConfigRefusedError(
+            "--parallel-checks is for a run with one play unit: with --native-units above 1 each "
+            "unit checks its own games"
+        )
+    if args.native_units > 1 and (args.native_workers is None or args.per_generation_process):
+        raise ConfigRefusedError(
+            "--native-units is for a run on the inference service (--native-workers) that keeps "
+            "one play session"
+        )
+
+
 def _check_native_wave(
     args: argparse.Namespace, raw: Any, profile: NativeProfile | None = None
 ) -> None:
@@ -1287,13 +1303,7 @@ def _check_native_wave(
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
         if value is not None and not 1 <= value <= most:
             raise ConfigRefusedError(f"{name} is a whole number from 1 to {most}")
-    if not 1 <= args.native_units <= MAX_UNITS:
-        raise ConfigRefusedError(f"--native-units is a whole number from 1 to {MAX_UNITS}")
-    if args.native_units > 1 and (args.native_workers is None or args.per_generation_process):
-        raise ConfigRefusedError(
-            "--native-units is for a run on the inference service (--native-workers) that keeps "
-            "one play session"
-        )
+    _check_units(args)
     _check_service(args, raw, profile)
     refused = native_wave_refusals(raw) if args.native_wave else []
     if refused:

@@ -768,6 +768,11 @@ def test_the_units_and_the_parallel_checks_are_not_taken_for_each_other(
             ON_CPU,
             "--native-units is for a run on",
         ),
+        (
+            ("--native-wave", "--native-workers=3", "--native-units=2", "--parallel-checks"),
+            ON_CPU,
+            "--parallel-checks is for a run with one play unit",
+        ),
         (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
     ],
 )

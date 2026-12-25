@@ -888,6 +888,9 @@ class Stage:
     #: Held to the settings file by the launcher and the loop. A smoke with no GPU is not: its service command has flags
     #: they refuse, so it plays with the same workers and threads, unchecked, and with the play's own number of writers.
     held: bool = True
+    #: The training loop runs a generation's check against Showdown and its re-score at the same time (`checks` in
+    #: `play_phases`), not one after the other. The arms of the pairs are played by the launcher and do not know it.
+    parallel_checks: bool = False
 
 
 def make_stage(
@@ -898,6 +901,7 @@ def make_stage(
     installed: Installed,
     *,
     cpu: bool = False,
+    parallel_checks: bool = False,
     run: Callable[..., str] = base.shell,
 ) -> Stage:
     """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
@@ -935,7 +939,7 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan, held=not cpu)
+    return Stage(ctx, plan, held=not cpu, parallel_checks=parallel_checks)
 
 
 def checkpoint_step(stage: Stage) -> base.Step:
@@ -952,6 +956,7 @@ def checkpoint_step(stage: Stage) -> base.Step:
     extra += ["--learner-micro-batch", str(LEARNER_MICRO_BATCH)]
     if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
+    extra += ["--parallel-checks"] if stage.parallel_checks else []
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
     # both flags together.
     argv = [argument for argument in step.argv if argument != "--unaudited-experiment"]
@@ -1022,6 +1027,7 @@ def train(
         | {
             "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
             "play_phases": watch.generations(PLAY_PHASES),
+            "parallel_checks": stage.parallel_checks,
             "load_seconds": [
                 {part: cost["seconds"] for part, cost in parts.items()}
                 for parts in watch.generations(LOAD_PARTS)
