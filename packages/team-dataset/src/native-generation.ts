@@ -45,7 +45,7 @@ import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
 import { nativeRouting, nativeSeam } from "./native-seam.ts";
-import { type Gathered, gatherAttempt, gatheredShadow, nextFollowUp, type ShareSource, storedFailures } from "./share-gather.ts";
+import { type Gathered, gatherAttempt, gatheredShadow, nextFollowUp, replayMissing, type ShareSource, storedFailures } from "./share-gather.ts";
 import { ShareStopError } from "./share-issues.ts";
 
 /** A full tensor audit of a generation with native games checked no decision. */
@@ -207,7 +207,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const attemptPlay = (games: AttemptPlay["games"]): AttemptPlay => ({ plan_hash: sha(plan), games, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit });
   const shadowOf = (shadowInput: ShadowInput): Promise<ShadowReport | null> => {
     if (joined.differs !== undefined) return Promise.resolve(joinEvidence(shadowInput, shadowInput.games.map(({ id }) => id), joined.differs));
-    return input.shares === undefined || joined.shares === undefined ? runShadow(shadowInput) : gatheredShadow(shadowInput, joined.shares, input.shares, plan, backend);
+    return joined.shares === undefined ? runShadow(shadowInput) : Promise.resolve(gatheredShadow(shadowInput, joined.shares));
   };
   const ports: GenerationPorts = {
     now: input.now,
@@ -306,6 +306,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           }
         }
         if (input.shares !== undefined) {
+          if (shared !== undefined) await phasedAsync("play", "shadow", () => replayMissing(shared as Gathered, shadowed, standing, input.shares as ShareSource, plan, backend));
           // A failure that was stored while this ran counts as well: nothing it speaks against may commit.
           const { run_key } = config.seeds;
           const late = nextFollowUp(standing, generation, attempt, await storedFailures(input.shares, { run_key, generation, attempt }));
