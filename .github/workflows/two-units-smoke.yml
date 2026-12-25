@@ -54,7 +54,14 @@ jobs:
       - name: every step is played and the three questions are answered
         run: |
           set -euo pipefail
-          bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
+          # one more cell before the last one, which deletes everything: it keeps the records the figures were read from
+          jq '.cells |= (.[:7] + [{cell_type: "code", source: [
+            "for kept in (root / \".tmp\").glob(\"speed-test-two-units-*/**/*.json*\"):\n",
+            "    if not {\"episodes\", \"work\"} & set(kept.parts):\n",
+            "        to = HERE / \"records\" / kept.relative_to(root / \".tmp\")\n",
+            "        to.parent.mkdir(parents=True, exist_ok=True)\n",
+            "        to.write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
+          NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
           jq -e '.smoke and .finished and .regimes == "apart" and .without_result == {} and (has("stopped_by") | not)' first.json
           jq -e '.second_unit.pairs >= 1 and .fixed_part.sizes == [24, 48, 96]' first.json
@@ -67,20 +74,12 @@ jobs:
             and .audit_checked > 0 and .audit_eligible > 0 and (.role_cpu_ms | length) > 0 and .check.queries > 0
             and .check.batching != null and .window[1] > .window[0] and .play_thread_busy_percent > 0)' first.json
           jq -e '[.steps[].units[].phases] | all(.[]; .wave.seconds > 0 and .shadow.seconds > 0 and has("rescore") and has("audit_floor"))' first.json
-          jq -e '.steps.single.units[0].full_check_seconds > 0' first.json
           test -z "$(sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-two-units-*' -name '*.safetensors')"
       - name: one unit of the pair is killed, with the regimes batched together
         run: |
           set -euo pipefail
           sudo rm -r "$RUNNER_TEMP/runtime/two-units-smoke"
-          # one more cell before the last one, which deletes everything: it keeps the records the figures were read from
-          jq '.cells |= (.[:7] + [{cell_type: "code", source: [
-            "for kept in (root / \".tmp\").glob(\"speed-test-two-units-*/**/*.json*\"):\n",
-            "    if not {\"episodes\", \"work\"} & set(kept.parts):\n",
-            "        to = HERE / \"records\" / kept.relative_to(root / \".tmp\")\n",
-            "        to.parent.mkdir(parents=True, exist_ok=True)\n",
-            "        to.write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
-          NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 'REGIMES="together"' > second.log 2>&1 &
+          bash "$RUNNER_TEMP/run.sh" 'REGIMES="together"' > second.log 2>&1 &
           run=$!
           while ! grep -q '^pair-2: started as process' second.log; do [ -e "/proc/$run" ] || { cat second.log; exit 1; }; sleep 1; done
           sleep 5
@@ -105,6 +104,10 @@ jobs:
           grep -A1 -F '=== RESULT JSON BEGIN ===' third.log | tail -1 > third.json
           jq -e '.steps == {} and .without_result.single.void == "cut off at the time limit"' third.json
           jq -e '.without_result | del(.single) | length == 3 and all(.[]; .void == "left out: it would pass the time limit")' third.json
+      - name: the full start check was timed inside the warm generation
+        run: |
+          jq -c 'select(.process == "service")' "$RUNNER_TEMP"/runtime/records/speed-test-two-units-single/out/single/phases.jsonl
+          jq -e '.steps.single.units[0].full_check_seconds > 0' first.json
       - name: what the launcher said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +
