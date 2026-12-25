@@ -191,6 +191,7 @@ Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=2 3 20 21
 SuccessExitStatus=143
+OOMPolicy=continue
 TimeoutStopSec=300
 
 [Install]
@@ -205,6 +206,9 @@ systemctl --user status areneon-run
 
 Exit codes 20 (stopped), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config) are
 never tried again. Everything else is a watchdog that died, and the watchdog itself counts those starts too. A service has a clean environment, so no credential of your shell reaches the run.
+
+`OOMPolicy=continue` matters: without it systemd ends the service in order when the kernel kills one process of the run for its
+memory. That would count as no failed try, and the run would be started again until its hours are used up.
 
 A finished run starts nothing when its service starts again with the machine: the watchdog says so in its log and ends with 0. Ask
 for more generations to go on.
