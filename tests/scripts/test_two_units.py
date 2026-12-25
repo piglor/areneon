@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
-from areneon_ml.native_play.fingerprint import r_inv_entry
 
 from scripts import native_profile as base
 from scripts import speed_test as st
@@ -92,7 +91,10 @@ def _trained(run_dir: Path) -> None:
         (directory / "learner-state.safetensors").write_text("state")
         for role in tu.ROLES:
             own = f"{role}{generation}"
-            record = {"checkpoint_id": own, "role": role, "run_config_hash": "of the small run"}
+            record = {
+                **json.loads((ROOT / "fixtures/play-unit/checkpoint-record.json").read_text())
+            }
+            record |= {"checkpoint_id": own, "role": role, "run_config_hash": "of the small run"}
             (directory / f"records/{role}.json").write_text(json.dumps(record))
             (run_dir / "checkpoints").mkdir(exist_ok=True)
             (run_dir / f"checkpoints/{own}.safetensors").write_text(f"weights of {own}")
@@ -184,8 +186,11 @@ def test_the_processors_of_a_core_are_read_from_the_kernel(tmp_path: Path) -> No
 
 # ---- playing units: a stand-in launcher that leaves what the real one leaves ----
 
+#: What the real launcher and service left of one unit in a rehearsal: 96 games in each of two generations.
+REAL = ROOT / "fixtures/play-unit"
 LAUNCHER = """
 import json, os, pathlib, sys, time
+real = pathlib.Path(REAL)
 args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
 name, out = args["--run-id"], pathlib.Path(args["--out"])
 mode = json.loads(pathlib.Path(args["--config"]).read_text())["mode"]
@@ -198,29 +203,26 @@ if mode == "refuse":
     (own / "generation-void.json").write_text(json.dumps({"reason": "out of memory"}))
     sys.exit(1)
 work.mkdir(parents=True, exist_ok=True)
-log = (work / "phases.jsonl").open("a")
-def phase(process, name, ms):
-    print(json.dumps({"process": process, "phase": name, "wall_ms": ms}), file=log, flush=True)
+log, lines = (work / "phases.jsonl").open("a"), iter((real / "phases.jsonl").read_text().splitlines())
 for g in (3, 4):
-    phase("service", "gate_rinv", 300)
-    phase("play", "wave", 700)
-    phase("play", "shadow", 200)
-    phase("play", "native_generation", 1000)
+    for line in lines:
+        print(line, file=log, flush=True)
+        if json.loads(line)["phase"] == "native_generation":
+            break
     played = work / f"play/g{g}"
     (played / "episodes").mkdir(parents=True)
     (played / "episodes/a.json").write_text(f"game of {g}")
     (played / "league-run.json").write_text("{}")
-    env = {"gpu_name": "L4", "batching": "mixed", "r_inv": R_INV}
-    (played / "inference-env.json").write_text(json.dumps(env))
+    (played / "inference-env.json").write_bytes((real / "inference-env.json").read_bytes())
     time.sleep(0.7)
 if mode == "unreadable":
     (played / "inference-env.json").write_text("{}")
 if mode == "short":
     (played / "league-run.json").unlink()
-row = {"games": 1, "native_games": 1 - (mode == "routed"), "decisions": 30, "cpu_ms": 900, "wall_ms": 2000,
-       "shadow_games": 1, "shadow_diffs": 0, "audit_checked": 9, "audit_eligible": 30, "audit_stride": 13}
-roles = [{"role": "play", "warm_cpu_ms": 500}]
-(own / "generation-run.json").write_text(json.dumps({"arm": "native-wave", "generations": [row, row], "startup": {"roles": roles}}))
+record = json.loads((real / "generation-run.json").read_text())
+if mode == "routed":
+    record["generations"][1]["native_games"] -= 1
+(own / "generation-run.json").write_text(json.dumps(record))
 (own / "seen.json").write_text(json.dumps({"env": dict(os.environ), "cpus": sorted(os.sched_getaffinity(0))}))
 """
 
@@ -228,8 +230,7 @@ roles = [{"role": "play", "warm_cpu_ms": 500}]
 @pytest.fixture
 def make_unit(tmp_path: Path) -> Callable[..., tu.Unit]:
     launcher = tmp_path / "launcher.py"
-    # the service's own form of the entry
-    launcher.write_text(LAUNCHER.replace("R_INV", repr(r_inv_entry(True, 5, "0"))))
+    launcher.write_text(LAUNCHER.replace("REAL", repr(str(REAL))))
     _trained(tmp_path / "source")
     (tmp_path / st.NATIVE_PROFILE).parent.mkdir(parents=True)
     (tmp_path / st.NATIVE_PROFILE).write_text((ROOT / st.NATIVE_PROFILE).read_text())
@@ -264,6 +265,17 @@ def make_unit(tmp_path: Path) -> Callable[..., tu.Unit]:
     return make
 
 
+def _like(invented: Any, real: Any, at: str = "") -> list[str]:
+    """Where an invented record has a field the real one has not, or one of another kind."""
+    if isinstance(invented, dict) and not at.endswith(("episodes", "g3", "g4")):
+        out = [f"{at}.{key}: missing" for key in invented if key not in real]
+        for key in invented.keys() & real.keys():
+            out += _like(invented[key], real[key], f"{at}.{key}")
+        return out
+    numbers = isinstance(invented, int | float) and isinstance(real, int | float)
+    return [] if numbers or type(invented) is type(real) else [f"{at}: another kind"]
+
+
 def test_two_units_play_at_the_same_time_each_with_its_own_processors_and_cache(
     make_unit: Callable[..., tu.Unit],
 ) -> None:
@@ -278,11 +290,16 @@ def test_two_units_play_at_the_same_time_each_with_its_own_processors_and_cache(
     windows = [unit["window"] for unit in done["units"]]
     assert max(start for start, _ in windows) < min(end for _, end in windows)
     for unit in done["units"]:
-        assert unit["games"] == 1 and unit["decisions"] == 30 and unit["cpus"] == len(cpus[0])
-        assert unit["phases"]["shadow"]["seconds"] == 0.2
-        assert unit["full_check_seconds"] == 0.3, "the warm generation's own only"
+        assert unit["games"] == 96 and unit["decisions"] == 2259 and unit["cpus"] == len(cpus[0])
+        assert unit["wall_ms"] == 74976 and unit["cold_wall_ms"] == 120997
+        assert unit["shadow_games"] == 64 and unit["audit_checked"] == 1027
+        seconds = {name: unit["phases"][name]["seconds"] for name in ("wave", *tu.FLOORS)}
+        assert seconds == {"wave": 14.3, "audit_floor": 8.1, "rescore": 12.0, "shadow": 18.0}
+        # the service makes its full check at its first reload: in the cold generation
+        assert unit["full_check_seconds"] == 0 and unit["full_check_of_the_run_seconds"] == 0.3
+        assert _like(_unit("x", 1, 1.0), unit) == [], "the invented units below have the real form"
         assert unit["check"]["passed"] is True and unit["check"]["batching"] == "mixed"
-        assert unit["episodes"].keys() == {"g3", "g4"} and unit["role_cpu_ms"] == {"play": 500}
+        assert unit["episodes"].keys() == {"g3", "g4"} and unit["role_cpu_ms"]["service"] == 13900
     assert not any(unit.work.exists() for unit in units), "the games are deleted once they are read"
     for unit in units:
         kept = {path.name for path in unit.out.iterdir()}
@@ -407,7 +424,8 @@ FIXED, EACH = 40.0, 0.012
 
 
 def _unit(name: str, games: int, seconds: float, start: float = 0.0, **more: Any) -> dict[str, Any]:
-    """A unit whose generation takes `seconds` beside 20 s of shadow check and 5 s of the full start check."""
+    """A unit whose generation takes `seconds` beside 20 s of shadow check and 5 s of the full start check, which a real
+    unit has in its cold generation."""
     return {
         "name": name,
         "games": games,
@@ -417,6 +435,7 @@ def _unit(name: str, games: int, seconds: float, start: float = 0.0, **more: Any
         "shadow_games": 64,
         "phases": {"wave": {"seconds": seconds}, "shadow": {"seconds": 20.0}},
         "full_check_seconds": 5.0,
+        "full_check_of_the_run_seconds": 5.0,
         "window": [start, start + seconds + 25],
         "check": {"passed": True, "environment": "e", "batching": "mixed", "queries": 1},
         "episodes": {g: {f"{n}": f"{g}{n}" for n in range(games)} for g in ("g3", "g4")},

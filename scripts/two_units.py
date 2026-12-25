@@ -358,11 +358,8 @@ def read_unit(
         return {"name": unit.name, "void": "; ".join(problems)[:600]}
     cold, warm = record["generations"]
     start, end = ends[0], ends[-1]
-    checked = [
-        s.end - s.start
-        for s in watch.spans
-        if s.process == "service" and s.phase in FULL_CHECK and start < s.end <= end
-    ]
+    checked = [s for s in watch.spans if s.process == "service" and s.phase in FULL_CHECK]
+    in_warm = sum(s.end - s.start for s in checked if start < s.end <= end)
     roles = record.get("startup", {}).get("roles", [])
     return {
         "name": unit.name,
@@ -372,7 +369,8 @@ def read_unit(
         **{key: warm[key] for key in ("shadow_games", "audit_checked", "audit_eligible")},
         "window": [round(start, 1), round(end, 1)],
         "phases": phases[-1],
-        "full_check_seconds": round(sum(checked), 1),
+        "full_check_seconds": round(in_warm, 1),
+        "full_check_of_the_run_seconds": round(sum(s.end - s.start for s in checked), 1),
         "play_thread_busy_percent": thread.busy_percent(start, end),
         "role_cpu_ms": {row["role"]: row["warm_cpu_ms"] for row in roles},
         "check": environment_facts(generations[-1].parent),
@@ -674,7 +672,8 @@ def fixed_part(session: Session) -> dict[str, Any] | None:
         (float(u["decisions"]), left_over_seconds(u), noise * u["wall_ms"] / 1000) for u in units
     ]
     seen = fixed_range(points)
-    check = statistics.fmean(u["full_check_seconds"] for u in units) / rule["full_check_every"]
+    check = statistics.fmean(u["full_check_of_the_run_seconds"] for u in units)
+    check /= rule["full_check_every"]
     games = rule["training_games"]
     decisions = games * sum(u["decisions"] for u in units) / sum(u["games"] for u in units)
     checks = shared_checks(units[0], games, decisions)
@@ -711,7 +710,7 @@ def fixed_part(session: Session) -> dict[str, Any] | None:
             str(u["games"]): {name: u["phases"].get(name, {}).get("seconds", 0) for name in FLOORS}
             for u in units
         },
-        "full_start_check": {str(u["games"]): u["full_check_seconds"] for u in units},
+        "full_start_check": {str(u["games"]): u["full_check_of_the_run_seconds"] for u in units},
         "machines_by_the_rule": [min(allowed), max(allowed)],
         "decision": decision,
     }
