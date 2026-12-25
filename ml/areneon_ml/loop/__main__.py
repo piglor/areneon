@@ -364,6 +364,19 @@ def _add_run(commands: Any) -> None:
         "adds its piece's tensors to memory while it runs, see docs/training-run.md)",
     )
     run.add_argument(
+        "--learner-shared-parts",
+        action="store_true",
+        help="score a Battle minibatch's real candidates alone and compute each different slot "
+        "action of a decision once: less work and memory for the same function, but the weights "
+        "round differently, as with another micro-batch (default: off; training only; not with "
+        "CUDA graphs; recorded in metrics/g*.json)",
+    )
+    run.add_argument(
+        "--switch-learner-path",
+        action="store_true",
+        help="allow a run that goes on to change --learner-shared-parts",
+    )
+    run.add_argument(
         "--early-load-workers",
         type=_positive,
         default=0,
@@ -1292,11 +1305,20 @@ def _single_run_flags(args: argparse.Namespace) -> None:
     for flag, given in (
         ("--profile", args.profile),
         ("--early-load-workers", args.early_load_workers),
+        ("--learner-shared-parts", args.learner_shared_parts),
+        ("--switch-learner-path", args.switch_learner_path),
         ("--keep-records", args.keep_records),
         ("--batch-seam", args.batch_seam),
     ):
         if given:
             raise ConfigRefusedError(f"population: {flag} does not apply to a population run")
+
+
+def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
+    """How the learner reads and scores the decisions, as the options say."""
+    loop.learner_shared_parts = args.learner_shared_parts
+    loop.switch_learner_path = args.switch_learner_path
+    loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
 
 
 def _early_load_flag(args: argparse.Namespace, declared: bool) -> None:
@@ -1406,11 +1428,11 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.load_processes = load_processes
     loop.load_auto = auto
     loop.load_memory_mb = args.load_memory_mb
-    loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
     loop.prefetch_teacher = not args.no_teacher_prefetch
     loop.learner_micro_batch = args.learner_micro_batch
     loop.learner_resident_mb = args.learner_resident_mb
     loop.learner_cuda_graphs = cuda_graphs
+    _learner_path(loop, args)
     loop.keep_records = args.keep_records
     loop.profile = args.profile
     loop.native = native
