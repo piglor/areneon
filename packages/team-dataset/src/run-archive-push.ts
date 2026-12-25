@@ -141,7 +141,7 @@ export async function storedIndex(store: ObjectStore, runKey: string, generation
 }
 
 /** Put one generation, or confirm the archive that is already there. Returns the index read back from the bucket. */
-export async function pushGeneration(store: ObjectStore, run: ArchivedRun, generation: number, known: Known, segmentBytes = SEGMENT_BYTES, beat: () => void = () => undefined): Promise<RunArchiveIndex> {
+export async function pushGeneration(store: ObjectStore, run: ArchivedRun, generation: number, known: Known, segmentBytes = SEGMENT_BYTES, beat: () => void = () => undefined, beforeIndex: () => Promise<void> = () => Promise.resolve()): Promise<RunArchiveIndex> {
   let there = await storedIndex(store, run.runKey, generation);
   const sink = async (bytes: Uint8Array): Promise<void> => {
     const hash = sha256Of(bytes);
@@ -151,6 +151,7 @@ export async function pushGeneration(store: ObjectStore, run: ArchivedRun, gener
   };
   const index = await packGeneration(run, generation, known, there === null ? sink : undefined, segmentBytes);
   if (there === null) {
+    await beforeIndex();
     try {
       await store.putIfAbsent(indexKey(run.runKey, generation), runArchiveIndexBytes(readRunArchiveIndex(index)));
     } catch (error) {
@@ -173,6 +174,8 @@ export interface PushOptions {
   readonly final?: boolean;
   /** Called after every part: an upload can be long. */
   readonly beat?: () => void;
+  /** Asked before an index is written; it throws when this machine may not write it. */
+  readonly beforeIndex?: () => Promise<void>;
 }
 
 /**
@@ -189,7 +192,7 @@ export async function pushCommitted(store: ObjectStore, run: ArchivedRun, option
     if (newest === null || next > newest) break;
     if (next === newest && options.final !== true && !existsSync(join(run.dir, "metrics", `${generationName(next)}.json`))) break;
     const before = state?.generations ?? [];
-    const index = await pushGeneration(store, run, next, { previous: before.at(-1)?.index_hash ?? null, watch: options.watch ?? null }, options.segmentBytes, options.beat);
+    const index = await pushGeneration(store, run, next, { previous: before.at(-1)?.index_hash ?? null, watch: options.watch ?? null }, options.segmentBytes, options.beat, options.beforeIndex);
     state = { format: "run-push/1", run_key: run.runKey, confirmed_generation: next, generations: [...before, await confirmedBy(index)] };
     writePushState(run.dir, state);
     dropRecords(run.dir, next);

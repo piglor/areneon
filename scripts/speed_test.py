@@ -32,6 +32,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
@@ -75,6 +76,17 @@ MORE_PROCESSES = 6
 #: What the time limit reserves before anything was timed here: the training loop's generations and one pair.
 TRAINING_SECONDS = 35 * 60
 PAIR_SECONDS = 30 * 60
+#: The learner takes a minibatch in parts of this many decisions, so that its memory stays far below the card's beside
+#: the inference service. It changes the rounding of the weights, so runs that are compared need the same number.
+LEARNER_MICRO_BATCH = 64
+MEMORY_CHECK = "scripts/learner_memory_check.py"
+#: The most the inference service was seen to hold on an L4 at the real size (three workers of 512 slots, no learner). The
+#: smoke's service has the same slots, but fewer games may leave it with less.
+SERVICE_MIB = 10_288
+#: What has to be left on the card. The largest minibatch, a full store and the service are all counted, so this is for
+#: what the check cannot see: memory in pieces too small to use, what else a longer run keeps, and the learner's own CUDA
+#: context where the service's figure is the larger one.
+LEAST_LEFT_MIB = 2048
 #: From this many vCPUs on, the Showdown arm's busy processes each have a physical core of their own.
 COMFORTABLE_VCPUS = 12
 #: More games routed to Showdown than this stops the test: the native arm would not be what is measured.
@@ -255,6 +267,161 @@ def identity(root: Path, commit: str) -> str:
     return f"{commit[:12]}-{digest.hexdigest()[:8]}"
 
 
+# ---- a command's output, kept for the case that it fails ----
+
+#: How much of a failed command's last output its reason holds, and of each file what is kept beside the results.
+REASON_CHARS = 1500
+EVIDENCE_BYTES = 4 * 1024 * 1024
+#: What the loop's metrics of a generation say about the GPU: what PyTorch had allocated and reserved at most, and what
+#: every process on the card held when the training ended.
+MEMORY_METRICS = (
+    "peak_accelerator_memory_bytes",
+    "peak_accelerator_reserved_bytes",
+    "device_memory_at_end",
+)
+INSTALL_LOG = "speed-test-install.log"
+TRAINING_LOG = "training.log"
+#: What shows why a step failed, below the checkout's `.tmp`: logs, times and counts. No weights and no games.
+EVIDENCE = (
+    INSTALL_LOG,
+    f"speed-test-*/{TRAINING_LOG}",
+    "speed-test-*/memory.json",
+    "speed-test-*/training-phases.jsonl",
+    "speed-test-*/training-gpu.csv",
+    "speed-test-*/run/metrics/*.json",
+    "speed-test-*/out/*/launcher.log",
+    "speed-test-*/out/*/generation-void.json",
+    "speed-test-*/out/*/phases.jsonl",
+    "speed-test-*/out/*/gpu.csv",
+)
+
+
+class CommandFailed(RuntimeError):
+    """A command ended with another exit status than 0. The message begins with the last line it wrote, which says why."""
+
+    def __init__(self, name: str, status: int, seconds: float, last: str) -> None:
+        self.status, self.seconds, self.last = status, seconds, last
+        reason = last.rsplit("\n", 1)[-1] or "it wrote nothing"
+        super().__init__(f"{shortened(reason)} (exit status {status} of: {name})")
+
+
+def show(text: str) -> None:
+    print(text, end="", flush=True)
+
+
+def shortened(text: str) -> str:
+    """A long text without its middle: a reason's first words name the step, its last ones say why."""
+    if len(text) <= REASON_CHARS:
+        return text
+    return f"{text[:200]} ... {text[-REASON_CHARS:]}"
+
+
+def logged(log: Path) -> Callable[[base.Step], str]:
+    """Runs a step with its output shown as it comes and added to `log`; a failure raises with the last of it.
+
+    The command writes to the file itself, so its output is complete whatever becomes of this process, and a process it
+    leaves behind keeps nothing waiting.
+    """
+
+    def run(step: base.Step) -> str:
+        print(f"== {step.name}", flush=True)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("ab") as out, log.open("rb") as back:
+            begin, started = back.seek(0, os.SEEK_END), time.monotonic()
+            done = subprocess.Popen(
+                list(step.argv),
+                cwd=step.cwd,
+                # a Python program would keep its output back and write it after the reason it failed for
+                env={**os.environ, "PYTHONUNBUFFERED": "1", **step.env},
+                stdout=out,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                ended = False
+                while not ended:
+                    with suppress(subprocess.TimeoutExpired):
+                        done.wait(POLL_SECONDS)
+                        ended = True
+                    if new := back.read():
+                        show(new.decode(errors="replace"))
+            finally:
+                if done.poll() is None:
+                    done.terminate()
+                    done.wait()
+            back.seek(max(begin, back.tell() - REASON_CHARS))
+            last = back.read().decode(errors="replace").strip()
+        if done.returncode != 0:
+            raise CommandFailed(step.name, done.returncode, time.monotonic() - started, last)
+        return ""
+
+    return run
+
+
+def gpu_memory(csv: Path) -> dict[str, int]:
+    """The GPU memory (MiB) in use at the end of a `utilisation, memory` file and the most in it; empty without a sample."""
+    try:
+        rows = [line.split(",") for line in csv.read_text().splitlines() if line.count(",") == 1]
+    except OSError:
+        return {}
+    used = [int(memory) for _, memory in rows if memory.strip().isdigit()]
+    return {"last_used_mib": used[-1], "most_used_mib": max(used)} if used else {}
+
+
+def loop_reached(log: Path) -> dict[str, Any]:
+    """How far a training loop came, from its phase log: the generation it was in and the last phase it wrote. A phase
+    that fails is written too, so after a failure in a phase this is the one."""
+    try:
+        text = log.read_text()
+    except OSError:
+        text = ""
+    phases = []
+    for line in text.splitlines():
+        with suppress(ValueError, KeyError, TypeError):
+            row = json.loads(line)
+            phases += [row["phase"]] if row["process"] == "loop" else []
+    whole = phases.count("seal")
+    return {
+        "generation": whole + (phases[-1:] != ["seal"]),
+        "last_phase": phases[-1] if phases else None,
+    }
+
+
+def failure_facts(root: Path, stage: str, gpu_csv: Path, error: Exception) -> dict[str, Any]:
+    """What a reader needs to find out why a step failed, for the printed result; `stage` names the folder it ran in."""
+    directory = root / f".tmp/speed-test-{stage}"
+    facts: dict[str, Any] = {"error": type(error).__name__, "reason": shortened(str(error))}
+    if isinstance(error, CommandFailed):
+        facts |= {"exit_status": error.status, "minutes": round(error.seconds / 60, 1)}
+        facts["last_output"] = error.last
+    log = directory / "training-phases.jsonl"
+    if log.is_file():
+        facts["training_loop"] = loop_reached(log)
+    facts["gpu_memory"] = gpu_memory(gpu_csv)
+    with suppress(OSError, ValueError, IndexError):
+        newest = read_json(sorted((directory / "run/metrics").glob("g*.json"))[-1])
+        facts["last_whole_generation"] = {
+            key: newest[key] for key in ("generation", *MEMORY_METRICS) if key in newest
+        }
+    now = read_machine(root)
+    facts |= {key: now[key] for key in ("disk_free_gib", "ram_available_gib")}
+    return dict(json.loads(json.dumps(facts).replace(str(root), ".")))
+
+
+def keep_evidence(root: Path, to: Path, also: Sequence[Path] = ()) -> list[str]:
+    """Copies what shows why a step failed to `to`, of each file at most its last part; gives the names copied."""
+    tmp = root / ".tmp"
+    found = {str(p.relative_to(tmp)): p for glob in EVIDENCE for p in tmp.glob(glob)}
+    found |= {path.name: path for path in also}
+    names = sorted(name for name, path in found.items() if path.is_file())
+    for name in names:
+        with found[name].open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - EVIDENCE_BYTES))
+            (to / name).parent.mkdir(parents=True, exist_ok=True)
+            (to / name).write_bytes(handle.read())
+    return names
+
+
 # ---- the pins and the installation ----
 
 
@@ -410,13 +577,14 @@ def install(
     repo: str,
     index: str,
     pins: Mapping[str, str],
-    run_step: Callable[[base.Step], str] = base.run_step,
+    run_step: Callable[[base.Step], str] | None = None,
 ) -> Installed:
     """Everything the arms need, in order; a second call on the same runtime reuses what the first one finished.
 
     An installation that stopped half way is taken away and made again. Only what this function itself began is ever
     deleted: it leaves a note before its first step, and refuses a checkout that already holds such files without one.
     """
+    run_step = run_step or logged(root / ".tmp" / INSTALL_LOG)
     marker = root / ".tmp/speed-test-installed.json"
     begun = root / ".tmp/speed-test-installing"
     if marker.is_file():
@@ -764,6 +932,7 @@ def checkpoint_step(stage: Stage) -> base.Step:
         extra = ["--native-wave", "--native-workers", str(profile["native_workers"])]
         extra += ["--native-threads", str(profile["native_threads"])]
     extra += ["--load-processes", "auto"]  # half the cores, fewer when the memory is short
+    extra += ["--learner-micro-batch", str(LEARNER_MICRO_BATCH)]
     if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
@@ -772,23 +941,75 @@ def checkpoint_step(stage: Stage) -> base.Step:
     return replace(step, argv=(*argv, *extra), env=ctx.env)
 
 
-def train(stage: Stage, run: Callable[[base.Step], str] = base.run_step) -> dict[str, Any]:
+def checked_step(step: base.Step, out: Path) -> base.Step:
+    """The loop's step with a check that measures the learner's largest minibatch for each size of its parts."""
+    at = step.argv.index("-m")
+    return replace(step, argv=(*step.argv[:at], MEMORY_CHECK, str(out), *step.argv[at + 2 :]))
+
+
+def memory_verdict(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """One size's facts with the memory left on the card at the learner's largest minibatch, and whether that is enough.
+    Without a GPU nothing was measured, and nothing is left out for it."""
+    if "total_mib" not in facts:
+        return {**facts, "left_mib": None, "enough": bool(facts["fits"])}
+    if not facts["fits"]:
+        return {**facts, "left_mib": 0, "enough": False}
+    left = facts["total_mib"] - max(facts["others_mib"], SERVICE_MIB) - facts["allocated_mib"]
+    return {**facts, "left_mib": left, "enough": left >= LEAST_LEFT_MIB}
+
+
+def memory_line(found: Mapping[str, Any]) -> str:
+    said = f"The learner's largest minibatch in parts of {found['micro_batch']}: "
+    if not found["fits"]:
+        return f"{said}the GPU's memory did not suffice"
+    if found["left_mib"] is None:
+        return f"{said}taken, on a machine without a GPU, so its memory was not measured"
+    return (
+        f"{said}{found['allocated_mib']} MiB in use, {found['reserved_mib']} MiB reserved, {found['left_mib']} MiB of the "
+        f"card's {found['total_mib']} left (at least {LEAST_LEFT_MIB} are asked for)"
+    )
+
+
+def require_memory(verdicts: Sequence[Mapping[str, Any]]) -> None:
+    """Says what each size needs, and refuses the test when the size it trains with leaves too little."""
+    for found in verdicts:
+        print(memory_line(found))
+    [own] = [found for found in verdicts if found["micro_batch"] == LEARNER_MICRO_BATCH]
+    if not own["enough"]:
+        raise Refused(f"the test does not start. {memory_line(own)}")
+
+
+def train(
+    stage: Stage, run: Callable[[base.Step], str] | None = None, *, check_memory: bool = False
+) -> dict[str, Any]:
     """Runs the checkpoint step and gives what its generations cost, with the time and the GPU's use of each phase of
     the training loop (`phases`) and of the play inside it (`play_phases`), and the seconds each part of the load took,
-    added up over its workers (`load_seconds`)."""
+    added up over its workers (`load_seconds`). With `check_memory` the first generation also measures the learner's
+    largest minibatch (`memory_check`), and the weights are only good for a smoke."""
     step, directory = checkpoint_step(stage), stage.ctx.run_dir.parent
+    measured = directory / "memory.json"
+    if check_memory:
+        step = checked_step(step, measured)
+    run = run or logged(directory / TRAINING_LOG)
     log = directory / "training-phases.jsonl"
     with PhaseWatch(log, directory / "training-gpu.csv") as watch:
         run(replace(step, env={**step.env, PHASE_LOG_ENV: str(log)}))
-    return learner_facts(stage.ctx.run_dir) | {
-        "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
-        "play_phases": watch.generations(PLAY_PHASES),
-        "load_seconds": [
-            {part: cost["seconds"] for part, cost in parts.items()}
-            for parts in watch.generations(LOAD_PARTS)
-        ],
-        "bad_phase_lines": watch.bad_lines,
-    }
+    checked: dict[str, Any] = {}
+    if check_memory:
+        checked["memory_check"] = [memory_verdict(f) for f in json.loads(measured.read_text())]
+    return (
+        learner_facts(stage.ctx.run_dir)
+        | checked
+        | {
+            "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
+            "play_phases": watch.generations(PLAY_PHASES),
+            "load_seconds": [
+                {part: cost["seconds"] for part, cost in parts.items()}
+                for parts in watch.generations(LOAD_PARTS)
+            ],
+            "bad_phase_lines": watch.bad_lines,
+        }
+    )
 
 
 def learner_facts(run_dir: Path) -> dict[str, Any]:
@@ -820,11 +1041,8 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 "sheet_blocks": metrics.get("sheet_blocks"),
                 "passes": metrics.get("learner_passes"),
                 "early_load": metrics.get("early_load"),
-                "gpu_memory": {
-                    "allocated": metrics.get("peak_accelerator_memory_bytes"),
-                    "reserved": metrics.get("peak_accelerator_reserved_bytes"),
-                    "at_end": metrics.get("device_memory_at_end"),
-                },
+                "micro_batch": metrics.get("learner_micro_batch"),
+                "memory": {key: metrics[key] for key in MEMORY_METRICS if key in metrics},
             }
         )
     return {"generations": out}
@@ -958,6 +1176,8 @@ def run_arm(
         )
     stolen1, total1 = cpu_ticks(Path("/proc/stat").read_text())
     sheets, requests = games_by_sheet(work), policy_requests(work)
+    with suppress(OSError):  # only a run that left none has nothing to keep
+        shutil.copyfile(work / "phases.jsonl", out / "phases.jsonl")
     shutil.rmtree(work, ignore_errors=True)
     result: dict[str, Any] = {
         "arm": arm,
@@ -1375,6 +1595,15 @@ def clock_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | Non
             best[NATIVE]["games_per_hour"] / best[SHOWDOWN]["games_per_hour"], 2
         ),
     }
+
+
+def micro_batch_note() -> str:
+    return (
+        f"The learner takes each minibatch in parts of {LEARNER_MICRO_BATCH} decisions, to stay within the GPU's memory. "
+        "The training seconds here are therefore no figure for a real run, which may take larger parts and be faster. "
+        "An earlier result without `micro_batch` was made with whole minibatches: its training seconds, and the weights "
+        "its runs played with, are not directly comparable with these."
+    )
 
 
 def audit_note(learner: Mapping[str, Any]) -> str | None:

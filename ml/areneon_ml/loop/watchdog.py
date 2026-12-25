@@ -117,7 +117,14 @@ CODE_REFUSED = 3
 #: stop's number.
 GO_ON = "ARENEON_GO_ON"
 #: The stops a run cannot go on after: its limits do not change, and its hours are used up.
-FINAL = ("max_hours",)
+FINAL = {
+    "max_hours": "this run cannot go on: its hours are used up",
+    "superseded": "another machine went on with this run: it cannot go on here",
+}
+#: What a run is found as when SIGTERM ends its watchdog: it plays, or the same signal has ended it.
+ENDED_IN_ORDER = (None, 128 + signal.SIGTERM, -signal.SIGTERM)
+#: The last line of every end that was meant: the work has ended, the rent has not.
+RENT = "a rented machine goes on costing money until its owner destroys it at the provider"
 #: How much of the run's last line the log and the state repeat.
 FAULT_CHARS = 300
 WATCH = "watch.json"
@@ -248,6 +255,15 @@ def unpushed_generations(run_dir: Path, newest: int) -> int:
         return newest + 1  # a state that says nothing sure confirms nothing
 
 
+def superseded(run_dir: Path) -> bool:
+    """Whether the results push ended because another machine has claimed the run."""
+    try:
+        beat = _finite_json(run_dir.with_name(f"{run_dir.name}.push") / "heartbeat.json")
+        return bool(beat["failing"] == "superseded")
+    except UNREADABLE:
+        return False
+
+
 def push_silence(run_dir: Path, now: float) -> str | None:
     """Why nothing is taking the run's results away right now, or None while the push goes on.
 
@@ -273,7 +289,8 @@ def disk_used_permille(path: Path) -> int:
 
 @dataclass(frozen=True)
 class Tries:
-    """The starts since ``committed`` that brought no new generation; the one that did is none."""
+    """The starts since ``committed`` that brought no new generation; the one that did is none, and
+    neither is one that was ended in order, by SIGTERM."""
 
     committed: int = 0
     count: int = 0
@@ -356,6 +373,8 @@ class Watch:
 
     def _find(self) -> Stop | None:
         limits, judge = self.judge.limits, self.judge
+        if superseded(judge.run_dir):
+            return Stop("superseded", judge.newest())
         if self.seconds() >= limits.max_hours * 3600:
             return Stop("max_hours", judge.newest())
         if self.disk(judge.run_dir.parent) >= limits.disk_used_permille:
@@ -423,8 +442,25 @@ class Watch:
                 if code is not None:
                     return code
                 self.sleep(POLL_SECONDS)
+        except (SystemExit, KeyboardInterrupt):  # SIGTERM or Ctrl-C: somebody ended the run
+            if self.child.poll() in ENDED_IN_ORDER:
+                self._give_try_back()
+            raise
         finally:
             self._reap()
+
+    def _give_try_back(self) -> None:
+        """This start was no failed one. Only the count changes in the state on disk: what was
+        being judged when the signal came has perhaps not got its stop yet, and must not be called
+        judged."""
+        path = watch_dir(self.judge.run_dir) / WATCH
+        with contextlib.suppress(*UNREADABLE):
+            state = _finite_json(path)
+            if state["started"] == self.started_as.as_dict() and state["tries"]["count"] > 0:
+                tries = state["tries"] | {"count": state["tries"]["count"] - 1}
+                layout.write_atomic(
+                    path, json.dumps(state | {"tries": tries}, sort_keys=True).encode()
+                )
 
     def _record(self, stop: Stop) -> None:
         judge = self.judge
@@ -453,13 +489,16 @@ def go_on_words(env: Mapping[str, str], run_dir: Path, stops: int) -> str:
 def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None]) -> None:
     say(f"watchdog: the run ended after {stop.cause}")
     if stop.cause in FINAL:
-        say("watchdog: this run cannot go on: its hours are used up")
+        say(f"watchdog: {FINAL[stop.cause]}")
     else:
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
-    if (why := push_silence(run_dir, time.time())) is not None:
+    # A run that is with another machine has nothing here to be taken off.
+    if stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
         say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
-        say("watchdog: a rented machine goes on costing money: start the push,")
-        say("watchdog: then ask with `run-archive.ts release` if it may go")
+        say(
+            "watchdog: start the push, then ask with `run-archive.ts release` if the machine may go"
+        )
+    say(f"watchdog: {RENT}")
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -483,6 +522,8 @@ class Saved:
     stops: int = 0
     tries: Tries = Tries()
     last_fault: dict[str, Any] | None = None
+    #: The last start ended because every generation it was asked for was played.
+    finished: bool = False
 
 
 def _last_start(run_dir: Path) -> Started | None:
@@ -559,6 +600,7 @@ def _saved(run_dir: Path, limits: RunLimits, *, never_watched: bool = False) -> 
             # A state of before, or one a pull made, has neither.
             Tries(**{key: int(value) for key, value in state.get("tries", {}).items()}),
             state.get("last_fault"),
+            state.get("exit_code") == 0,
         )
     except PreflightError:
         raise
@@ -725,6 +767,9 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
     if code == 0:  # finished: asking for it again, or for more generations, is no failed try
         watch.tries = replace(watch.tries, count=0)
         watch._save(code)
+        watch.say(f"watchdog: the run has played all its generations; {RENT}")
+    if code == CODE_USAGE:
+        watch.say(f"watchdog: {RENT}")
     if code in (0, CODE_USAGE, EXIT_STOPPED):
         return code
     run_dir, tries = watch.judge.run_dir, watch.tries
@@ -774,6 +819,10 @@ def _once(  # noqa: PLR0913, PLR0917
     limits, saved = checked()
     judge = Judge(run_dir, limits)
     newest = judge.newest()
+    if saved.finished and newest >= args.generations:
+        # A service starts with the machine. Nothing is to be played, so no record changes.
+        say(f"watchdog: the run was finished before: nothing is started; {RENT}")
+        return 0
     tries = saved.tries.next(newest, saved.stops)
     if tries.count > MAX_TRIES:
         say(f"watchdog: {MAX_TRIES} starts without a new generation: no other one")
@@ -876,13 +925,19 @@ def main(
             say = _speaker(watch_dir(run_dir) / LOG)
 
             with _signals():
-                while True:
-                    code = _once(run_dir, args, rest, command, env, checked, say)
-                    if code is not None:
-                        return code
+                try:
+                    while True:
+                        code = _once(run_dir, args, rest, command, env, checked, say)
+                        if code is not None:
+                            return code
+                except SystemExit:  # SIGTERM: somebody ended the run
+                    say(f"watchdog: ended from outside; {RENT}")
+                    raise
     except (PreflightError, PruneError) as exc:
         for line in str(exc).splitlines():
             print(f"watchdog: refused: {line}", file=sys.stderr)
+        if not args.check_only:
+            print(f"watchdog: {RENT}", file=sys.stderr)
         return EXIT_REFUSED
 
 

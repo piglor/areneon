@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "generation": 1,
+  "attempt": 1,
+  "pair": {
+    "of_generation": 0,
+    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "preview": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "plan_hash": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "games": 40,
+  "shares": 4,
+  "code_commit": "1111111111111111111111111111111111111111",
+  "play": {
+    "kind": "native",
+    "backend_commit": "2222222222222222222222222222222222222222",
+    "admission_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "audit": {
+      "kind": "full"
+    },
+    "shadow_games": [
+      0,
+      5,
+      13,
+      39
+    ]
+  }
+}
