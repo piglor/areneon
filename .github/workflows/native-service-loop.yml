@@ -42,6 +42,7 @@ on:
       - packages/team-dataset/src/loop-pool.ts
       - packages/team-dataset/src/native-*.ts
       - packages/team-dataset/src/opponent-sheet-source.ts
+      - packages/team-dataset/src/processors.ts
       - packages/team-dataset/src/search-worlds.ts
       - packages/team-dataset/src/share-*.ts
       - packages/team-dataset/src/sheet-*.ts
@@ -123,9 +124,11 @@ jobs:
           - part: same bytes
             cases: plays native games in every generation|gives the bytes of the run|plays nothing with a program
           - part: stops and starts
-            cases: gives the same bytes after a kill|goes on when its play is moved|fails the generation when the service dies
+            cases: gives the same bytes after a kill|goes on when its play is moved|moves to Showdown when the run
           - part: sheets
             cases: audits a sheet run|does the same for a pair
+          - part: units
+            cases: gives the same bytes when|completes the generation on Showdown when
           # Another test file, run whole: one generation against the same generation in two shares.
           - part: shares
             suite: native-share-real.test.ts

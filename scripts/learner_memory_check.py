@@ -29,22 +29,43 @@ from areneon_ml.loop.__main__ import main as loop_main
 from areneon_ml.model.batch import _BY_CANDIDATES
 from areneon_ml.model.encoder import EncodedQuery
 
-#: The most candidates a turn can have: 26 actions a slot (4 moves with 3 targets each, those with Mega Evolution too, and 2
-#: switches), less the 144 pairs that evolve twice and the 2 that switch to the same Pokemon.
-MOST_CANDIDATES = 26 * 26 - 144 - 2
+#: The actions a slot can have: 4 moves with 3 targets each, those with Mega Evolution too, and 2 switches.
+PLAIN, SWITCHES = 4 * 3, 2
+SLOT_ACTIONS = 2 * PLAIN + SWITCHES
+#: The candidates of the widest turn, as the action of each slot: not twice Mega Evolution, nor twice the same switch.
+WIDEST = [
+    (one, two)
+    for one in range(SLOT_ACTIONS)
+    for two in range(SLOT_ACTIONS)
+    if not (PLAIN <= one < 2 * PLAIN and PLAIN <= two < 2 * PLAIN)
+    and not (one == two and one >= 2 * PLAIN)
+]
+MOST_CANDIDATES = len(WIDEST)
+#: The column of `cand_cat` that holds the move, in every layout.
+MOVE = 1
 MIB = 1 << 20
 #: The decisions in a part of a minibatch, the size that needs most memory last.
 SIZES = (64, 128, 256)
 
 
 def widened(query: EncodedQuery, candidates: int) -> EncodedQuery:
-    """The query with its candidates repeated until it has this many."""
-    index = torch.arange(candidates) % int(query.pending.shape[0])
+    """The query with this many candidates. More than it has are, in a battle, those of the widest turn, with as many different
+    actions in each slot: the learner's shared parts compute an action once, so repeated ones would need less memory than a
+    real wide turn. The actions are the query's own with other moves; they mean nothing, and only their shapes count."""
+    count = int(query.pending.shape[0])
+    index = torch.arange(candidates) % count
     wide = {
         field.name: getattr(query, field.name)[index]
         for field in dataclasses.fields(query)
         if field.name in _BY_CANDIDATES and getattr(query, field.name) is not None
     }
+    if candidates > count and query.kind == "battle":
+        pairs = torch.tensor(WIDEST)[torch.arange(candidates) % len(WIDEST)]
+        for name in {"cand_cat", "cand_tok", "cand_num"} & set(wide):
+            actions = getattr(query, name)
+            wide[name] = torch.stack([actions[pairs[:, s] % count, s] for s in range(2)], 1)
+        # the first moves of the vocabulary, each action another one
+        wide["cand_cat"][:, :, MOVE] = 1 + pairs
     return dataclasses.replace(query, **wide)
 
 

@@ -11,11 +11,12 @@
 // `NativeForfeit` shape of the bridge has no attempt or ledger field). A forfeit is therefore tied to its attempt by the request alone: one `play` call is
 // one request to one host stream, and `take` refuses a plan index the attempt did not ask for or sent twice. A host that served two attempts over one
 // stream could not be told apart by forfeits, so the process host starts one child per `play` and the port is not to be multiplexed.
+import { existsSync } from "node:fs";
 import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/differential/battle";
 import { compareBattles } from "@areneon/differential/battle";
 import type { ForcedOutcome } from "@areneon/native-engine-bridge";
 import { playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
+import { type Actor, declareReadsLegal, type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
 import { buildWaveRequest, SEAT_DAMAGE_AWARE, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
@@ -70,6 +71,8 @@ export interface WaveHost {
   play(request: WaveRequest): AsyncIterable<WaveEvent>;
   /** What the host runs on, as `inference-env.json` says it, also when it has played nothing; only a host that lives for the run knows it. */
   environment?(): unknown;
+  /** Whether the host has shown before that it can play; only a host that lives for the run knows it. */
+  started?(): boolean;
   close(): Promise<void>;
 }
 
@@ -85,6 +88,36 @@ const forfeitShapeOk = (f: Record<string, unknown>): boolean => isCount(f.plan_i
 const countMap = (value: unknown): boolean => isObject(value) && Object.values(value).every(isCount);
 const seatReportOk = (r: unknown): boolean =>
   isObject(r) && isCount(r.plan_index) && isSeat(r.seat) && countMap(r.counts) && countMap(r.shadow) && isObject(r.routing) && isCount(r.routing.native) && isCount(r.routing.unadmitted) && countMap(r.routing.abstained);
+
+/** The host never got as far as playing (no such program, a missing module, another ABI, a failed check at its start): a wrong set-up, which stops the run. */
+export class WaveStartError extends WaveHostError {
+  override name = "WaveStartError";
+}
+
+/**
+ * Whether an attempt ended because a host that had started crashed, hung or answered something invalid: it is played again on Showdown. Not so for too many
+ * skipped games, a rule of its own, and for a host that never started, which must not turn into a slow run.
+ */
+export const isHostFailure = (error: unknown): error is WaveHostError => error instanceof WaveHostError && !(error instanceof WaveSkipCapError) && !(error instanceof WaveStartError);
+
+/**
+ * A host's answer. A host has started when it said something, or wrote what it runs on: the hosts and the game workers write `inference-env.json` after the checks of
+ * their start and before the first game. A host that lives for the run also knows it from what it played before.
+ */
+async function* answerOf(host: WaveHost, request: WaveRequest): AsyncGenerator<WaveEvent> {
+  let spoke = false;
+  const started = (): boolean => spoke || host.started?.() === true || existsSync(request.inference_env_path);
+  try {
+    for await (const event of host.play(request)) {
+      spoke = true;
+      yield event;
+    }
+  } catch (error) {
+    if (!(error instanceof WaveHostError) || started()) throw error;
+    throw new WaveStartError(`the native host did not start: ${error.message}`, { cause: error });
+  }
+  if (!started()) throw new WaveStartError("the native host did not start: it ended without a word");
+}
 
 /** The checked form of one line of a host's answer, or a `WaveHostError`. */
 export function parseWaveEvent(value: unknown): WaveEvent {
@@ -148,6 +181,8 @@ export interface WaveBackendOptions {
   open_format?: string;
   /** The G-c and G-d counters this attempt feeds (the samples the host reports, the time the writers hold each record). */
   counters?: WaveCounters;
+  /** The shadow's replays give the event loop a turn before each choice, so that work beside them (the re-score's worker, answered one query at a time) is not held up for a whole game. The replayed games are the same. */
+  yields?: boolean;
   /** Test seam: a microsecond clock. */
   now_us?: () => number;
 }
@@ -199,11 +234,17 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     return game;
   };
   const teamsOf = (entry: GamePlan): { p1: PokemonSet[]; p2: PokemonSet[] } => ({ p1: options.teams[entry.teams.p1] as PokemonSet[], p2: options.teams[entry.teams.p2] as PokemonSet[] });
+  const actorsOf = (record: NativeGameRecord): { p1: Actor; p2: Actor } => {
+    const seat = (player: "p1" | "p2"): Actor => {
+      const actor = replayActor(record.choices as never, player);
+      return options.yields === true ? declareReadsLegal(async (request) => (await new Promise<void>((resolve) => setImmediate(resolve)), actor(request)), false) : actor;
+    };
+    return { p1: seat("p1"), p2: seat("p2") };
+  };
   const traceOf = async (name: string): Promise<BattleTrace> => {
     const game = known(name);
     if (game.trace === undefined) {
-      const actors = { p1: replayActor(game.record.choices as never, "p1"), p2: replayActor(game.record.choices as never, "p2") };
-      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors, max_turns: options.max_turns, unjudged_runner: true })).trace as unknown as BattleTrace;
+      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors: actorsOf(game.record), max_turns: options.max_turns, unjudged_runner: true })).trace as unknown as BattleTrace;
     }
     return game.trace;
   };
@@ -221,7 +262,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       format_id: game.entry.format_id ?? options.format_id,
       seed: game.entry.seed,
       teams: teamsOf(game.entry),
-      actors: { p1: replayActor(game.record.choices as never, "p1"), p2: replayActor(game.record.choices as never, "p2") },
+      actors: actorsOf(record),
       plan_index: record.plan_index,
       team_indices: { p1: record.team_indices.p1, p2: record.team_indices.p2 },
       attempt: record.attempt,
@@ -261,7 +302,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       };
       const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path, max_turns: options.max_turns, ...(options.open_format === undefined ? {} : { open_format: options.open_format }) });
       options.counters?.expectSeats(request.entries.reduce((n, e) => n + (e.seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (e.seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0), 0));
-      for await (const raw of options.host.play(request)) {
+      for await (const raw of answerOf(options.host, request)) {
         const event = parseWaveEvent(raw);
         if (done) throw new WaveHostError("the wave host sent a line after its done line");
         if (event.kind === "sample") {

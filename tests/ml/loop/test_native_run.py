@@ -135,12 +135,20 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
 ) -> None:
     player = NativePlayer()
     made = make_loop(tmp_path, player=player)
-    made.native = NativeRun({}, {}, wave=True, routed=1, workers=3, threads=2)
+    made.native = NativeRun({}, {}, wave=True, routed=1, workers=3, threads=2, units=2)
     made.run(1)
     found = player.requests[0].native
     assert found is not None
     assert (found.wave, found.routed, found.workers, found.threads) == (True, 1, 3, 2)
+    assert found.units == 2
     assert player.states[0]["threads"] == 2
+    # The two checks after the play run one after the other unless the run asks for them at once.
+    assert "parallel_checks" not in player.states[0]
+    beside = NativePlayer()
+    made = make_loop(tmp_path / "beside", player=beside)
+    made.native = NativeRun({}, {}, wave=True, parallel_checks=True)
+    made.run(1)
+    assert beside.states[0]["parallel_checks"] is True
 
 
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
@@ -151,6 +159,32 @@ def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
     assert not (tmp_path / EVENT_LOG).exists()
     loop(tmp_path, NativePlayer()).run(1)
     assert len(read_run_log(tmp_path)) == 1
+
+
+def test_a_move_to_showdown_is_said_with_the_hosts_own_words(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Halted(NativePlayer):
+        def play(self, request: PlayRequest) -> None:
+            super().play(request)
+            native = request.native
+            assert native is not None
+            summary = layout.read_json(native.summary_path)
+            summary["events"] = []
+            if request.generation == 2:
+                before = self.states[-1]["events"]
+                mode = {"kind": "mode", "cause": "host_failure", "backend_mode": "showdown"}
+                summary["events"] = [next_event(before, 2, **mode)]
+                summary["host_failures"] = [{"attempt": 1, "message": "the service ended"}]
+            layout.write_json(native.summary_path, summary)
+
+    loop(tmp_path, Halted()).run(3)
+    said = [line for line in capsys.readouterr().err.splitlines() if line]
+    assert len([line for line in said if "the run plays on Showdown" in line]) == 1
+    at = next(i for i, line in enumerate(said) if "the run plays on Showdown" in line)
+    assert "since generation 2" in said[at]
+    assert "the native engine's host crashed, hung or answered something invalid" in said[at]
+    assert said[at + 1] == "the service ended"
 
 
 def test_the_routed_id_is_a_valid_policy_id_other_than_the_pairs() -> None:

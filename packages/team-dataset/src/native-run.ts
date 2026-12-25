@@ -104,7 +104,8 @@ export function defaultRunHost(workers: number, run: { run_dir: string }, env: N
   const host = runRingHost({ command: list[0] as string, args: [...list.slice(1), ...rinvCacheArguments(list, env)], workers, run_dir: run.run_dir });
   return {
     warm: (first) => host.warm(first),
-    begin: async (next) => ({ handle: host.wave, served: await host.begin(next) }),
+    // After a service that was lost in play the run is on Showdown: there is nothing to reload. If it were asked for a game all the same, that attempt fails again.
+    begin: async (next) => (host.lost_in_play ? { handle: host.wave } : { handle: host.wave, served: await host.begin(next) }),
     close: () => host.close(),
   };
 }
@@ -310,7 +311,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
   // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
   if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean };
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
   const task = unitTaskOf(state);
   const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
@@ -358,6 +359,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             natural: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(commandsOf(config, command)),
             forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
+            yields: state.parallel_checks === true,
           });
     const sheet = sheetRouteData(config);
     const common = {
@@ -394,7 +396,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
     if (task !== undefined) {
       const { order } = task;
       if (order.play.kind === "native" && auditPort === undefined) throw new NativeRunError("a play unit plays its native shares with --native-wave");
-      await playUnitTask({ ...common, task: { ...task, standing }, pair, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
+      await playUnitTask({ ...common, task: { ...task, standing }, pair, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), service_started: () => waveHost?.started?.() === true, scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
       return { training_set_hash: "", examples: 0, summary: budget === undefined ? {} : { wave: waveSummary(budget, counters) } };
     }
     const shares = wave?.units === undefined ? undefined : (context.early?.handle as PlayUnits).generation({ generation, out, pair, policy_id: context.policy_id, routed_policy_id: context.routed_policy_id, code_commit: headOf(ROOT), state: { last_committed: state.last_committed, writers: state.writers, threads: state.threads, audit: state.audit } });
@@ -408,7 +410,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: audited } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
-      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> } }),
+      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> }, parallel_checks: state.parallel_checks === true }),
       ...(shares === undefined ? {} : { shares }),
     });
     shares?.finish();

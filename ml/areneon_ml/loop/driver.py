@@ -54,6 +54,7 @@ from areneon_ml.loop.backend_events import (
     assert_run_lock_held,
     cut_torn_line,
     known_events,
+    on_showdown,
     read_run_log,
     reconcile_run,
     stage_events,
@@ -904,6 +905,8 @@ class Loop:
             standing["threads"] = self.native.threads
         if self.native.profile is not None and self.native.profile.writers is not None:
             standing["writers"] = self.native.profile.writers
+        if self.native.parallel_checks:
+            standing["parallel_checks"] = True
         if self.native.programs is not None:
             before = self._programs
             try:
@@ -930,6 +933,7 @@ class Loop:
             None if self.native.profile is None else self.native.profile.service_slots,
             standing.get("writers", DEFAULT_WRITERS),
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
+            self.native.units,
         )
 
     def _say_checkout_changed(self, when: str) -> None:
@@ -940,6 +944,20 @@ class Loop:
             "files, so the tensor audit is full again. Stop the run and start it again to have "
             "one version throughout.\n"
         )
+        sys.stderr.flush()
+
+    def _say_on_showdown(self, summary: dict[str, Any]) -> None:
+        """A generation that moved the run to Showdown says so, with the native host's own words
+        when it was the host that failed."""
+        moved = any(
+            event["kind"] == "mode" and event["backend_mode"] == "showdown"
+            for event in summary["events"]
+        )
+        found = on_showdown(read_run_log(self.run_dir)) if moved else None
+        if found is None:
+            return
+        words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
+        sys.stderr.write(f"areneon loop: WARNING: {found.text()}{words}\n")
         sys.stderr.flush()
 
     def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:
@@ -977,6 +995,7 @@ class Loop:
         if summary is None:
             return frozen
         append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
+        self._say_on_showdown(summary)
         directory = summary_dir(self.run_dir)
         if self._programs is not None:
             audit: dict[str, Any] = {"setting": self._audit, **asdict(self._programs)}

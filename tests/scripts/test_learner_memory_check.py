@@ -3,6 +3,7 @@
 # ruff: noqa: E501, PT018
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,12 +14,14 @@ import torch
 from areneon_ml.learner.trainer import Learner
 from areneon_ml.loop import __main__ as module
 from areneon_ml.loop import driver, layout
+from areneon_ml.model.network import PolicyNetwork
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_memory_check as check
 from tests.ml.learner.support import tiny_config
 from tests.ml.learner.test_trainer import trajs
 from tests.ml.loop.support import FakePlayer
+from tests.ml.native_play.support import pool
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +30,9 @@ def loop_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "NodePlayer", lambda **_kwargs: FakePlayer())
 
 
-def run(tmp_path: Path, generations: int = 2, **ppo: Any) -> tuple[int, list[dict[str, Any]]]:
+def run(
+    tmp_path: Path, generations: int = 2, *more: str, **ppo: Any
+) -> tuple[int, list[dict[str, Any]]]:
     config, out = tmp_path / "config.json", tmp_path / "memory.json"
     config.write_text(json.dumps(tiny_config(**ppo).raw))
     argv = [str(out), "run", "--config", str(config), "--run-dir", str(tmp_path / "run")]
@@ -37,18 +42,55 @@ def run(tmp_path: Path, generations: int = 2, **ppo: Any) -> tuple[int, list[dic
         "--generations",
         str(generations),
     ]
-    done = check.main([*argv, "--worker-python", "x", "--learner-micro-batch", "4"])
+    done = check.main([*argv, "--worker-python", "x", "--learner-micro-batch", "4", *more])
     return done, json.loads(out.read_text())
 
 
-def test_a_query_is_widened_by_repeating_its_candidates() -> None:
+def test_the_widest_decision_has_every_pair_once_and_every_action_of_a_slot() -> None:
+    """The learner's shared parts compute each different action of a slot once: repeated ones would need less memory."""
     query = next(t for t in trajs(tiny_config()) if t.role == "battle").steps[0].query
-    count = int(query.pending.shape[0])
-    wide = check.widened(query, count * 2 + 1)
-    assert wide.pending.shape[0] == wide.cand_cat.shape[0] == count * 2 + 1
-    assert torch.equal(wide.cand_cat[:count], query.cand_cat)
-    assert torch.equal(wide.cand_cat[-1], query.cand_cat[0])
+    before = query.cand_cat.clone()
+    query = dataclasses.replace(query, cand_num=torch.rand(*query.cand_cat.shape[:2], 3))
+    wide = check.widened(query, check.MOST_CANDIDATES)
+    fields = (wide.cand_cat, wide.cand_tok, wide.cand_num)
+    actions = torch.cat([field.double() for field in fields if field is not None], -1)
+    assert wide.cand_num is not None and wide.pending.shape[0] == actions.shape[0] == 530
+    assert [len(torch.unique(actions[:, slot], dim=0)) for slot in (0, 1)] == [26, 26]
+    assert len(torch.unique(actions.flatten(1), dim=0)) == 530
     assert torch.equal(wide.mon_cat, query.mon_cat), "the Pokemon are as they were"
+    assert torch.equal(query.cand_cat, before), "the played decision is not changed"
+
+
+def test_any_other_width_keeps_what_is_there_or_adds_different_actions() -> None:
+    """The service's batches are also narrower than a played decision, and one is wider than any turn."""
+    battle, preview = (next(q for q in pool() if q.kind == kind) for kind in ("battle", "preview"))
+    own = int(battle.pending.shape[0])
+    for width in (1, own - 1, own):
+        assert torch.equal(check.widened(battle, width).cand_cat, battle.cand_cat[:width])
+    for width in (own + 1, 530, 1024):
+        wide = check.widened(battle, width)
+        assert wide.cand_cat.shape[0] == wide.cand_tok.shape[0] == wide.pending.shape[0] == width
+        assert len(torch.unique(wide.cand_cat.flatten(1), dim=0)) == min(width, 530)
+    # Team Preview has no shared parts, and its candidates are no actions: they are repeated.
+    many = check.widened(preview, 1024)
+    assert torch.equal(many.cand_cat, preview.cand_cat[torch.arange(1024) % 360])
+
+
+def test_with_shared_parts_the_network_computes_every_action_of_the_widest_minibatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    computed: list[int] = []
+    real = PolicyNetwork._slot_part
+
+    def part(self: PolicyNetwork, s: int, cat: torch.Tensor, *rest: Any) -> torch.Tensor:
+        if torch.is_grad_enabled():
+            computed.append(cat.shape[0])
+        return real(self, s, cat, *rest)
+
+    monkeypatch.setattr(PolicyNetwork, "_slot_part", part)
+    done, facts = run(tmp_path, 2, "--learner-shared-parts")
+    assert done == 0 and all(found["fits"] for found in facts)
+    assert max(computed) == 26 * tiny_config().ppo.minibatch_size
 
 
 def test_a_minibatch_is_as_wide_as_a_turn_can_be() -> None:

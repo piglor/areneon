@@ -24,7 +24,7 @@ def workflow() -> dict[Any, Any]:
 
 def test_each_case_is_in_exactly_one_part() -> None:
     names = CASE.findall((ROOT / SUITE).read_text(encoding="utf-8"))
-    assert len(names) == 8
+    assert len(names) == 12
     rows = workflow()["jobs"]["prove"]["strategy"]["matrix"]["include"]
     parts = [row["cases"] for row in rows if "suite" not in row]
     for name in names:

@@ -87,6 +87,7 @@ MIN_MIXED_ROWS = 2
 #: How every worker plays a generation with open and closed team sheets: one regime after the other
 #: (``apart``, also when it is unset) or both at the same time. The games are the same either way.
 REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
+LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
 REGIMES = ("apart", "together")
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
@@ -192,6 +193,7 @@ class InferenceService:
         mix_workers: bool = True,
         gpus: int = 1,
         stdio_base: int | None = None,
+        largest_first: bool = False,
     ) -> None:
         if workers < 1:
             raise ServiceError("a service needs at least one worker")
@@ -217,6 +219,7 @@ class InferenceService:
             candidate_widths=widths,
             rows=rows,
             temperature_ppm=temperature_ppm,
+            largest_first=largest_first,
         )
         self.game = game
         self.networks = networks
@@ -1009,6 +1012,13 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--environment-dir", required=True, help="where inference-env.json goes")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--rows", type=int, default=None)
+    parser.add_argument(
+        "--largest-first",
+        action="store_true",
+        default=os.environ.get(LARGEST_FIRST_ENV) == "1",
+        help="capture the graphs of the largest batches first (less GPU memory, the same answers); "
+        f"also with {LARGEST_FIRST_ENV}=1",
+    )
     parser.add_argument("--temperature-ppm", type=int, default=FULL_TEMPERATURE_PPM)
     parser.add_argument("--run-dir")
     parser.add_argument("--preview")
@@ -1138,6 +1148,7 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
                 temperature_ppm=args.temperature_ppm,
                 gpus=args.gpus,
                 stdio_base=args.stdio_base,
+                largest_first=args.largest_first,
             )
         running.append(service)
     except BaseException:

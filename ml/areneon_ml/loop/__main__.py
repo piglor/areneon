@@ -79,6 +79,7 @@ from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_install import (
     NativeInstallError,
     check_service_python,
+    check_unit_gpus,
     check_worker_build,
 )
 from areneon_ml.loop.native_profile import (
@@ -95,6 +96,7 @@ from areneon_ml.loop.native_profile import (
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 from areneon_ml.loop.native_service import (
     MAX_THREADS,
+    MAX_UNITS,
     MAX_WORKERS,
     SERVICE_COMMAND,
     WAVE_HOST_COMMAND,
@@ -312,6 +314,13 @@ def _add_run(commands: Any) -> None:
         "0 to 8 (operational; default: the play script's 4)",
     )
     run.add_argument(
+        "--parallel-checks",
+        action="store_true",
+        help="with --native-wave: after each generation's games, run the check against Showdown "
+        "and the re-score of a sample of decisions at the same time, not one after the other "
+        "(operational; both must still pass before anything trains; not measured yet)",
+    )
+    run.add_argument(
         "--native-workers",
         type=int,
         default=None,
@@ -326,6 +335,15 @@ def _add_run(commands: Any) -> None:
         default=None,
         help="with --native-wave: the native engine's threads, shared by the workers "
         f"(1 to {MAX_THREADS}; operational; default: the play script's budget)",
+    )
+    run.add_argument(
+        "--native-units",
+        type=int,
+        default=1,
+        help="with --native-workers: play each native generation with this many play units, each "
+        "a process with its own inference service, workers and GPU "
+        f"(1 to {MAX_UNITS}; operational: the same bytes for any number, which may differ at "
+        "every start; --native-workers and --native-threads are for each unit; default: 1)",
     )
     run.add_argument(
         "--native-profile",
@@ -1234,8 +1252,26 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
             check_worker_build(worker_program(command), commit, required=on_gpu)
             if on_gpu:
                 check_service_python(command)
+            if on_gpu and args.native_units > 1:
+                check_unit_gpus(command, args.native_units)
     except (ServiceCommandError, NativeInstallError) as error:
         raise ConfigRefusedError(str(error)) from error
+
+
+def _check_units(args: argparse.Namespace) -> None:
+    """Refuses a number of play units this run cannot have."""
+    if not 1 <= args.native_units <= MAX_UNITS:
+        raise ConfigRefusedError(f"--native-units is a whole number from 1 to {MAX_UNITS}")
+    if args.native_units > 1 and args.parallel_checks:
+        raise ConfigRefusedError(
+            "--parallel-checks is for a run with one play unit: with --native-units above 1 each "
+            "unit checks its own games"
+        )
+    if args.native_units > 1 and (args.native_workers is None or args.per_generation_process):
+        raise ConfigRefusedError(
+            "--native-units is for a run on the inference service (--native-workers) that keeps "
+            "one play session"
+        )
 
 
 def _check_native_wave(
@@ -1255,6 +1291,8 @@ def _check_native_wave(
         )
     if args.native_routed is not None and not args.native_wave:
         raise ConfigRefusedError("--native-routed is for a --native-wave run")
+    if args.parallel_checks and not args.native_wave:
+        raise ConfigRefusedError("--parallel-checks is for a --native-wave run")
     if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
         raise ConfigRefusedError(f"--native-routed is a whole number from 0 to {MAX_ROUTED}")
     for name, value, most in (
@@ -1265,6 +1303,7 @@ def _check_native_wave(
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
         if value is not None and not 1 <= value <= most:
             raise ConfigRefusedError(f"{name} is a whole number from 1 to {most}")
+    _check_units(args)
     _check_service(args, raw, profile)
     refused = native_wave_refusals(raw) if args.native_wave else []
     if refused:
@@ -1409,6 +1448,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             profile,
             args.switch_native_profile,
             _start_of(profile),
+            parallel_checks=args.parallel_checks,
+            units=args.native_units,
         )
     else:
         native = None
