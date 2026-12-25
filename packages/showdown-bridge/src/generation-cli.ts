@@ -72,7 +72,7 @@ export interface NativeGenerationContext {
   /** The native probe router's opt-in (`--native-probe-ledger`, `--native-probe-admission-hash`): the probe admission ledger file and the hash it must have. Operational: no hashed record carries it. */
   native_probe?: { ledger: string; admission_hash?: string };
   /** `--native-wave` (ADR-032 section 7): the natively routed games are played by the batched wave loop; `routed` is `--native-routed`, the routed Showdown processes budgeted beside it. Operational. */
-  native_wave?: { routed?: number; threads?: number; workers?: number };
+  native_wave?: { routed?: number; threads?: number; unit_threads?: number; workers?: number };
   /** The checkpoints this generation is played with: a host started for the generation serves this pair and no other. */
   pair: ServedPair;
   /** What the runner started before the pool was read (see `NativeGenerationRunner.start`); the runner ends it with the generation. */
@@ -192,11 +192,13 @@ const FLAGS = {
   "native-routed": { type: "string" },
   // Operational, only with --native-wave: the Rust pool's threads, replacing the budget's share. No hashed record or identity carries it.
   "native-threads": { type: "string" },
+  // Operational, only with --native-wave: the processor threads this play process may count on (default 24), which the budget splits. Several of them on one machine each get their own part.
+  "native-unit-threads": { type: "string" },
   // Operational, only with --native-wave: play the wave with the per-GPU inference service and this many Rust game workers (ADR-034) instead of one Python host process. The records, Episodes and hashes are the same while R-inv holds (tested: argmax, row-invariant batches); no hashed record or identity carries it.
   "native-workers": { type: "string" },
 } as const;
 
-const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["session", "service-lifetime", "native-state", "native-wave", "native-routed", "native-threads", "native-workers", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["session", "service-lifetime", "native-state", "native-wave", "native-routed", "native-threads", "native-unit-threads", "native-workers", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
 /** The flags a session takes in each generation's request instead (a session refuses them on the command line). */
 const PER_REQUEST: readonly (keyof typeof FLAGS)[] = ["generation", "preview", "battle", "policy-id", "out", "native-state", "native-summary", "routed-policy-id", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "calibrate", "member"];
 /** The flags a population run gives per member instead. */
@@ -478,10 +480,13 @@ export function openGenerationRun(argv: readonly string[], ports: GenerationRunP
   if (threadsText !== undefined && !wave) throw new UsageError("--native-threads is for a --native-wave generation");
   if (threadsText !== undefined && !/^[1-9][0-9]{0,3}$/.test(threadsText)) throw new UsageError("--native-threads is a whole number from 1 to 1024");
   if (threadsText !== undefined && Number(threadsText) > 1024) throw new UsageError("--native-threads is a whole number from 1 to 1024");
+  const unitText = values["native-unit-threads"];
+  if (unitText !== undefined && !wave) throw new UsageError("--native-unit-threads is for a --native-wave generation");
+  if (unitText !== undefined && (!/^[1-9][0-9]{0,3}$/.test(unitText) || Number(unitText) < 3 || Number(unitText) > 1024)) throw new UsageError("--native-unit-threads is a whole number from 3 to 1024");
   const workersText = values["native-workers"];
   if (workersText !== undefined && !wave) throw new UsageError("--native-workers is for a --native-wave generation");
   if (workersText !== undefined && !/^[1-9][0-9]{0,2}$/.test(workersText)) throw new UsageError("--native-workers is a whole number from 1 to 999");
-  const nativeWave = wave ? { ...(routedText === undefined ? {} : { routed: Number(routedText) }), ...(threadsText === undefined ? {} : { threads: Number(threadsText) }), ...(workersText === undefined ? {} : { workers: Number(workersText) }) } : undefined;
+  const nativeWave = wave ? { ...(routedText === undefined ? {} : { routed: Number(routedText) }), ...(threadsText === undefined ? {} : { threads: Number(threadsText) }), ...(unitText === undefined ? {} : { unit_threads: Number(unitText) }), ...(workersText === undefined ? {} : { workers: Number(workersText) }) } : undefined;
   const runHostPossible = session && nativeWave?.workers !== undefined && ports.nativeRunner?.run_host !== undefined;
   if (lifetime === "run" && !runHostPossible) throw new ServiceLifetimeError("--service-lifetime run needs a --session with --native-wave and --native-workers, and a native runner with a run-lifetime host: otherwise the service starts for each generation (play)");
   const runLifetime = lifetime === "play" ? false : runHostPossible;

@@ -320,7 +320,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
   /** A batch-1 worker that is never started by the stand-in host, which plays no game. */
   const idleBatch1 = () => ({ start: () => Promise.resolve(), close: () => Promise.resolve(), ask: () => Promise.reject(new Error("no decision to score")), evaluate: () => Promise.reject(new Error("no decision to score")) });
-  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
+  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; unit_threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
   /** A digest port of the tensor audit that is never asked (the stand-in host plays no game) and counts its closes. */
   const closes: number[] = [];
   const auditPort = (): (() => DigestPort) => () => ({ digest: () => Promise.reject(new Error("no decision to audit")), close: () => (closes.push(1), Promise.resolve()) });
@@ -594,14 +594,18 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   it("--native-threads replaces the Rust share of the budget handed to the host and the summary, and moves no identity", async () => {
     stub();
     const seen: number[] = [];
-    const run = async (threads?: number) => {
+    const run = async (threads?: number, unit_threads?: number) => {
       const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
       dirs.push(out);
-      return nativeRunnerWith({ audit: auditPort(), wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, threads === undefined ? { routed: 2 } : { routed: 2, threads }));
+      return nativeRunnerWith({ audit: auditPort(), wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, { routed: 2, ...(threads === undefined ? {} : { threads }), ...(unit_threads === undefined ? {} : { unit_threads }) }));
     };
     const base = await run();
     const over = await run(5);
-    expect(seen).toEqual([24 - 2 - 2 - 3, 5]);
+    // One of two units on a machine of 24 threads: the same formula over its own 12.
+    const half = await run(undefined, 12);
+    expect(seen).toEqual([24 - 2 - 2 - 3, 5, 12 - 2 - 2 - 3]);
+    expect(half.training_set_hash).toBe(base.training_set_hash);
+    await expect(run(undefined, 7)).rejects.toThrow("leave the Rust pool no thread");
     expect((over.summary as { wave: { threads: { rust: number; routed_cores: number } } }).wave.threads).toMatchObject({ rust: 5, routed_cores: 3 });
     expect(over.training_set_hash).toBe(base.training_set_hash);
     expect(over.examples).toBe(base.examples);

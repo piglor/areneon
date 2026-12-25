@@ -41,7 +41,9 @@ export interface PullReceipt {
   readonly read_only: boolean;
   /** Pulled with --slim: the bulk files were left out, so this is not a run to go on with, to adopt from or to delete by. */
   readonly slim: boolean;
-  /** The files a slim pull left out, over all its generations. */
+  /** Pulled with --to-go-on: older generations lack their bulk files. The run can go on from it, but nothing may be adopted or deleted by it. */
+  readonly to_go_on?: true;
+  /** The files a slim pull, or one to go on, left out, over all its generations. */
   readonly left_out?: { readonly files: number; readonly bytes: number };
   /** The hash of every generation's index, from 0. */
   readonly index_hashes: readonly string[];
@@ -78,6 +80,8 @@ export interface PullInput {
   readonly readOnly?: boolean;
   /** Only what is worth keeping at home: no bulk files, and the checkpoints of the last generation alone. Also only to look at. */
   readonly slim?: boolean;
+  /** To go on with the run: no bulk files of the generations the run will not read again. Everything else is as in a whole pull. */
+  readonly toGoOn?: boolean;
   /** Rebuild only up to this generation: how a run goes on from an older one, named by hand. */
   readonly toGeneration?: number;
   readonly say?: (line: string) => void;
@@ -204,6 +208,22 @@ function wanted(indexes: readonly RunArchiveIndex[], input: PullInput): number {
   return newest + 1;
 }
 
+/**
+ * The oldest generation the run still reads whole when it goes on after `count` generations: a resume reads the newest one, and search
+ * distillation the labels of the ones before it. The loop's own pruning keeps the same ones (`areneon_ml.loop.prune`).
+ */
+export function oldestWhole(count: number, config: TrainingRunConfig): number {
+  return Math.min(count - 1, count + 1 - (config.ppo.search_distill?.aggregate_generations ?? 1));
+}
+
+/** The run's own config, from the archive of its first generation. */
+async function archivedConfig(store: ObjectStore, first: RunArchiveIndex, scratch: string): Promise<TrainingRunConfig> {
+  const dir = join(scratch, "config");
+  await unpackFiles(store, first, dir, (path) => path === ARCHIVED_RUN_CONFIG);
+  await checkConfig(dir, first);
+  return parse(join(dir, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig;
+}
+
 /** Copy the changing records of a generation but the event log, which only grows: the next generation's take their place. */
 function saveRecords(index: RunArchiveIndex, dir: string, to: string): void {
   for (const { path } of index.files.filter((file) => isGrowingRunFile(file.path) && file.path !== EVENT_LOG)) {
@@ -253,8 +273,9 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   try {
     onDisk(() => mkdirSync(beside));
     const leftOut = { files: 0, bytes: 0 };
+    const whole = input.toGoOn === true ? oldestWhole(count, await archivedConfig(store, indexes[0] as RunArchiveIndex, scratch)) : 0;
     for (const index of indexes) {
-      const isWanted = (path: string): boolean => !slim || !(isBulkFile(path) || (path.startsWith("checkpoints/") && index.generation < count - 1));
+      const isWanted = (path: string): boolean => (slim ? !(isBulkFile(path) || (path.startsWith("checkpoints/") && index.generation < count - 1)) : index.generation >= whole || !isBulkFile(path));
       for (const file of index.files.filter(({ path }) => !isWanted(path))) {
         leftOut.files += 1;
         leftOut.bytes += file.size;
@@ -269,14 +290,15 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
       if (made !== readFileSync(join(partial, SHEET_CONFIG), "utf8")) throw new RunArchiveError("sheet_config_mismatch");
     }
     if (slim) await saveWatchRecords(store, objects, watchPrefix(runKey), join(beside, "watch"));
-    else {
+    else if (input.toGoOn !== true) {
+      // The export reads every generation whole. A run that goes on is checked by the loop itself when it starts.
       try {
         input.provenance(partial, join(beside, "provenance"));
       } catch {
         throw new RunArchiveError("provenance_failed");
       }
     }
-    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(slim ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
+    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(input.toGoOn === true ? { to_go_on: true as const } : {}), ...(slim || input.toGoOn === true ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
     const results = join(scratch, "evaluations");
     onDisk(() => mkdirSync(results));
     for (const index of evaluations) await unpackFiles(store, index, results, () => true);
