@@ -984,11 +984,13 @@ def memory_line(found: Mapping[str, Any]) -> str:
     )
 
 
-def require_memory(verdicts: Sequence[Mapping[str, Any]]) -> None:
+def require_memory(
+    verdicts: Sequence[Mapping[str, Any]], micro_batch: int = LEARNER_MICRO_BATCH
+) -> None:
     """Says what each size needs, and refuses the test when the size it trains with leaves too little."""
     for found in verdicts:
         print(memory_line(found))
-    [own] = [found for found in verdicts if found["micro_batch"] == LEARNER_MICRO_BATCH]
+    [own] = [found for found in verdicts if found["micro_batch"] == micro_batch]
     if not own["enough"]:
         raise Refused(f"the test does not start. {memory_line(own)}")
 
