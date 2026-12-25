@@ -6,7 +6,8 @@ The same command for a new machine, for one that restarted and for the first one
 (`scripts/setup-run-host.sh`) at the commit the inputs name. It
 
 1. fetches the run's inputs, checked against the manifest hash, unless they are here;
-2. asks the results bucket how far the run is, and pulls it when this machine has nothing of it;
+2. asks the results bucket how far the run is, claims the run for this machine, and pulls it when this machine has nothing
+   of it. The machine that had the run before ends its own part when it sees the claim;
 3. starts the watchdog and the results push as two systemd services of this user. They start again after a crash and after a
    restart of the machine. With `--no-service` it prints the two commands instead.
 
@@ -135,8 +136,13 @@ def declare(place: Place) -> None:
 
 def restore(place: Place, bucket: str, run: Run) -> str:
     """Bring the run to where the bucket has it; says what was found."""
-    asked = ["check", "--run-dir", str(place.inputs), "--bucket", bucket]
-    stored = int(last_line(run(place.using("results", RESULTS_COMMAND, *asked)))["generations"])
+
+    def generations() -> int:
+        asked = ["check", "--run-dir", str(place.inputs), "--bucket", bucket]
+        return int(last_line(run(place.using("results", RESULTS_COMMAND, *asked)))["generations"])
+
+    stored = generations()
+    claim = ["claim", "--run-dir", str(place.inputs), "--for", str(place.run), "--bucket", bucket]
     if place.run.exists():
         here = list((place.run / "generations").glob("g[0-9]*"))
         if len(here) < stored:
@@ -144,7 +150,10 @@ def restore(place: Place, bucket: str, run: Run) -> str:
                 f"the bucket holds {stored} generations of this run and this machine {len(here)}: another machine went on "
                 f"with it. End that one, or give this one back. To go on here, move {place.run}* away and give the command again"
             )
+        run(place.using("results", RESULTS_COMMAND, *claim))
         return f"goes on here, with {len(here)} generations ({stored} of them in the bucket)"
+    run(place.using("results", RESULTS_COMMAND, *claim))
+    stored = generations()  # again: until the claim the old machine may have stored one more
     if stored == 0:
         return "starts from the beginning: the bucket holds nothing of it"
     words = ["pull", "--run-key", place.key, "--out", str(place.run), "--bucket", bucket]
@@ -212,6 +221,7 @@ def units(place: Place, begin: Sequence[str], push: Sequence[str]) -> Mapping[st
         "TimeoutStartSec=infinity",
         "Restart=on-failure",
         "RestartSec=60",
+        "RestartPreventExitStatus=3",  # another machine went on with the run
     ]
     follows = push.index("--follow")
     once = [
