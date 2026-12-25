@@ -186,7 +186,7 @@ describe.skipIf(!available)("a generation in two shares on the real native engin
     // The untrained pair: the checkpoints of generation 0.
     const runDir = join(dir, "run");
     const { checkpoints } = JSON.parse(
-      run(python, ["-I", "-m", "areneon_ml.loop", "run", "--config", configPath, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", "0", "--node", process.execPath, "--worker-python", python]).trim().split("\n").at(-1) as string,
+      run(python, ["-I", "-m", "areneon_ml.loop", "run", "--config", configPath, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", "0", "--node", process.execPath, "--worker-python", python, "--backend-ledger", ledgerPath]).trim().split("\n").at(-1) as string,
     ) as { checkpoints: { preview: string; battle: string } };
     const { preview, battle } = checkpoints;
     const state = join(dir, "native-state.json");
