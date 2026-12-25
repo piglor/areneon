@@ -62,12 +62,25 @@ jobs:
           jq -e '.same_games | .records_compared > 0 and .different == 0 and .every_game_has_a_record and .checks_passed' first.json
           jq -e '[.steps.pair.units[].cpus] | length == 2 and .[0] == .[1] and .[0] > 0' first.json
           jq -e '[.steps[] | .bad_phase_lines] | add == 0' first.json
+          # every figure that is read was there to be read: a wrong name would leave a zero or nothing
+          jq -e '[.steps[].units[]] | length == 5 and all(.[]; .decisions > 0 and .wall_ms > 0 and .cpu_ms > 0 and .shadow_games > 0
+            and .audit_checked > 0 and .audit_eligible > 0 and (.role_cpu_ms | length) > 0 and .check.queries > 0
+            and .check.batching != null and .window[1] > .window[0] and .play_thread_busy_percent > 0)' first.json
+          jq -e '[.steps[].units[].phases] | all(.[]; .wave.seconds > 0 and .shadow.seconds > 0 and has("rescore") and has("audit_floor"))' first.json
+          jq -e '.steps.single.units[0].full_check_seconds > 0' first.json
           test -z "$(sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-two-units-*' -name '*.safetensors')"
       - name: one unit of the pair is killed, with the regimes batched together
         run: |
           set -euo pipefail
           sudo rm -r "$RUNNER_TEMP/runtime/two-units-smoke"
-          bash "$RUNNER_TEMP/run.sh" 'REGIMES="together"' > second.log 2>&1 &
+          # one more cell before the last one, which deletes everything: it keeps the records the figures were read from
+          jq '.cells |= (.[:7] + [{cell_type: "code", source: [
+            "for kept in (root / \".tmp\").glob(\"speed-test-two-units-*/**/*.json*\"):\n",
+            "    if not {\"episodes\", \"work\"} & set(kept.parts):\n",
+            "        to = HERE / \"records\" / kept.relative_to(root / \".tmp\")\n",
+            "        to.parent.mkdir(parents=True, exist_ok=True)\n",
+            "        to.write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
+          NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 'REGIMES="together"' > second.log 2>&1 &
           run=$!
           while ! grep -q '^pair-2: started as process' second.log; do [ -e "/proc/$run" ] || { cat second.log; exit 1; }; sleep 1; done
           sleep 5
@@ -95,3 +108,13 @@ jobs:
       - name: what the launcher said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +
+      - name: the records are readable for the upload
+        if: always()
+        run: sudo chown -R "$(id -u)" "$RUNNER_TEMP/runtime/records" "$RUNNER_TEMP/runtime/two-units-smoke" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: two-units-records
+          path: ${{ runner.temp }}/runtime/records
+          if-no-files-found: ignore
+          retention-days: 7
