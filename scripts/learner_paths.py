@@ -36,6 +36,9 @@ CHECK = "scripts/learner_path_check.py"
 PREFIX = "learner-paths-"
 #: A smoke's runs have this share of the games.
 SMOKE_SHARE = 4
+#: And a small early loader: the loop refuses to play when what it keeps free for its parts does not fit the memory, and
+#: a CI runner has 16 GB.
+SMOKE_EARLY_LOAD = {"early_load_workers": 1, "early_load_mb": 512}
 #: The loop's own setting for the learner's store (`speed_test.checkpoint_step`).
 RESIDENT_MB = 4096
 #: How long the check may go on after its own time limit, to finish what runs and to print its answer.
@@ -53,9 +56,18 @@ def smoke(declared: Mapping[str, Any]) -> dict[str, Any]:
     """The same steps with a quarter of the games, for a check of the whole notebook."""
     out: dict[str, Any] = json.loads(json.dumps(declared))
     out["games"] //= SMOKE_SHARE
+    out.update(SMOKE_EARLY_LOAD)
     for step in out["steps"].values():
         step["expected_minutes"] = 1
     return out
+
+
+def early_options(declared: Mapping[str, Any]) -> tuple[str, ...]:
+    """The loop's options for the early loader; without a declared memory limit the loop's own one holds."""
+    options: tuple[str, ...] = ("--early-load-workers", str(declared["early_load_workers"]))
+    if "early_load_mb" in declared:
+        options += ("--early-load-mb", str(declared["early_load_mb"]))
+    return options
 
 
 def limited(step: base.Step, seconds: float) -> base.Step:
@@ -120,7 +132,7 @@ class Session:
         run = st.logged(stage.ctx.run_dir.parent / st.TRAINING_LOG)
         extra: tuple[str, ...] = ()
         if self.declared["steps"][name]["early_load"]:
-            extra = ("--early-load-workers", str(self.declared["early_load_workers"]))
+            extra = early_options(self.declared)
 
         def with_extra(step: base.Step) -> str:
             return run(self._limited(replace(step, argv=(*step.argv, *extra))))

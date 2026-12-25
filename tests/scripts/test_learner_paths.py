@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from areneon_ml.learner.config import read_run_config
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB
 from areneon_ml.loop.__main__ import _parser
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
@@ -137,12 +138,14 @@ def test_every_step_is_run_once_on_the_same_games_and_the_check_reads_the_first_
     assert not list(tmp_path.glob(".tmp/*"))
 
 
-def test_the_loop_knows_the_option_of_the_early_loader_and_the_store_is_the_loops_own() -> None:
-    known = _parser().parse_args(
-        ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "2",
-         "--early-load-workers", str(DECLARED["early_load_workers"])]
-    )  # fmt: skip
-    assert known.early_load_workers == 4
+def test_the_loop_knows_the_options_of_the_early_loader_and_the_store_is_the_loops_own() -> None:
+    run = ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "2"]
+    known = _parser().parse_args([*run, *lp.early_options(DECLARED)])
+    assert (known.early_load_workers, known.early_load_mb) == (4, DEFAULT_LIMIT_MB)
+    small = _parser().parse_args([*run, *lp.early_options(lp.smoke(DECLARED))])
+    assert (small.early_load_workers, small.early_load_mb) == (1, 512), (
+        "a small CI runner has no room for more beside what the loop keeps free for its other parts"
+    )
     assert (
         f'"--learner-resident-mb", "{lp.RESIDENT_MB}"'
         in (ROOT / "scripts/speed_test.py").read_text()
