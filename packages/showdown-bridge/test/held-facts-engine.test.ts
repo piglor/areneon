@@ -20,16 +20,18 @@ beforeAll(() => {
 });
 
 const id = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-const known = { item: 0, ability: 0, own_item: 0, own_ability: 0 };
+const known = { item: 0, ability: 0, own_item: 0, own_ability: 0, own_moves: 0 };
 
-/** What is wrong in the facts of one side, given that side in the engine. */
-function wrong(facts: readonly HeldFacts[], side: any): string[] {
+/** What is wrong in the facts of one side, given that side in the engine. `shown`: the names a disguised Pokemon has been seen under, which stay out: no line tells the two apart. */
+function wrong(facts: readonly HeldFacts[], side: any, shown = new Set<string>()): string[] {
   const out: string[] = [];
   // Until a disguise ends the lines speak of the Pokemon it shows.
-  if (side.pokemon.some((one: any) => one.illusion)) return out;
+  const disguised = side.pokemon.filter((one: any) => one.illusion);
+  for (const one of disguised) shown.add(one.illusion.name);
+  if (disguised.length > 0) return out;
   for (const one of facts) {
     const real = side.pokemon.find((p: any) => p.name === one.name);
-    if (one.phantom || real === undefined || real.fainted) continue;
+    if (one.phantom || shown.has(one.name) || real === undefined || real.fainted) continue;
     const say = (what: keyof typeof known, fact: string | null, truth: string): void => {
       known[what] += 1;
       if ((fact ?? "") !== truth) out.push(`${one.name} ${what}: ${fact} for ${truth || "none"}`);
@@ -39,6 +41,12 @@ function wrong(facts: readonly HeldFacts[], side: any): string[] {
     if (one.ability !== null) say("ability", one.ability, real.ability);
     if (one.own_item !== null) say("own_item", one.own_item, id(real.set.item));
     if (one.own_ability !== null) say("own_ability", one.own_ability, id(real.set.ability));
+    for (const move of one.own_moves) {
+      known.own_moves += 1;
+      if (!real.set.moves.map(id).includes(move)) out.push(`${one.name} own_moves: ${move}`);
+    }
+    // Of an ability in force that is not borrowed the set or the Mega form is the source.
+    if (!one.ability_borrowed && real.ability !== id(real.species.isMega ? real.species.abilities["0"] : real.set.ability)) out.push(`${one.name} ability_borrowed: false with ${real.ability}`);
     const position = real.isActive ? String.fromCharCode(97 + real.position) : null;
     if (one.position !== position) out.push(`${one.name} position ${one.position} for ${position}`);
   }
@@ -99,6 +107,9 @@ const SCENES: Scene[] = [
   ["Rocky Helmet of ours hurts the foe", [set("Snorlax", "Thick Fat", ["Crunch"], "Leftovers"), idle("Espeon", "Synchronize")], [idle("Slowbro", "Oblivious", "Rocky Helmet"), idle("Clefable", "Magic Guard")], [["move 1 1, move 1", "move 1, move 1"]]],
   ["Our Pikachu flings a King's Rock, Light Ball at the foe", [idle("Slowbro", "Own Tempo", "Leftovers"), idle("Espeon", "Synchronize")], [set("Snorlax", "Thick Fat", ["Crunch"]), set("Pikachu", "Static", ["Fling"], "Light Ball")], [["move 1, move 1", "move 1 2, move 1 1"]]],
   ["Our Magician takes the foe's item", [idle("Slowbro", "Oblivious", "Leftovers"), idle("Espeon", "Synchronize")], [set("Delphox", "Magician", ["Psychic"]), idle("Clefable", "Magic Guard")], [["move 1, move 1", "move 1 1, move 1"]]],
+  ["Ditto copies ours, uses its moves and Transform, and faints", [set("Ditto", "Imposter", ["Transform"]), idle("Espeon", "Synchronize")], [idle("Clefable", "Magic Guard"), set("Slowbro", "Oblivious", ["Transform", "Psychic", "Calm Mind", "Memento"])], [["move 1 2, move 1", "move 1, move 3"], ["move 3, move 1", "move 1, move 3"], ["move 4 1, move 1", "move 1, move 3"]]],
+  ["A foe uses a move, copies ours, uses its moves, leaves and returns", [set("Snorlax", "Thick Fat", ["Crunch", "Transform"]), idle("Espeon", "Synchronize")], [set("Slowbro", "Oblivious", ["Calm Mind", "Psychic"]), idle("Clefable", "Magic Guard")], [["move 1 2, move 1", "move 1, move 1"], ["move 2 1, move 1", "move 1, move 1"], ["move 1, move 1", "move 1, move 1"], ["switch 3, move 1", "move 1, move 1"], ["switch 3, move 1", "move 1, move 1"]]],
+  ["Moves called by Sleep Talk and Copycat", [set("Snorlax", "Thick Fat", ["Crunch", "Rest", "Sleep Talk"]), set("Slowbro", "Own Tempo", ["Copycat"])], [idle("Clefable", "Magic Guard"), set("Persian", "Limber", ["Bite"])], [["move 1 1, move 1", "move 1, move 1 1"], ["move 2, move 1", "move 1, move 1 1"], ["move 3, move 1", "move 1, move 1 1"]]],
   ["Ditto copies our Intimidate-holder, then leaves", [idle("Ditto", "Imposter", "Leftovers"), idle("Espeon", "Synchronize")], [set("Arbok", "Intimidate", ["Coil"]), idle("Clefable", "Magic Guard")], [["move 1, move 1", "move 1, move 1"], ["switch 3, move 1", "move 1, move 1"]]],
   ["Trick by us gives a lowered foe White Herb, which acts at once", [idle("Slowbro", "Oblivious", "Leftovers"), idle("Espeon", "Synchronize")], [set("Alakazam", "Inner Focus", ["Trick"], "White Herb"), set("Ninjask", "Speed Boost", ["Screech"])], [["move 1, move 1", "move 1 1, move 1 1"], ["move 1, move 1", "move 1 1, move 1 1"]]],
   ["Trick by us gives the foe Air Balloon, which shows itself at once", [idle("Slowbro", "Oblivious", "Leftovers"), idle("Espeon", "Synchronize")], [set("Alakazam", "Inner Focus", ["Trick"], "Air Balloon"), idle("Clefable", "Magic Guard")], [["move 1, move 1", "move 1 1, move 1"]]],
@@ -143,8 +154,8 @@ describe("held facts against the engine", () => {
 
   it("see a planted fault", () => {
     const { facts, side } = play(SCENES.find(([name]) => name.startsWith("Mummy: foe hits our holder")) as Scene);
-    const planted = facts.map((one) => (one.name === "Snorlax" ? { ...one, ability: "thickfat", own_ability: "mummy", item: "leftovers", item_known: true, position: "b" } : one));
-    expect(wrong(planted, side)).toEqual(["Snorlax item: leftovers for none", "Snorlax ability: thickfat for mummy", "Snorlax own_ability: mummy for thickfat", "Snorlax position b for a"]);
+    const planted = facts.map((one) => (one.name === "Snorlax" ? { ...one, ability: "thickfat", ability_borrowed: false, own_ability: "mummy", own_moves: ["protect"], item: "leftovers", item_known: true, position: "b" } : one));
+    expect(wrong(planted, side)).toEqual(["Snorlax item: leftovers for none", "Snorlax ability: thickfat for mummy", "Snorlax own_ability: mummy for thickfat", "Snorlax own_moves: protect", "Snorlax ability_borrowed: false with mummy", "Snorlax position b for a"]);
   });
 
   it("are never wrong in the committed random battles, for both players", async () => {
@@ -164,6 +175,7 @@ describe("held facts against the engine", () => {
     for (const spec of loadRandomCorpus()) {
       const trackers = { p1: createHeldFacts("p1", data), p2: createHeldFacts("p2", data) };
       const fed = { p1: 0, p2: 0 };
+      const shown = { p1: new Set<string>(), p2: new Set<string>() };
       await playRandomBattle(spied, spec, (seed) => {
         const player = spec.actor_seeds.p1 === seed ? "p1" : "p2";
         const inner = randomLegalActor(seed);
@@ -171,7 +183,7 @@ describe("held facts against the engine", () => {
           const lines = context?.channel ?? [];
           for (; fed[player] < lines.length; fed[player]++) trackers[player].feed(lines[fed[player]] as string);
           looked += 1;
-          faults.push(...wrong(trackers[player].snapshot(), stream.battle.sides[player === "p1" ? 1 : 0]).map((one) => `${spec.id} ${player}: ${one}`));
+          faults.push(...wrong(trackers[player].snapshot(), stream.battle.sides[player === "p1" ? 1 : 0], shown[player]).map((one) => `${spec.id} ${player}: ${one}`));
           return inner(request, context);
         };
       });

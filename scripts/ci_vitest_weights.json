@@ -85,6 +85,7 @@
  "packages/opponent-model/test/usage-prior-corpus.test.ts": 17,
  "packages/opponent-model/test/usage-prior-cost.test.ts": 15,
  "packages/public-state/test/baton-pass.test.ts": 1,
+ "packages/public-state/test/held-facts-interpreter.test.ts": 2,
  "packages/public-state/test/held-facts.test.ts": 1,
  "packages/public-state/test/history-facts-parity.test.ts": 1,
  "packages/public-state/test/history-facts.test.ts": 1,

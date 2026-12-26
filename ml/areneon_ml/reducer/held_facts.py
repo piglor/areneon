@@ -3,7 +3,9 @@
 The Python twin of `packages/public-state/src/held-facts.ts` (`held-facts/1`), which defines every
 fact: read ONE player's own channel, follow items and abilities by whose the line says they are and
 by how they came there, and say nothing of that player's own Pokemon (their request states them).
-`fixtures/held-facts/cases.json` holds the lines and the facts every implementation gives.
+`fixtures/held-facts/cases.json` holds the lines and the facts every implementation gives. One fact
+is not here: the moves of the set (`own_moves`) are the reducer's `moves_revealed`, which it puts
+back when a copy ends, without Struggle.
 
 The rule for doubt: a fact no line settles is unknown (``None``), never a guess. The module names no
 item, form or ability of the game beyond the protocol's own wire tokens; the abilities of the Mega
@@ -48,6 +50,8 @@ class HeldFact:
     item_known: bool
     item_lost: bool  # it has lost an item and holds none since
     ability: str | None  # in force now; None is unknown
+    # The ability in force was handed over or copied: not its set's, nor its Mega form's.
+    ability_borrowed: bool
     own_item: str | None  # what the set was built with; None is unknown
     own_ability: str | None
 
@@ -550,6 +554,7 @@ def _fact(name: str, entry: _Entry, position: str | None, phantom: bool) -> Held
         item_known=entry.known,
         item_lost=entry.lost,
         ability=entry.ability,
+        ability_borrowed=entry.borrowed,
         own_item=entry.own_item,
         own_ability=entry.own_ability,
     )

@@ -19,7 +19,7 @@ const withoutGuards = (conditions: Record<string, unknown> | undefined) => (cond
 /**
  * What an opposing Pokemon holds and which ability is in force on it: the reducer reads the held facts (`held-facts.ts`), the frozen
  * interpreter does not follow every way these change. They are left out of the comparison with the interpreter and held equal to the
- * TypeScript held facts instead (`expectHeldFacts`), at the same points.
+ * TypeScript held facts instead (`expectHeldFacts`), at the same points; `held-facts-interpreter.test.ts` compares those with the interpreter.
  */
 const HELD = ["item", "item_known", "item_lost", "ability"] as const;
 const megaAbilities = Object.fromEntries((readJson(ENGINE_DATA).species as { id: string; name: string; abilities: string[] }[]).filter((one) => /-Mega(-|$)/.test(one.name)).map((one) => [one.id, one.abilities[0]!]));

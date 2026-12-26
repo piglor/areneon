@@ -4,19 +4,43 @@ uses them for the opposing side."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
 import pytest
-from areneon_ml.reducer import ChannelReducer, Vocabulary
-from areneon_ml.reducer.held_facts import HELD_FACTS_FORMAT, HeldFacts, HeldFactsError
+from areneon_ml.reducer import ChannelReducer, ReducerError, Vocabulary
+from areneon_ml.reducer.held_facts import (
+    HELD_FACTS_FORMAT,
+    HeldFact,
+    HeldFacts,
+    HeldFactsError,
+)
 
 from .support import HEADER, ROOT, TEAM, VOCAB, opp, own, run
 
 FILE: dict[str, Any] = json.loads((ROOT / "fixtures" / "held-facts" / "cases.json").read_text())
 MEGA: dict[str, str] = FILE["mega_abilities"]
 FORMATS = sorted((ROOT / "fixtures" / "showdown").glob("*/channels/p1.json"))
+
+
+# The facts of the shared cases that the tracker does not give, by name. The reducer has the moves
+# of the set already (`moves_revealed`, and `moves_base` while a copy lasts), so the cases hold
+# it to them (`test_the_reducer_on_a_shared_case`).
+NOT_IN_THE_TRACKER = {"own_moves"}
+# The cases whose lines the reducer refuses, and why: it checks every name against the vocabulary of
+# the format and the lines of a stalling move, which the tracker does not.
+REFUSED_BY_THE_REDUCER = {
+    "clear-amulet": "unknown item 'clearamulet'",
+    "mega-of-an-unlisted-form": "unknown species 'Gengar-Mega-Q'",
+    "moves-used": "a stalling move with no -singleturn or -fail",
+}
+
+
+def _expected(step: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{**FILE["absent"], **foe} for foe in step["foes"]]
 
 
 def _foes(tracker: HeldFacts) -> list[dict[str, Any]]:
@@ -28,14 +52,74 @@ def test_the_shared_cases_are_of_this_format() -> None:
     assert FILE["cases"]
 
 
+def test_every_fact_of_the_shared_cases_is_given_or_named_here() -> None:
+    given = {one.name for one in fields(HeldFact)}
+    assert not given & NOT_IN_THE_TRACKER
+    named = set(FILE["absent"]) | {
+        key for c in FILE["cases"] for s in c["steps"] for f in s["foes"] for key in f
+    }
+    assert given | NOT_IN_THE_TRACKER == named
+
+
 @pytest.mark.parametrize("case", FILE["cases"], ids=lambda case: str(case["id"]))
 def test_a_shared_case(case: dict[str, Any]) -> None:
     tracker = HeldFacts(case["player"], MEGA)
     for number, step in enumerate(case["steps"], start=1):
         for line in step["lines"]:
             tracker.feed(line)
-        expected = [{**FILE["absent"], **foe} for foe in step["foes"]]
+        expected = [
+            {key: value for key, value in foe.items() if key not in NOT_IN_THE_TRACKER}
+            for foe in _expected(step)
+        ]
         assert _foes(tracker) == expected, f"{case['says']} (step {number})"
+
+
+def _reducer(case: dict[str, Any]) -> ChannelReducer:
+    """A reducer that knows the own Pokemon of the case, and the preview of the opposing ones."""
+    shown: dict[str, dict[str, str]] = {"p1": {}, "p2": {}}
+    for line in (line for step in case["steps"] for line in step["lines"]):
+        found = re.match(r"\|(?:switch|drag|replace)\|(p[12])[ab]: ([^|]*)\|([^,|]*)", line)
+        if found is not None:
+            shown[found[1]].setdefault(found[2], found[3])
+    player = case["player"]
+    team = [{**TEAM[0], "name": name, "species": s} for name, s in shown.pop(player).items()]
+    ((foe, theirs),) = shown.items()
+    reducer = ChannelReducer(player, team, VOCAB)
+    for line in ("|gametype|doubles", *(f"|poke|{foe}|{s}, L50|" for s in theirs.values())):
+        reducer.feed(line)
+    return reducer
+
+
+def _feed(reducer: ChannelReducer, lines: list[str]) -> None:
+    for line in lines:
+        reducer.feed(line)
+
+
+@pytest.mark.parametrize("case", FILE["cases"], ids=lambda case: str(case["id"]))
+def test_the_reducer_on_a_shared_case(case: dict[str, Any]) -> None:
+    reducer = _reducer(case)
+    refusal = REFUSED_BY_THE_REDUCER.get(case["id"])
+    if refusal is not None:
+        with pytest.raises(ReducerError, match=re.escape(refusal)):
+            _feed(reducer, [line for step in case["steps"] for line in step["lines"]])
+        return
+    for step in case["steps"]:
+        _feed(reducer, step["lines"])
+        for foe in _expected(step):
+            found = [
+                one
+                for one in reducer.state.opponent.roster
+                if (one.name, one.phantom) == (foe["name"], foe["phantom"])
+            ]
+            if not found:  # shown only as a disguise: the reducer takes its name off again
+                assert foe == {**FILE["absent"], "name": foe["name"]}
+                continue
+            (mon,) = found
+            for key in ("item", "item_known", "item_lost", "ability"):
+                assert getattr(mon, key) == foe[key], f"{case['says']} ({key} of {mon.name})"
+            moves = mon.moves_revealed if mon.moves_base is None else mon.moves_base
+            # Struggle is a revealed move to the reducer; no set holds it.
+            assert [move for move in moves if move != "struggle"] == foe["own_moves"]
 
 
 def test_an_unknown_player_and_the_other_players_half_are_refused() -> None:
