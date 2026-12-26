@@ -246,6 +246,7 @@ def test_the_node_player_passes_the_whole_request_and_the_run_as_flags(tmp_path:
     player = NodeProgressPlayer(
         repo=tmp_path,
         node=sys.executable,
+        node_flags=(),  # Python stands in for Node
         worker_python="/venv/python",
         run_dir=tmp_path / "run",
         config_path=tmp_path / "run" / "run-config.json",
@@ -390,6 +391,7 @@ def test_the_node_player_passes_the_other_run_as_flags(tmp_path: Path) -> None:
     player = NodeProgressPlayer(
         repo=tmp_path,
         node=sys.executable,
+        node_flags=(),  # Python stands in for Node
         worker_python="/venv/python",
         run_dir=tmp_path / "run",
         config_path=tmp_path / "run" / "run-config.json",
@@ -456,6 +458,7 @@ def test_a_script_that_prints_no_object_is_a_play_error(tmp_path: Path, printed:
     player = NodeProgressPlayer(
         repo=tmp_path,
         node=sys.executable,
+        node_flags=(),  # Python stands in for Node
         worker_python="x",
         run_dir=tmp_path,
         config_path=tmp_path / "c.json",

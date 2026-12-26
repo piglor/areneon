@@ -142,6 +142,7 @@ def player(tmp_path: Path, script: str, **extra: object) -> NodePlayer:
     return NodePlayer(
         repo=tmp_path,
         node=sys.executable,
+        node_flags=(),  # Python stands in for Node
         worker_python="/venv/python",
         run_dir=tmp_path / "run",
         config_path=tmp_path / "run" / "run-config.json",

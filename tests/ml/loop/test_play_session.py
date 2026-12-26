@@ -101,6 +101,7 @@ class Rig:
         self.player = NodePlayer(
             repo=tmp_path,
             node=sys.executable,
+            node_flags=(),  # Python stands in for Node
             worker_python="/venv/python",
             run_dir=tmp_path / "run",
             config_path=tmp_path / "run" / "run-config.json",
@@ -230,6 +231,8 @@ def test_the_node_heap_cap_goes_before_the_session_script_only(rig: Rig) -> None
         str(rig.tmp / SCRIPTS / "play-generation.ts"),
     ]
     assert command.count("--max-old-space-size=512") == 1
+    flagged = replace(capped, node_flags=("--a-flag",))._session_command(rig.request(1))
+    assert flagged[1:3] == ["--a-flag", "--max-old-space-size=512"]
 
 
 def test_what_the_script_reports_about_its_processes_is_kept_for_each_generation(

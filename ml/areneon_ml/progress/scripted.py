@@ -28,6 +28,7 @@ from areneon_contracts.contracts import jcs, sha256_hex, validate
 
 from areneon_ml.learner.config import RunConfigError, read_run_config
 from areneon_ml.loop.play import PlayError
+from areneon_ml.node_flags import NODE_FLAGS
 from areneon_ml.progress.eval_dataset import EvalDataset
 from areneon_ml.progress.looks import Look, append_look, looks_path
 from areneon_ml.progress.records import BASELINE_COUNT_KEYS, is_damage_aware, sum_baseline_counts
@@ -283,7 +284,7 @@ class ScriptedRequest:
 
 
 def _run_node(node: str, repo: Path, args: list[str], timeout_s: float | None) -> str:
-    command = [node, str(repo / SCRIPT), *args]
+    command = [node, *NODE_FLAGS, str(repo / SCRIPT), *args]
     try:
         done = subprocess.run(
             command,
