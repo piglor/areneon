@@ -245,15 +245,66 @@ def decided(root: Path) -> tuple[Path, dict[str, Any], Path]:
     return root, config, file
 
 
+LIMITS = f"{pr.FILES}/limits-md-production-1.json"
+
+
 def production_check(root: Path, config: dict[str, Any]) -> None:
-    start_run.check_production(root, config)
+    start_run.check_production(root, config, root / LIMITS)
 
 
-def test_the_config_made_of_the_declaration_starts(
-    decided: tuple[Path, dict[str, Any], Path],
+def begin(root: Path, config: dict[str, Any], *limits: str) -> tuple[int, list[list[str]]]:
+    """A start as it is typed: its exit code, and the program it became."""
+    # The engine's profile and the machine's record are not what these tests are about.
+    config_file = root / "run.json"
+    config_file.write_text(json.dumps(config))
+    state = root / ".tmp/run-host"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "installed.json").write_text(json.dumps({"node_bin": "/n", "native": {}}))
+    profile = next((ROOT / "config/native-play").glob("*.json")).stem
+    began: list[list[str]] = []
+    words = ["--config", str(config_file), "--native-play", profile, *limits]
+
+    def started(argv: Sequence[str], _: object) -> int:
+        began.append(list(argv))
+        return 0
+
+    return start_run.main(words, root=root, start=started), began
+
+
+def test_the_config_made_of_the_declaration_starts_with_its_limits(
+    decided: tuple[Path, dict[str, Any], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, config, _ = decided
-    production_check(root, config)
+    monkeypatch.chdir(root)
+    copy = root / "limits.json"  # another place and another layout, the same limits
+    copy.write_text(json.dumps(json.loads((root / LIMITS).read_text()), sort_keys=True))
+    for path in (root / LIMITS, copy):
+        code, began = begin(root, config, "--limits", str(path))
+        assert (code, len(began)) == (0, 1)
+        assert began[0][began[0].index("--limits") + 1] == str(path)
+
+
+def test_limits_that_differ_in_any_field_do_not_start(
+    decided: tuple[Path, dict[str, Any], Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, config, _ = decided
+    made = json.loads((root / LIMITS).read_text())
+    others = {"collapse_generations": [30], "run_key": "other", "format": "run-limits/2"}
+    changed = [made | {name: others.get(name, 0)} for name in made]
+    fewer = [{key: value for key, value in made.items() if key != name} for name in made]
+    for limits in [*changed, *fewer, made | {"another": 1}]:
+        assert limits != made
+        (root / LIMITS).write_text(json.dumps(limits))
+        assert begin(root, config, "--limits", str(root / LIMITS)) == (2, [])
+        assert "limits file is not the one made with the run config" in capsys.readouterr().err
+
+
+def test_no_limits_at_all_do_not_start(
+    decided: tuple[Path, dict[str, Any], Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, config, _ = decided
+    assert begin(root, config) == (2, [])
+    assert f"needs --limits {LIMITS}" in capsys.readouterr().err
 
 
 def test_another_config_under_the_runs_name_does_not_start(

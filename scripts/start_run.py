@@ -137,8 +137,9 @@ def still_open(declared: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys([*empty, *listed]))
 
 
-def check_production(root: Path, config: Mapping[str, Any]) -> None:
-    """A production run starts from the config made of its declaration as it stands, and only when nothing in that is open."""
+def check_production(root: Path, config: Mapping[str, Any], limits: Path | None) -> None:
+    """A production run starts from the config and the limits made of its declaration as it stands, and only when nothing in
+    that is open. Other limits could switch its collapse check off."""
     if config.get("format") == PRODUCTION_FORMAT:
         raise Refused("this is a declaration: `scripts.production_run write` makes the run config")
     run_key = config.get("seeds", {}).get("run_key")
@@ -162,14 +163,27 @@ def check_production(root: Path, config: Mapping[str, Any]) -> None:
             raise Refused(f"the declaration has changed since the run config was made ({name})")
         if made.get("run_config_hash") != sha256_hex(jcs(config)):
             raise Refused(f"the run config is not the one made of the declaration ({name})")
+        if limits is None:
+            raise Refused(
+                f"a production run needs --limits {PRODUCTION_FILES}/limits-{run_key}.json"
+            )
+        if made.get("limits_hash") != sha256_hex(jcs(read(limits, "the limits file"))):
+            raise Refused("the limits file is not the one made with the run config")
 
 
-def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) -> Command:
-    """The watchdog's command line and environment for this run config on this machine."""
+def command(
+    root: Path,
+    config: Path,
+    profile: str | None,
+    rest: Sequence[str],
+    *,
+    limits: Path | None = None,
+) -> Command:
+    """The watchdog's command line and environment for this run config on this machine. `limits`: the file among `rest`."""
     host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
     raw = read(config, "the run config")
     check_experiment(root, raw)
-    check_production(root, raw)
+    check_production(root, raw, limits)
     format_id = str(raw.get("format_id"))
     generation = raw.get("generation", {})
     table = engine_data(root, format_id)
@@ -304,7 +318,7 @@ def main(
         found = None
         if args.config is not None:  # first: a start that is refused accepts nothing
             config = args.config.resolve()
-            found = command(root, config, args.profile, [*named, *rest])
+            found = command(root, config, args.profile, [*named, *rest], limits=args.limits)
         if args.accept_stop is not None:
             done = accept_stop(root, args.run_dir.resolve(), args.accept_stop)
             print(f"start-run: {done}", file=sys.stderr, flush=True)

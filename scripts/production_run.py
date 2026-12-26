@@ -8,8 +8,8 @@ stands under `open`, with what it waits for: the sheet experiment (E1), the engi
 `open` prints that list; its exit code is 1 while there is one.
 
 `write` makes the run config and the watchdog's limits in `.tmp/production/`, and refuses while anything is open. It also
-records there what they were made of: `scripts/start_run.py` starts the run only from that config, and only while the
-declaration is still the same, so a machine that plays the run needs the record too. Everything
+records there what they were made of: `scripts/start_run.py` starts the run only from that config with those limits, and only while
+the declaration is still the same, so a machine that plays the run needs the record too. Everything
 the declaration does not name is as in the sheet experiment (`scripts/sheet_experiment.py`): the network, the encoder's
 inputs, the opponents, and a collapse check after every generation. It writes over nothing.
 
@@ -197,7 +197,11 @@ def write(
             made_hash = read_run_config(json.loads(path.read_text(encoding="utf-8"))).hash
         except RunConfigError as exc:
             raise Refused(f"the declaration gives not a valid run config: {exc}") from None
-        record = {"declaration_hash": sha256_hex(jcs(declared)), "run_config_hash": made_hash}
+        record = {
+            "declaration_hash": sha256_hex(jcs(declared)),
+            "run_config_hash": made_hash,
+            "limits_hash": sha256_hex(jcs(limits)),
+        }
         for name, value in (("limits", limits), ("record", record)):
             text = json.dumps(value, indent=1) + "\n"
             (made / f"{name}-{key}.json").write_text(text, encoding="utf-8")
