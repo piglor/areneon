@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.loop.__main__ import _parser
 from areneon_ml.loop.learner_profile import read_profile
 
 from scripts import start_run
@@ -191,3 +192,17 @@ def test_any_other_run_is_started_as_it_was(started: Any) -> None:
     assert "config/native-play/b-card.json" in argv
     assert "--parallel-checks" not in argv
     assert os.fspath(argv[0]).endswith("python")
+
+
+@pytest.mark.parametrize(
+    "file", sorted(path.name for path in (ROOT / "config/experiments").glob("start-settings-*"))
+)
+def test_every_file_on_record_holds_settings_the_run_command_takes(file: str) -> None:
+    settings = ss.on_record(ROOT, f"config/experiments/{file}")
+    play, *rest = ss.words(settings)[1:]
+    assert (ROOT / f"config/native-play/{play}.json").is_file()
+    assert (ROOT / settings["--learner-profile"]).is_file()
+    placed = ["--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "1"]
+    args = _parser().parse_args(["run", *placed, *rest])
+    assert args.parallel_checks is settings.get("--parallel-checks", False)
+    assert args.check_processes == int(settings.get("--check-processes", 1))

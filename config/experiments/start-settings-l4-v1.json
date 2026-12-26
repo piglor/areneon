@@ -1,8 +1,11 @@
 {
   "format": "start-settings/1",
-  "basis": "For one L4 with 12 CPUs. Three writers (colab-l4-v4) are measured there. With the learner's shared parts a whole minibatch of 256 fitted beside the inference service: 4,848 MiB of the card were left by the rule of docs/training-run.md, measured on 2026-12-26 at commit 58c106160 without the damage rows. `scripts.trial memory` measures it with the trial's own runs. A whole generation with these settings has not been timed: the trial does that. The two checks after the games stay one after the other, and in one part each, until a session on an L4 has measured the other ways. Other settings go into a new file.",
+  "basis": "For one L4 with 12 CPUs. Measured on 2026-12-26 in whole rounds with these settings, at commit d685878db, with networks that had learned nothing: 449.4 s for 2,304 games with the full audit; 318.3 s for 1,536 games, against 354.8 and 355.6 s with the two checks one after the other and undivided. No checked game differed. At least 31 GB of main memory stayed available, and the card held up to 12.4 of 23.0 GB, read once a second. That is no worst case: with the widest decisions about 4 GB were left in an earlier check. Not measured: damage rows, which need more; other numbers of writers than six in whole rounds; two or four parts of the checks. The learner's file rounds the weights differently, so runs that are compared all use it from the start; the other settings change no game. Other settings go into a new file.",
   "start_settings": {
-    "--native-play": "colab-l4-v4",
-    "--learner-profile": "config/learner/colab-l4-shared-v1.json"
+    "--native-play": "colab-l4-6-writers-v3",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "3",
+    "--parallel-checks": true
   }
 }
