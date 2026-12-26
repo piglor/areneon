@@ -90,14 +90,20 @@ fn levels(list: &Value) -> Vec<TrapLevel> {
     list.as_array().unwrap().iter().map(level).collect()
 }
 
-/// A probe over the recorded answers of one request: a candidate the reference did not ask about is a failure.
+/// A probe over the recorded answers of one request: a candidate the reference did not ask about is a failure. The block is first
+/// asked for with every own active the request leaves open, and the reference judged `judged` of them: a question about more has no
+/// recorded answer, and is told that all may be trapped, which has the block ask again about those the shared reader's state leaves.
 struct Table<'a> {
+    judged: usize,
     shows: &'a Value,
     asked: RefCell<BTreeSet<String>>,
 }
 
 impl TrapProbe for Table<'_> {
-    fn shows(&self, _: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+    fn shows(&self, input: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        if input.indices.len() != self.judged {
+            return Some(vec![TrapLevel::Maybe; input.indices.len()]);
+        }
         let key = format!(
             "{}|{}|{}",
             c.species,
@@ -152,7 +158,15 @@ fn every_open_block_equals_the_typescript_builder_with_the_recorded_trapping_che
                 let input = rows.trap_input().unwrap();
                 let found = if want["trap"].is_null() {
                     assert!(input.is_none(), "{at}");
-                    rows.open_sheet(&belief, None)
+                    // With an engine at hand too, whatever it says: nothing is judged at this request.
+                    let table = Table {
+                        judged: 0,
+                        shows: &Value::Null,
+                        asked: RefCell::new(BTreeSet::new()),
+                    };
+                    let served = rows.open_sheet(&belief, Some(&table));
+                    assert_eq!(served, rows.open_sheet(&belief, None), "{at}");
+                    served
                 } else {
                     let input = input.expect("the check informs where the reference's does");
                     assert_eq!(input.seat, usize::from(player == "p2"));
@@ -162,6 +176,7 @@ fn every_open_block_equals_the_typescript_builder_with_the_recorded_trapping_che
                         "{at}: an engine is needed here"
                     );
                     let table = Table {
+                        judged: input.indices.len(),
                         shows: &want["trap"]["shows"],
                         asked: RefCell::new(BTreeSet::new()),
                     };
