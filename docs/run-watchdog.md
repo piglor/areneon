@@ -42,8 +42,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `clip_fraction`, `approx_kl` | The Battle network's value is above the limit in three generations in a row |
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
-| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
-| `collapse_unchecked` | That check could not be made |
+| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
+| `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
 | `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
 | `plateau_unchecked` | Two of those matches in a row gave no score |
@@ -51,6 +51,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+
+The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
+Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of
+`collapse_generations`. Any other alarm is only reported: it stands in `watchdog.log` as "an alarm, no stop". Numbers that are not
+finite still stop the run at once. With this entry `collapse_generations` lists every generation from its first to its last.
 
 `clip_ppm` and `kl_ppm` are in parts per million: 600000 is a clip fraction of 60%, 200000 an approximate KL of 0.2. They are there
 to stop a run whose updates have got out of hand, not to judge a learning rate. A run that learned well for hundreds of

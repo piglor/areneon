@@ -874,7 +874,7 @@ def test_an_alarm_counts_when_the_same_network_has_it_again_or_at_the_end() -> N
 
 def test_the_check_calls_numbers_that_are_not_finite_what_the_driver_looks_for() -> None:
     source = (ROOT / "ml/areneon_ml/inspector/checkpoint_health.py").read_text()
-    assert f'"{lp.NOT_FINITE.removeprefix(": ")}"' in source
+    assert f'"{lp.COLLAPSE_RULE.NOT_FINITE.removeprefix(": ")}"' in source
 
 
 def scores(early: int, late: int, pairs: int = 40) -> dict[int, list[int]]:
