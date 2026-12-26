@@ -1303,10 +1303,6 @@ class Loop:
                 },
             )
         self._on_stage(generation, "committed")
-        for line in refused_games.alerts(
-            layout.generation_dir(self.run_dir, generation), generation
-        ):
-            print(line, file=sys.stderr, flush=True)
         with phase_log.phase("loop", "metrics"):
             write_metrics(
                 self.run_dir,
@@ -1332,6 +1328,9 @@ class Loop:
                     ),
                 ),
             )
+        folder = layout.generation_dir(self.run_dir, generation)
+        for line in refused_games.alerts(folder, generation):
+            print(line, file=sys.stderr, flush=True)
         return Frozen(
             generation,
             checkpoints,

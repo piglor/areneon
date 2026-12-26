@@ -53,7 +53,7 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 ("A game with a wrong list of switches" in `docs/architecture/native-loop.md`). One such game is only reported: a line with `ALERT` in `watchdog.log`, and the count of the whole run
 in `watch.json` and in the output of `scripts.run_status`. The numbers of the stop are the same for every run and stand in
 `config/run-host/refused-games-limit.json`, not in the limits file. The stop comes after the commit of the generation that goes over them. Before you accept it, play a kept record
-again with `packages/team-dataset/scripts/replay-refused-game.ts` to see where the engine is wrong. Only a person can accept it: neither the watchdog nor a new start does. After that the count starts again from
+again with `packages/team-dataset/scripts/compare-refused-game.ts` to see where the engine is wrong. Only a person can accept it: neither the watchdog nor a new start does. After that the count starts again from
 that generation; `watch.json` and `scripts.run_status` go on showing the total of the whole run beside it. A run that plays on
 Showdown is not stopped for this.
 

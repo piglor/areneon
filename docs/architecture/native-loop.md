@@ -568,7 +568,7 @@ hashes, the generation and the attempt. Showdown's list is null when Showdown do
 **Playing one again.** With the environment of a native run (`ARENEON_NINJASK_PYTHON`, `ARENEON_NINJASK_PYTHONPATH`, `ARENEON_NINJASK_DATA`):
 
 ```bash
-node packages/team-dataset/scripts/replay-refused-game.ts <run>/generations/g000012/refused-games/game-7-0123456789ab.json
+node packages/team-dataset/scripts/compare-refused-game.ts <run>/generations/g000012/refused-games/game-7-0123456789ab.json
 ```
 
 It prints the cause, what only one of the two lists holds, and the first difference between the two engines, or that there is none. It refuses a record of another Showdown pin or

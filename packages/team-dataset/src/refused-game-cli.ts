@@ -1,4 +1,4 @@
-// The command that plays the kept record of a refused game again on both engines (`scripts/replay-refused-game.ts`) and says where they first differ.
+// The command that plays the kept record of a refused game again on both engines (`scripts/compare-refused-game.ts`) and says where they first differ.
 import { readFileSync } from "node:fs";
 import type { BattleBackend } from "@areneon/differential/battle";
 import type { Engine } from "@areneon/showdown-bridge";
@@ -14,7 +14,7 @@ const only = (list: readonly string[], other: readonly string[]): string => list
 
 export async function replayCommand(argv: readonly string[], { engine, open }: ReplayPorts): Promise<string> {
   const [file, ...more] = argv;
-  if (file === undefined || more.length > 0) throw new RefusedGameError("usage: replay-refused-game.ts <record file>");
+  if (file === undefined || more.length > 0) throw new RefusedGameError("usage: compare-refused-game.ts <record file>");
   const record = readRefusedGame(readFileSync(file, "utf8"));
   const lines = [`game ${record.game} of generation ${record.generation}, attempt ${record.attempt}: ${record.cause}`];
   for (const { player, turn, request_seq, native, showdown, choice } of record.at) {

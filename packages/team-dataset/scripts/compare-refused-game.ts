@@ -1,5 +1,5 @@
 // Plays the kept record of a refused game again, on the pinned Showdown and on the installed native engine, and says where the two first differ:
-//   node packages/team-dataset/scripts/replay-refused-game.ts <run>/generations/g000012/refused-games/game-7-0123456789ab.json
+//   node packages/team-dataset/scripts/compare-refused-game.ts <run>/generations/g000012/refused-games/game-7-0123456789ab.json
 // The native module is named by ARENEON_NINJASK_PYTHON, ARENEON_NINJASK_PYTHONPATH and ARENEON_NINJASK_DATA, as for a run. Exit code 1: it could not be played.
 import { fileURLToPath } from "node:url";
 import { nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";

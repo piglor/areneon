@@ -5,7 +5,7 @@
 // `candidate_list`: Showdown plays the game instead. A list that differs in another way has the cause `other_list` and ends native play. A choice the
 // engine refused from its own list has the cause `refused_choice`: the game is skipped.
 //
-// The record of such a game is enough to play it again without the run (`scripts/replay-refused-game.ts`). It is on disk before anything is played
+// The record of such a game is enough to play it again without the run (`scripts/compare-refused-game.ts`). It is on disk before anything is played
 // again, so a record that cannot be written stops the attempt. It holds both teams: it is for finding faults, and nothing that a policy, a training row,
 // a checkpoint or an Episode is made from may read it. Error messages here state a rule, never a value.
 import { createHash } from "node:crypto";
