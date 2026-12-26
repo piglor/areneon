@@ -28,6 +28,7 @@ from scripts import (
 )
 from scripts import sheet_experiment as se
 from tests.ml.inspector.test_collapse_check import committed, output
+from tests.scripts.test_run_budget import LIMITS
 from tests.scripts.test_trial import ledger_form
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,6 +65,9 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "config").symlink_to(ROOT / "config")
     monkeypatch.setattr(se, "versions", lambda *_: dict(se.VERSIONS))
     (tmp_path / "result.json").write_text(json.dumps(TIMED))
+    limits = tmp_path / run_budget.BUDGET
+    limits.parent.mkdir(parents=True)
+    limits.write_text(json.dumps(LIMITS))
     return tmp_path
 
 
@@ -257,7 +261,7 @@ def test_the_start_check_accepts_every_run(root: Path) -> None:
         ({"seeds": (1, 3)}, "3 apart"),
         ({"seeds": (4, 4)}, "3 apart"),
         ({"seeds": (1, 11, 21)}, "one seed or two"),
-        ({"agreed": (70.0, "note")}, "is only for a cost above 60 USD"),
+        ({"agreed": (45.0, "note")}, "is only for a cost above"),
         ({"learning_rate": "steady"}, "a trial at the learning rate rising"),
     ],
 )
@@ -460,9 +464,10 @@ def test_a_write_that_fails_leaves_nothing_and_can_be_repeated(root: Path) -> No
 
     with pytest.raises(native_profile.Refused, match="no engine"):
         written(root, run=fail)
-    assert list((root / se.FILES).parent.iterdir()) == []
+    assert [path.name for path in (root / se.FILES).parent.iterdir()] == ["ops"]
     assert len(written(root)[0]) == 4
-    assert [path.name for path in (root / se.FILES).parent.iterdir()] == [Path(se.FILES).name]
+    names = {path.name for path in (root / se.FILES).parent.iterdir()}
+    assert names == {"ops", Path(se.FILES).name}
 
 
 def test_the_documented_command_is_one_the_parser_takes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -560,11 +565,15 @@ def priced(root: Path, price: float, **more: Any) -> None:
 @pytest.mark.parametrize(
     ("price", "agreed", "rule"),
     [
-        (2.55, None, "60.68 USD.*above 60 USD.*--owner-agreed"),  # 58.93 without the trial
-        (2.6, None, "61.84 USD.*above 60 USD.*--owner-agreed"),
-        (2.6, (60.0, "note 12"), "agreed to 60 USD"),
-        (4.4, (200.0, "note 12"), "103.44 USD.*budget of 100 USD"),
-        (2.6, (62.0, " "), "where the owner's yes is written down"),
+        (
+            1.85,
+            None,
+            "44.51 USD: above the sum.*asked again.*--owner-agreed",
+        ),  # 42.76 without the trial
+        (2.2, None, "52.59 USD: above the sum.*asked again.*--owner-agreed"),
+        (2.2, (52.0, "note 12"), "more than the owner agreed to"),
+        (4.4, (200.0, "note 12"), "103.44 USD: over the budget"),
+        (2.2, (53.0, " "), "where the owner's yes is written down"),
     ],
 )
 def test_a_result_above_the_owners_mark_needs_the_owners_recorded_yes(
@@ -578,17 +587,20 @@ def test_a_result_above_the_owners_mark_needs_the_owners_recorded_yes(
 def test_the_owners_yes_stands_in_the_declaration(root: Path) -> None:
     assert written(root)[1]["budget"]["owner_agreed"] is None
     (root / se.FILES).rename(root / "before")
-    priced(root, 2.6)
-    budget = written(root, agreed=(65.0, "note 12"))[1]["budget"]
-    assert budget["owner_agreed"] == {"usd": 65.0, "where": "note 12"}
-    assert (budget["expected_usd"], budget["price"], budget["hours"]) == (61.84, 2.6, 150)
+    priced(root, 2.2)
+    budget = written(root, agreed=(54.0, "note 12"))[1]["budget"]
+    assert budget["owner_agreed"] == {"where": "note 12"}
+    assert (budget["expected_usd"], budget["price"]) == (52.59, 2.2)
+    # The limits themselves are not in it: a declaration is published.
+    assert budget["limits_hash"] == run_budget.read_budget(root).hash
+    assert not {"usd", "hours", "ask_above_usd"} & set(budget)
     assert budget["trial_machine"] == TIMED["machine"]
 
 
 @pytest.mark.parametrize(
     ("change", "rule"),
     [
-        ({"hours_on_top": 200}, "214.6 h.*budget of 150 h"),
+        ({"hours_on_top": 200}, "214.6 h.*over the hours of the budget"),
         ({"machine": None}, "does not say how long the trial's machine"),
         ({"machine": {"id": 7, "hours": 3.5}}, "is not what"),
         ({"price": None}, "is not what"),

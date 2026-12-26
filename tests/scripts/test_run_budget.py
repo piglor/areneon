@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Mapping, Sequence
@@ -15,6 +16,18 @@ from scripts import run_status, start_run
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = 2_000_000_000.0
+#: Made up, as every amount here: the real ones are in a file that git never sees.
+LIMITS: dict[str, Any] = {
+    "format": "experiment-budget/1",
+    "note": "made up",
+    "usd": 77,
+    "hours": 130,
+    "ask_above_usd": 44,
+    "warn_permille": 900,
+    "games": 2304,
+    "generations": 40,
+    "seeds": 2,
+}
 FIRST, OTHER = "sheet-experiment-control-a", "sheet-experiment-sheet-a"
 DECLARED: dict[str, Any] = {
     "generations": 40,
@@ -24,9 +37,7 @@ DECLARED: dict[str, Any] = {
     "start_settings": {"--native-play": "a-card"},
     "order": {"first": FIRST, "alone_up_to": 12},
     "budget": {
-        "usd": 100,
-        "hours": 150,
-        "warn_permille": 900,
+        "limits_hash": hashlib.sha256(json.dumps(LIMITS).encode()).hexdigest(),
         "price": 0.5,
         "trial_machine": {"id": 1, "hours": 4.0},
     },
@@ -43,6 +54,7 @@ def write(path: Path, value: object) -> Path:
 def root(tmp_path: Path) -> Path:
     """A machine that was set up ten hours ago, after a trial on another one."""
     set_up(tmp_path, 10)
+    write(tmp_path / rb.BUDGET, LIMITS)
     write(tmp_path / rb.DECLARATION, DECLARED)
     write(tmp_path / "limits.json", {"kl_ppm": 5, "max_hours": 30})
     return tmp_path
@@ -68,65 +80,97 @@ def played(root: Path, key: str, generation: int, **state: Any) -> Path:
     return write(root / run_status.RUNS / f"{key}.watch/watch.json", known | state)
 
 
-def test_the_budget_on_record_is_what_the_owner_set() -> None:
-    found = rb.read_budget(ROOT)
-    assert {name: found[name] for name in ("usd", "hours", "ask_above_usd", "seeds")} == {
-        "usd": 100,
-        "hours": 150,
-        "ask_above_usd": 60,
-        "seeds": 2,
-    }
-    assert (found["games"], found["generations"], found["warn_permille"]) == (2304, 40, 900)
+def test_the_limits_are_in_a_file_that_git_never_sees() -> None:
+    assert rb.BUDGET.startswith(".tmp/")
+    assert ".tmp/" in (ROOT / ".gitignore").read_text().splitlines()
 
 
-def test_a_start_that_fits_says_what_is_left_and_tells_the_watchdog(root: Path) -> None:
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"format": "other/1"},
+        {"usd": None},
+        {"usd": 0},
+        {"usd": True},
+        {"hours": "130"},
+        {"hours": float("inf")},
+        {"ask_above_usd": 78},  # above the whole
+        {"warn_permille": 1001},
+        {"seeds": 1.5},
+        {"games": -1},
+        {"more": 1},
+    ],
+)
+def test_limits_that_are_missing_or_malformed_are_refused_without_a_value(
+    root: Path, change: dict[str, Any]
+) -> None:
+    write(root / rb.BUDGET, LIMITS | change)
+    with pytest.raises(rb.OverBudget, match="is not an experiment-budget/1 file") as refused:
+        started(root)
+    assert not any(str(value) in str(refused.value) for value in (77, 78, 130, 44))
+    for text in ("{", "[]"):
+        (root / rb.BUDGET).write_text(text)
+        with pytest.raises(rb.OverBudget, match="is not an experiment-budget/1 file"):
+            started(root)
+    (root / rb.BUDGET).unlink()
+    with pytest.raises(rb.OverBudget, match=r"is not here.*private.*copy it"):
+        started(root)
+
+
+def test_other_limits_than_the_declared_ones_are_refused(root: Path) -> None:
+    write(root / rb.BUDGET, LIMITS | {"hours": 131})
+    with pytest.raises(rb.OverBudget, match="not the ones the declaration was written with"):
+        started(root)
+
+
+def test_a_start_that_fits_says_so_without_an_amount_and_tells_the_watchdog(root: Path) -> None:
     said, words = started(root)
     # Ten hours here since the setup, four on the trial's machine; the run may take thirty.
-    assert "14.0 of 150.0 h used" in said
+    assert "budget: 10% used" in said
     assert "at most 30.0 h more" in said
-    assert "106.0 h are then left" in said
+    assert "66% are then left" in said
+    assert not any(amount in said for amount in ("77", "130", "44", "USD"))
     assert json.loads(words) == {
         "before_hours": 4.0,
-        "hours": 150.0,
-        "price": 0.5,
+        "hours": 130.0,
         "since_unix": int(NOW - 36_000),
         "warn_permille": 900,
     }
 
 
-@pytest.mark.parametrize(("hours", "fits"), [(116.0, True), (116.1, False)])
+@pytest.mark.parametrize(("hours", "fits"), [(96.0, True), (96.1, False)])
 def test_idle_hours_count_and_a_run_that_does_not_fit_is_refused(
     root: Path, hours: float, fits: bool
 ) -> None:
     set_up(root, hours)
     if fits:
-        assert "0.0 h are then left" in started(root)[0]
+        assert "0% are then left" in started(root)[0]
         return
-    with pytest.raises(rb.OverBudget, match=r"30\.0 h more.*29\.9 of 150\.0 h are left"):
+    with pytest.raises(rb.OverBudget, match=r"30\.0 h more, which is more than is left"):
         started(root)
 
 
 def test_the_hours_before_the_setup_count_when_the_machine_ran(root: Path) -> None:
-    assert "24.0 of 150.0 h used" in started(root, booted=NOW - 72_000)[0]
+    assert "18% used" in started(root, booted=NOW - 72_000)[0]
 
 
 def test_the_trial_counts_once_on_its_own_machine(root: Path) -> None:
     declared = json.loads(json.dumps(DECLARED))
     declared["budget"]["trial_machine"]["id"] = set_up(root, 10)
     write(root / rb.DECLARATION, declared)
-    assert "10.0 of 150.0 h used" in started(root)[0]
+    assert "budget: 7% used" in started(root)[0]
 
 
 def test_a_dear_machine_reaches_the_money_before_the_hours(root: Path) -> None:
     declared = json.loads(json.dumps(DECLARED))
     declared["budget"]["price"] = 2.5
     write(root / rb.DECLARATION, declared)
-    with pytest.raises(rb.OverBudget, match=r"of 40\.0 h are left"):
+    with pytest.raises(rb.OverBudget, match="more than is left"):
         started(root)
 
 
 def test_a_run_that_goes_on_needs_only_the_rest_of_its_hours(root: Path) -> None:
-    set_up(root, 140)
+    set_up(root, 120)
     played(root, FIRST, 38, used_seconds=26 * 3600)
     assert "at most 4.0 h more" in started(root)[0]
 
@@ -145,7 +189,7 @@ def test_a_run_from_another_machine_needs_the_hours_of_that_machine(root: Path) 
     with pytest.raises(rb.OverBudget, match="sheet_experiment elsewhere --hours"):
         started(root)
     rb.write_elsewhere(root, 50.0)
-    assert "60.0 of 150.0 h used" in started(root)[0]
+    assert "46% used" in started(root)[0]
 
 
 @pytest.mark.parametrize("text", ["{", "[]", '{"hours": -1}', '{"hours": "x"}', "{}"])
@@ -212,8 +256,8 @@ def test_the_trials_hours_are_paid_at_the_trials_price(root: Path) -> None:
     declared = json.loads(json.dumps(DECLARED))
     declared["budget"] |= {"price": 1.0, "trial_machine": {"id": 1, "hours": 4.0, "price": 6.0}}
     write(root / rb.DECLARATION, declared)
-    # 24 of the 100 USD went to the trial: 76 h at 1 USD are left, and the trial's own 4.
-    assert "14.0 of 80.0 h used" in started(root)[0]
+    # 24 of the 77 USD went to the trial: 53 h at 1 USD are left, and the trial's own 4.
+    assert "24% used" in started(root)[0]
 
 
 @pytest.mark.parametrize(
@@ -256,10 +300,10 @@ def test_the_starter_refuses_before_it_accepts_a_stop_and_hands_the_budget_on(
     placed = [*words, "--run-dir", str(root / run_status.RUNS / FIRST)]
     assert start_run.main(placed, root=root, start=start) == 0
     assert json.loads(seen[0][rb.ENV])["before_hours"] == 4.0
-    assert "budget: 14.0 of 150.0 h used" in capsys.readouterr().err
+    assert "budget: 10% used" in capsys.readouterr().err
     assert start_run.main(words, root=root, start=start) == 2
     assert "needs --limits and --run-dir" in capsys.readouterr().err
-    set_up(root, 149)
+    set_up(root, 129)
     stop = write(root / run_status.RUNS / f"{FIRST}.watch/stop.json", {"cause": "disk"})
     assert start_run.main([*placed, "--accept-stop", "1"], root=root, start=start) == 2
     assert "refused: " in capsys.readouterr().err
@@ -270,10 +314,10 @@ def test_the_status_says_how_much_of_the_budget_is_used(root: Path) -> None:
     def said() -> str:
         return "\n".join(run_status.report(root, 0.5, NOW, lambda _: False)[0])
 
-    assert "budget: 14.0 of 150.0 h used (9%), about 7 USD" in said()
+    assert "budget: 10% used" in said()
     assert "WARNING" not in said()
-    set_up(root, 131)
-    assert "WARNING: budget: 135.0 of 150.0 h used (90%)" in said()
+    set_up(root, 113)
+    assert "WARNING: budget: 90% used" in said()
     (root / rb.ELSEWHERE).write_text("{")
     assert "budget: not known: " in said()
     (root / rb.ELSEWHERE).unlink()

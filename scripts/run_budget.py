@@ -1,7 +1,14 @@
 """The money and the hours of a whole experiment: all its runs, and all the hours of its machines (standard library only).
 
-`config/experiments/sheet-experiment-budget.json` holds what the owner set. `scripts.sheet_experiment write` copies it into
-the experiment's declaration, and `scripts/start_run.py` asks here before it starts one of the runs:
+What the owner set is private and stands in no file of the repository. It is read from `.tmp/ops/e1-budget.json`, which git
+ignores and which is copied to a rented machine by hand. Without a sound one nothing is judged and no run of the experiment
+starts. Its fields: `format` (`experiment-budget/1`), `usd` and `hours` (the most for everything), `ask_above_usd` (above it the owner is asked
+again), `warn_permille`, `games`, `generations` and `seeds` (the declared size), and a free `note`.
+Records and messages name the file's hash and shares of it, never its amounts. Give the note a random text: without it the
+amounts could be guessed from the hash.
+
+`scripts.sheet_experiment write` puts the hash into the experiment's declaration, and `scripts/start_run.py` asks here before
+it starts one of the runs:
 
 * The hours count by the clock from the moment this machine was set up, or started, when that was earlier. Setup, pauses,
   matches and hours in which nothing plays count too. The hours of the trial's machine come from the trial's result, those
@@ -20,6 +27,7 @@ It can end no rental. Only the owner can, by deleting the machine.
 # ruff: noqa: E501, PLR0913, PLR0917  (rule messages read better unwrapped)
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import shlex
@@ -30,7 +38,8 @@ from typing import Any
 
 from scripts import run_status
 
-BUDGET = "config/experiments/sheet-experiment-budget.json"
+BUDGET = ".tmp/ops/e1-budget.json"
+FORMAT = "experiment-budget/1"
 DECLARATION = ".tmp/sheet-experiment/declaration.json"
 #: The hours of all machines before this one, written by hand: nothing here can know them.
 ELSEWHERE = ".tmp/sheet-experiment/hours-elsewhere.json"
@@ -49,7 +58,6 @@ class Standing:
     allowed: float
     before: float
     since: float
-    price: float
     warn_permille: int
 
     def used(self, now: float) -> float:
@@ -57,14 +65,52 @@ class Standing:
 
     def text(self, now: float) -> str:
         used = self.used(now)
-        share = int(used * 100 / self.allowed)
-        said = f"budget: {used:.1f} of {self.allowed:.1f} h used ({share}%), about {used * self.price:.0f} USD"
+        said = f"budget: {int(used * 100 / self.allowed)}% used"
         return f"WARNING: {said}" if used * 1000 >= self.allowed * self.warn_permille else said
 
 
-def read_budget(root: Path) -> dict[str, Any]:
-    found: dict[str, Any] = json.loads((root / BUDGET).read_text(encoding="utf-8"))
-    return found
+@dataclass(frozen=True)
+class Budget:
+    """The owner's limits for the whole experiment, and the hash of the file they are from."""
+
+    usd: float
+    hours: float
+    ask_above_usd: float
+    warn_permille: int
+    games: int
+    generations: int
+    seeds: int
+    hash: str
+
+
+AMOUNTS = ("usd", "hours", "ask_above_usd")
+COUNTS = ("warn_permille", "games", "generations", "seeds")
+
+
+def read_budget(root: Path) -> Budget:
+    """The owner's limits; a refusal states the rule and never a value."""
+    path = root / BUDGET
+    if not path.is_file():
+        raise OverBudget(
+            f"{BUDGET} is not here. The experiment's limits are a private file of the owner: copy it to this machine by hand"
+        )
+    wrong = OverBudget(f"{BUDGET} is not an {FORMAT} file")
+    data = path.read_bytes()
+    try:
+        value = json.loads(data)
+    except ValueError:
+        raise wrong from None
+    if not isinstance(value, dict) or value.get("format") != FORMAT:
+        raise wrong
+    if set(value) - {"note"} != {"format", *AMOUNTS, *COUNTS}:
+        raise wrong
+    kinds = {name: (int, float) for name in AMOUNTS} | {name: (int,) for name in COUNTS}
+    for name, kind in kinds.items():
+        if type(value[name]) not in kind or not 0 < value[name] < math.inf:
+            raise wrong
+    if value["ask_above_usd"] > value["usd"] or value["warn_permille"] > 1000:  # noqa: PLR2004
+        raise wrong
+    return Budget(**{name: value[name] for name in kinds}, hash=hashlib.sha256(data).hexdigest())
 
 
 def write_elsewhere(root: Path, hours: float) -> None:
@@ -91,6 +137,11 @@ def standing(root: Path, declared: Mapping[str, Any], booted: float | None) -> S
     budget = declared.get("budget")
     if not isinstance(budget, dict):
         raise OverBudget("the declaration names no budget: write the experiment's files again")
+    limits = read_budget(root)
+    if limits.hash != budget["limits_hash"]:
+        raise OverBudget(
+            f"{BUDGET} holds other limits, not the ones the declaration was written with"
+        )
     here = run_status.machine(root, booted)
     if here is None:
         raise OverBudget("nothing says since when this machine is rented: set it up again")
@@ -101,8 +152,8 @@ def standing(root: Path, declared: Mapping[str, Any], booted: float | None) -> S
     price = budget["price"]
     # What the trial's machine cost more for each hour (or less) than this one does.
     more = float(trial["hours"]) * (float(trial.get("price", price)) - price)
-    allowed = min(float(budget["hours"]), (budget["usd"] - more) / price)
-    return Standing(allowed, before, here.since, price, budget["warn_permille"])
+    allowed = min(float(limits.hours), (limits.usd - more) / price)
+    return Standing(allowed, before, here.since, limits.warn_permille)
 
 
 def _came_from_elsewhere(root: Path, declared: Mapping[str, Any]) -> str | None:
@@ -160,16 +211,16 @@ def check_start(
     # A finished run plays nothing; a service may ask for it at every start of the machine.
     if needs > 0 and needs > left + 1e-6:
         raise OverBudget(
-            f"the run may take {needs:.1f} h more, and {max(0.0, left):.1f} of {stand.allowed:.1f} h are left for the whole experiment. Ask the owner: more is a new decision"
+            f"the run may take {needs:.1f} h more, which is more than is left of the experiment's budget. Ask the owner: more is a new decision"
         )
     words = {
         "before_hours": stand.before,
         "hours": stand.allowed,
-        "price": stand.price,
         "since_unix": int(stand.since),
         "warn_permille": stand.warn_permille,
     }
-    said = f"{stand.text(now)}. This run may take at most {needs:.1f} h more; {max(0.0, left - needs):.1f} h are then left for everything else"
+    rest = int(max(0.0, left - needs) * 100 / stand.allowed)
+    said = f"{stand.text(now)}. This run may take at most {needs:.1f} h more; {rest}% are then left for everything else"
     return said, json.dumps(words, sort_keys=True)
 
 

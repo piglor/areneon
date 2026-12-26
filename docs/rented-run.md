@@ -131,15 +131,17 @@ a GPU with 24 GB or more.
   ```
 
 - [ ] Ask what the whole experiment would cost here, in the size and with the number of seeds that are declared for it
-  (`config/experiments/sheet-experiment-budget.json`). 12 hours for setup, final matches and the campaign are added, which is a guess, and the hours this machine has run:
+  in the owner's private limits file. **That file is not in the repository**: copy it to the machine by hand, to
+  `.tmp/ops/e1-budget.json` in the checkout. Without it, or with a malformed one, no trial is judged and no run of the experiment starts.
+  `scripts/run_budget.py` describes its fields. 12 hours for setup, final matches and the campaign are added, which is a guess, and the hours this machine has run:
 
   ```bash
   .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
   ```
 
   `verdict` is `go` when the cost is no more than the sum above which the owner is asked again, and the hours no more than the
-  experiment may take; the exit code is then 0. `hours` and `cost` count every run of every seed. For another limit or number of
-  seeds add `--money 40` or `--seeds 1`. `"estimated": true` marks a size with another number of games than the trial played: its
+  experiment may take; the exit code is then 0. `hours` and `cost` count every run of every seed. The result names neither limit. For another number of
+  seeds add `--seeds 1`. `"estimated": true` marks a size with another number of games than the trial played: its
   time is calculated from the two it played. `machine` says how long this machine has run. If the experiment will use a
   machine with another price, give that one with `--price` and this one's with `--trial-price`. The
   price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12` (the names are in
@@ -238,9 +240,9 @@ bucket until you decide.
   `--judged-generation` and `--open-only` too: they are chosen before the start, never after a look at results. A run may use
   1.25 times the hours that the trial's speed predicts, and no run is stopped for a plateau.
 
-  **The whole experiment has a limit of money and hours**, in `config/experiments/sheet-experiment-budget.json`. The files are not
+  **The whole experiment has a limit of money and hours**, in the private file `.tmp/ops/e1-budget.json`. The files are not
   written when the trial's result is over it. Above the sum at which the owner is asked again they are written only with the
-  owner's yes: `--owner-agreed 75 "where the yes is written down"`. It is kept in `declaration.json`.
+  owner's yes: `--owner-agreed <USD> "where the yes is written down"`. `declaration.json` keeps where, and the hash of the limits file, but no amount.
 
   **What stops one of these runs, and what is only reported.** The declaration holds the rule, and the start check reads it, so the
   machine needs that file too (step 4). Files written before the rule was decided are refused: write them again with another `--out`.
@@ -378,7 +380,7 @@ bucket until you decide.
   strength**, for the rule of the experiment allows one look, at the end. `start_run` refuses every other run before the first
   has generation 12, and holds every run back while another one has a stop that was not accepted.
 - [ ] For the sheet experiment: **play all its runs on one machine, or on one after the other, never on two at the same time.** Two
-  machines do not see each other's hours or stops. Each start prints how much of the experiment's budget is used and what the run may still take, and is
+  machines do not see each other's hours or stops. The private limits file is on the machine, the same one the declaration was written with. Each start prints which share of the budget is used and what the run may still take, and is
   refused when that does not fit. **Every hour counts from the setup of the machine on**, also when nothing plays. The hours of the
   trial's machine are in `declaration.json`. **On a further machine, for example after a Spot machine was taken away, write
   down first how long all machines before it ran**, from the provider's bill, the trial's too:
