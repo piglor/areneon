@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { NODE_FLAGS } from "../node-flags.ts";
 import { type ArmReport, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { type ArmDescription, type ArmSpec, type CollectContext, defaultClassifier } from "./arms.ts";
 import { buildLoopPlay, writeLoopPlay } from "./loop-play.ts";
@@ -89,6 +90,7 @@ export function parsePlayOutput(stdout: string): PlayOutput {
 export function showdownArm(options: ShowdownArmOptions): ArmSpec & { description: ArmDescription } {
   const script = resolve(options.repoRoot, options.playScript);
   const play = [
+    ...NODE_FLAGS,
     ...(options.nodeHeapMb === null ? [] : [`--max-old-space-size=${options.nodeHeapMb}`]),
     script,
     "--config", options.config,

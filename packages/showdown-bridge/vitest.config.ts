@@ -1,9 +1,10 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import node from "../../config/node/flags.json" with { type: "json" };
 
 // Some tests here start the Python policy worker or the whole training loop
 // (torch import, real battles): seconds on a loaded CI runner, where the 5 s
 // default is too tight. One limit for the package, instead of one per test.
-const limits = { testTimeout: 120_000, hookTimeout: 600_000 };
+const limits = { testTimeout: 120_000, hookTimeout: 600_000, execArgv: node.flags }; // the flags: config/node/flags.json
 
 // The four battle-state projection corpus shards (ADR-030 G4, #1464) each replay a quarter of every committed corpus and keep a
 // Python child busy for many minutes. Run beside the rest of the pool they starved `battle-state-spec.test.ts`, whose corpus

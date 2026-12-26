@@ -1,24 +1,21 @@
 # Checklist: training runs on a rented machine
 
 From "what to rent" to "machine given back", in order. The example is an experiment of **four public runs**
-(two arms, with one seed or two each). Tick every line; when a command refuses, stop there and read its message.
+(two arms with two seeds each). Tick every line; when a command refuses, stop there and read its message.
 Steps marked **[owner]** need money or a credential, and nobody else does them.
 
-This has not been done on a real rented machine yet. Do **the trial** (below) first: two short runs without any bucket, about
+This has not been done on a real rented machine yet. Do **the trial** (below) first: four short runs without any bucket, about
 two hours, that show whether the list works and what the real runs cost. A CI job rehearses the parts that need no GPU: a bare
 Ubuntu machine, a tiny run under the watchdog that is killed and goes on, and its results through a stand-in for the bucket.
 
 **Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
 other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
 
-**[owner] The size of a run is your choice, and it is still open**: `GAMES`, the games of a generation, and `GENERATIONS`, how
-many generations. Look at them together with the prices. Every run has the same size. The figures on this page are worked out
-for 40 generations of 2,304 games (1,536 self-play and 2 x 384 baseline games); that is a working figure, not a decision. More
-games in all give the networks, which start from nothing, more to learn from, and cost more hours. With another number of
-generations, first check that the experiment's recorded decision rule names the same last generation.
+**The size of a run is decided**: 2,304 games in a generation (`GAMES`; 1,536 self-play and 2 x 384 baseline games) and 40
+generations (`GENERATIONS`), the same for every run. The figures on this page are for that size.
 
-**Not decided yet**, marked `<...>` below: the encoder inputs and the size. Every arm shares every input except the one the
-experiment is about.
+**The encoder inputs** are `candidate_matchup`, `recent_history`, `history_facts` and the damage numbers. Every arm shares every
+input except the one the experiment is about.
 
 **Not built yet**, and needed before these runs can start: the damage numbers among the encoder inputs on the native
 engine. Do not rent before that is done.
@@ -144,7 +141,7 @@ a GPU with 24 GB or more.
   seeds add `--seeds 1`. `"estimated": true` marks a size with another number of games than the trial played: its
   time is calculated from the two it played. `machine` says how long this machine has run. If the experiment will use a
   machine with another price, give that one with `--price` and this one's with `--trial-price`. The
-  price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12` (the names are in
+  price is 1.03 USD an hour, one L4 on demand; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12-spot` (the names are in
   `config/run-host/prices.json`, each with the day it was read). For another size add it, as in `--size 1536x40`.
 - [ ] **[owner]** After `stop` nothing goes on before you have decided again.
   **Do not start the real runs on this machine** after a trial run that ended without a second generation, or a kill step that left
@@ -190,12 +187,12 @@ little cheaper than the timed one.
 | Value | How to choose it |
 | --- | --- |
 | `COMMIT` | One full commit hash for all runs, and `--ready` said yes to it (above) |
-| `GAMES` | **[owner]** All games of one generation in the run configs, baselines included. Open |
-| `GENERATIONS` | **[owner]** The generations of every run. Open |
+| `GAMES` | 2,304: all games of one generation in the run configs, baselines included |
+| `GENERATIONS` | 40, for every run |
 | `K` | Runs side by side. 1 means one after the other |
 | Hours | The most hours one run may take (`max_hours`), and the most the whole rental may take: the runs, the final matches and the 50,000 battles of step 9, whose hours are known only after a sample |
 | Money | The most the whole rental may cost: hours times the hourly price, storage and traffic included |
-| Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted. For Google Cloud see `docs/run-host.md` |
+| Provider | Google Cloud. Planned is one L4 (`g2-standard-12`); a G4 (`g4-standard-48`) if its test shows that it is cheaper per game. You make the machine by hand on Google's website, with the table in `docs/run-host.md` |
 
 **What to rent:** Linux x86-64, glibc 2.35 or newer (Ubuntu 22.04 or later), an NVIDIA GPU with driver 580 or newer installed.
 
@@ -312,13 +309,14 @@ bucket until you decide.
   ```bash
   sudo apt-get update && sudo apt-get install -y ca-certificates git curl make xz-utils
   COMMIT=<full commit hash>
-  curl -fsSLO "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
+  curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
   bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon --generations <GENERATIONS> --games <GAMES> --runs <K> \
     --ledger <first 12 digits of the ledger's hash> --check-only
   # nothing refused? The same command again without --check-only
   ```
 
-  If it refuses the machine, give the machine back now.
+  If it refuses the machine, give the machine back now. `release_unreachable`, `fetch_failed`, `download_failed` and
+  `install_failed` are not about the machine: give the same command again.
 
 ## 4. Bring the inputs and the credentials
 
