@@ -1,18 +1,18 @@
 // The threads that replay the shadow check's games beside each other (`native-wave-pool.ts`): they give the replays this thread gives, a difference in any one game is
 // still found, and a thread that fails or ends fails the check and is never taken for a game without a difference.
 import { readFileSync } from "node:fs";
-import type { BattleBackend } from "@areneon/differential/battle";
 import { playBackendGame, runShadow, type ShadowReport } from "@areneon/native-engine-bridge";
 import { type Actor, activeFormatSample, actorRule, GOLDEN_FORMAT, type GamePlan, loadEngine, type NativeGameRecord, type PokemonSet, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool } from "@areneon/showdown-bridge";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
-import { createReplayService, type ReplaySpec, type ReplayTask, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { createReplayService, type ReplaySpec, type ReplayTask, type WaveEvent, type WaveBackendOptions, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
 import { ReplayPool, ReplayPoolError } from "../src/native-wave-pool.ts";
 
 const engine = loadEngine();
 const config = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url), "utf8"))) as object);
 const teams = trainingTeamPool(engine, config.generation.excluded_abilities);
-const showdown = (): BattleBackend => showdownBattleBackend(engine) as unknown as BattleBackend;
+type Backend = ReturnType<WaveBackendOptions["forced"]>;
+const showdown = (): Backend => showdownBattleBackend(engine) as unknown as Backend;
 const first: Actor = (request) => actorRule({ choices: request.legal?.choices ?? [], pending: request.legal?.pending ?? [] });
 const CTX = { generation: 1, attempt: 1, ledger_hash: "a".repeat(64) };
 const COMMIT = "c".repeat(40);
