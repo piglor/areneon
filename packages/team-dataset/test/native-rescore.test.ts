@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
-import { loadRescoreBound, NativeRescoreError, RESCORE_PURPOSE, type RescoreInput, rescoreAttempt, rescoreKey, rescoreSample, type RescoreWorker, temperedPpm } from "../src/native-rescore.ts";
+import { GRAPH_SAMPLE, GRAPH_WIDTHS, graphOf, loadRescoreBound, NativeRescoreError, RESCORE_PURPOSE, type RescoreInput, rescoreAttempt, rescoreKey, rescoreSample, type RescoreWorker, temperedPpm } from "../src/native-rescore.ts";
 import { NativePriorsError, priorsDir, priorsKey, readPriors, writePriors } from "../src/native-rescore-priors.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
@@ -114,7 +114,7 @@ const input = (out: string, change: Record<string, unknown> = {}) => ({
 const withPlayed = (played: RescoreInput["played"], worker: () => RescoreWorker, more: Record<string, unknown> = {}) => ({ rescore: { worker, played, ...more } });
 
 describe("the sample of the re-score", () => {
-  const refs = (n: number, seed = "s") => Array.from({ length: n }, (_, i) => ({ seed, game: i % 17, player: i % 2 === 0 ? ("p1" as const) : ("p2" as const), request_seq: i }));
+  const refs = (n: number, seed = "s") => Array.from({ length: n }, (_, i) => ({ seed, game: i % 17, player: i % 2 === 0 ? ("p1" as const) : ("p2" as const), request_seq: i, graph: "battle:128" }));
   const key = (r: { game: number; request_seq: number }): string => `${r.game}/${r.request_seq}`;
 
   it("is 1% of the decisions, at least 256, and all of them when fewer", () => {
@@ -141,8 +141,35 @@ describe("the sample of the re-score", () => {
   });
 
   it("keeps the order given for decisions with one key", () => {
-    const same = [{ seed: "s", game: 1, player: "p1" as const, request_seq: 2, tag: "a" }, { seed: "s", game: 1, player: "p1" as const, request_seq: 2, tag: "b" }];
+    const same = [{ seed: "s", game: 1, player: "p1" as const, request_seq: 2, graph: "battle:16", tag: "a" }, { seed: "s", game: 1, player: "p1" as const, request_seq: 2, graph: "battle:16", tag: "b" }];
     expect(rescoreSample(same).map((r) => r.tag)).toEqual(["a", "b"]);
+  });
+
+  it("takes at least 32 decisions of each graph on top of the 1%, all of them when there are fewer, and drops none of the 1%", () => {
+    const graphs = (i: number): string => (i % 3000 === 0 ? "battle:1024" : i % 100 === 1 ? "battle:32" : i % 10 === 2 ? "preview:384" : "battle:128");
+    const plain = refs(30_000);
+    const mixed = plain.map((r, i) => ({ ...r, graph: graphs(i) }));
+    const sample = rescoreSample(mixed);
+    const of = (graph: string) => sample.filter((r) => r.graph === graph);
+    expect(of("battle:1024")).toHaveLength(10); // all there are
+    expect(of("battle:32")).toHaveLength(GRAPH_SAMPLE); // 300 decisions, about 3 in the 1%
+    const share = rescoreSample(plain).map(key);
+    const taken = new Set(sample.map(key));
+    expect(share).toHaveLength(300);
+    expect(share.every((k) => taken.has(k))).toBe(true);
+    // The 32 of a graph are its smallest keys, and the whole sample is in key order.
+    const smallest = mixed.filter((r) => r.graph === "battle:32").map(rescoreKey).sort((a, b) => (a < b ? -1 : 1)).slice(0, GRAPH_SAMPLE);
+    expect(of("battle:32").map(rescoreKey)).toEqual(smallest);
+    const keys = sample.map(rescoreKey);
+    expect(keys.every((k, i) => i === 0 || (keys[i - 1] as bigint) <= k)).toBe(true);
+  });
+
+  it("names the narrowest graph that holds the candidates, with the widths the wave host has, and refuses more than the widest", () => {
+    const shared = JSON.parse(readFileSync(root("fixtures/native-loop/graph-widths.json"), "utf8")) as unknown;
+    expect(shared).toEqual({ widths: GRAPH_WIDTHS, graph_sample: GRAPH_SAMPLE });
+    expect([1, 16, 17, 385, 1024].map((candidates) => graphOf({ kind: "battle", candidates }))).toEqual(["battle:16", "battle:16", "battle:32", "battle:1024", "battle:1024"]);
+    expect(graphOf({ kind: "preview", candidates: 360 })).toBe("preview:384");
+    expect(() => graphOf({ kind: "battle", candidates: 1025 })).toThrow("more candidates than the widest");
   });
 });
 
@@ -191,7 +218,7 @@ describe("the played-priors sidecar", () => {
     const two = join(dir, "priors-b");
     writePriors(two, "w0", entries.slice(0, 1));
     expect(readFileSync(join(two, "w0.jsonl"), "utf8")).toBe(readFileSync(join(one, "w0.jsonl"), "utf8"));
-    expect(readFileSync(join(one, "w0.jsonl"), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
+    expect(readFileSync(join(one, "w0.jsonl"), "utf8").split("\n")[0]).toBe('{"format":"native-priors/2"}');
     expect(priorsDir("/out", 2)).toBe("/out/rescore-priors/2");
   });
 
@@ -200,11 +227,11 @@ describe("the played-priors sidecar", () => {
     const bad = join(dir, "priors-bad");
     mkdirSync(bad, { recursive: true });
     const put = (text: string): void => writeFileSync(join(bad, "x.jsonl"), text);
-    const header = '{"format":"native-priors/1"}\n';
+    const header = '{"format":"native-priors/2"}\n';
     const line = '{"game":0,"player":"p1","prior_ppm":[1000000],"request_seq":1}\n';
     put(header + line);
     expect(readPriors(bad).size).toBe(1);
-    for (const text of ["", "not json\n", '{"format":"native-priors/2"}\n', '{"format":"native-priors/1","x":1}\n', header + "not json\n", header + line + line, header + line.replace('"game"', '"gem"'), header + line.replace('"p1"', '"p3"'), header + line.replace("[1000000]", "[]"), header + line.replace("[1000000]", "[1.5]"), header + line.replace(":0,", ":-1,")]) {
+    for (const text of ["", "not json\n", '{"format":"native-priors/1"}\n', '{"format":"native-priors/2","x":1}\n', header + "not json\n", header + line + line, header + line.replace('"game"', '"gem"'), header + line.replace('"p1"', '"p3"'), header + line.replace("[1000000]", "[]"), header + line.replace("[1000000]", "[1.5]"), header + line.replace(":0,", ":-1,")]) {
       put(text);
       expect(() => readPriors(bad)).toThrow(NativePriorsError);
     }
@@ -238,7 +265,7 @@ describe("a generation scored again at batch 1", () => {
     // A host's files, as the re-score reads them: left in the attempt's directory under the generation's own.
     const left = (out: string, played: RescoreInput["played"]): RescoreInput["played"] => (decisions) => {
       mkdirSync(priorsDir(out, 1), { recursive: true });
-      writeFileSync(join(priorsDir(out, 1), "host-1-0.jsonl"), '{"format":"native-priors/1"}\n');
+      writeFileSync(join(priorsDir(out, 1), "host-1-0.jsonl"), '{"format":"native-priors/2"}\n');
       return played(decisions);
     };
     const out = join(dir, "scratch-clean");
@@ -382,6 +409,11 @@ describe("a generation scored again at batch 1", () => {
     }
     const { features: _f, ...bare } = { ...base, written: { ...written, games: hashes.map((h, i) => ({ plan_index: i, stored: [{ hash: h, behaviour_policy_id: POLICY }] })) }, seeds: new Map(hashes.map((_, i) => [i, "seed"])) };
     const baseline = await rescoreAttempt({ ...bare, dir: out });
+    // Without the writer's word the graphs are counted from the Episodes: the same as the run's own, which the writer counted.
+    expect(baseline.graphs).toEqual(run.summary.rescore?.graphs);
+    expect(Object.keys(baseline.graphs).length).toBeGreaterThan(1);
+    expect(Object.values(baseline.graphs).reduce((n, g) => n + g.sampled, 0)).toBe(baseline.sampled);
+    expect(Object.values(baseline.graphs).reduce((n, g) => n + g.decisions, 0)).toBe(baseline.decisions);
     const full = await rescoreAttempt({ ...bare, dir: copy });
     const idle = logOf();
     const none = await rescoreAttempt({ ...bare, written: { ...written, games: [] }, worker: batch1(idle) });

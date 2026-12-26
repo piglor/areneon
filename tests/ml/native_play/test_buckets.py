@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from areneon_ml.native_play.buckets import (
     DEFAULT_CANDIDATE_BUCKETS,
@@ -20,6 +23,9 @@ def test_the_default_buckets_are_the_adr_s_with_512_rows() -> None:
     assert [b.max_candidates for b in buckets] == [16, 32, 64, 128, 384, 1024]
     assert [b.rows for b in buckets] == [512, 512, 512, 512, 512, 128]
     assert DEFAULT_CANDIDATE_BUCKETS == (16, 32, 64, 128, 384, 1024)
+    # The wave host and the re-score sample by these widths too.
+    shared = Path(__file__).parents[3] / "fixtures/native-loop/graph-widths.json"
+    assert list(DEFAULT_CANDIDATE_BUCKETS) == json.loads(shared.read_text())["widths"]
     assert {b.rows for b in make_buckets(rows=256)} == {256}  # an explicit row count is uniform
 
 

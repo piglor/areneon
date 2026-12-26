@@ -511,9 +511,12 @@ export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[st
 export class Spooled {
   readonly text: string;
   readonly lines: number;
-  constructor(text: string, lines: number) {
+  /** How many candidates each line's decision had, for the lines just made (a copy read back holds none). */
+  readonly candidates: readonly number[];
+  constructor(text: string, lines: number, candidates: readonly number[] = []) {
     this.text = text;
     this.lines = lines;
+    this.candidates = candidates;
   }
 }
 
@@ -597,16 +600,18 @@ export async function spoolExamples(verified: { episode: Episode; observations: 
   checkTrainingEpisode(episode, hash, setup.behaviour_policy_id, setup.routed_behaviour_policy_id);
   const regime = checkRegime(episode, hash, setup.formats);
   const lines: string[] = [];
+  const candidates: number[] = [];
   for (const example of await examplesOf(episode, hash, setup.features, setup.sheet, undefined, observations, regime)) {
     const line = `${jcsFast(example as unknown as Json)}\n`;
     checkStringLength(line, limits, "a stream line");
     lines.push(line);
+    candidates.push((example.candidates as NonNullable<TrainingExample["candidates"]>).length);
   }
   const body = lines.join("");
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, `${jcs({ format: SPOOL_FORMAT, episode_hash: hash, setup: spoolSetupDigest(setup), lines: lines.length, chars: body.length } as unknown as Json)}\n${body}`);
   renameSync(tmp, path);
-  return new Spooled(body, lines.length);
+  return new Spooled(body, lines.length, candidates);
 }
 
 function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, engine }: TrainingInput): EpisodeFeed {

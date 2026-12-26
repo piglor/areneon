@@ -264,7 +264,7 @@ pub struct Setup {
     /// `open` record.
     pub encoder: Option<EncoderSetup>,
     /// The attempt's `rescore-priors/<attempt>/` directory: the host then leaves the probabilities its policy played with, for a
-    /// deterministic sample of its policy decisions, in a file of its own there (`areneon_loop::priors`, format `native-priors/1`).
+    /// deterministic sample of its policy decisions, in a file of its own there (`areneon_loop::priors`, format `native-priors/2`).
     /// `None` leaves no sidecar.
     pub priors_dir: Option<String>,
 }
