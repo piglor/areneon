@@ -385,6 +385,22 @@ describe("play-generation --session", () => {
       }
     }, 120_000);
 
+    it("writes no generation for a play unit that fails before its task is read", async () => {
+      const log = join(mkdtempSync(join(dir, "phases-")), "phases.jsonl");
+      vi.stubEnv("ARENEON_PHASE_LOG", log);
+      const error = quiet();
+      try {
+        // The reload of generation 2 fails.
+        expect((await play([], [1, 2], kit(2).runner, undefined, { unit: {} })).code).toBe(1);
+        const phases = readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase);
+        expect(phases.filter((phase) => phase === "reload")).toHaveLength(2);
+        expect(phases.filter((phase) => phase.startsWith("generation"))).toEqual([]);
+      } finally {
+        error.mockRestore();
+        vi.unstubAllEnvs();
+      }
+    }, 120_000);
+
     it("starts a service for each generation with --service-lifetime play, as before, and writes no digest", async () => {
       const { log, runner } = kit();
       const { code, root } = await play(["--service-lifetime", "play"], [1, 2], runner);
