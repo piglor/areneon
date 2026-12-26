@@ -12,7 +12,7 @@ env:
   NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
 
 jobs:
-  wrong-list:
+  ninjask:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
