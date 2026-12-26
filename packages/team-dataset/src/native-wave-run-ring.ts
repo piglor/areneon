@@ -63,6 +63,8 @@ export interface RunRingHost {
   warm(first: { preview: string; battle: string }): void;
   /** Between generations: reloads the service to the pair and returns the digests it now serves. */
   begin(next: { generation: number; preview: string; battle: string }): Promise<ServedDigests>;
+  /** Throws the run's failure when the service has ended or failed, also with nothing in play. */
+  check(): void;
   /** The wave host of the run: every `play` is one wave on the run's workers; its `close` ends nothing. */
   readonly wave: WaveHost;
   /** Whether the service was lost while it played: that attempt failed and said so, and the run goes on without the service. */
@@ -414,6 +416,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         reloading = false;
       }
     },
+    check: usable,
     async close(): Promise<void> {
       if (closed) return;
       closed = true;

@@ -197,7 +197,7 @@ class PlaySession:
         """
         child = self._child
         if child is None or child.poll() is not None:
-            raise PlayError("the play session is not running")
+            raise self._fail("the play session is not running")
         self._stderr.truncate(0)  # the tail of an error is this generation's own
         self._note_tree()
         try:

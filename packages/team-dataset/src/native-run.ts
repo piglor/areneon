@@ -107,6 +107,9 @@ export function defaultRunHost(workers: number, run: { run_dir: string }, env: N
     warm: (first) => host.warm(first),
     // After a service that was lost in play the run is on Showdown: there is nothing to reload. If it were asked for a game all the same, that attempt fails again.
     begin: async (next) => (host.lost_in_play ? { handle: host.wave } : { handle: host.wave, served: await host.begin(next) }),
+    check: () => {
+      if (!host.lost_in_play) host.check();
+    },
     close: () => host.close(),
   };
 }
