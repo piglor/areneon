@@ -325,6 +325,22 @@ fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declin
         // The same Mega holding another ability than the candidate's is not.
         again.own[1] = mega("thickfat");
         assert_eq!(probe.shows(&again, &candidate), None);
+        // A state of a played battle: a contact move into Mummy gave both own actives that ability, the Mega and its partner. The
+        // partner alone is judged; the Mega's scenario has its forme's own ability back, so the request is not.
+        let mummies = |second: OwnMon| {
+            let mut state = input(own("emolga", "Emolga", "psychicseed", "mummy"));
+            state.own[1] = second;
+            state.own.push(own("torkoal", "Torkoal", "", "drought"));
+            (state.indices, state.observed) = (vec![0, 1], vec![TrapLevel::No, TrapLevel::Maybe]);
+            state
+        };
+        let mega = mummies(own("gyaradosmega", "Gyarados", "gyaradosite", "mummy"));
+        assert_eq!(probe.shows(&mega, &candidate), None);
+        let brought = mummies(own("gyarados", "Gyarados", "gyaradosite", "mummy"));
+        assert_eq!(
+            probe.shows(&brought, &candidate),
+            Some(vec![TrapLevel::Trapped, TrapLevel::Maybe])
+        );
         // The control: an ability the start leaves alone is judged.
         let plain = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
         assert!(probe.shows(&plain, &candidate).is_some());
