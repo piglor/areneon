@@ -41,6 +41,17 @@ def test_on_adds_wall_cpu_and_counts_per_name_and_take_forgets() -> None:
         stopwatch.disable()
 
 
+def test_a_mark_from_before_the_timers_were_on_adds_nothing() -> None:
+    stopwatch.disable()
+    mark = stopwatch.begin()
+    stopwatch.enable()
+    try:
+        stopwatch.end("x", mark)
+        assert stopwatch.snapshot() == {}
+    finally:
+        stopwatch.disable()
+
+
 def test_ms_rounds_down() -> None:
     assert stopwatch.ms(1_999_999) == 1
     assert stopwatch.ms(2_000_000) == 2
