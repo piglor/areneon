@@ -41,6 +41,7 @@ measured.
 | `USE_DRIVE` | `True` | keep each finished run in `MyDrive/areneon-speed-test`, so a later session goes on |
 | `MAX_HOURS` | `4.0` | nothing starts that would finish later than this; one hour after it the result so far is printed and the runtime is ended, once Drive has the results or has not answered for 20 minutes |
 | `PARALLEL_CHECKS` | `False` | the training loop runs a generation's check against Showdown and its re-score at the same time, not one after the other |
+| `CHECK_PROCESSES` | `1` | the training loop divides each of the two checks into this many parts and runs each part in its own process; more parts need more memory |
 | `DISCONNECT_AT_END` | `True` | end the runtime once the result is in Drive, so it stops costing units |
 
 ## What it plays
@@ -172,7 +173,8 @@ meanwhile, and check afterwards that it is disconnected.
 - `learner`: the two training generations. `seconds` has each phase (`play`, `load`, `train`, `seal`, `write`) and, for the
   second one, the whole `wall` time and the `waiting` no phase covers. `audit` is the full audit of a run's first
   generations and its milliseconds. `phases` and `play_phases` are the same generations phase by phase, with the GPU's use in
-  each. `load_seconds` splits the load into `validate`, `reduce` and `encode`: seconds added up over the load workers, so they
+  each. `cpu_percent` is the use of all processors
+  of the machine together in the same time, from 0 to 100, whatever ran on them. `load_seconds` splits the load into `validate`, `reduce` and `encode`: seconds added up over the load workers, so they
   can pass the load's own time. `gpu` is the GPU use meanwhile, with the inference service resident: mean and highest
   percent, highest memory. `memory` is what PyTorch had allocated and reserved at most, and what every process on the
   card held when the training ended. **The training seconds are no figure for a real run**: the learner takes its minibatches in
