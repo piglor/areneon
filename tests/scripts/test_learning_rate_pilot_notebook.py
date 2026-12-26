@@ -76,6 +76,11 @@ def test_the_defaults_train_one_setting_and_send_nothing_to_drive() -> None:
     assert _parameter("SETTING") in DECLARATION["variants"]
     for name in ("SECOND_SEED", "SMOKE_ONLY", "KEEP_PROGRESS_IN_DRIVE", "KEEP_RUNTIME"):
         assert _parameter(name) is False, name
+    assert _parameter("WITHOUT_BROWSER") is False
+    assert _parameter("GPU") == "L4" and "L4" in lp.PROFILES
+    for gpu in lp.PROFILES:
+        assert f'"{gpu}"' in _code()[0].splitlines()[3] and f'`"{gpu}"`' in DOC.read_text()
+    assert f"| `MICRO_BATCH` | `{_parameter('MICRO_BATCH')}` |" in DOC.read_text()
     assert _parameter("REPO") == "piglor/areneon"
     assert (_parameter("MAX_HOURS") + 1) * 60 == LAST_RESORT
     assert f"areneon/{lp.FILES}" in _code()[1], "where the logs are"
@@ -173,6 +178,7 @@ class Colab:
         self.tmp = tmp
         self.did: list[str] = []
         self.copies: bool | None = None
+        self.profiles: set[str] = set()
         self.timers: dict[int, tuple[float, Any]] = {}
         self.gpu = "NVIDIA L4, 23034"
         self.ram = 50.0
@@ -182,6 +188,7 @@ class Colab:
         #: Raised in place of the end of the smoke, or of the training after `trained` generations.
         self.stop_in_smoke: BaseException | None = None
         self.stop: BaseException | None = None
+        self.smoke_start_fails = False
         self.trained = 3
 
     def timer(self, seconds: float, call: Any) -> Any:
@@ -238,6 +245,13 @@ class Colab:
         smoke, generations = session.stage.smoke, session.stage.declaration["generations"]
         self.did.append("smoke" if smoke else f"play {run.key}")
         self.copies = session.copies
+        self.profiles.add(session.stage.profile)
+        if smoke:
+            sizes = [{"micro_batch": n, "fits": True, "enough": True} for n in (64, 128, 256)]
+            known = {"left_mib": None}  # as on a machine without a GPU
+            session.store.save(f"memory-{run.key}", {"sizes": [one | known for one in sizes]})
+        if smoke and self.smoke_start_fails:
+            session.store.save(f"failed-{run.key}", {"starts": [{"reason": "odd"}]})
         if (stop := self.stop_in_smoke if smoke else self.stop) is not None:
             log = session.stage.folder(run) / "loop.log"
             log.parent.mkdir(parents=True, exist_ok=True)
@@ -303,7 +317,8 @@ def _run_all(colab: Colab, space: dict[str, Any] | None = None, **changed: Any) 
     """Every code cell in order, as Run all does; no cell may raise. The same `space` is the same
     runtime once more. Drive's folder is `tmp/drive`."""
     space = {"HERE": colab.tmp} if space is None else space
-    for path in (st.NATIVE_PROFILE, lp.DECLARATION, DECLARATION["evaluation"]["teams"]):
+    read = (lp.DECLARATION, DECLARATION["evaluation"]["teams"], DECLARATION["template"])
+    for path in (*lp.PROFILES.values(), *read):
         copy = colab.tmp / "areneon" / path
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_text((ROOT / path).read_text())
@@ -325,6 +340,7 @@ def _said(capsys: pytest.CaptureFixture[str]) -> tuple[str, dict[str, Any]]:
 
 
 RUN = "rate-pilot-steady-6101"
+A100 = "NVIDIA A100-SXM4-40GB, 40960"
 IN_AN_HOUR = "THIS RUNTIME ENDS BY ITSELF IN 60 MINUTES, AT "
 COPY_IT = "COPY THE BLOCK ABOVE BEFORE YOU CLOSE THIS TAB."
 
@@ -366,6 +382,33 @@ def test_the_blocks_of_two_sessions_can_be_compared(
         paths[-1].write_text(text)
     assert lp.main(["compare", *map(str, paths)]) == 0
     assert "steady" in capsys.readouterr().out
+
+
+def test_an_a100_plays_with_its_own_settings_and_is_not_compared_with_an_l4(
+    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = []
+    for name, gpu, printed in (("steady", "L4", colab.gpu), ("rising", "A100", A100)):
+        colab.gpu, colab.profiles = printed, set()
+        _run_all(colab, SETTING=name, GPU=gpu)
+        text, block = _said(capsys)
+        assert block["finished"] is True and "stopped_by" not in block
+        assert colab.profiles == {lp.PROFILES[gpu]}, "the smoke and the training"
+        assert block["native_profile"] == Path(lp.PROFILES[gpu]).stem
+        assert [found["micro_batch"] for found in block["memory_check"]] == [64, 128, 256]
+        paths.append(tmp_path / f"{name}.txt")
+        paths[-1].write_text(text)
+    assert lp.main(["compare", *map(str, paths)]) != 0
+    assert "not made with the same native_profile" in capsys.readouterr().err
+
+
+def test_results_of_one_gpu_are_not_gone_on_with_on_another(
+    colab: Colab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _run_all(colab)
+    colab.gpu = A100
+    _run_all(colab, GPU="A100")
+    assert colab.did == ["install", "smoke", f"play {RUN}", "download"]
 
 
 def test_the_second_seed_is_another_run(colab: Colab, capsys: pytest.CaptureFixture[str]) -> None:
@@ -416,6 +459,9 @@ def test_with_the_switch_a_new_session_goes_on_from_drive(
     [
         ({"fetch_fails": True}, {}, "the pinned commit could not be fetched: CalledProcessError"),
         ({"gpu": "Tesla T4, 15360"}, {}, "made for an L4"),
+        ({"gpu": A100}, {}, "made for an L4"),
+        ({}, {"GPU": "A100"}, "made for an A100"),
+        ({}, {"GPU": "T4"}, "GPU is one of L4, A100"),
         ({"ram": 12.7}, {}, "main memory (GiB): this runtime has 12.7"),
         ({}, {"SETTING": "fast"}, "SETTING is one of steady, rising"),
         (
@@ -518,6 +564,68 @@ def test_outside_colab_a_stop_is_a_failure_of_the_program(
     with pytest.raises(SystemExit) as stop:
         _run_all(colab, SMOKE_ONLY=True)
     assert stop.value.code == 1 and colab.did == [] and colab.waiting() == []
+
+
+@pytest.mark.parametrize("in_colab", [True, False])
+def test_a_program_gets_files_and_an_exit_status_and_ends_the_machine_itself(
+    colab: Colab,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    in_colab: bool,
+) -> None:
+    if not in_colab:
+        monkeypatch.setitem(sys.modules, "google.colab", None)
+    colab.stop = lp.Refused("3 starts brought no generation")
+    with pytest.raises(SystemExit) as stop:
+        _run_all(colab, WITHOUT_BROWSER=True, MICRO_BATCH=256)
+    assert stop.value.code == 1
+    text, block = _said(capsys)
+    assert json.loads((tmp_path / "learning-rate-pilot.json").read_text()) == block
+    [kept] = block["files_kept"]
+    assert re.fullmatch(rf"pilot/{RUN}-[0-9a-f]{{8}}/loop\.log", kept)
+    assert block["micro_batch"] == 256 and (tmp_path / "pilot-results/evidence" / kept).is_file()
+    assert "download" not in colab.did and "end" not in colab.did and colab.waiting() == []
+    assert IN_AN_HOUR not in text
+    colab.stop = None
+    _run_all(colab, WITHOUT_BROWSER=True)  # another number does not go on with those results
+    assert colab.did == ["install", "smoke", f"play {RUN}"] and colab.waiting() == []
+    assert _said(capsys)[1]["finished"] is True
+
+
+def test_without_a_browser_a_hanging_training_still_gives_its_block(
+    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    colab.stop = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        _run_all(colab, WITHOUT_BROWSER=True)
+    assert colab.waiting() == [LAST_RESORT]
+    colab.fire()
+    assert "hours have passed" in _said(capsys)[1]["stopped_by"]
+    assert (tmp_path / "learning-rate-pilot.json").is_file() and colab.waiting() == []
+
+
+@pytest.mark.parametrize("only", [True, False])
+def test_a_smoke_start_that_was_made_good_still_stops_the_pilot(
+    colab: Colab, capsys: pytest.CaptureFixture[str], only: bool
+) -> None:
+    colab.smoke_start_fails = True
+    with pytest.raises(SystemExit) as stop:  # what a runner without a browser sees
+        _run_all(colab, WITHOUT_BROWSER=True, SMOKE_ONLY=only)
+    assert stop.value.code == 1 and colab.did == ["install", "smoke"], "nothing is trained"
+    block = _said(capsys)[1]
+    assert "1 of the smoke's starts failed" in block["stopped_by"] and "odd" in block["stopped_by"]
+    named = block["failed_starts" if only else "failed_smoke_starts"]
+    assert named == [{"reason": "odd"}]
+
+
+def test_drive_is_refused_without_a_browser(
+    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        _run_all(colab, WITHOUT_BROWSER=True, KEEP_PROGRESS_IN_DRIVE=True)
+    assert "Drive asks a person" in _said(capsys)[1]["stopped_by"]
+    assert colab.did == [] and not (tmp_path / "drive").exists()
 
 
 def test_ending_the_runtime_is_the_speed_tests_own_code() -> None:

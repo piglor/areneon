@@ -96,6 +96,105 @@ def test_the_cudnn_version_is_a_string(monkeypatch: pytest.MonkeyPatch) -> None:
     assert fp._cudnn_version() == "92400"
 
 
+# -- the processor: some numbers are computed on it, whatever the GPU ------------------------
+
+PROCESSOR = {
+    "instruction_sets": ["avx2", "fma"],
+    "model": "Example CPU",
+    "torch_capability": "AVX2",
+}
+CPUINFO = """processor\t: 0
+model name\t: Example CPU @ 2.00GHz
+flags\t\t: fpu hypervisor sse4_2 ssse3 fma avx512_vnni avx2 avx md_clear ibrs amx_tile f16c sse
+bugs\t\t: spectre_v1
+
+processor\t: 1
+model name\t: Another CPU
+flags\t\t: avx
+"""
+
+
+def test_the_processor_is_named_with_the_instruction_sets_that_change_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(torch.backends.cpu, "get_cpu_capability", lambda: "AVX512")
+    path = tmp_path / "cpuinfo"
+    path.write_text(CPUINFO)
+    # The kernel's own flags (a hypervisor, a mitigation) are not the processor's arithmetic.
+    assert fp.processor(path) == {
+        "model": "Example CPU @ 2.00GHz",
+        "instruction_sets": [
+            "amx_tile", "avx", "avx2", "avx512_vnni", "f16c", "fma", "sse", "sse4_2", "ssse3"
+        ],
+        "torch_capability": "AVX512",
+    }  # fmt: skip
+    path.write_text("processor\t: 0\nFeatures\t: fp asimd sve2 crc32 sme\n")
+    assert fp.processor(path)["model"] is None
+    assert fp.processor(path)["instruction_sets"] == ["asimd", "sme", "sve2"]
+    assert fp.processor(tmp_path / "missing") == {
+        "model": None,
+        "instruction_sets": [],
+        "torch_capability": "AVX512",
+    }
+
+
+def machine(mhz: str, microcode: str, cores: int, kernel_flags: str) -> str:
+    """/proc/cpuinfo of a machine with ``cores`` processors of one model."""
+    return "\n".join(
+        f"processor\t: {n}\n"
+        "model name\t: Example CPU @ 2.00GHz\n"
+        f"microcode\t: {microcode}\n"
+        f"cpu MHz\t\t: {mhz}\n"
+        f"siblings\t: {cores}\n"
+        f"cpu cores\t: {cores // 2}\n"
+        f"flags\t\t: fpu sse4_2 avx2 fma {kernel_flags}\n"
+        f"bogomips\t: {mhz}\n"
+        for n in range(cores)
+    )
+
+
+def test_two_machines_with_one_processor_are_one_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock, the microcode, the number of cores, the kernel's flags and the host's name are
+    not compared: a run that moves between equal machines keeps its environment."""
+    path = tmp_path / "cpuinfo"
+    path.write_text(machine("2200.152", "0x1", 12, "hypervisor md_clear"))
+    first = {**fp.fingerprint(HASH, PASSED), "processor": fp.processor(path)}
+    path.write_text(machine("3700.004", "0xffffffff", 4, "ibrs"))
+    monkeypatch.setattr("platform.node", lambda: "another-host")
+    monkeypatch.setattr("socket.gethostname", lambda: "another-host")
+    monkeypatch.setattr("os.cpu_count", lambda: 4)
+    second = {**fp.fingerprint(HASH, PASSED), "processor": fp.processor(path)}
+    assert first["processor"]["model"] == "Example CPU @ 2.00GHz"  # the test did read the file
+    assert fp.same_environment(first, second)
+
+
+def test_another_processor_is_another_environment() -> None:
+    a = fp.fingerprint(HASH, PASSED)
+    assert a["processor"] == fp.processor()
+    for change in (
+        {"model": "Another CPU"},
+        {"instruction_sets": ["avx"]},
+        {"torch_capability": "DEFAULT"},
+    ):
+        assert not fp.same_environment(a, {**a, "processor": {**a["processor"], **change}})
+
+
+def test_a_file_written_before_the_processor_was_named_is_read_as_another_environment(
+    tmp_path: Path,
+) -> None:
+    now = fp.fingerprint(HASH, PASSED)
+    before = {k: v for k, v in now.items() if k != "processor"}
+    path = tmp_path / fp.FINGERPRINT_FILE
+    path.write_bytes(jcs(before) + b"\n")
+    assert fp.read_fingerprint(path) == before
+    assert not fp.same_environment(now, before)
+    path.write_bytes(jcs({**now, "processor": {"model": "x"}}) + b"\n")
+    with pytest.raises(ValueError, match="exactly the fingerprint fields"):
+        fp.read_fingerprint(path)
+
+
 # -- ADR-034 §3: the optional service fields -------------------------------------------------
 
 IN_PROCESS_FIXTURE = (
@@ -112,6 +211,7 @@ def fixed_machine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(torch, "__version__", "0.0.0+fixture")
     monkeypatch.setattr(fp, "_package_version", lambda *names: None)
+    monkeypatch.setattr(fp, "processor", lambda: PROCESSOR)
     monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
 
 

@@ -1,0 +1,2095 @@
+{
+ "data_class": "synthetic",
+ "prior": "generator-matched.mixture-r-v1.a2eddd7d.json",
+ "config": "belief.v2.json",
+ "block_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+ "battles": [
+  {
+   "id": "a-replaced-terrain",
+   "teams": {
+    "p1": [
+     {
+      "name": "Pincurchin",
+      "species": "Pincurchin",
+      "item": "",
+      "ability": "Electric Surge",
+      "moves": [
+       "Calm Mind",
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Clefable",
+      "species": "Clefable",
+      "item": "",
+      "ability": "Magic Guard",
+      "moves": [
+       "Grassy Terrain",
+       "Calm Mind"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Milotic",
+      "species": "Milotic",
+      "item": "",
+      "ability": "Marvel Scale",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Florges",
+      "species": "Florges",
+      "item": "",
+      "ability": "Flower Veil",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Snorlax",
+      "species": "Snorlax",
+      "item": "",
+      "ability": "Thick Fat",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Corviknight",
+      "species": "Corviknight",
+      "item": "",
+      "ability": "Pressure",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     }
+    ]
+   },
+   "channels": {
+    "p1": {
+     "lines": [
+      "|gametype|doubles",
+      "|player|p1|p1||",
+      "|player|p2|p2||",
+      "|gen|9",
+      "|tier|[Gen 9 Champions] VGC 2026 Reg M-D",
+      "|rule|Species Clause: Limit one of each Pokemon",
+      "|rule|Item Clause: Limit 1 of each item",
+      "|clearpoke",
+      "|poke|p1|Pincurchin, L50, F|",
+      "|poke|p1|Clefable, L50, M|",
+      "|poke|p1|Milotic, L50, F|",
+      "|poke|p1|Florges, L50, F|",
+      "|poke|p1|Snorlax, L50, F|",
+      "|poke|p1|Corviknight, L50, F|",
+      "|poke|p2|Gengar, L50, M|",
+      "|poke|p2|Espeon, L50, M|",
+      "|poke|p2|Milotic, L50, F|",
+      "|poke|p2|Florges, L50, F|",
+      "|poke|p2|Snorlax, L50, F|",
+      "|poke|p2|Corviknight, L50, M|",
+      "|teampreview|4",
+      "|uhtml|otsrequest|<button name=\"send\" value=\"/acceptopenteamsheets\" class=\"button\" style=\"margin-right: 10px;\"><strong>Accept Open Team Sheets</strong></button><button name=\"send\" value=\"/rejectopenteamsheets\" class=\"button\" style=\"margin-top: 10px\"><strong>Deny Open Team Sheets</strong></button>",
+      "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Snorlax\",\"details\":\"Snorlax, L50, F\",\"condition\":\"235/235\",\"active\":false,\"stats\":{\"atk\":130,\"def\":85,\"spa\":85,\"spd\":130,\"spe\":50},\"moves\":[\"protect\"],\"baseAbility\":\"thickfat\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"thickfat\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Corviknight\",\"details\":\"Corviknight, L50, F\",\"condition\":\"173/173\",\"active\":false,\"stats\":{\"atk\":107,\"def\":125,\"spa\":73,\"spd\":105,\"spe\":87},\"moves\":[\"protect\"],\"baseAbility\":\"pressure\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"pressure\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|teamsize|p1|4",
+      "|teamsize|p2|4",
+      "|start",
+      "|uhtmlchange|otsrequest|",
+      "|switch|p1a: Pincurchin|Pincurchin, L50, F|123/123",
+      "|switch|p1b: Clefable|Clefable, L50, M|170/170",
+      "|switch|p2a: Gengar|Gengar, L50, M|100/100",
+      "|switch|p2b: Espeon|Espeon, L50, M|100/100",
+      "|-fieldstart|move: Electric Terrain|[from] ability: Electric Surge|[of] p1a: Pincurchin",
+      "|turn|1",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":12,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, M",
+      "|-mega|p2a: Gengar|Gengar|Gengarite",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Clefable|Grassy Terrain|p1b: Clefable",
+      "|-fieldstart|move: Grassy Terrain",
+      "|move|p1a: Pincurchin|Calm Mind|p1a: Pincurchin",
+      "|-boost|p1a: Pincurchin|spa|1",
+      "|-boost|p1a: Pincurchin|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|2",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p1a: Pincurchin|Calm Mind|p1a: Pincurchin",
+      "|-boost|p1a: Pincurchin|spa|1",
+      "|-boost|p1a: Pincurchin|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|3",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":18,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p1a: Pincurchin|Calm Mind|p1a: Pincurchin",
+      "|-boost|p1a: Pincurchin|spa|1",
+      "|-boost|p1a: Pincurchin|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|4",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":17,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":18,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p1a: Pincurchin|Calm Mind|p1a: Pincurchin",
+      "|-boost|p1a: Pincurchin|spa|1",
+      "|-boost|p1a: Pincurchin|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|5",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":16,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":17,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p1a: Pincurchin|Calm Mind|p1a: Pincurchin",
+      "|-boost|p1a: Pincurchin|spa|1",
+      "|-boost|p1a: Pincurchin|spd|1",
+      "|",
+      "|-fieldend|move: Grassy Terrain",
+      "|upkeep",
+      "|turn|6",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":15,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":16,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p1a: Pincurchin|Calm Mind|p1a: Pincurchin",
+      "|-boost|p1a: Pincurchin|spa|1",
+      "|-boost|p1a: Pincurchin|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|7",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":14,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":15,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Pincurchin\",\"details\":\"Pincurchin, L50, F\",\"condition\":\"123/123\",\"active\":true,\"stats\":{\"atk\":121,\"def\":115,\"spa\":111,\"spd\":105,\"spe\":35},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"electricsurge\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"electricsurge\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}"
+     ]
+    }
+   },
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "0dbaea9c17eb14e56173efd92ac0b18c6b9bcdfd68cf3390befcc050a9dcdddc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 34,
+       "sha256": "66415b536386cdd41f4283feb5b0014a6411019800fd34684c4755ce7a77a7d2",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 52,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 69,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 86,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 103,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 121,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 138,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a-terrain-that-ends",
+   "teams": {
+    "p1": [
+     {
+      "name": "Espeon",
+      "species": "Espeon",
+      "item": "",
+      "ability": "Synchronize",
+      "moves": [
+       "Calm Mind",
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Clefable",
+      "species": "Clefable",
+      "item": "",
+      "ability": "Magic Guard",
+      "moves": [
+       "Grassy Terrain",
+       "Calm Mind"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Milotic",
+      "species": "Milotic",
+      "item": "",
+      "ability": "Marvel Scale",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Florges",
+      "species": "Florges",
+      "item": "",
+      "ability": "Flower Veil",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Snorlax",
+      "species": "Snorlax",
+      "item": "",
+      "ability": "Thick Fat",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Corviknight",
+      "species": "Corviknight",
+      "item": "",
+      "ability": "Pressure",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     }
+    ]
+   },
+   "channels": {
+    "p1": {
+     "lines": [
+      "|gametype|doubles",
+      "|player|p1|p1||",
+      "|player|p2|p2||",
+      "|gen|9",
+      "|tier|[Gen 9 Champions] VGC 2026 Reg M-D",
+      "|rule|Species Clause: Limit one of each Pokemon",
+      "|rule|Item Clause: Limit 1 of each item",
+      "|clearpoke",
+      "|poke|p1|Espeon, L50, F|",
+      "|poke|p1|Clefable, L50, M|",
+      "|poke|p1|Milotic, L50, F|",
+      "|poke|p1|Florges, L50, F|",
+      "|poke|p1|Snorlax, L50, F|",
+      "|poke|p1|Corviknight, L50, F|",
+      "|poke|p2|Gengar, L50, M|",
+      "|poke|p2|Slowbro, L50, M|",
+      "|poke|p2|Milotic, L50, F|",
+      "|poke|p2|Florges, L50, F|",
+      "|poke|p2|Snorlax, L50, F|",
+      "|poke|p2|Corviknight, L50, M|",
+      "|teampreview|4",
+      "|uhtml|otsrequest|<button name=\"send\" value=\"/acceptopenteamsheets\" class=\"button\" style=\"margin-right: 10px;\"><strong>Accept Open Team Sheets</strong></button><button name=\"send\" value=\"/rejectopenteamsheets\" class=\"button\" style=\"margin-top: 10px\"><strong>Deny Open Team Sheets</strong></button>",
+      "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Espeon\",\"details\":\"Espeon, L50, F\",\"condition\":\"140/140\",\"active\":true,\"stats\":{\"atk\":85,\"def\":80,\"spa\":150,\"spd\":115,\"spe\":130},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"synchronize\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"synchronize\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Snorlax\",\"details\":\"Snorlax, L50, F\",\"condition\":\"235/235\",\"active\":false,\"stats\":{\"atk\":130,\"def\":85,\"spa\":85,\"spd\":130,\"spe\":50},\"moves\":[\"protect\"],\"baseAbility\":\"thickfat\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"thickfat\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Corviknight\",\"details\":\"Corviknight, L50, F\",\"condition\":\"173/173\",\"active\":false,\"stats\":{\"atk\":107,\"def\":125,\"spa\":73,\"spd\":105,\"spe\":87},\"moves\":[\"protect\"],\"baseAbility\":\"pressure\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"pressure\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|teamsize|p1|4",
+      "|teamsize|p2|4",
+      "|start",
+      "|uhtmlchange|otsrequest|",
+      "|switch|p1a: Espeon|Espeon, L50, F|140/140",
+      "|switch|p1b: Clefable|Clefable, L50, M|170/170",
+      "|switch|p2a: Gengar|Gengar, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, M|100/100",
+      "|turn|1",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":12,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Espeon\",\"details\":\"Espeon, L50, F\",\"condition\":\"140/140\",\"active\":true,\"stats\":{\"atk\":85,\"def\":80,\"spa\":150,\"spd\":115,\"spe\":130},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"synchronize\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"synchronize\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, M",
+      "|-mega|p2a: Gengar|Gengar|Gengarite",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Espeon|Calm Mind|p1a: Espeon",
+      "|-boost|p1a: Espeon|spa|1",
+      "|-boost|p1a: Espeon|spd|1",
+      "|move|p1b: Clefable|Grassy Terrain|p1b: Clefable",
+      "|-fieldstart|move: Grassy Terrain",
+      "|move|p2b: Slowbro|Calm Mind|p2b: Slowbro",
+      "|-boost|p2b: Slowbro|spa|1",
+      "|-boost|p2b: Slowbro|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|2",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Espeon\",\"details\":\"Espeon, L50, F\",\"condition\":\"140/140\",\"active\":true,\"stats\":{\"atk\":85,\"def\":80,\"spa\":150,\"spd\":115,\"spe\":130},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"synchronize\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"synchronize\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Espeon|Calm Mind|p1a: Espeon",
+      "|-boost|p1a: Espeon|spa|1",
+      "|-boost|p1a: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p2b: Slowbro|Calm Mind|p2b: Slowbro",
+      "|-boost|p2b: Slowbro|spa|1",
+      "|-boost|p2b: Slowbro|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|3",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":18,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Espeon\",\"details\":\"Espeon, L50, F\",\"condition\":\"140/140\",\"active\":true,\"stats\":{\"atk\":85,\"def\":80,\"spa\":150,\"spd\":115,\"spe\":130},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"synchronize\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"synchronize\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Espeon|Calm Mind|p1a: Espeon",
+      "|-boost|p1a: Espeon|spa|1",
+      "|-boost|p1a: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p2b: Slowbro|Calm Mind|p2b: Slowbro",
+      "|-boost|p2b: Slowbro|spa|1",
+      "|-boost|p2b: Slowbro|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|4",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":17,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":18,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Espeon\",\"details\":\"Espeon, L50, F\",\"condition\":\"140/140\",\"active\":true,\"stats\":{\"atk\":85,\"def\":80,\"spa\":150,\"spd\":115,\"spe\":130},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"synchronize\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"synchronize\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Espeon|Calm Mind|p1a: Espeon",
+      "|-boost|p1a: Espeon|spa|1",
+      "|-boost|p1a: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p2b: Slowbro|Calm Mind|p2b: Slowbro",
+      "|-boost|p2b: Slowbro|spa|1",
+      "|-boost|p2b: Slowbro|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|5",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":16,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":17,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Espeon\",\"details\":\"Espeon, L50, F\",\"condition\":\"140/140\",\"active\":true,\"stats\":{\"atk\":85,\"def\":80,\"spa\":150,\"spd\":115,\"spe\":130},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"synchronize\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"synchronize\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Espeon|Calm Mind|p1a: Espeon",
+      "|-boost|p1a: Espeon|spa|1",
+      "|-boost|p1a: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p2b: Slowbro|Calm Mind|p2b: Slowbro",
+      "|-boost|p2b: Slowbro|spa|1",
+      "|-boost|p2b: Slowbro|spd|1",
+      "|",
+      "|-fieldend|move: Grassy Terrain",
+      "|upkeep",
+      "|turn|6",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":15,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Grassy Terrain\",\"id\":\"grassyterrain\",\"pp\":11,\"maxpp\":12,\"target\":\"all\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":16,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Espeon\",\"details\":\"Espeon, L50, F\",\"condition\":\"140/140\",\"active\":true,\"stats\":{\"atk\":85,\"def\":80,\"spa\":150,\"spd\":115,\"spe\":130},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"synchronize\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"synchronize\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"grassyterrain\",\"calmmind\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}"
+     ]
+    }
+   },
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "8bac0c2637eb3b7041b9835bb1264c564fa182a2d52392ba6fd775d8c490f111",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "85f69cb903b2aad4c53170ada9dc813a4f31416d558519255397ffcce2fcd0f9",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0,
+          0
+         ],
+         "slowbro|oblivious|": [
+          0,
+          0
+         ],
+         "slowbro|owntempo|": [
+          0,
+          0
+         ],
+         "slowbro|regenerator|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 51,
+       "sha256": "5125811ef37e4c12ccc6cdf53087da04e4cad4d88c0b47fd5e42fdd822beae3e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 68,
+       "sha256": "5125811ef37e4c12ccc6cdf53087da04e4cad4d88c0b47fd5e42fdd822beae3e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 85,
+       "sha256": "5125811ef37e4c12ccc6cdf53087da04e4cad4d88c0b47fd5e42fdd822beae3e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 102,
+       "sha256": "5125811ef37e4c12ccc6cdf53087da04e4cad4d88c0b47fd5e42fdd822beae3e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 120,
+       "sha256": "5125811ef37e4c12ccc6cdf53087da04e4cad4d88c0b47fd5e42fdd822beae3e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         1
+        ],
+        "shows": {
+         "gengarmega|shadowtag|gengarite": [
+          1
+         ],
+         "slowbro|oblivious|": [
+          0
+         ],
+         "slowbro|owntempo|": [
+          0
+         ],
+         "slowbro|regenerator|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a-used-stockpile",
+   "teams": {
+    "p1": [
+     {
+      "name": "Clefable",
+      "species": "Clefable",
+      "item": "",
+      "ability": "Magic Guard",
+      "moves": [
+       "Calm Mind",
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Arbok",
+      "species": "Arbok",
+      "item": "",
+      "ability": "Shed Skin",
+      "moves": [
+       "Stockpile",
+       "Swallow",
+       "Coil"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Milotic",
+      "species": "Milotic",
+      "item": "",
+      "ability": "Marvel Scale",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Florges",
+      "species": "Florges",
+      "item": "",
+      "ability": "Flower Veil",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Snorlax",
+      "species": "Snorlax",
+      "item": "",
+      "ability": "Thick Fat",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Corviknight",
+      "species": "Corviknight",
+      "item": "",
+      "ability": "Pressure",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     }
+    ]
+   },
+   "channels": {
+    "p1": {
+     "lines": [
+      "|gametype|doubles",
+      "|player|p1|p1||",
+      "|player|p2|p2||",
+      "|gen|9",
+      "|tier|[Gen 9 Champions] VGC 2026 Reg M-D",
+      "|rule|Species Clause: Limit one of each Pokemon",
+      "|rule|Item Clause: Limit 1 of each item",
+      "|clearpoke",
+      "|poke|p1|Clefable, L50, F|",
+      "|poke|p1|Arbok, L50, M|",
+      "|poke|p1|Milotic, L50, F|",
+      "|poke|p1|Florges, L50, F|",
+      "|poke|p1|Snorlax, L50, F|",
+      "|poke|p1|Corviknight, L50, F|",
+      "|poke|p2|Gengar, L50, M|",
+      "|poke|p2|Espeon, L50, M|",
+      "|poke|p2|Milotic, L50, F|",
+      "|poke|p2|Florges, L50, F|",
+      "|poke|p2|Snorlax, L50, F|",
+      "|poke|p2|Corviknight, L50, M|",
+      "|teampreview|4",
+      "|uhtml|otsrequest|<button name=\"send\" value=\"/acceptopenteamsheets\" class=\"button\" style=\"margin-right: 10px;\"><strong>Accept Open Team Sheets</strong></button><button name=\"send\" value=\"/rejectopenteamsheets\" class=\"button\" style=\"margin-top: 10px\"><strong>Deny Open Team Sheets</strong></button>",
+      "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Arbok\",\"details\":\"Arbok, L50, M\",\"condition\":\"135/135\",\"active\":true,\"stats\":{\"atk\":115,\"def\":89,\"spa\":85,\"spd\":99,\"spe\":100},\"moves\":[\"stockpile\",\"swallow\",\"coil\"],\"baseAbility\":\"shedskin\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"shedskin\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Snorlax\",\"details\":\"Snorlax, L50, F\",\"condition\":\"235/235\",\"active\":false,\"stats\":{\"atk\":130,\"def\":85,\"spa\":85,\"spd\":130,\"spe\":50},\"moves\":[\"protect\"],\"baseAbility\":\"thickfat\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"thickfat\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Corviknight\",\"details\":\"Corviknight, L50, F\",\"condition\":\"173/173\",\"active\":false,\"stats\":{\"atk\":107,\"def\":125,\"spa\":73,\"spd\":105,\"spe\":87},\"moves\":[\"protect\"],\"baseAbility\":\"pressure\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"pressure\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|teamsize|p1|4",
+      "|teamsize|p2|4",
+      "|start",
+      "|uhtmlchange|otsrequest|",
+      "|switch|p1a: Clefable|Clefable, L50, F|170/170",
+      "|switch|p1b: Arbok|Arbok, L50, M|135/135",
+      "|switch|p2a: Gengar|Gengar, L50, M|100/100",
+      "|switch|p2b: Espeon|Espeon, L50, M|100/100",
+      "|turn|1",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Stockpile\",\"id\":\"stockpile\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Swallow\",\"id\":\"swallow\",\"pp\":12,\"maxpp\":12,\"target\":\"self\",\"disabled\":false},{\"move\":\"Coil\",\"id\":\"coil\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Arbok\",\"details\":\"Arbok, L50, M\",\"condition\":\"135/135\",\"active\":true,\"stats\":{\"atk\":115,\"def\":89,\"spa\":85,\"spd\":99,\"spe\":100},\"moves\":[\"stockpile\",\"swallow\",\"coil\"],\"baseAbility\":\"shedskin\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"shedskin\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Arbok|Coil|p1b: Arbok",
+      "|-boost|p1b: Arbok|atk|1",
+      "|-boost|p1b: Arbok|def|1",
+      "|-boost|p1b: Arbok|accuracy|1",
+      "|move|p1a: Clefable|Calm Mind|p1a: Clefable",
+      "|-boost|p1a: Clefable|spa|1",
+      "|-boost|p1a: Clefable|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|2",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Stockpile\",\"id\":\"stockpile\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Swallow\",\"id\":\"swallow\",\"pp\":12,\"maxpp\":12,\"target\":\"self\",\"disabled\":false},{\"move\":\"Coil\",\"id\":\"coil\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Arbok\",\"details\":\"Arbok, L50, M\",\"condition\":\"135/135\",\"active\":true,\"stats\":{\"atk\":115,\"def\":89,\"spa\":85,\"spd\":99,\"spe\":100},\"moves\":[\"stockpile\",\"swallow\",\"coil\"],\"baseAbility\":\"shedskin\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"shedskin\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Arbok|Stockpile|p1b: Arbok",
+      "|-start|p1b: Arbok|stockpile1",
+      "|-boost|p1b: Arbok|def|1",
+      "|-boost|p1b: Arbok|spd|1",
+      "|move|p1a: Clefable|Calm Mind|p1a: Clefable",
+      "|-boost|p1a: Clefable|spa|1",
+      "|-boost|p1a: Clefable|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|3",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":18,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Stockpile\",\"id\":\"stockpile\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Swallow\",\"id\":\"swallow\",\"pp\":12,\"maxpp\":12,\"target\":\"self\",\"disabled\":false},{\"move\":\"Coil\",\"id\":\"coil\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Arbok\",\"details\":\"Arbok, L50, M\",\"condition\":\"135/135\",\"active\":true,\"stats\":{\"atk\":115,\"def\":89,\"spa\":85,\"spd\":99,\"spe\":100},\"moves\":[\"stockpile\",\"swallow\",\"coil\"],\"baseAbility\":\"shedskin\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"shedskin\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Arbok|Swallow|p1b: Arbok",
+      "|-fail|p1b: Arbok|heal",
+      "|-unboost|p1b: Arbok|def|1",
+      "|-unboost|p1b: Arbok|spd|1",
+      "|-end|p1b: Arbok|Stockpile",
+      "|move|p1a: Clefable|Calm Mind|p1a: Clefable",
+      "|-boost|p1a: Clefable|spa|1",
+      "|-boost|p1a: Clefable|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|4",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":17,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Stockpile\",\"id\":\"stockpile\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Swallow\",\"id\":\"swallow\",\"pp\":11,\"maxpp\":12,\"target\":\"self\",\"disabled\":false},{\"move\":\"Coil\",\"id\":\"coil\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Arbok\",\"details\":\"Arbok, L50, M\",\"condition\":\"135/135\",\"active\":true,\"stats\":{\"atk\":115,\"def\":89,\"spa\":85,\"spd\":99,\"spe\":100},\"moves\":[\"stockpile\",\"swallow\",\"coil\"],\"baseAbility\":\"shedskin\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"shedskin\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, M",
+      "|-mega|p2a: Gengar|Gengar|Gengarite",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Arbok|Coil|p1b: Arbok",
+      "|-boost|p1b: Arbok|atk|1",
+      "|-boost|p1b: Arbok|def|1",
+      "|-boost|p1b: Arbok|accuracy|1",
+      "|move|p1a: Clefable|Calm Mind|p1a: Clefable",
+      "|-boost|p1a: Clefable|spa|1",
+      "|-boost|p1a: Clefable|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|5",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":16,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Stockpile\",\"id\":\"stockpile\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Swallow\",\"id\":\"swallow\",\"pp\":11,\"maxpp\":12,\"target\":\"self\",\"disabled\":false},{\"move\":\"Coil\",\"id\":\"coil\",\"pp\":18,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Arbok\",\"details\":\"Arbok, L50, M\",\"condition\":\"135/135\",\"active\":true,\"stats\":{\"atk\":115,\"def\":89,\"spa\":85,\"spd\":99,\"spe\":100},\"moves\":[\"stockpile\",\"swallow\",\"coil\"],\"baseAbility\":\"shedskin\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"shedskin\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}"
+     ]
+    }
+   },
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "0dbaea9c17eb14e56173efd92ac0b18c6b9bcdfd68cf3390befcc050a9dcdddc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "66415b536386cdd41f4283feb5b0014a6411019800fd34684c4755ce7a77a7d2",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0,
+          0
+         ],
+         "espeon|magicbounce|": [
+          0,
+          0
+         ],
+         "espeon|synchronize|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 51,
+       "sha256": "6309b89ee88934497417e0cbd1e0f2634017dbeb54dc41f1be628c436a91b467",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0,
+          0
+         ],
+         "espeon|magicbounce|": [
+          0,
+          0
+         ],
+         "espeon|synchronize|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 69,
+       "sha256": "6309b89ee88934497417e0cbd1e0f2634017dbeb54dc41f1be628c436a91b467",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0
+         ],
+         "espeon|magicbounce|": [
+          0
+         ],
+         "espeon|synchronize|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 88,
+       "sha256": "6309b89ee88934497417e0cbd1e0f2634017dbeb54dc41f1be628c436a91b467",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0
+         ],
+         "espeon|magicbounce|": [
+          0
+         ],
+         "espeon|synchronize|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 108,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "an-own-forme-the-weather-changes",
+   "teams": {
+    "p1": [
+     {
+      "name": "Castform",
+      "species": "Castform",
+      "item": "",
+      "ability": "Forecast",
+      "moves": [
+       "Calm Mind",
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Clefable",
+      "species": "Clefable",
+      "item": "",
+      "ability": "Magic Guard",
+      "moves": [
+       "Calm Mind",
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Milotic",
+      "species": "Milotic",
+      "item": "",
+      "ability": "Marvel Scale",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Florges",
+      "species": "Florges",
+      "item": "",
+      "ability": "Flower Veil",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Snorlax",
+      "species": "Snorlax",
+      "item": "",
+      "ability": "Thick Fat",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Corviknight",
+      "species": "Corviknight",
+      "item": "",
+      "ability": "Pressure",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     }
+    ]
+   },
+   "channels": {
+    "p1": {
+     "lines": [
+      "|gametype|doubles",
+      "|player|p1|p1||",
+      "|player|p2|p2||",
+      "|gen|9",
+      "|tier|[Gen 9 Champions] VGC 2026 Reg M-D",
+      "|rule|Species Clause: Limit one of each Pokemon",
+      "|rule|Item Clause: Limit 1 of each item",
+      "|clearpoke",
+      "|poke|p1|Castform, L50, F|",
+      "|poke|p1|Clefable, L50, M|",
+      "|poke|p1|Milotic, L50, F|",
+      "|poke|p1|Florges, L50, F|",
+      "|poke|p1|Snorlax, L50, F|",
+      "|poke|p1|Corviknight, L50, F|",
+      "|poke|p2|Gengar, L50, M|",
+      "|poke|p2|Torkoal, L50, M|",
+      "|poke|p2|Milotic, L50, F|",
+      "|poke|p2|Florges, L50, F|",
+      "|poke|p2|Snorlax, L50, F|",
+      "|poke|p2|Corviknight, L50, M|",
+      "|teampreview|4",
+      "|uhtml|otsrequest|<button name=\"send\" value=\"/acceptopenteamsheets\" class=\"button\" style=\"margin-right: 10px;\"><strong>Accept Open Team Sheets</strong></button><button name=\"send\" value=\"/rejectopenteamsheets\" class=\"button\" style=\"margin-top: 10px\"><strong>Deny Open Team Sheets</strong></button>",
+      "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Castform\",\"details\":\"Castform, L50, F\",\"condition\":\"145/145\",\"active\":true,\"stats\":{\"atk\":90,\"def\":90,\"spa\":90,\"spd\":90,\"spe\":90},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"forecast\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"forecast\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Snorlax\",\"details\":\"Snorlax, L50, F\",\"condition\":\"235/235\",\"active\":false,\"stats\":{\"atk\":130,\"def\":85,\"spa\":85,\"spd\":130,\"spe\":50},\"moves\":[\"protect\"],\"baseAbility\":\"thickfat\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"thickfat\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Corviknight\",\"details\":\"Corviknight, L50, F\",\"condition\":\"173/173\",\"active\":false,\"stats\":{\"atk\":107,\"def\":125,\"spa\":73,\"spd\":105,\"spe\":87},\"moves\":[\"protect\"],\"baseAbility\":\"pressure\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"pressure\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|teamsize|p1|4",
+      "|teamsize|p2|4",
+      "|start",
+      "|uhtmlchange|otsrequest|",
+      "|switch|p1a: Castform|Castform, L50, F|145/145",
+      "|switch|p1b: Clefable|Clefable, L50, M|170/170",
+      "|switch|p2a: Gengar|Gengar, L50, M|100/100",
+      "|switch|p2b: Torkoal|Torkoal, L50, M|100/100",
+      "|turn|1",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Castform\",\"details\":\"Castform, L50, F\",\"condition\":\"145/145\",\"active\":true,\"stats\":{\"atk\":90,\"def\":90,\"spa\":90,\"spd\":90,\"spe\":90},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"forecast\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"forecast\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, M",
+      "|-mega|p2a: Gengar|Gengar|Gengarite",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Castform|Calm Mind|p1a: Castform",
+      "|-boost|p1a: Castform|spa|1",
+      "|-boost|p1a: Castform|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p2b: Torkoal|Calm Mind|p2b: Torkoal",
+      "|-boost|p2b: Torkoal|spa|1",
+      "|-boost|p2b: Torkoal|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|2",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Castform\",\"details\":\"Castform, L50, F\",\"condition\":\"145/145\",\"active\":true,\"stats\":{\"atk\":90,\"def\":90,\"spa\":90,\"spd\":90,\"spe\":90},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"forecast\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"forecast\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}"
+     ]
+    }
+   },
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "08c3305717c5ba42af8bda6eb84318f7ec9351f558d64221f9d5b1007791205e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "55bcdbd677618a7f38f1f79ba2581f52212ac7d41b1ba9b00691645208d4b92d",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0,
+          0
+         ],
+         "torkoal|drought|": [
+          0,
+          0
+         ],
+         "torkoal|shellarmor|": [
+          0,
+          0
+         ],
+         "torkoal|whitesmoke|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 52,
+       "sha256": "686688bdf829edbfa1460bef6519d9b94eb227149411c600840efd997e6d55b0",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         1
+        ],
+        "shows": {
+         "gengarmega|shadowtag|gengarite": [
+          1
+         ],
+         "torkoal|drought|": [
+          1
+         ],
+         "torkoal|shellarmor|": [
+          0
+         ],
+         "torkoal|whitesmoke|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "an-ability-that-stays",
+   "teams": {
+    "p1": [
+     {
+      "name": "Greninja",
+      "species": "Greninja-Bond",
+      "item": "",
+      "ability": "Battle Bond",
+      "moves": [
+       "Protect",
+       "Calm Mind"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Clefable",
+      "species": "Clefable",
+      "item": "",
+      "ability": "Magic Guard",
+      "moves": [
+       "Calm Mind",
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Milotic",
+      "species": "Milotic",
+      "item": "",
+      "ability": "Marvel Scale",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Florges",
+      "species": "Florges",
+      "item": "",
+      "ability": "Flower Veil",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Snorlax",
+      "species": "Snorlax",
+      "item": "",
+      "ability": "Thick Fat",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Corviknight",
+      "species": "Corviknight",
+      "item": "",
+      "ability": "Pressure",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     }
+    ]
+   },
+   "channels": {
+    "p1": {
+     "lines": [
+      "|gametype|doubles",
+      "|player|p1|p1||",
+      "|player|p2|p2||",
+      "|gen|9",
+      "|tier|[Gen 9 Champions] VGC 2026 Reg M-D",
+      "|rule|Species Clause: Limit one of each Pokemon",
+      "|rule|Item Clause: Limit 1 of each item",
+      "|clearpoke",
+      "|poke|p1|Greninja, L50, M|",
+      "|poke|p1|Clefable, L50, F|",
+      "|poke|p1|Milotic, L50, M|",
+      "|poke|p1|Florges, L50, F|",
+      "|poke|p1|Snorlax, L50, F|",
+      "|poke|p1|Corviknight, L50, F|",
+      "|poke|p2|Gengar, L50, F|",
+      "|poke|p2|Espeon, L50, M|",
+      "|poke|p2|Milotic, L50, M|",
+      "|poke|p2|Florges, L50, F|",
+      "|poke|p2|Snorlax, L50, F|",
+      "|poke|p2|Corviknight, L50, F|",
+      "|teampreview|4",
+      "|uhtml|otsrequest|<button name=\"send\" value=\"/acceptopenteamsheets\" class=\"button\" style=\"margin-right: 10px;\"><strong>Accept Open Team Sheets</strong></button><button name=\"send\" value=\"/rejectopenteamsheets\" class=\"button\" style=\"margin-top: 10px\"><strong>Deny Open Team Sheets</strong></button>",
+      "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Greninja\",\"details\":\"Greninja, L50, M\",\"condition\":\"147/147\",\"active\":true,\"stats\":{\"atk\":115,\"def\":87,\"spa\":123,\"spd\":91,\"spe\":142},\"moves\":[\"protect\",\"calmmind\"],\"baseAbility\":\"battlebond\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"battlebond\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, M\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Snorlax\",\"details\":\"Snorlax, L50, F\",\"condition\":\"235/235\",\"active\":false,\"stats\":{\"atk\":130,\"def\":85,\"spa\":85,\"spd\":130,\"spe\":50},\"moves\":[\"protect\"],\"baseAbility\":\"thickfat\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"thickfat\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Corviknight\",\"details\":\"Corviknight, L50, F\",\"condition\":\"173/173\",\"active\":false,\"stats\":{\"atk\":107,\"def\":125,\"spa\":73,\"spd\":105,\"spe\":87},\"moves\":[\"protect\"],\"baseAbility\":\"pressure\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"pressure\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|teamsize|p1|4",
+      "|teamsize|p2|4",
+      "|start",
+      "|uhtmlchange|otsrequest|",
+      "|switch|p1a: Greninja|Greninja, L50, M|147/147",
+      "|switch|p1b: Clefable|Clefable, L50, F|170/170",
+      "|switch|p2a: Gengar|Gengar, L50, F|100/100",
+      "|switch|p2b: Espeon|Espeon, L50, M|100/100",
+      "|turn|1",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}]},{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Greninja\",\"details\":\"Greninja, L50, M\",\"condition\":\"147/147\",\"active\":true,\"stats\":{\"atk\":115,\"def\":87,\"spa\":123,\"spd\":91,\"spe\":142},\"moves\":[\"protect\",\"calmmind\"],\"baseAbility\":\"battlebond\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"battlebond\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, M\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, F",
+      "|-mega|p2a: Gengar|Gengar|Gengarite",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Greninja|Calm Mind|p1a: Greninja",
+      "|-boost|p1a: Greninja|spa|1",
+      "|-boost|p1a: Greninja|spd|1",
+      "|move|p2b: Espeon|Calm Mind|p2b: Espeon",
+      "|-boost|p2b: Espeon|spa|1",
+      "|-boost|p2b: Espeon|spd|1",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|2",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false},{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Greninja\",\"details\":\"Greninja, L50, M\",\"condition\":\"147/147\",\"active\":true,\"stats\":{\"atk\":115,\"def\":87,\"spa\":123,\"spd\":91,\"spe\":142},\"moves\":[\"protect\",\"calmmind\"],\"baseAbility\":\"battlebond\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"battlebond\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, M\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}"
+     ]
+    }
+   },
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "0dbaea9c17eb14e56173efd92ac0b18c6b9bcdfd68cf3390befcc050a9dcdddc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "66415b536386cdd41f4283feb5b0014a6411019800fd34684c4755ce7a77a7d2",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0,
+          0
+         ],
+         "espeon|magicbounce|": [
+          0,
+          0
+         ],
+         "espeon|synchronize|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 52,
+       "sha256": "15b620a0d85d92c6dcb645484effb3836c554ef65bc68144c46ab82e194b400b",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         1
+        ],
+        "shows": {
+         "gengarmega|shadowtag|gengarite": [
+          1
+         ],
+         "espeon|magicbounce|": [
+          0
+         ],
+         "espeon|synchronize|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "an-own-mega-with-another-ability",
+   "teams": {
+    "p1": [
+     {
+      "name": "Gyarados",
+      "species": "Gyarados",
+      "item": "Gyaradosite",
+      "ability": "Intimidate",
+      "moves": [
+       "Crunch"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Clefable",
+      "species": "Clefable",
+      "item": "",
+      "ability": "Magic Guard",
+      "moves": [
+       "Calm Mind",
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Milotic",
+      "species": "Milotic",
+      "item": "",
+      "ability": "Marvel Scale",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Florges",
+      "species": "Florges",
+      "item": "",
+      "ability": "Flower Veil",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Snorlax",
+      "species": "Snorlax",
+      "item": "",
+      "ability": "Thick Fat",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     },
+     {
+      "name": "Corviknight",
+      "species": "Corviknight",
+      "item": "",
+      "ability": "Pressure",
+      "moves": [
+       "Protect"
+      ],
+      "nature": "Serious",
+      "gender": "",
+      "evs": {
+       "hp": 0,
+       "atk": 0,
+       "def": 0,
+       "spa": 0,
+       "spd": 0,
+       "spe": 0
+      },
+      "ivs": {
+       "hp": 31,
+       "atk": 31,
+       "def": 31,
+       "spa": 31,
+       "spd": 31,
+       "spe": 31
+      },
+      "level": 50
+     }
+    ]
+   },
+   "channels": {
+    "p1": {
+     "lines": [
+      "|gametype|doubles",
+      "|player|p1|p1||",
+      "|player|p2|p2||",
+      "|gen|9",
+      "|tier|[Gen 9 Champions] VGC 2026 Reg M-D",
+      "|rule|Species Clause: Limit one of each Pokemon",
+      "|rule|Item Clause: Limit 1 of each item",
+      "|clearpoke",
+      "|poke|p1|Gyarados, L50, F|",
+      "|poke|p1|Clefable, L50, M|",
+      "|poke|p1|Milotic, L50, F|",
+      "|poke|p1|Florges, L50, F|",
+      "|poke|p1|Snorlax, L50, F|",
+      "|poke|p1|Corviknight, L50, F|",
+      "|poke|p2|Gengar, L50, M|",
+      "|poke|p2|Cofagrigus, L50, M|",
+      "|poke|p2|Milotic, L50, F|",
+      "|poke|p2|Florges, L50, F|",
+      "|poke|p2|Snorlax, L50, F|",
+      "|poke|p2|Corviknight, L50, M|",
+      "|teampreview|4",
+      "|uhtml|otsrequest|<button name=\"send\" value=\"/acceptopenteamsheets\" class=\"button\" style=\"margin-right: 10px;\"><strong>Accept Open Team Sheets</strong></button><button name=\"send\" value=\"/rejectopenteamsheets\" class=\"button\" style=\"margin-top: 10px\"><strong>Deny Open Team Sheets</strong></button>",
+      "|request|{\"teamPreview\":true,\"maxChosenTeamSize\":4,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gyarados\",\"details\":\"Gyarados, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":145,\"def\":99,\"spa\":80,\"spd\":120,\"spe\":101},\"moves\":[\"crunch\"],\"baseAbility\":\"intimidate\",\"item\":\"gyaradosite\",\"pokeball\":\"pokeball\",\"ability\":\"intimidate\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Snorlax\",\"details\":\"Snorlax, L50, F\",\"condition\":\"235/235\",\"active\":false,\"stats\":{\"atk\":130,\"def\":85,\"spa\":85,\"spd\":130,\"spe\":50},\"moves\":[\"protect\"],\"baseAbility\":\"thickfat\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"thickfat\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Corviknight\",\"details\":\"Corviknight, L50, F\",\"condition\":\"173/173\",\"active\":false,\"stats\":{\"atk\":107,\"def\":125,\"spa\":73,\"spd\":105,\"spe\":87},\"moves\":[\"protect\"],\"baseAbility\":\"pressure\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"pressure\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|teamsize|p1|4",
+      "|teamsize|p2|4",
+      "|start",
+      "|uhtmlchange|otsrequest|",
+      "|switch|p1a: Gyarados|Gyarados, L50, F|170/170",
+      "|switch|p1b: Clefable|Clefable, L50, M|170/170",
+      "|switch|p2a: Gengar|Gengar, L50, M|100/100",
+      "|switch|p2b: Cofagrigus|Cofagrigus, L50, M|100/100",
+      "|-ability|p1a: Gyarados|Intimidate|boost",
+      "|-unboost|p2a: Gengar|atk|1",
+      "|-unboost|p2b: Cofagrigus|atk|1",
+      "|turn|1",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Crunch\",\"id\":\"crunch\",\"pp\":16,\"maxpp\":16,\"target\":\"normal\",\"disabled\":false}],\"canMegaEvo\":true},{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":20,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}]}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gyarados\",\"details\":\"Gyarados, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":145,\"def\":99,\"spa\":80,\"spd\":120,\"spe\":101},\"moves\":[\"crunch\"],\"baseAbility\":\"intimidate\",\"item\":\"gyaradosite\",\"pokeball\":\"pokeball\",\"ability\":\"intimidate\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, M",
+      "|-mega|p2a: Gengar|Gengar|Gengarite",
+      "|detailschange|p1a: Gyarados|Gyarados-Mega, L50, F",
+      "|-mega|p1a: Gyarados|Gyarados|Gyaradosite",
+      "|-ability|p1a: Gyarados|Mold Breaker",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Gyarados|Crunch|p2b: Cofagrigus",
+      "|-supereffective|p2b: Cofagrigus|1",
+      "|-damage|p2b: Cofagrigus|17/100",
+      "|-activate|p2b: Cofagrigus|ability: Mummy|p1a: Gyarados|[ability] Mold Breaker",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|move|p2b: Cofagrigus|Calm Mind|p2b: Cofagrigus",
+      "|-boost|p2b: Cofagrigus|spa|1",
+      "|-boost|p2b: Cofagrigus|spd|1",
+      "|",
+      "|upkeep",
+      "|turn|2",
+      "|request|{\"active\":[{\"moves\":[{\"move\":\"Crunch\",\"id\":\"crunch\",\"pp\":15,\"maxpp\":16,\"target\":\"normal\",\"disabled\":false}],\"trapped\":true},{\"moves\":[{\"move\":\"Calm Mind\",\"id\":\"calmmind\",\"pp\":19,\"maxpp\":20,\"target\":\"self\",\"disabled\":false},{\"move\":\"Protect\",\"id\":\"protect\",\"pp\":8,\"maxpp\":8,\"target\":\"self\",\"disabled\":false}],\"maybeTrapped\":true}],\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gyarados\",\"details\":\"Gyarados-Mega, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":175,\"def\":129,\"spa\":90,\"spd\":150,\"spe\":101},\"moves\":[\"crunch\"],\"baseAbility\":\"moldbreaker\",\"item\":\"gyaradosite\",\"pokeball\":\"pokeball\",\"ability\":\"mummy\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}",
+      "|",
+      "|move|p2a: Gengar|Calm Mind|p2a: Gengar",
+      "|-boost|p2a: Gengar|spa|1",
+      "|-boost|p2a: Gengar|spd|1",
+      "|move|p1a: Gyarados|Crunch|p2b: Cofagrigus",
+      "|-supereffective|p2b: Cofagrigus|1",
+      "|-damage|p2b: Cofagrigus|0 fnt",
+      "|faint|p2b: Cofagrigus",
+      "|move|p1b: Clefable|Calm Mind|p1b: Clefable",
+      "|-boost|p1b: Clefable|spa|1",
+      "|-boost|p1b: Clefable|spd|1",
+      "|",
+      "|upkeep",
+      "|request|{\"wait\":true,\"side\":{\"name\":\"p1\",\"id\":\"p1\",\"pokemon\":[{\"ident\":\"p1: Gyarados\",\"details\":\"Gyarados-Mega, L50, F\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":175,\"def\":129,\"spa\":90,\"spd\":150,\"spe\":101},\"moves\":[\"crunch\"],\"baseAbility\":\"moldbreaker\",\"item\":\"gyaradosite\",\"pokeball\":\"pokeball\",\"ability\":\"mummy\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Clefable\",\"details\":\"Clefable, L50, M\",\"condition\":\"170/170\",\"active\":true,\"stats\":{\"atk\":90,\"def\":93,\"spa\":115,\"spd\":110,\"spe\":80},\"moves\":[\"calmmind\",\"protect\"],\"baseAbility\":\"magicguard\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"magicguard\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Milotic\",\"details\":\"Milotic, L50, F\",\"condition\":\"170/170\",\"active\":false,\"stats\":{\"atk\":80,\"def\":99,\"spa\":120,\"spd\":145,\"spe\":101},\"moves\":[\"protect\"],\"baseAbility\":\"marvelscale\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"marvelscale\",\"commanding\":false,\"reviving\":false},{\"ident\":\"p1: Florges\",\"details\":\"Florges, L50, F\",\"condition\":\"153/153\",\"active\":false,\"stats\":{\"atk\":85,\"def\":88,\"spa\":132,\"spd\":174,\"spe\":95},\"moves\":[\"protect\"],\"baseAbility\":\"flowerveil\",\"item\":\"\",\"pokeball\":\"pokeball\",\"ability\":\"flowerveil\",\"commanding\":false,\"reviving\":false}]}}"
+     ]
+    }
+   },
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "4d1559b9bae52277beed69c4efacdd67496b7129f5dac0f09b6d7bfa38a22117",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 36,
+       "sha256": "94ff76c2c0ea42b0b530b919cd966ee0cd287a29603330736c2ed049b45b3432",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gengar|cursedbody|": [
+          0,
+          0
+         ],
+         "cofagrigus|mummy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 59,
+       "sha256": "af0fd6240471b7b1abe5dd8e5aff38f83cb634bb135885dcfa8f12d89ee405d6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         1
+        ],
+        "shows": {
+         "gengarmega|shadowtag|gengarite": [
+          1
+         ],
+         "cofagrigus|mummy|": [
+          1
+         ]
+        }
+       }
+      },
+      {
+       "line": 73,
+       "sha256": "af0fd6240471b7b1abe5dd8e5aff38f83cb634bb135885dcfa8f12d89ee405d6",
+       "refusal": null,
+       "trap": null
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "sweeps": []
+}

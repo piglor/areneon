@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "generation": 1,
+  "attempt": 1,
+  "share": 1,
+  "order_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "pair": {
+    "of_generation": 0,
+    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "preview": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "games": {
+    "played": [
+      1,
+      5,
+      9,
+      13,
+      17,
+      21,
+      29,
+      37
+    ],
+    "forfeited": [
+      25
+    ],
+    "skipped": [
+      33
+    ]
+  },
+  "parts": [
+    {
+      "kind": "games",
+      "format": "episode/1",
+      "path": "episodes/a.json",
+      "size": 10,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "kind": "games",
+      "format": "episode/1",
+      "path": "episodes/b.json",
+      "size": 10,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "kind": "report",
+      "format": "share-report/1",
+      "path": "report.json",
+      "size": 10,
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    {
+      "kind": "games",
+      "format": "training-spool/2",
+      "path": "spool/a.jsonl",
+      "size": 10,
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+    }
+  ],
+  "environment": {
+    "processor": {
+      "model": "Example CPU @ 2.00GHz",
+      "instruction_sets": [
+        "avx2",
+        "avx512f",
+        "fma"
+      ],
+      "torch_capability": null
+    },
+    "device": {
+      "kind": "cuda",
+      "gpu_name": "Example GPU",
+      "sm_count": 60,
+      "compute_capability": "8.9",
+      "driver_version": "13.0",
+      "cuda_runtime_version": "12.8",
+      "cublas_version": "12.8.4",
+      "cudnn_version": "91002",
+      "cublas_workspace_config": ":4096:8"
+    },
+    "torch_version": "2.9.0+cu128",
+    "torch_compile": false,
+    "float32_matmul_precision": "highest",
+    "matmul_allow_tf32": false,
+    "cudnn_allow_tf32": false,
+    "graph_config_hash": "5555555555555555555555555555555555555555555555555555555555555555",
+    "r_inv": {
+      "queries": 256,
+      "report_sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+    }
+  },
+  "play": {
+    "kind": "native",
+    "audit": {
+      "eligible": 200,
+      "checked": 30,
+      "mismatched": 0
+    },
+    "shadow": {
+      "replayed": [
+        5
+      ],
+      "reference_limit": [
+        13
+      ],
+      "differing": [],
+      "steps": 44
+    }
+  }
+}

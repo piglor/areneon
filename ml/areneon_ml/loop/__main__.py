@@ -63,6 +63,7 @@ from areneon_ml.inspector.resimulate_command import parse_target, resimulate_gam
 from areneon_ml.learner.__main__ import MAX_MICRO_BATCH
 from areneon_ml.learner.config import RunConfig, RunConfigError, read_run_config
 from areneon_ml.learner.data import LearnerDataError
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
@@ -70,12 +71,15 @@ from areneon_ml.loop.adoption import adoptable, export_run
 from areneon_ml.loop.audit_schedule import ProgramFiles, worker_program
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError, population_learner_steps
+from areneon_ml.loop.learner_profile import LearnerProfileError, warn_of_another_machine
+from areneon_ml.loop.learner_profile import read_profile as read_learner_profile
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_install import (
     NativeInstallError,
     check_service_python,
+    check_unit_gpus,
     check_worker_build,
 )
 from areneon_ml.loop.native_profile import (
@@ -92,6 +96,7 @@ from areneon_ml.loop.native_profile import (
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 from areneon_ml.loop.native_service import (
     MAX_THREADS,
+    MAX_UNITS,
     MAX_WORKERS,
     SERVICE_COMMAND,
     WAVE_HOST_COMMAND,
@@ -157,6 +162,8 @@ from areneon_ml.report.situational_run import situational_generation
 
 #: The most routed Showdown game processes a native wave run budgets (ADR-032 section 1).
 MAX_ROUTED = 8
+#: The most parts each check after the games is divided into.
+MAX_CHECK_PROCESSES = 8
 EXIT_REFUSED = 3
 EXIT_PLAY = 4
 #: ``run`` only: a fault that is not a refusal of the config, so another try may pass.
@@ -310,6 +317,29 @@ def _add_run(commands: Any) -> None:
         "0 to 8 (operational; default: the play script's 4)",
     )
     run.add_argument(
+        "--parallel-checks",
+        action="store_true",
+        help="with --native-wave: after each generation's games, run the check against Showdown "
+        "and the re-score of a sample of decisions at the same time, not one after the other "
+        "(operational; both must still pass before anything trains)",
+    )
+    run.add_argument(
+        "--early-start-check",
+        action="store_true",
+        help="with --native-workers: let the inference service load and check the next pair while "
+        "the generation that made it is written and committed, not after (operational; no game "
+        "starts before the commit and a passed check)",
+    )
+    run.add_argument(
+        "--check-processes",
+        type=int,
+        default=1,
+        help="with --native-wave: how many threads replay the games of the check against Showdown "
+        "beside each other, and how many processes score the sample of decisions again "
+        f"(1 to {MAX_CHECK_PROCESSES}; default 1; operational; the same games and decisions are "
+        "checked and the same things fail; each further one takes memory)",
+    )
+    run.add_argument(
         "--native-workers",
         type=int,
         default=None,
@@ -324,6 +354,15 @@ def _add_run(commands: Any) -> None:
         default=None,
         help="with --native-wave: the native engine's threads, shared by the workers "
         f"(1 to {MAX_THREADS}; operational; default: the play script's budget)",
+    )
+    run.add_argument(
+        "--native-units",
+        type=int,
+        default=1,
+        help="with --native-workers: play each native generation with this many play units, each "
+        "a process with its own inference service, workers and GPU "
+        f"(1 to {MAX_UNITS}; operational: the same bytes for any number, which may differ at "
+        "every start; --native-workers and --native-threads are for each unit; default: 1)",
     )
     run.add_argument(
         "--native-profile",
@@ -364,6 +403,51 @@ def _add_run(commands: Any) -> None:
         "adds its piece's tensors to memory while it runs, see docs/training-run.md)",
     )
     run.add_argument(
+        "--learner-profile",
+        type=Path,
+        default=None,
+        help="train with the settings of this file (config/learner/<name>.json), instead of "
+        "--learner-micro-batch, --learner-resident-mb, --learner-shared-parts and "
+        "--early-load-workers",
+    )
+    run.add_argument(
+        "--learner-shared-parts",
+        action="store_true",
+        help="score a Battle minibatch's real candidates alone and compute each different slot "
+        "action of a decision once: less work and memory for the same function, but the weights "
+        "round differently, as with another micro-batch (default: off; training only; not with "
+        "CUDA graphs; recorded in metrics/g*.json)",
+    )
+    run.add_argument(
+        "--switch-learner-path",
+        action="store_true",
+        help="allow a run that goes on to change --learner-shared-parts",
+    )
+    run.add_argument(
+        "--early-load-workers",
+        type=_positive,
+        default=0,
+        help="encode finished games in this many worker processes while others are still played, "
+        "so that the load phase finds them ready (default: off; for a run with natively played "
+        "games; operational: the trajectories and every hash are the same; metrics/g*.json "
+        "counts what was used and why the rest was not)",
+    )
+    run.add_argument(
+        "--load-beside-checks",
+        action="store_true",
+        help="with --early-load-workers: read the generation's stream while its games are still "
+        "checked against Showdown and its decisions scored again, not after (operational: nothing "
+        "trains before both have passed, and every hash is the same)",
+    )
+    run.add_argument(
+        "--early-load-mb",
+        type=_positive,
+        default=DEFAULT_LIMIT_MB,
+        help="the memory the results of --early-load-workers may take in all, in MB (each worker "
+        "takes up to 400 MB beside it); above it the rest is read in the load phase "
+        "(default %(default)s)",
+    )
+    run.add_argument(
         "--no-teacher-prefetch",
         action="store_true",
         help="fetch the teacher draw of ppo.imitation in the train phase, not while the "
@@ -380,6 +464,13 @@ def _add_run(commands: Any) -> None:
         "activation memory, e.g. 64 on a 16 GB card; the gradients equal the single pass's up "
         "to float rounding, so a run is reproducible only for the same value; default: one "
         "pass; recorded in metrics/g*.json)",
+    )
+    run.add_argument(
+        "--keep-records",
+        action="store_true",
+        help="before each generation, copy the native event log and the run's native records to "
+        "<run-dir>.records/, so that a results push that starts late still finds them as they were "
+        "(operational: no file of the run changes; the push deletes the copies it has stored)",
     )
     run.add_argument(
         "--learner-cuda-graphs",
@@ -543,8 +634,15 @@ def _add_owner_and_scripted_parsers(commands: Any) -> None:
     _add_best_response_parser(commands)
 
 
+class _WholeNames(argparse.ArgumentParser):
+    """A parser, and its commands' parsers, that take no shortened option for the whole one."""
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        super().__init__(*args, **{"allow_abbrev": False, **options})
+
+
 def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
-    parser = argparse.ArgumentParser(prog="areneon_ml.loop")
+    parser = _WholeNames(prog="areneon_ml.loop")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_run(commands)
     share = commands.add_parser(
@@ -1182,8 +1280,38 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
             check_worker_build(worker_program(command), commit, required=on_gpu)
             if on_gpu:
                 check_service_python(command)
+            if on_gpu and args.native_units > 1:
+                check_unit_gpus(command, args.native_units)
     except (ServiceCommandError, NativeInstallError) as error:
         raise ConfigRefusedError(str(error)) from error
+
+
+def _check_units(args: argparse.Namespace) -> None:
+    """Refuses a number of play units this run cannot have, and what needs a single one."""
+    if args.early_start_check and (
+        args.native_workers is None or args.per_generation_process or args.native_units > 1
+    ):
+        raise ConfigRefusedError(
+            "--early-start-check is for a run with one play unit whose inference service lives "
+            "for the run (--native-workers, without --per-generation-process)"
+        )
+    if not 1 <= args.native_units <= MAX_UNITS:
+        raise ConfigRefusedError(f"--native-units is a whole number from 1 to {MAX_UNITS}")
+    if args.native_units > 1 and args.parallel_checks:
+        raise ConfigRefusedError(
+            "--parallel-checks is for a run with one play unit: with --native-units above 1 each "
+            "unit checks its own games"
+        )
+    if args.native_units > 1 and args.check_processes > 1:
+        raise ConfigRefusedError(
+            "--check-processes is for a run with one play unit: with --native-units above 1 each "
+            "unit checks its own games"
+        )
+    if args.native_units > 1 and (args.native_workers is None or args.per_generation_process):
+        raise ConfigRefusedError(
+            "--native-units is for a run on the inference service (--native-workers) that keeps "
+            "one play session"
+        )
 
 
 def _check_native_wave(
@@ -1203,6 +1331,14 @@ def _check_native_wave(
         )
     if args.native_routed is not None and not args.native_wave:
         raise ConfigRefusedError("--native-routed is for a --native-wave run")
+    if args.parallel_checks and not args.native_wave:
+        raise ConfigRefusedError("--parallel-checks is for a --native-wave run")
+    if not 1 <= args.check_processes <= MAX_CHECK_PROCESSES:
+        raise ConfigRefusedError(
+            f"--check-processes is a whole number from 1 to {MAX_CHECK_PROCESSES}"
+        )
+    if args.check_processes > 1 and not args.native_wave:
+        raise ConfigRefusedError("--check-processes is for a --native-wave run")
     if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
         raise ConfigRefusedError(f"--native-routed is a whole number from 0 to {MAX_ROUTED}")
     for name, value, most in (
@@ -1213,6 +1349,7 @@ def _check_native_wave(
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
         if value is not None and not 1 <= value <= most:
             raise ConfigRefusedError(f"{name} is a whole number from 1 to {most}")
+    _check_units(args)
     _check_service(args, raw, profile)
     refused = native_wave_refusals(raw) if args.native_wave else []
     if refused:
@@ -1258,6 +1395,63 @@ def _cuda_graphs_flag(flag: bool, config: RunConfig) -> bool:
     return flag
 
 
+def _single_run_flags(args: argparse.Namespace) -> None:
+    """Refuse the flags a population run would ignore."""
+    for flag, given in (
+        ("--profile", args.profile),
+        ("--early-load-workers", args.early_load_workers),
+        ("--load-beside-checks", args.load_beside_checks),
+        ("--early-start-check", args.early_start_check),
+        ("--learner-shared-parts", args.learner_shared_parts),
+        ("--switch-learner-path", args.switch_learner_path),
+        ("--keep-records", args.keep_records),
+        ("--batch-seam", args.batch_seam),
+    ):
+        if given:
+            raise ConfigRefusedError(f"population: {flag} does not apply to a population run")
+
+
+def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
+    """How the learner reads and scores the decisions, as the options say."""
+    loop.learner_shared_parts = args.learner_shared_parts
+    loop.switch_learner_path = args.switch_learner_path
+    loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
+    loop.load_beside_checks = args.load_beside_checks
+
+
+def _learner_profile(args: argparse.Namespace) -> None:
+    """``--learner-profile``: its settings, as if typed; what was typed beside it has to agree."""
+    if args.learner_profile is None:
+        return
+    try:
+        profile = read_learner_profile(args.learner_profile)
+    except LearnerProfileError as error:
+        raise ConfigRefusedError(f"--learner-profile: {error}") from error
+    for flag, name, value in (
+        ("--learner-micro-batch", "learner_micro_batch", profile.micro_batch),
+        ("--learner-resident-mb", "learner_resident_mb", profile.resident_mb),
+        ("--learner-shared-parts", "learner_shared_parts", profile.shared_parts),
+        ("--early-load-workers", "early_load_workers", profile.early_load_workers),
+    ):
+        given = getattr(args, name)
+        if given and given != value:
+            raise ConfigRefusedError(f"{flag}: the learner profile {profile.name} says otherwise")
+        setattr(args, name, value)
+    warn_of_another_machine(profile)
+
+
+def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
+    """The learner's options, typed or from ``--learner-profile``, held to the run config."""
+    _learner_profile(args)
+    if args.early_load_workers and not declared:
+        raise ConfigRefusedError(
+            "--early-load-workers: the run config declares no native battle backend, and only "
+            "natively played games are written while others are still played"
+        )
+    if args.load_beside_checks and not args.early_load_workers:
+        raise ConfigRefusedError("--load-beside-checks needs --early-load-workers")
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
     if config.run_key.startswith("CHANGE-ME"):
@@ -1274,6 +1468,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         raise ConfigRefusedError(
             "the config declares generation.backends: give its root --backend-ledger"
         )
+    _learner_settings(args, declared)
     if args.journaled_heads is not None and not declared:
         raise ConfigRefusedError(
             "--journaled-heads: the run config declares no native battle backend"
@@ -1304,6 +1499,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             profile,
             args.switch_native_profile,
             _start_of(profile),
+            parallel_checks=args.parallel_checks,
+            check_processes=args.check_processes,
+            units=args.native_units,
         )
     else:
         native = None
@@ -1321,6 +1519,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         node_heap_mb=args.node_heap_mb,
         max_concurrent_starts=args.max_concurrent_starts,
         memory_guard=not args.no_memory_guard,
+        early_load_workers=args.early_load_workers,
+        early_load_mb=args.early_load_mb,
         profile=args.profile,
         batch_seam=args.batch_seam,
         session=not args.per_generation_process,
@@ -1341,10 +1541,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     load_processes = 1 if auto else args.load_processes
     cuda_graphs = _cuda_graphs_flag(args.learner_cuda_graphs, config)
     if config.population:
-        if args.profile:
-            raise ConfigRefusedError("population: --profile does not apply to a population run")
-        if args.batch_seam:
-            raise ConfigRefusedError("population: --batch-seam does not apply to a population run")
+        _single_run_flags(args)
         pop = PopulationLoop(config, args.run_dir.resolve(), game, player)
         pop.load_processes = load_processes
         pop.load_auto = auto
@@ -1361,8 +1558,10 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.learner_micro_batch = args.learner_micro_batch
     loop.learner_resident_mb = args.learner_resident_mb
     loop.learner_cuda_graphs = cuda_graphs
+    _learner_path(loop, args)
+    loop.keep_records = args.keep_records
     loop.profile = args.profile
-    loop.native = native
+    loop.native, loop.early_start_check = native, args.early_start_check
     result = loop.run(args.generations)
     return result.as_dict(loop.frozen)
 

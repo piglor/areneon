@@ -397,6 +397,19 @@ pub fn phase_of(request: &Value) -> Phase {
     }
 }
 
+/// The state of a reader, as the reference's record has it.
+pub(crate) fn state_json(reader: &PublicReader<'_>) -> Result<Value, String> {
+    let mut text = String::new();
+    let mut writer = JsonWriter::new(&mut text);
+    reader
+        .write_state(&mut writer)
+        .map_err(|e| format!("the state could not be written ({e:?})"))?;
+    writer
+        .finish()
+        .map_err(|e| format!("the state could not be written ({e:?})"))?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
 /// One seat's reader over its channel.
 pub struct SeatReader {
     reader: Box<PublicReader<'static>>,
@@ -470,20 +483,6 @@ impl SeatReader {
         }
     }
 
-    fn state_json(&self) -> Result<Value, ObservedError> {
-        let mut text = String::new();
-        {
-            let mut writer = JsonWriter::new(&mut text);
-            self.reader.write_state(&mut writer).map_err(|e| {
-                ObservedError::Reader(format!("the state could not be written ({e:?})"))
-            })?;
-            writer.finish().map_err(|e| {
-                ObservedError::Reader(format!("the state could not be written ({e:?})"))
-            })?;
-        }
-        serde_json::from_str(&text).map_err(|e| ObservedError::Reader(e.to_string()))
-    }
-
     /// Feed the lines of `channel` up to the first `upto` and read the request they end in.
     ///
     /// # Errors
@@ -517,7 +516,7 @@ impl SeatReader {
                 ));
             }
         };
-        let state = self.state_json()?;
+        let state = state_json(&self.reader).map_err(ObservedError::Reader)?;
         let mut foes = Vec::new();
         for position in 0..POSITIONS {
             let letter = char::from(b'a'.saturating_add(u8::try_from(position).unwrap_or(0)));

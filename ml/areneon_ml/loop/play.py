@@ -36,6 +36,7 @@ from areneon_ml.loop.native_service import (
     service_command,
     sheet_flags,
 )
+from areneon_ml.node_flags import NODE_FLAGS
 
 if TYPE_CHECKING:  # play_session imports this module; it is imported where it is used
     from areneon_ml.loop.play_session import PlaySession, SessionGeneration
@@ -163,6 +164,8 @@ class NodePlayer:
     #: team pool peaks at about 860 MB without it and about 590 MB with 640 (#1069). Operational:
     #: the generation's files do not depend on it. ``None`` leaves Node's default.
     node_heap_mb: int | None = None
+    #: What every Node process of the run is started with, before the script. Operational.
+    node_flags: tuple[str, ...] = NODE_FLAGS
     #: Bound on policy-worker start-ups in flight across all game processes
     #: (``--max-concurrent-starts``, #1394); ``None`` leaves the play script's own default (2).
     #: Operational: the generation's files do not depend on it.
@@ -170,6 +173,9 @@ class NodePlayer:
     #: Refuse a play phase whose game processes do not fit the memory available (#1394).
     #: Operational; ``--no-memory-guard`` turns it off.
     memory_guard: bool = True
+    #: What the driver's early load workers may take beside a native play, for the memory guard.
+    early_load_workers: int = 0
+    early_load_mb: int = 0
     #: Where the guard reads the memory available; a test points it at a fake file.
     meminfo: Path = guard.MEMINFO
     #: Ask the play script to time its phases, its processes and its workers (ADR-028 section 1,
@@ -229,7 +235,7 @@ class NodePlayer:
         env: Mapping[str, str] | None = None,
     ) -> str:
         cap = () if heap_mb is None else (f"--max-old-space-size={heap_mb}",)
-        command = [self.node, *cap, str(self.repo / script), *args]
+        command = [self.node, *self.node_flags, *cap, str(self.repo / script), *args]
         try:
             # Same process group as the driver, so killing the driver's group still ends it.
             child = subprocess.Popen(
@@ -270,6 +276,12 @@ class NodePlayer:
             None if up else native.workers,
             native.writers if native.sheet and not up else 0,
             native.writers if native.wave else 0,
+            self.early_load_workers,
+            self.early_load_mb,
+            native.units,
+            0 if native.units == 1 else self.policy_workers,
+            up,
+            native.check_processes,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
@@ -489,6 +501,7 @@ class NodePlayer:
         cap = () if self.node_heap_mb is None else (f"--max-old-space-size={self.node_heap_mb}",)
         return [
             self.node,
+            *self.node_flags,
             *cap,
             str(self.repo / self.play_script),
             "--session",
@@ -503,6 +516,12 @@ class NodePlayer:
             *(("--batch-seam",) if self.batch_seam else ()),
             *self._starts(),
         ]
+
+    def reload(self, generation: int, preview: str, battle: str) -> None:
+        """Ask the run's play session, if one is up, to make its service ready for the next
+        generation (``PlaySession.reload``)."""
+        if self.slot.session is not None:
+            self.slot.session.reload(generation, preview, battle)
 
     def close(self) -> None:
         """End the run's play session, if one was started (the driver calls it when the run

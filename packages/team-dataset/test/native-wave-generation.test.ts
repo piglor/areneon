@@ -2,7 +2,7 @@
 // with the pinned Showdown standing in for the wave host's engine (no native module needed). The host answers in the reverse of the plan order, so the
 // backend's ordering is in the path; a corrupted attempt is voided and rerun, and a crashed host commits nothing.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +13,13 @@ import { actorRule, GOLDEN_FORMAT, loadEngine, type GamePlan, type NativeTools, 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { auditFloor, type AuditFloorSeen } from "../src/native-audit-floor.ts";
-import { playNativeGeneration } from "../src/native-generation.ts";
+import { type NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
 import type { NativeBackend } from "../src/native-host.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
-import { type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { type WaveEvent, type WaveHost, WaveHostError, WaveSkipCapError, waveBackend } from "../src/native-wave-host.ts";
+import { processWaveHost } from "../src/native-wave-process.ts";
+import { OfferedListError, RerouteError } from "../src/refused-games.ts";
+import { withForcedLists } from "./support/listed-record.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
@@ -61,7 +64,7 @@ function resimulated(corrupt: () => boolean): BattleBackend {
 }
 
 /** The wave host's engine, played by the pinned Showdown: the games of a request answered last game first, the steps of attempts `corrupt` names with their draws dropped. */
-function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replayed = false, digests?: (player: string, seq: number, game: number) => string): { backend: NativeBackend; counters: WaveCounters } {
+function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replayed = false, digests?: (player: string, seq: number, game: number) => string, environment = "inference-env.json", other?: WaveHost): { backend: NativeBackend; counters: WaveCounters } {
   let tools: NativeTools | undefined;
   let planned: readonly GamePlan[] = [];
   let attemptNow = 0;
@@ -92,8 +95,8 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replay
           played.record.decisions = played.record.choices.filter((c) => !seen.has(`${c.player}${c.request_seq}`) && seen.add(`${c.player}${c.request_seq}`)).map((c) => ({ player: c.player, request_seq: c.request_seq, rows: null, tensor_sha256: digests(c.player, c.request_seq, entry.game) }));
         }
         if (played.record === null) events.push({ kind: "forfeit", forfeit: played.forfeit as never });
-        else if (replayed) events.push({ kind: "record", record: played.record });
-        else events.push({ kind: "record", record: played.record, steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
+        else if (replayed) events.push({ kind: "record", record: withForcedLists(played.record) });
+        else events.push({ kind: "record", record: withForcedLists(played.record), steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
       }
       events.reverse();
       for (const [index, event] of events.entries()) {
@@ -106,7 +109,7 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replay
     close: () => Promise.resolve(),
   };
   const counters = new WaveCounters();
-  const inner = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters, ...(replayed ? { natural: () => resimulated(() => corrupt(attemptNow)) } : {}) });
+  const inner = waveBackend({ host: other ?? host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: environment, max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters, ...(replayed ? { natural: () => resimulated(() => corrupt(attemptNow)) } : {}) });
   return {
     counters,
     backend: {
@@ -179,14 +182,62 @@ describe("a generation whose native games are played by a wave host", () => {
     await backend.close();
   }, 300_000);
 
-  it("commits nothing when the host dies before its games are all in: no Episode of an unfinished game", async () => {
-    const out = join(dir, "crash");
-    mkdirSync(out, { recursive: true });
-    const { backend } = wave(() => false, 0);
-    await expect(playNativeGeneration(input(out, newStanding(ledger), backend))).rejects.toThrow(/exited with code 9/);
-    expect(existsSync(join(out, "generation.json"))).toBe(false);
-    expect(existsSync(join(out, "training-set.json"))).toBe(false);
-    await backend.close();
+  it("plays the generation again on Showdown when the host dies, before its first game or among them, and says so", async () => {
+    const plain = join(dir, "crash-plain");
+    mkdirSync(plain, { recursive: true });
+    const never = wave(() => false);
+    const showdown = await playNativeGeneration(input(plain, { ...newStanding(ledger), mode: "showdown" }, never.backend));
+    await never.backend.close();
+    for (const after of [0, 1]) {
+      const out = join(dir, `crash-${after}`);
+      mkdirSync(out, { recursive: true });
+      // Before its first game a host has only written down what it runs on: it had started.
+      const environment = join(dir, `environment-${after}.json`);
+      if (after === 0) writeFileSync(environment, "{}");
+      const { backend } = wave(() => false, after, false, undefined, environment);
+      const run = await playNativeGeneration(input(out, newStanding(ledger), backend));
+      expect(run.summary.events).toMatchObject([{ kind: "mode", cause: "host_failure", backend_mode: "showdown", attempt: 1 }]);
+      expect(run.summary.host_failures).toEqual([{ attempt: 1, message: "the wave host exited with code 9" }]);
+      expect(run.standing.mode).toBe("showdown");
+      expect(run.summary).toMatchObject({ committed_attempt: 2, history: null, native: { native_games: 0 } });
+      // Nothing of the failed attempt is left: the files are those of a generation that was on Showdown from the start.
+      expect(existsSync(join(out, "attempts"))).toBe(false);
+      expect(readdirSync(join(out, "episodes")).sort()).toEqual(readdirSync(join(plain, "episodes")).sort());
+      expect(readFileSync(join(out, "stream.jsonl"), "utf8")).toBe(readFileSync(join(plain, "stream.jsonl"), "utf8"));
+      await backend.close();
+    }
+    expect(showdown.summary).not.toHaveProperty("host_failures");
+  }, 300_000);
+
+  it("ends the generation, with the reason, when the host of an attempt never started: no such program, or one that ends in its start", async () => {
+    const programs = [
+      ["/nonexistent/program", [], "the native host did not start: the wave host process could not be started"],
+      [process.execPath, ["-e", "process.exit(3)"], "the native host did not start: the wave host exited with code 3"],
+      [process.execPath, ["-e", "console.log('no module named x')"], "the native host did not start: a wave host line is not JSON"],
+      [process.execPath, ["-e", ""], "the native host did not start: it ended without a word"],
+    ] as const;
+    for (const [index, [command, args, message]] of programs.entries()) {
+      const out = join(dir, `unstarted-${index}`);
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false, undefined, false, undefined, join(out, "inference-env.json"), processWaveHost({ command, args: [...args] }));
+      const error = await playNativeGeneration(input(out, newStanding(ledger), backend)).then(() => expect.unreachable("nothing can be played"), (found: NativeGenerationAborted) => found);
+      expect(error.message).toBe(message);
+      expect(error.summary.events).toEqual([]);
+      expect(existsSync(join(out, "generation.json"))).toBe(false);
+      await backend.close();
+    }
+  }, 300_000);
+
+  it("still ends the generation when the host skipped more games than the cap allows, or when something else broke", async () => {
+    for (const [name, error] of [["skips", new WaveSkipCapError("too many skips")], ["other", new Error("no space left")]] as const) {
+      const out = join(dir, `ends-${name}`);
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false);
+      const failing: NativeBackend = { ...backend, play: () => { throw error; } };
+      await expect(playNativeGeneration(input(out, newStanding(ledger), failing))).rejects.toThrow(error.message);
+      expect(existsSync(join(out, "generation.json"))).toBe(false);
+      await backend.close();
+    }
   }, 300_000);
 
   it("commits a generation whose every game goes to Showdown, audited in full, without asking the host for anything", async () => {
@@ -203,6 +254,71 @@ describe("a generation whose native games are played by a wave host", () => {
     expect(existsSync(join(out, "generation.json"))).toBe(true);
     await backend.close();
   }, 300_000);
+
+  describe("games with a wrong list", () => {
+    /** The backend whose first play ends with `error`; the later ones go through `later`. */
+    const failingFirst = (backend: NativeBackend, error: Error, before = (): void => undefined, later: NativeBackend["play"] = (...asked) => backend.play(...asked)): NativeBackend & { asked: number[][] } => {
+      const asked: number[][] = [];
+      return { ...backend, asked, play(entries, tools, ctx) {
+        asked.push(entries.map(({ game }) => game));
+        if (asked.length > 1) return later(entries, tools, ctx);
+        before();
+        throw error;
+      } };
+    };
+    const made = (name: string): string => {
+      const out = join(dir, name);
+      mkdirSync(out, { recursive: true });
+      return out;
+    };
+    const files = (out: string): Record<string, string> => Object.fromEntries(["stream.jsonl", "generation.json", "training-set.json"].map((name) => [name, readFileSync(join(out, name), "utf8")]));
+
+    it("are Showdown's in the same attempt, and the generation is the one that had sent them there from the start; their records stay", async () => {
+      const out = made("rerouted");
+      const { backend } = wave(() => false);
+      const failing = failingFirst(backend, new RerouteError(new Set([2]), 0), () => {
+        mkdirSync(join(out, "refused-games"));
+        writeFileSync(join(out, "refused-games", "game-2-x.json"), "kept");
+      });
+      const run = await playNativeGeneration(input(out, newStanding(ledger), failing));
+      expect(failing.asked[0]).toContain(2);
+      expect(failing.asked.slice(1)).toEqual([failing.asked[0]?.filter((game) => game !== 2)]);
+      expect(run.summary).toMatchObject({ committed_attempt: 1, events: [], rerouted: [2], native: { native_games: (failing.asked[0]?.length as number) - 1 } });
+      expect(run.summary.attempts).toHaveLength(1);
+      expect(readFileSync(join(out, "refused-games", "game-2-x.json"), "utf8")).toBe("kept");
+      await backend.close();
+      const plain = made("rerouted-from-the-start");
+      const other = wave(() => false);
+      const from_start = await playNativeGeneration({ ...input(plain, newStanding(ledger), other.backend), route: (plan, s) => new Set([...even(plan, s)].filter((game) => game !== 2)) });
+      expect(files(out)).toEqual(files(plain));
+      expect(from_start.summary).not.toHaveProperty("rerouted");
+      await other.backend.close();
+    }, 300_000);
+
+    it("end the generation when they and the skipped games are together over the cap", async () => {
+      // The plan is small: its cap is one game.
+      for (const [name, error] of [["two", new RerouteError(new Set([0, 2]), 0)], ["one-and-a-skip", new RerouteError(new Set([0]), 1)]] as const) {
+        const { backend } = wave(() => false);
+        await expect(playNativeGeneration(input(made(`over-${name}`), newStanding(ledger), failingFirst(backend, error)))).rejects.toThrow(/together more than the cap allows/);
+        await backend.close();
+      }
+      const { backend } = wave(() => false);
+      const skipping: NativeBackend["play"] = async function* (entries, tools, ctx) {
+        for await (const item of backend.play(entries, tools, ctx)) yield item.plan_index === 2 ? { plan_index: 2, skipped: "refused_choice" as const } : item;
+      };
+      await expect(playNativeGeneration(input(made("over-later"), newStanding(ledger), failingFirst(backend, new RerouteError(new Set([0]), 0), undefined, skipping)))).rejects.toThrow(/together more than the cap allows/);
+      await backend.close();
+    }, 300_000);
+
+    it("end native play when a list differs in a way no rule explains, as a differing tensor does", async () => {
+      const { backend } = wave(() => false);
+      const run = await playNativeGeneration(input(made("other-list"), newStanding(ledger), failingFirst(backend, new OfferedListError(2, [{ player: "p2", turn: 1, request_seq: 3, native: ["x"] }]))));
+      expect(run.summary.events.map((event) => event.cause)).toEqual(["canary_failure"]);
+      expect(run.summary.audit_failures).toEqual([{ attempt: 1, comparison: "offered_list", plan_index: 2, player: "p2", request_seqs: [3] }]);
+      expect(run.standing.mode).toBe("showdown");
+      await backend.close();
+    }, 300_000);
+  });
 
   describe("the tensor audit (ADR-032 section 5.4)", () => {
     // The recorded digest of a decision, and the audit's recomputation of it from the observation, are one function of the seat and the request.

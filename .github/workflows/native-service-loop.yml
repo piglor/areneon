@@ -42,9 +42,12 @@ on:
       - packages/team-dataset/src/loop-pool.ts
       - packages/team-dataset/src/native-*.ts
       - packages/team-dataset/src/opponent-sheet-source.ts
+      - packages/team-dataset/src/processors.ts
       - packages/team-dataset/src/search-worlds.ts
+      - packages/team-dataset/src/share-*.ts
       - packages/team-dataset/src/sheet-*.ts
       - packages/team-dataset/test/native-service-loop.python.test.ts
+      - packages/team-dataset/test/native-share-real.test.ts
       - vendor/ninjask
       - vendor/pokemon-showdown
   workflow_dispatch:
@@ -119,11 +122,16 @@ jobs:
         # `cases` is a pattern of test names. Every case is in exactly one part (tests/scripts/test_native_service_loop_workflow.py).
         include:
           - part: same bytes
-            cases: plays native games in every generation|gives the bytes of the run|plays nothing with a program
+            cases: plays native games in every generation|gives the bytes of the run|two checks after the games|plays nothing with a program
           - part: stops and starts
-            cases: gives the same bytes after a kill|goes on when its play is moved|fails the generation when the service dies
+            cases: gives the same bytes after a kill|goes on when its play is moved|moves to Showdown when the run
           - part: sheets
             cases: audits a sheet run|does the same for a pair
+          - part: units
+            cases: gives the same bytes when|completes the generation on Showdown when
+          # Another test file, run whole: one generation against the same generation in two shares.
+          - part: shares
+            suite: native-share-real.test.ts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,6 +165,7 @@ jobs:
         env:
           ARENEON_REQUIRE_NINJASK: "1"
           CASES: ${{ matrix.cases }}
+          SUITE: ${{ matrix.suite || 'native-service-loop.python.test.ts' }}
         run: |
           set -euo pipefail
           export ARENEON_NINJASK_PYTHON=python3
@@ -166,4 +175,4 @@ jobs:
           export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
-          pnpm exec vitest run packages/team-dataset/test/native-service-loop.python.test.ts --coverage.enabled=false --reporter=verbose -t "$CASES"
+          pnpm exec vitest run "packages/team-dataset/test/$SUITE" --coverage.enabled=false --reporter=verbose -t "$CASES"

@@ -36,7 +36,7 @@ use crate::encode::{EncodeError, RowRef, RowTensor};
 use crate::engine::{Engine, Role, Slot};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy};
-use crate::record::{Forfeit, NativeGameRecord};
+use crate::record::{Forfeit, NativeGameRecord, RefusedGame};
 use crate::sampler::Player;
 use crate::wave::{
     AttemptError, Config, Half, Handle, RecordMode, Skip, Stats, infer_half, skip_cap,
@@ -61,7 +61,7 @@ pub const EXPORTS: [&str; 11] = [
 /// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-in to skipping a game that
 /// cannot be played on, and the games skipped and forfeited. A source scan holds the public methods to
 /// [`EXPORTS`] and these.
-pub const WORKER_ONLY: [&str; 3] = ["skipping", "skipped", "forfeits"];
+pub const WORKER_ONLY: [&str; 4] = ["skipping", "skipped", "refused_games", "forfeits"];
 
 /// Why a call on the host failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +224,8 @@ pub struct Host<E: Engine> {
     records: Vec<NativeGameRecord>,
     /// The games skipped.
     skipped: Vec<Skip>,
+    /// What is left of the games skipped for a refused choice.
+    refused_games: Vec<RefusedGame>,
     /// The games a seat forfeited.
     forfeits: Vec<Forfeit>,
     observer: Arc<dyn Observer>,
@@ -276,6 +278,7 @@ impl<E: Engine> Host<E> {
             ],
             records: Vec::new(),
             skipped: Vec::new(),
+            refused_games: Vec::new(),
             forfeits: Vec::new(),
             observer: cfg.observer.clone(),
             skip_cap: 0,
@@ -313,6 +316,14 @@ impl<E: Engine> Host<E> {
         let mut skipped = self.skipped.clone();
         skipped.sort_by_key(|s| s.plan_index);
         skipped
+    }
+
+    /// What is left of the games skipped so far for a refused choice, by plan index: one for each skip of that cause.
+    #[must_use]
+    pub fn refused_games(&self) -> Vec<RefusedGame> {
+        let mut refused = self.refused_games.clone();
+        refused.sort_by_key(|game| game.plan_index);
+        refused
     }
 
     /// Whether the game of `entry` may start natively: the first engine entity the ledger does not admit, if the game's blocks
@@ -416,6 +427,7 @@ impl<E: Engine> Host<E> {
         let mut done = handle.wait()?;
         self.records.extend(done.take_finished());
         self.skipped.extend(done.take_skipped());
+        self.refused_games.extend(done.take_refused_games());
         self.forfeits.extend(done.take_forfeits());
         if self.skipped.len() > self.skip_cap {
             return Err(AttemptError::SkipCap {

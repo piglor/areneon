@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::Path;
 
 use areneon_loop::json::Json;
-use areneon_loop::record::{Forfeit, NativeGameRecord};
+use areneon_loop::record::{Forfeit, NativeGameRecord, RefusedGame};
 use areneon_loop::wave::{Skip, SkipCause, Stats};
 use serde_json::Value;
 
@@ -214,6 +214,8 @@ pub struct Report {
     pub seats: Vec<Json>,
     /// The games the host skipped, in plan order; empty for nearly every wave.
     pub skipped: Vec<Skip>,
+    /// What is left of the games skipped for a refused choice; each is in its game's `skipped` line.
+    pub refused_games: Vec<RefusedGame>,
     /// The games a seat forfeited, in plan order; empty without a feature set.
     pub forfeits: Vec<Forfeit>,
 }
@@ -260,6 +262,7 @@ pub fn record_line(record: &NativeGameRecord) -> String {
 pub fn end_lines(records: usize, report: Option<&Report>) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let skipped: &[Skip] = report.map_or(&[], |r| r.skipped.as_slice());
+    let refused_games: &[RefusedGame] = report.map_or(&[], |r| r.refused_games.as_slice());
     lines.extend(skipped.iter().map(|skip| {
         let plan_index = Json::Int(i64::from(skip.plan_index));
         let mut said = vec![
@@ -268,6 +271,10 @@ pub fn end_lines(records: usize, report: Option<&Report>) -> Vec<String> {
         ];
         if let SkipCause::FeatureRows(why) = &skip.cause {
             said.push(("detail".to_owned(), Json::str(why)));
+        }
+        let mut left = refused_games.iter();
+        if let Some(game) = left.find(|game| game.plan_index == skip.plan_index) {
+            said.push(("refused".to_owned(), game.to_json()));
         }
         Json::obj([("kind", Json::str("skipped")), ("skipped", Json::Obj(said))]).jcs()
     }));
@@ -389,6 +396,7 @@ mod tests {
             request_hashes: [Vec::new(), Vec::new()],
             choices: Vec::new(),
             decisions: Vec::new(),
+            forced_lists: Vec::new(),
             winner: None,
             turns: 1,
             feature_state: None,
@@ -566,6 +574,13 @@ mod tests {
             stages,
             seats: Vec::new(),
             skipped: vec![full(1), refused(3), unfeatured(4)],
+            refused_games: vec![RefusedGame {
+                plan_index: 3,
+                turn: 4,
+                choices: Vec::new(),
+                forced_lists: Vec::new(),
+                refusals: Vec::new(),
+            }],
             forfeits: vec![Forfeit {
                 plan_index: 2,
                 loser: areneon_loop::sampler::Player::P2,
@@ -584,7 +599,7 @@ mod tests {
         );
         assert_eq!(
             lines[2],
-            r#"{"kind":"skipped","skipped":{"cause":"refused_choice","plan_index":3}}"#
+            r#"{"kind":"skipped","skipped":{"cause":"refused_choice","plan_index":3,"refused":{"choices":[],"refusals":[],"turn":4}}}"#
         );
         assert_eq!(
             lines[3],
@@ -656,6 +671,7 @@ mod tests {
             stages,
             seats: vec![Json::obj([("seat", Json::str("p2"))])],
             skipped: Vec::new(),
+            refused_games: Vec::new(),
             forfeits: Vec::new(),
         };
         let lines = events_of(&records, Some(&report));
@@ -671,6 +687,7 @@ mod tests {
             stages: Json::Obj(vec![("engine_ns".to_owned(), Json::Int(0))]),
             seats: Vec::new(),
             skipped: Vec::new(),
+            refused_games: Vec::new(),
             forfeits: Vec::new(),
         };
         assert_eq!(

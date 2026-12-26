@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AdmissionError, addItem, admissionHash, readBackendAdmission, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, newTally } from "@areneon/differential";
 import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMIT, featureSetup, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { resumeStanding } from "@areneon/native-engine-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, ledgerOf, entitiesOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
@@ -15,8 +18,11 @@ import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
-import { forgetRoot, readRootOnce, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
-import { activeFormatSample } from "@areneon/showdown-bridge";
+import { forgetRoot, keeper, readRootOnce, unitDevices, unitsHost, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { activeFormatSample, battleBackendOf, type ShareOrder } from "@areneon/showdown-bridge";
+import { ownNativeOrder } from "../src/native-share.ts";
+import type { PlayUnits, UnitsGeneration } from "../src/native-units.ts";
+import { localExchange } from "../src/share-exchange.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -315,12 +321,41 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
   });
 });
 
+describe("keeping a refused game", () => {
+  it("names the run, the seats and the worker program that played", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "areneon-keeper-"));
+    dirs.push(dir);
+    const program = join(dir, "worker");
+    writeFileSync(program, "the program");
+    const said: string[] = [];
+    const files: string[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((text) => (said.push(String(text)), true));
+    const base = context(withBackend, dir);
+    const seen = { game: 4, cause: "refused_choice" as const, at: [{ player: "p1" as const, turn: 0, request_seq: 1, native: ["team 1"], choice: "team 1" }], choices: [] };
+    const kept = async (name: string, env: Record<string, string>, change: object = {}): Promise<Record<string, unknown>> => {
+      await keeper(base, "e".repeat(40), join(dir, name), env, (file) => void files.push(file))(seen, { ...selfEntry(4, { p1: 0, p2: 1 }), ...change } as never, 2);
+      return JSON.parse(readFileSync(join(dir, name, readdirSync(join(dir, name))[0] as string), "utf8")) as Record<string, unknown>;
+    };
+    try {
+      const module_sha256 = createHash("sha256").update("the program").digest("hex");
+      expect(await kept("self", { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["service", "--worker-bin", program]) })).toMatchObject({ run_key: withBackend.seeds.run_key, generation: 1, attempt: 2, game: 4, backend_commit: "e".repeat(40), networks: { preview: PAIR.preview, battle: PAIR.battle }, seats: { p1: base.policy_id, p2: base.policy_id }, format_id: withBackend.format_id, module_sha256, team_hashes: { p1: base.pool.hashes[0], p2: base.pool.hashes[1] } });
+      const baseline = await kept("baseline", { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["service", `--worker-bin=${program}`]) }, { opponent: { actor: "random-legal", policy_id: "random-legal@v1" }, policy_seat: "p2" });
+      expect(baseline).toMatchObject({ seats: { p1: "random-legal@v1", p2: base.policy_id }, module_sha256 });
+      expect(await kept("in-process", {})).toMatchObject({ module_sha256: null });
+      expect(files).toEqual(["self", "baseline", "in-process"].map((name) => join(dir, name, readdirSync(join(dir, name))[0] as string)));
+      expect(said.filter((line) => line.startsWith("ALERT native play: refused_choice in generation 1, attempt 2, game 4, p1"))).toHaveLength(3);
+    } finally {
+      stderr.mockRestore();
+    }
+  }, 60_000);
+});
+
 describe("the native wave runner (ADR-032 L5a)", () => {
   const ok = { ARENEON_NINJASK_PYTHON: "python3", ARENEON_NINJASK_PYTHONPATH: "/nowhere", ARENEON_NINJASK_DATA: "/nowhere" };
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
   /** A batch-1 worker that is never started by the stand-in host, which plays no game. */
   const idleBatch1 = () => ({ start: () => Promise.resolve(), close: () => Promise.resolve(), ask: () => Promise.reject(new Error("no decision to score")), evaluate: () => Promise.reject(new Error("no decision to score")) });
-  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
+  const wave = (config: typeof withBackend, out: string, native_wave: { routed?: number; threads?: number; unit_threads?: number; workers?: number } = {}) => ({ ...context(config, out), native_wave, batch1: idleBatch1 });
   /** A digest port of the tensor audit that is never asked (the stand-in host plays no game) and counts its closes. */
   const closes: number[] = [];
   const auditPort = (): (() => DigestPort) => () => ({ digest: () => Promise.reject(new Error("no decision to audit")), close: () => (closes.push(1), Promise.resolve()) });
@@ -358,6 +393,99 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(play({})).rejects.toThrow("only a native wave of Rust workers");
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify(["serve"]));
     await expect(play({ workers: 2 })).rejects.toThrow("its service command needs --features-config");
+  });
+
+  it("plays one share instead of the generation when the state asks for it, on Showdown without a wave host and natively only with one", async () => {
+    stub();
+    const environment = JSON.parse(readFileSync(root("fixtures/native-loop/inference-env-in-process.json"), "utf8")) as object;
+    const home = mkdtempSync(join(tmpdir(), "areneon-native-run-unit-"));
+    dirs.push(home);
+    const python = join(home, "python");
+    writeFileSync(python, `#!/bin/sh\ncat <<'END'\n${JSON.stringify(environment)}\nEND\n`, { mode: 0o755 });
+    const base = wave(withBackend, home);
+    const standing = resumeStanding(base.state as never);
+    const { play, ...own } = await ownNativeOrder({
+      options: { engine, config: withBackend, generation: 1, policy_id: base.policy_id, client, pool: base.pool }, standing, backend: { backend_commit: battleBackendOf(withBackend)?.backend_commit } as never, forms: { forms: [] } as never,
+      attempt: 1, pair: { of_generation: 0, preview: PAIR.preview, battle: PAIR.battle }, code_commit: execFileSync("git", ["-C", root("."), "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+      route: () => new Set(), entities: () => [],
+    });
+    const ask = async (name: string, kind: "native" | "showdown", context: object = base): Promise<{ order: ShareOrder; found: ReturnType<ReturnType<typeof localExchange>["finished"]>; ran: unknown }> => {
+      const { native_games: _none, ...native } = play;
+      const order = { schema_version: 1, data_class: "synthetic", ...own, shares: 2, play: kind === "showdown" ? { kind } : { ...native, audit: { kind: "full" }, shadow_games: [] } } as ShareOrder;
+      const exchange = join(home, name);
+      const out = join(home, `${name}-out`);
+      const unit = { exchange, order, share: 1, n: 0, standing: kind === "showdown" ? { ...standing, mode: "showdown" } : standing, worker_python: python, refused_games: join(exchange, "refused-games") };
+      const ran = await nativeRunnerWith({ audit: auditPort(), wave_host: () => ({ ...fakeHost(), environment: () => environment }) })({ ...base, ...context, out, state: { unit, last_committed: 0, writers: 1 } } as never);
+      return { order, found: localExchange(exchange).finished(order), ran };
+    };
+    const showdown = await ask("showdown", "showdown", { native_wave: undefined });
+    expect(showdown.ran).toEqual({ training_set_hash: "", examples: 0, summary: {} });
+    expect([...showdown.found.keys()]).toEqual([1]);
+    expect(showdown.found.get(1)?.manifest).toMatchObject({ play: { kind: "showdown" }, games: { played: [1, 3, 5] } });
+    // No game of the share is played natively, so the host wrote nothing down: it is asked.
+    const native = await ask("native", "native");
+    expect(native.found.get(1)?.manifest).toMatchObject({ play: { kind: "native", audit: { checked: 0 } }, environment: { r_inv: { queries: expect.any(Number) } } });
+    await expect(ask("refused", "native", { native_wave: undefined })).rejects.toThrow("a play unit plays its native shares with --native-wave");
+  }, 300_000);
+
+  it("asks a service that was lost in play for no reload: the run goes on without it", async () => {
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, fileURLToPath(new URL("./support/fake-run-ring-service.ts", import.meta.url))]));
+    vi.stubEnv("MODE", "die-at-2");
+    const host = defaultRunHost(2, { run_dir: "/r" });
+    const ids = { preview: "a".repeat(64), battle: "b".repeat(64) };
+    await host.begin({ generation: 1, ...ids });
+    const { handle } = await host.begin({ generation: 2, ...ids });
+    const ask = async (): Promise<void> => {
+      for await (const _ of (handle as { play(r: unknown): AsyncIterable<unknown> }).play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) void _;
+    };
+    await expect(ask()).rejects.toThrow(/the inference service/);
+    const next = await host.begin({ generation: 3, ...ids });
+    expect(next).toEqual({ handle });
+    expect(() => host.check?.()).not.toThrow(); // the run knows that it is gone
+    await expect(ask()).rejects.toThrow(/the inference service/);
+    await host.close();
+    const other = defaultRunHost(2, { run_dir: "/r" });
+    await other.begin({ generation: 1, ...ids });
+    expect(() => other.check?.()).not.toThrow();
+    await other.close();
+    expect(() => other.check?.()).toThrow("closed");
+  }, 60_000);
+
+  it("leaves the games of a generation to the play units, and plays none itself", async () => {
+    stub();
+    const asked: UnitsGeneration[] = [];
+    const base = wave(withBackend, mkdtempSync(join(tmpdir(), "areneon-native-run-units-")));
+    dirs.push(base.out);
+    const handle = { generation: (play: UnitsGeneration) => (asked.push(play), { shares: 2, pair: play.pair, code_commit: play.code_commit, failures: () => Promise.resolve([]), order: () => Promise.reject(new Error("the order arrived")) }) };
+    const early = { handle, cancel: () => Promise.resolve() };
+    await expect(nativeRunnerWith({ audit: auditPort() })({ ...base, native_wave: { workers: 2, units: 2 }, early } as never)).rejects.toThrow("the order arrived");
+    expect(asked).toMatchObject([{ generation: 1, out: base.out, pair: { of_generation: 0, preview: PAIR.preview, battle: PAIR.battle }, state: { last_committed: 0 } }]);
+  }, 120_000);
+
+  it("starts the play units with a device, a part of the threads and the processors each", async () => {
+    const commands: string[][] = [];
+    const run = { run_dir: "/r", worker_python: "python3", unit_command: (kind: string, threads: number) => (commands.push([kind, String(threads)]), ["/nonexistent/program"]) };
+    const order = { generation: 1, attempt: 1, shares: 1, play: { kind: "native" } } as ShareOrder;
+    const lose = async (host: PlayUnits, writers?: number): Promise<void> => {
+      const out = mkdtempSync(join(tmpdir(), "areneon-native-run-units-"));
+      dirs.push(out);
+      const play = { generation: 1, out, pair: { of_generation: 0, ...PAIR }, policy_id: "p", routed_policy_id: "r", code_commit: "c", state: { last_committed: 0, writers } };
+      await expect(host.generation(play).collect(order, {} as never)).rejects.toThrow("lost 5 times");
+    };
+    const factory = nativeRunnerWith({}).run_host as NonNullable<ReturnType<typeof nativeRunnerWith>["run_host"]>;
+    await lose(factory({ workers: 2, units: 2, unit_threads: 60 }, run as never) as PlayUnits);
+    // A part that is too small for the writers and the routed processes is made as large as they need.
+    await lose(unitsHost({ workers: 2, units: 16, routed: 2 }, run as never, {}, []), 4);
+    expect(commands.map(([kind]) => kind)).toEqual(Array.from({ length: 10 }, () => "native"));
+    expect(commands[0]?.[1]).toBe("30");
+    expect(threadBudget({ writers: 4, routed: 2, total: Number(commands[5]?.[1]) }).rust).toBe(1);
+  }, 120_000);
+
+  it("gives every unit its own device of those the run may use", () => {
+    expect(unitDevices(2, {})).toEqual(["0", "1"]);
+    expect(unitDevices(2, { CUDA_VISIBLE_DEVICES: "" })).toEqual(["", ""]);
+    expect(unitDevices(2, { CUDA_VISIBLE_DEVICES: "3, GPU-ab,5" })).toEqual(["3", "GPU-ab"]);
+    expect(() => unitDevices(2, { CUDA_VISIBLE_DEVICES: "3" })).toThrow("fewer devices than the run has play units");
   });
 
   it("names the host command it needs, and refuses one that is not a JSON list of strings", async () => {
@@ -406,7 +534,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const ids = { preview: "a".repeat(64), battle: "b".repeat(64) };
     host.warm?.(ids);
     const began = await host.begin({ generation: 1, ...ids });
-    expect(began.served.preview).toMatch(/^[0-9a-f]{64}$/);
+    expect(began.served?.preview).toMatch(/^[0-9a-f]{64}$/);
     const kinds: string[] = [];
     for await (const event of (began.handle as { play(r: unknown): AsyncIterable<{ kind: string }> }).play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) kinds.push(event.kind);
     expect(kinds).toEqual(["record", "record", "done"]);
@@ -606,14 +734,18 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   it("--native-threads replaces the Rust share of the budget handed to the host and the summary, and moves no identity", async () => {
     stub();
     const seen: number[] = [];
-    const run = async (threads?: number) => {
+    const run = async (threads?: number, unit_threads?: number) => {
       const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
       dirs.push(out);
-      return nativeRunnerWith({ audit: auditPort(), wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, threads === undefined ? { routed: 2 } : { routed: 2, threads }));
+      return nativeRunnerWith({ audit: auditPort(), wave_host: (budget) => (seen.push(budget.rust), fakeHost()) })(wave(withBackend, out, { routed: 2, ...(threads === undefined ? {} : { threads }), ...(unit_threads === undefined ? {} : { unit_threads }) }));
     };
     const base = await run();
     const over = await run(5);
-    expect(seen).toEqual([24 - 2 - 2 - 3, 5]);
+    // One of two units on a machine of 24 threads: the same formula over its own 12.
+    const half = await run(undefined, 12);
+    expect(seen).toEqual([24 - 2 - 2 - 3, 5, 12 - 2 - 2 - 3]);
+    expect(half.training_set_hash).toBe(base.training_set_hash);
+    await expect(run(undefined, 7)).rejects.toThrow("leave the Rust pool no thread");
     expect((over.summary as { wave: { threads: { rust: number; routed_cores: number } } }).wave.threads).toMatchObject({ rust: 5, routed_cores: 3 });
     expect(over.training_set_hash).toBe(base.training_set_hash);
     expect(over.examples).toBe(base.examples);

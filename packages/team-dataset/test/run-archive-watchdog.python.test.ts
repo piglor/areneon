@@ -125,6 +125,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(refusals(home)).toEqual(["run_stopped"]);
     renameSync(`${home}.watch/stop.json`, `${home}.watch/accepted-stop-1.json`);
     expect(refusals(home)).toEqual([]);
+    expect(await cli(["claim", "--run-dir", home, "--for", home])).toBe(0);
     expect(await cli(["push", "--run-dir", home])).toBe(0); // stores that it was accepted
 
     const third = join(root, "third");

@@ -237,8 +237,12 @@ def read_url(url: str, limit: int, opener: Callable[[str], Any] | None = None) -
         raise Refused("only an https or file URL is read")
     with (opener or (lambda u: urllib.request.urlopen(u, timeout=120)))(url) as response:
         data: bytes = response.read(limit + 1)
+        # http.client gives a body that broke off as it is; what is left of its stated length shows it.
+        missing = getattr(response, "length", None)
     if len(data) > limit:
         raise Refused("a download is larger than its limit")
+    if missing:
+        raise ConnectionError("a download broke off")
     return data
 
 

@@ -19,28 +19,31 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
-import subprocess
 import sys
+import tempfile
 import time
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 if __name__ == "__main__":
     sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 
 from scripts import native_profile as base
+from scripts import speed_test as st
 
 Refused = base.Refused
 
 ROOT = Path(__file__).resolve().parents[1]
 DESIGN = "config/experiments/preview-practice.json"
-SOURCES = "packages/team-dataset/src/preview-practice"
 SCRIPT = "packages/team-dataset/scripts/preview-practice.ts"
+#: The driver's own folders. Every other file it imports is the older checkout's.
+OWN_FOLDER = re.compile(r"packages/team-dataset/src/preview-[^/]+/")
 #: The folder in the owner's Drive, and the file the owner uploads into it.
 DRIVE_FOLDER = "areneon-preview-practice"
 PACK_NAME = "preview-practice-weights.zip"
@@ -90,6 +93,113 @@ def write_whole(path: Path, text: str) -> None:
     partial = path.with_name(path.name + ".partial")
     partial.write_text(text)
     partial.replace(path)
+
+
+# ---- the commands of a session, and what is said when one fails ----
+
+
+@dataclass
+class Steps:
+    """Runs a session's commands. What they write is shown as it comes and added to one log, and a failure raises
+    `CommandFailed` with the last of it."""
+
+    log: Path
+    #: The words that stand for this machine's folders in what is sent back.
+    places: Mapping[str, Path] = field(default_factory=dict)
+    #: Where the log goes when a command fails; the smoke has no such folder.
+    results: Results | None = None
+
+    def run(self, step: base.Step, tick: Callable[[], None] | None = None) -> str:
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        with self.log.open("a") as log:
+            log.write(f"== {step.name}\n")
+        return st.logged(self.log, tick)(step)
+
+    def shell(self, name: str) -> base.Runner:
+        """A runner for commands whose output is an answer: it is returned, and only their errors are shown and logged."""
+
+        def run(argv: Sequence[str]) -> str:
+            with tempfile.TemporaryDirectory() as folder:
+                answer = Path(folder) / "answer"
+                program = 'answer="$1"; shift; exec "$@" >"$answer"'
+                self.run(base.Step(name, ("sh", "-c", program, "sh", str(answer), *argv)))
+                return answer.read_text()
+
+        return run
+
+
+def failure_facts(step: str, error: Exception, places: Mapping[str, Path]) -> dict[str, Any]:
+    """Why a step failed: the last lines of its command first, then exit status, minutes and name. Without a command, the
+    error itself. `places` gives the words that stand for this machine's folders."""
+    if isinstance(error, st.CommandFailed):
+        facts: dict[str, Any] = {
+            "last_output": error.last or "it wrote nothing",
+            "exit_status": error.status,
+            "minutes": round(error.seconds / 60, 1),
+            "step": error.name,
+        }
+    else:
+        facts = {"error": st.shortened(f"{type(error).__name__}: {error}"), "step": step}
+    hidden = sorted({**places, "~": Path.home()}.items(), key=lambda item: -len(str(item[1])))
+    for word, path in hidden:
+        for key in ("last_output", "error"):
+            if key in facts and path != Path("/"):
+                facts[key] = facts[key].replace(str(path), word)
+    return facts
+
+
+def say_failure(facts: Mapping[str, Any]) -> None:
+    print("STOPPED. Why, in the last lines of what failed:")
+    print(facts.get("last_output") or facts["error"])
+    if "exit_status" in facts:
+        print(f"exit status {facts['exit_status']} after {facts['minutes']} minutes")
+    print("step:", facts["step"], flush=True)
+
+
+def keep_failure(step: str, error: Exception, steps: Steps, pause: float = 30) -> dict[str, Any]:
+    """Says why a step failed, and copies the log to the results folder before anything is deleted. Returns the facts for the
+    printed result. Nothing that goes wrong here hides the reason."""
+    facts, results = failure_facts(step, error, steps.places), steps.results
+    say_failure(facts)
+    if results is None:
+        return facts
+    name = f"failed-{time.strftime('%Y%m%d-%H%M%S')}"
+    facts["log"] = None
+    try:
+        retried(
+            lambda: st.keep_evidence(steps.log.parent, results.folder / name, [steps.log]),
+            "the log",
+            attempts=4,
+            pause=pause,
+        )
+        if steps.log.is_file():
+            facts["log"] = f"{results.folder.name}/{name}/{steps.log.name}"
+            print("The whole log is in the results folder:", facts["log"])
+    except Refused as exc:
+        print(exc)
+    return facts
+
+
+def print_result(result: Mapping[str, Any]) -> None:
+    """The block the owner copies. A failure keeps its order: the reason comes first."""
+    print("=== RESULT JSON BEGIN ===")
+    print(json.dumps(result, separators=(",", ":")))
+    print("=== RESULT JSON END ===", flush=True)
+
+
+def retried(action: Callable[[], object], what: str, attempts: int = 10, pause: float = 30) -> None:
+    """Writes to the results folder, tried again for a few minutes when Drive refuses."""
+    for attempt in range(1, attempts + 1):
+        try:
+            action()
+            return
+        except OSError as exc:
+            print(
+                f"{what} could not be saved ({exc.strerror or exc}), attempt {attempt} of {attempts}"
+            )
+            if attempt < attempts:
+                time.sleep(pause)
+    raise Refused(f"{what} could not be saved in the results folder")
 
 
 # ---- the file the owner uploads ----
@@ -220,9 +330,7 @@ def machine_name(path: Path) -> str:
 # ---- the older checkout that plays ----
 
 
-def fetch_code(
-    design: Mapping[str, Any], to: Path, url: str, run: base.Runner = base.shell
-) -> Path:
+def fetch_code(design: Mapping[str, Any], to: Path, url: str, run: base.Runner) -> Path:
     """The commit the network was trained with, and the engine commit it names, from the public repository."""
     commit = design["code_commit"]
     if not (to / ".git").is_dir():
@@ -264,23 +372,53 @@ def install_steps(code: Path, node_bin: Path) -> list[base.Step]:
     ]
 
 
-def install(code: Path, run_step: Callable[[base.Step], str] = base.run_step) -> Path:
+def install(code: Path, steps: Steps) -> Path:
     """Installs what the older checkout needs; a second call on the same runtime reuses it. Returns Node's directory."""
     marker = code / ".tmp/preview-practice-installed.json"
     if marker.is_file():
         print("already installed on this runtime")
         return Path(read_json(marker)["node_bin"])
-    node_bin = base.install_node(code, code / ".tmp/node", base.shell)
-    base.execute(install_steps(code, node_bin), run_step)
+    node_bin = base.install_node(code, code / ".tmp/node", steps.shell("Node"))
+    base.execute(install_steps(code, node_bin), steps.run)
     write_whole(marker, json.dumps({"node_bin": str(node_bin)}))
     return node_bin
 
 
+class DriverFiles(NamedTuple):
+    #: Copied from this commit.
+    own: list[str]
+    #: Imported by those from the older checkout.
+    older: list[str]
+
+
+def driver_files(root: Path) -> DriverFiles:
+    """The driver's script and all it imports, found by following the imports."""
+    own, older, waiting = set[str](), set[str](), [SCRIPT]
+    while waiting:
+        name = waiting.pop()
+        if name in own:
+            continue
+        own.add(name)
+        source = (root / name).read_text(encoding="utf-8")
+        for target in re.findall(r'(?:from|import)\s*\(?"(\.[^"]+)"', source):
+            found = os.path.normpath(f"{os.path.dirname(name)}/{target}")
+            if OWN_FOLDER.match(found):
+                waiting.append(found)
+            else:
+                older.add(found)
+    return DriverFiles(sorted(own), sorted(older))
+
+
 def place_driver(root: Path, code: Path) -> None:
     """Puts this commit's driver into the older checkout. Nothing else of that checkout changes."""
-    shutil.rmtree(code / SOURCES, ignore_errors=True)
-    shutil.copytree(root / SOURCES, code / SOURCES)
-    shutil.copyfile(root / SCRIPT, code / SCRIPT)
+    files = driver_files(root)
+    if absent := [name for name in files.older if not (code / name).is_file()]:
+        raise Refused(f"the older checkout lacks what the driver imports: {', '.join(absent)}")
+    for folder in (code / "packages/team-dataset/src").glob("preview-*/"):
+        shutil.rmtree(folder)
+    for name in files.own:
+        (code / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, code / name)
 
 
 def worker_python(code: Path) -> Path:
@@ -299,8 +437,8 @@ def worker_python(code: Path) -> Path:
 def identity(root: Path) -> str:
     """Names the results folder: another design or another driver never goes on from older lines."""
     digest = hashlib.sha256((root / DESIGN).read_bytes())
-    for path in sorted((root / SOURCES).glob("*.ts")):
-        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    for name in driver_files(root).own:
+        digest.update(name.encode() + b"\0" + (root / name).read_bytes())
     return f"run-{digest.hexdigest()[:12]}"
 
 
@@ -338,6 +476,31 @@ class Results:
     def units(self) -> float:
         """The units of every session so far, by its hours and its assumed rate: Colab tells a notebook no balance."""
         return math.fsum(s["hours"] * s["units_per_hour"] for s in self.sessions())
+
+
+def kept_units(results: Results) -> dict[str, int] | None:
+    """The finished units in the results folder, by file, counted there after the last copy. None when it cannot be read.
+    The first line of a file names its design."""
+    try:
+        files = sorted(results.folder.glob("*.jsonl"))
+        return {path.name: max(0, path.read_bytes().count(b"\n") - 1) for path in files}
+    except OSError:
+        return None
+
+
+def older_runs(results: Results) -> list[str]:
+    """A sentence for each other version's folder beside this one that holds finished units. Nothing in them is touched."""
+    said = []
+    for folder in sorted(results.folder.parent.glob("run-*/")):
+        if folder.name == results.folder.name:
+            continue
+        older = Results(folder)
+        if units := sum((kept_units(older) or {}).values()):
+            said.append(
+                f"{folder.name} holds {units} finished units of another version of this notebook. They are kept and not deleted, but "
+                f"not counted in this run; nor are their {older.units():.0f} compute units."
+            )
+    return said
 
 
 def minutes_left(
@@ -407,6 +570,8 @@ class Keeper:
         self.results, self.local, self.session = results, local, session
         self.started, self.rate = started, rate
         self.failed = 0
+        #: Seconds between the attempts of the last copy.
+        self.pause: float = 30
 
     def tick(self) -> None:
         try:
@@ -417,7 +582,7 @@ class Keeper:
         except OSError as exc:
             self.failed += 1
             print(
-                f"A copy to the results folder failed ({exc}), {self.failed} in a row. It is tried again."
+                f"A copy to the results folder failed ({exc.strerror or exc}), {self.failed} in a row. It is tried again."
             )
 
     def tick_while_playing(self) -> None:
@@ -427,7 +592,7 @@ class Keeper:
                 f"{self.failed} copies to the results folder failed in a row, so the games were stopped. Is Drive full or disconnected?"
             )
 
-    def finish(self, attempts: int = 10, pause: float = 30) -> bool:
+    def finish(self, pause: float = 30, attempts: int = 10) -> bool:
         """The last copy, tried for a few minutes. False when it never worked."""
         for attempt in range(attempts):
             if attempt:
@@ -440,45 +605,54 @@ class Keeper:
 
 
 def play(
-    stage: Stage, minutes: float, tick: Callable[[], None], every: float = SYNC_SECONDS
+    stage: Stage,
+    minutes: float,
+    tick: Callable[[], None],
+    steps: Steps,
+    every: float = SYNC_SECONDS,
 ) -> bool:
-    """Runs the driver to its end; `tick` is called while it runs. True when every game is played."""
-    env = {**os.environ, "PATH": f"{stage.node_bin}:{os.environ.get('PATH', '')}"}
-    process = subprocess.Popen(command(stage, minutes), cwd=stage.code, env=env)
+    """Runs the driver to its end; `tick` is called every so many seconds. True when every game is played."""
+    # The policy workers below the driver keep Python's own buffering.
+    env = {"PATH": f"{stage.node_bin}:{os.environ.get('PATH', '')}", "PYTHONUNBUFFERED": ""}
+    due = time.monotonic() + every
+
+    def now_and_then() -> None:
+        nonlocal due
+        if time.monotonic() >= due:
+            tick()
+            due = time.monotonic() + every
+
+    step = base.Step(f"games: {stage.kind}", tuple(command(stage, minutes)), str(stage.code), env)
     try:
-        while True:
-            try:
-                code = process.wait(timeout=every)
-                break
-            except subprocess.TimeoutExpired:
-                tick()
-    finally:
-        if (
-            process.poll() is None
-        ):  # an interrupted cell or a failed tick: let the driver end its processes
-            process.terminate()
-            process.wait()
-    if code not in (0, EXIT_STOPPED):
-        raise Refused(
-            f"the games stopped with an error ({code}): see the lines above. Finished games are kept"
-        )
-    return code == 0
+        steps.run(step, now_and_then)
+    except st.CommandFailed as exc:
+        if exc.status == EXIT_STOPPED:
+            return False
+        raise
+    return True
 
 
 def play_session(
-    stage: Stage, minutes: float, keeper: Keeper, every: float = SYNC_SECONDS, pause: float = 30
-) -> str | None:
-    """Plays, then makes the last copy whatever happened. Returns what went wrong in plain words, or None: the notebook must
-    always reach the cell that ends the runtime, so only an interrupted cell leaves this function as an error."""
-    trouble = []
+    stage: Stage,
+    minutes: float,
+    keeper: Keeper,
+    steps: Steps,
+    every: float = SYNC_SECONDS,
+) -> Exception | None:
+    """Plays, then makes the last copy whatever happened. Returns what went wrong, or None: the notebook must always reach
+    the cell that ends the runtime, so only an interrupted cell leaves this function as an error."""
+    trouble: Exception | None = None
     try:
-        play(stage, minutes, keeper.tick_while_playing, every)
+        play(stage, minutes, keeper.tick_while_playing, steps, every)
     except Exception as exc:  # said, not raised
-        trouble.append(str(exc) or type(exc).__name__)
+        trouble = exc
     finally:
-        if not keeper.finish(pause=pause):
-            trouble.append("the last games could not be copied to the results folder")
-    return "; ".join(trouble) or None
+        copied = keeper.finish(keeper.pause)
+    if not copied:
+        lost = "the last games could not be copied to the results folder"
+        print(lost)
+        trouble = trouble or Refused(lost)
+    return trouble
 
 
 # ---- the smoke: a tiny random network and the committed fixture teams ----
@@ -524,7 +698,7 @@ def smoke_design(
 
 
 def tiny_pair(
-    code: Path, folder: Path, design: Mapping[str, Any], run: base.Runner = base.shell
+    code: Path, folder: Path, design: Mapping[str, Any], run: base.Runner
 ) -> tuple[Path, dict[str, str]]:
     """A run directory with a tiny random pair and its run config, and the pair's ids."""
     config = read_json(code / "config/training/public-gpu16.json")
@@ -565,18 +739,14 @@ def engine_data(code: Path, design: Mapping[str, Any]) -> Path:
     return code / "fixtures/showdown" / fmt / base.ENGINE_DATA_FILES[version]
 
 
-def dataset_hash(
-    code: Path, node_bin: Path, directory: Path, fmt: str, run: base.Runner = base.shell
-) -> str:
+def dataset_hash(code: Path, node_bin: Path, directory: Path, fmt: str, run: base.Runner) -> str:
     """The hash of a team dataset, computed by the project's own reader, which checks every team."""
     script = str(code / "packages/team-dataset/scripts/dataset-hash.ts")
     argv = [str(node_bin / "node"), script, "--dir", str(directory), "--format", fmt]
     return run(argv).strip()
 
 
-def smoke_stage(
-    root: Path, code: Path, node_bin: Path, folder: Path, run: base.Runner = base.shell
-) -> Stage:
+def smoke_stage(root: Path, code: Path, node_bin: Path, folder: Path, run: base.Runner) -> Stage:
     """Makes the tiny pair, its run config and the smoke's design. Needs no file of the owner's."""
     design = read_json(root / DESIGN)
     fmt = design["format_id"]

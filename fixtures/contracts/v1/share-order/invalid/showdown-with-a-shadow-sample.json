@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "generation": 1,
+  "attempt": 1,
+  "pair": {
+    "of_generation": 0,
+    "battle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "preview": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "plan_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "games": 40,
+  "shares": 4,
+  "code_commit": "1111111111111111111111111111111111111111",
+  "play": {
+    "kind": "showdown",
+    "shadow_games": []
+  }
+}

@@ -109,7 +109,7 @@ describe("the targeted battles", () => {
     const names = combinations(list).map(combinationName);
     expect(new Set(names).size).toBe(names.length);
     expect(pool.possible.length).toBeGreaterThan(0);
-    expect([...pool.possible.map((p) => combinationName(p.combination)), ...pool.impossible].sort()).toEqual([...names, ...Object.keys(list.equal_handlers.apart)].sort());
+    expect([...pool.possible.map((p) => combinationName(p.combination)), ...pool.impossible, ...pool.not_shown].sort()).toEqual([...names, ...Object.keys(list.equal_handlers.apart)].sort());
     expect(names).toEqual(expect.arrayContaining(["terrainpulse+parentalbond > ability:seedsower", "weatherball+parentalbond+skillswap > ability:sandspit", "dualwingbeat+infiltrator > ability:mummy > reflect", "earthquake > item:rockyhelmet", "dualwingbeat > ability:seedsower > held item:grassyseed", "parentalbond > ability:seedsower > beside ability:mimicry", "tripleaxel+drizzle > ability:wanderingspirit"]));
   });
 

@@ -29,6 +29,7 @@ import { MAX_OBJECT_BYTES, type ObjectLayout, type ObjectStore, ObjectStoreError
 import {
   type Engine,
   isSafeRelativePath,
+  jcs,
   readRunInputManifest,
   readTrainingRunConfig,
   type RunInputManifest,
@@ -58,6 +59,7 @@ export const RUN_INPUT_REFUSALS = [
   "dataset_hash_mismatch",
   "dataset_invalid",
   "dataset_path_mismatch",
+  "start_invalid",
   "tree_dirty",
   "input_unsupported",
   "input_too_large",
@@ -85,6 +87,7 @@ const MESSAGES: Readonly<Record<RunInputRefusal, string>> = {
   dataset_hash_mismatch: "the dataset hash of the config, the manifest and the dataset directory are not all equal",
   dataset_invalid: "the dataset directory does not pass the dataset reader",
   dataset_path_mismatch: "the run config's team_dataset.path is not the fetched dataset directory",
+  start_invalid: "the limits or the declaration is not a JSON object, or a start option is one that the start fills in itself",
   tree_dirty: "the checked-out repository has uncommitted changes to tracked files",
   input_unsupported: "an input is not a plain file or a plain directory",
   input_too_large: "an input is larger than one object may be",
@@ -107,6 +110,12 @@ const HASH = /^[0-9a-f]{64}$/;
 /** The default names of the two things the manifest points at. */
 export const RUN_CONFIG_FILE = "run-config.json";
 export const DATASET_DIR = "dataset";
+/** How the run is started, for a machine that goes on with it alone (`scripts/continue_run.py`): beside the config, or not there. */
+export const START_OPTIONS_FILE = "start/options.json";
+export const START_LIMITS_FILE = "start/limits.json";
+export const START_DECLARATION_FILE = "start/declaration.json";
+/** What `scripts/continue_run.py` says itself, so an option may not. */
+const FILLED_IN = ["--config", "--limits", "--run-dir", "--generations", "--accept-stop", "--check-only", "--never-watched"];
 
 const checkRunKey = (runKey: string): string => {
   if (!RUN_KEY.test(runKey)) throw new RunInputError("run_key_invalid");
@@ -137,8 +146,19 @@ const sha256Of = (bytes: Uint8Array): string => createHash("sha256").update(byte
 /** The inputs of a run as the owner holds them: the manifest and where each listed file is read from. */
 export interface RunInputs {
   readonly manifest: RunInputManifest;
-  /** Listed path to the absolute local file it comes from. */
-  readonly sources: ReadonlyMap<string, string>;
+  /** Listed path to the absolute local file it comes from, or to its bytes. */
+  readonly sources: ReadonlyMap<string, string | Uint8Array>;
+}
+
+/** How a run is started: the same on every machine that plays a part of it. */
+export interface RunStart {
+  /** The generation the run ends with. */
+  readonly generations: number;
+  /** The options of `scripts/start_run.py` beside the config, the limits, the run directory and the generations. */
+  readonly options: readonly string[];
+  readonly limitsFile: string;
+  /** The declaration of the experiment the run belongs to. */
+  readonly declarationFile?: string;
 }
 
 export interface BuildRunInputsInput {
@@ -149,6 +169,27 @@ export interface BuildRunInputsInput {
   readonly datasetDir: string;
   /** The frozen commit (40 lower-case hex) the run is started from. */
   readonly commit: string;
+  readonly start?: RunStart;
+}
+
+/** The files that say how the run is started, by listed path. */
+function startSources(start: RunStart): [string, string | Uint8Array][] {
+  // A shortened flag too: a parser that completes it would let it win over the one filled in.
+  const named = (option: string): boolean => option.startsWith("--") && FILLED_IN.some((flag) => flag.startsWith(option.split("=", 1)[0] as string));
+  if (!Number.isInteger(start.generations) || start.generations < 1 || start.options.some(named)) throw new RunInputError("start_invalid");
+  const files: [string, string][] = [[START_LIMITS_FILE, start.limitsFile]];
+  if (start.declarationFile !== undefined) files.push([START_DECLARATION_FILE, start.declarationFile]);
+  for (const [, file] of files) {
+    let value: unknown;
+    try {
+      value = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      throw new RunInputError("start_invalid");
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new RunInputError("start_invalid");
+  }
+  const options = { format: "run-start/1", generations: start.generations, options: [...start.options] };
+  return [[START_OPTIONS_FILE, new TextEncoder().encode(jcs(options))], ...files.map(([path, file]): [string, string] => [path, resolve(file)])];
 }
 
 /** Every plain file under `dir`, as `/`-separated relative paths; a symbolic link or special file is refused. */
@@ -164,7 +205,8 @@ function walk(dir: string, prefix = ""): string[] {
   return found;
 }
 
-function fileEntry(path: string, source: string): { path: string; size: number; sha256: string } {
+function fileEntry(path: string, source: string | Uint8Array): { path: string; size: number; sha256: string } {
+  if (typeof source !== "string") return { path, size: source.byteLength, sha256: sha256Of(source) };
   const stat = lstatSync(source);
   if (!stat.isFile()) throw new RunInputError("input_unsupported");
   if (stat.size > MAX_OBJECT_BYTES) throw new RunInputError("input_too_large");
@@ -194,9 +236,9 @@ export async function buildRunInputs(input: BuildRunInputsInput): Promise<RunInp
     throw new RunInputError("dataset_invalid");
   }
   if (datasetHash !== config.team_dataset.dataset_hash) throw new RunInputError("dataset_hash_mismatch");
-  const sources = new Map<string, string>([[RUN_CONFIG_FILE, resolve(input.configFile)]]);
+  const sources = new Map<string, string | Uint8Array>([...(input.start === undefined ? [] : startSources(input.start)), [RUN_CONFIG_FILE, resolve(input.configFile)]]);
   for (const path of walk(input.datasetDir)) sources.set(`${DATASET_DIR}/${path}`, resolve(input.datasetDir, path));
-  const files = [...sources.keys()].sort().map((path) => fileEntry(path, sources.get(path) as string));
+  const files = [...sources.keys()].sort().map((path) => fileEntry(path, sources.get(path) as string | Uint8Array));
   let manifest: RunInputManifest;
   try {
     manifest = readRunInputManifest({
@@ -244,7 +286,8 @@ async function putOrConfirm(store: ObjectStore, key: string, bytes: Uint8Array):
 export async function uploadRunInputs(store: ObjectStore, inputs: RunInputs): Promise<string> {
   const { manifest } = inputs;
   for (const entry of manifest.files) {
-    const bytes = readFileSync(inputs.sources.get(entry.path) as string);
+    const source = inputs.sources.get(entry.path) as string | Uint8Array;
+    const bytes = typeof source === "string" ? readFileSync(source) : source;
     if (bytes.byteLength !== entry.size) throw new RunInputError("size_mismatch");
     if (sha256Of(bytes) !== entry.sha256) throw new RunInputError("hash_mismatch");
     await putOrConfirm(store, fileKey(manifest.run_key, entry.path), bytes);

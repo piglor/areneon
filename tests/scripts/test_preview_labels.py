@@ -19,6 +19,7 @@ import pytest
 from scripts import native_profile as base
 from scripts import preview_labels as pl
 from scripts import preview_practice as pp
+from scripts import speed_test as st
 from scripts.preview_practice_analysis import whole_lines
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,8 +42,7 @@ class Checkout:
         self.broken: set[int] = set()
         monkeypatch.setattr(pp, "play", self.play)
 
-    def call(self, step: base.Step, minutes: float) -> str:
-        assert minutes > 0
+    def call(self, step: base.Step) -> str:
         argv = list(step.argv)
         self.calls.append(step.name)
         if "generate" in argv:
@@ -68,7 +68,7 @@ class Checkout:
     def shell(self, argv: Any) -> str:
         return "hash-" + Path(argv[argv.index("--dir") + 1]).name + "\n"
 
-    def play(self, stage: pp.Stage, _minutes: float, tick: Any, _every: float = 0) -> bool:
+    def play(self, stage: pp.Stage, _minutes: float, tick: Any, _steps: pp.Steps) -> bool:
         design = pp.read_json(stage.design)
         self.designs[stage.out.stem] = design
         done = {json.loads(line)["id"] for line in whole_lines(stage.out)}
@@ -145,6 +145,20 @@ class Checkout:
         return out
 
 
+class Asked(pp.Steps):
+    """Hands every command to the stand-in."""
+
+    def __init__(self, checkout: Checkout, log: Path) -> None:
+        super().__init__(log)
+        self.checkout = checkout
+
+    def run(self, step: base.Step, _tick: Any = None) -> str:
+        return self.checkout.call(step)
+
+    def shell(self, _name: str) -> base.Runner:
+        return self.checkout.shell
+
+
 @pytest.fixture
 def checkout(monkeypatch: pytest.MonkeyPatch) -> Checkout:
     monkeypatch.setattr(pp, "worker_python", lambda code: code)
@@ -169,7 +183,7 @@ def _run(tmp_path: Path, checkout: Checkout, session: str = "one", device: str =
     return pl.Run(
         root=ROOT, code=tmp_path / "code", node_bin=tmp_path, design=_design(), work=work, results=pp.Results(tmp_path / "drive"),
         run_dir=tmp_path / "pair", test_datasets=tmp_path / "test", inputs=work / "inputs", trainer_python=tmp_path / "python", device=device,
-        most_processes=2, pause=0, session=session, started=time.monotonic(), units_per_hour=5, max_hours=10, call=checkout.call, shell=checkout.shell,
+        most_processes=2, pause=0, session=session, started=time.monotonic(), units_per_hour=5, max_hours=10, steps=Asked(checkout, work / "session.log"),
     )  # fmt: skip
 
 
@@ -439,20 +453,10 @@ def test_the_networks_file_may_stay_where_the_practice_experiment_left_it(tmp_pa
 # ---- the older checkout ----
 
 
-def test_the_driver_is_the_only_change_and_names_the_run(tmp_path: Path) -> None:
-    code = tmp_path / "code"
-    (code / "packages/team-dataset/scripts").mkdir(parents=True)
-    pl.place_driver(ROOT, code)
-    pl.place_driver(ROOT, code)
-    placed = {str(p.relative_to(code)) for p in code.rglob("*.ts")}
-    assert placed == {
-        pp.SCRIPT,
-        *(str(p.relative_to(ROOT)) for folder in pl.SOURCES for p in (ROOT / folder).glob("*.ts")),
-    }
+def test_the_driver_and_the_scripts_name_the_run(tmp_path: Path) -> None:
     clone = tmp_path / "clone"
-    for folder in pl.SOURCES:
-        shutil.copytree(ROOT / folder, clone / folder)
     for name in (
+        *pp.driver_files(ROOT).own,
         pl.DESIGN,
         pl.TRAINER,
         "scripts/preview_labels_gates.py",
@@ -468,15 +472,18 @@ def test_the_driver_is_the_only_change_and_names_the_run(tmp_path: Path) -> None
 def test_the_trainer_gets_the_drivers_cuda_or_stays_on_the_cpu(tmp_path: Path) -> None:
     steps: list[base.Step] = []
 
-    def call(step: base.Step) -> str:
-        steps.append(step)
-        return ""
+    class Noted(pp.Steps):
+        def run(self, step: base.Step, _tick: Any = None) -> str:
+            steps.append(step)
+            return ""
+
+    noted = Noted(tmp_path / "log")
 
     def none(_argv: Any) -> str:
         raise FileNotFoundError("nvidia-smi")
 
     assert (
-        pl.install_trainer(tmp_path, call, none) == (tmp_path / ".venv/bin/python", "cpu")
+        pl.install_trainer(tmp_path, noted, none) == (tmp_path / ".venv/bin/python", "cpu")
         and steps == []
     )
     for name in ("ml/pyproject.toml", "packages/schema/python/pyproject.toml"):
@@ -484,7 +491,7 @@ def test_the_trainer_gets_the_drivers_cuda_or_stays_on_the_cpu(tmp_path: Path) -
         shutil.copyfile(ROOT / name, tmp_path / name)
     (tmp_path / ".tmp").mkdir()
     for _ in range(2):
-        python, device = pl.install_trainer(tmp_path, call, lambda _argv: "CUDA Version: 99.0")
+        python, device = pl.install_trainer(tmp_path, noted, lambda _argv: "CUDA Version: 99.0")
         assert device == "cuda" and python == tmp_path / ".tmp/gpu-venv/bin/python"
     assert len(steps) == 4
     argv = steps[1].argv
@@ -555,12 +562,13 @@ def test_no_step_that_costs_time_starts_when_the_time_or_the_units_are_used_up(
     assert checkout.calls == before
 
 
-def test_a_command_is_ended_when_the_time_is_up() -> None:
-    assert pl.timed_step(base.Step("quick", (sys.executable, "-c", "")), 1) == ""
+def test_a_command_is_ended_when_the_time_is_up(tmp_path: Path) -> None:
+    steps = pp.Steps(tmp_path / "log")
+    assert pl.timed_step(steps, base.Step("quick", (sys.executable, "-c", "")), 1) == ""
     start = time.monotonic()
     with pytest.raises(pl.NotFinished, match="is up during: slow"):
         pl.timed_step(
-            base.Step("slow", (sys.executable, "-c", "import time; time.sleep(60)")), 0.005
+            steps, base.Step("slow", (sys.executable, "-c", "import time; time.sleep(60)")), 0.005
         )
     assert time.monotonic() - start < 30
 
@@ -640,3 +648,53 @@ def test_every_committed_hash_is_a_whole_hash() -> None:
     hashes = [spec["dataset_hash"] for spec in design["datasets"].values()]
     hashes += design["inputs"].values()
     assert len(hashes) == 7 and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in hashes)
+
+
+def test_a_training_step_that_fails_says_why_and_not_what_it_printed_before(
+    tmp_path: Path, checkout: Checkout
+) -> None:
+    run = _run(tmp_path, checkout)
+    run.steps = pp.Steps(tmp_path / "log")
+    run.trainer_python = Path(sys.executable)
+    run.root = tmp_path
+    run.code.mkdir()
+    trainer = tmp_path / pl.TRAINER
+    trainer.parent.mkdir()
+    trainer.write_text("print('pass 1')\nraise MemoryError('the GPU is full')\n")
+    with pytest.raises(st.CommandFailed, match=r"^MemoryError: the GPU is full") as caught:
+        run.torch("train", "train-full", {})
+    assert caught.value.name == "train: train-full" and "pass 1" in caught.value.last
+
+
+def test_label_games_finished_before_a_failure_are_kept_and_not_played_again(
+    tmp_path: Path, checkout: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(tmp_path, checkout)
+    _finished_test(run)
+    play = checkout.play
+
+    def fails(stage: pp.Stage, minutes: float, tick: Any, steps: pp.Steps) -> bool:
+        play(
+            stage, minutes, lambda: None, steps
+        )  # no copy while it plays: only the last one is left
+        with stage.out.open("a") as out:
+            out.write('{"id": "label-9", "cut sh')
+        raise st.CommandFailed("games: labels", 1, 60, "PracticeError: a game process ended (null)")
+
+    checkout.stop_after = 7
+    monkeypatch.setattr(pp, "play", fails)
+    with pytest.raises(st.CommandFailed):
+        pl.Experiment(run).labels()
+    assert pp.kept_units(run.results) == {
+        "labels.jsonl": 7 - 1
+    }  # this stand-in writes no head line
+    shutil.rmtree(run.work)  # the runtime is gone
+    monkeypatch.setattr(pp, "play", play)
+    checkout.stop_after = None
+    before = list(checkout.played)
+    later = _run(tmp_path, checkout, "two")
+    _finished_test(later)
+    later.results.restore(later.path("labels.jsonl"))
+    assert len(whole_lines(later.path("labels.jsonl"))) == 7
+    pl.Experiment(later).labels(7)
+    assert checkout.played == before

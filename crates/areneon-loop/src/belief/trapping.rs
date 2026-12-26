@@ -138,6 +138,7 @@ pub struct ProbedCheck<'a> {
     probe: &'a dyn TrapProbe,
     memo: RefCell<HashMap<TrapCandidate, Vec<TrapLevel>>>,
     declined: Cell<bool>,
+    told: Cell<bool>,
 }
 
 impl<'a> ProbedCheck<'a> {
@@ -148,6 +149,7 @@ impl<'a> ProbedCheck<'a> {
             probe,
             memo: RefCell::new(HashMap::new()),
             declined: Cell::new(probe.unmodelled(input)),
+            told: Cell::new(false),
         }
     }
 
@@ -155,6 +157,13 @@ impl<'a> ProbedCheck<'a> {
     #[must_use]
     pub fn declined(&self) -> bool {
         self.declined.get()
+    }
+
+    /// Some candidate showed an own active at a level above none. Until one does, the answers exclude nothing: no level is above an
+    /// observed one, and none is one that was observed.
+    #[must_use]
+    pub fn told(&self) -> bool {
+        self.told.get()
     }
 }
 
@@ -171,6 +180,9 @@ impl TrapCheck for ProbedCheck<'_> {
             .probe
             .shows(self.input, candidate)
             .unwrap_or_else(|| self.input.observed.clone());
+        if found.iter().any(|level| *level != TrapLevel::No) {
+            self.told.set(true);
+        }
         self.memo
             .borrow_mut()
             .insert(candidate.clone(), found.clone());
@@ -577,6 +589,15 @@ mod tests {
         // a candidate the scenario cannot judge is not an own side the probe cannot model: the TypeScript check shows the same
         assert!(!declining.declined());
         assert!(!check.declined());
+        // both told something: a level above none, observed or found
+        assert!(check.told() && declining.told());
+        let quiet = Counting {
+            calls: RefCell::new(0),
+            answer: Some(vec![No]),
+        };
+        let silent = ProbedCheck::new(&input, &quiet);
+        assert_eq!(silent.shows(&candidate), [No]);
+        assert!(!silent.told());
         assert!(ProbedCheck::new(&input, &Unmodelled).declined());
     }
 

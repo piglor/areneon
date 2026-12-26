@@ -25,7 +25,7 @@
 // needs one (a schema in `packages/schema`, with samples) as soon as anything
 // else does.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, campaignCanGoOn, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex, type RunCampaignFiles } from "@areneon/showdown-bridge";
@@ -56,11 +56,16 @@ const hasKeys = (value: object, keys: string): boolean => Object.keys(value).sor
 /** Where the paths of a copy begin: they are made of the run's name, a dot and the path. */
 export const evaluationPath = (runDir: string, path: string): string => join(dirname(runDir), `${basename(runDir)}.${path}`);
 
-/** The evaluation roots beside a run, by name. */
+/** The evaluation roots beside a run, by name; also one that is only a link, so that it is refused and not passed over. */
 export function evaluationRoots(runDir: string): string[] {
   const start = `${basename(runDir)}.`;
-  const entries = readdirSync(dirname(runDir), { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name.startsWith(start));
+  const entries = readdirSync(dirname(runDir), { withFileTypes: true }).filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith(start));
   return entries.map((entry) => entry.name.slice(start.length)).filter((name) => EVALUATION_ROOT.test(name)).sort();
+}
+
+/** Refuse a root that is a link: what is behind it is no part of the run. */
+export function checkPlain(at: string): void {
+  if (lstatSync(at).isSymbolicLink()) throw new RunArchiveError("evaluation_changed", "; its directory is a link, and only a real one is stored");
 }
 
 /** The files of a root whose evaluations have all finished, each held to its generation's own manifest. */
@@ -215,6 +220,7 @@ const NO_CAMPAIGN: CampaignPorts = { teams: () => new Set(), readers: {} };
  * of team datasets that were read and found synthetic just before, beside the run config's own.
  */
 export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root: string, verified: readonly string[] = [], segmentBytes = SEGMENT_BYTES, campaign: CampaignPorts = NO_CAMPAIGN): Promise<number> {
+  checkPlain(evaluationPath(run.dir, root));
   const unlock = lockFile(join(evaluationPath(run.dir, root), ".lock"));
   if (unlock === null) throw new RunArchiveError("evaluation_running");
   try {

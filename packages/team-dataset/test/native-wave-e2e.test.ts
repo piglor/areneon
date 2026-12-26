@@ -188,8 +188,8 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
   }, 1_200_000);
 
   it.skipIf(!variant.features)("builds every native game's damage rows in the worker, and they are Showdown's: no game goes back for its rows", () => {
-    const summary = json<{ rerouted?: unknown; attempts: { canary_failed: boolean }[]; probe_rows: { games: number; episodes: number; rows: number; without_sidecar: number; differences: unknown[] }[] }>(dir, "good", "work", "native-summary.json");
-    expect(summary.rerouted).toBeUndefined();
+    const summary = json<{ unfeatured?: unknown; attempts: { canary_failed: boolean }[]; probe_rows: { games: number; episodes: number; rows: number; without_sidecar: number; differences: unknown[] }[] }>(dir, "good", "work", "native-summary.json");
+    expect(summary.unfeatured).toBeUndefined();
     expect(summary.attempts.map((a) => a.canary_failed)).toEqual([false]);
     const [seen] = summary.probe_rows;
     expect(seen).toMatchObject({ without_sidecar: 0, differences: [] });

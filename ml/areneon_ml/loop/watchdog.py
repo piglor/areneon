@@ -10,10 +10,14 @@ first of these:
 * ``non_finite_loss``, ``clip_fraction``, ``approx_kl``: the rules of
   :func:`areneon_ml.loop.health.stop_cause` (the last two for three generations in a row);
 * ``forfeits``: too many forfeits in one generation;
+* ``wrong_lists``: the native engine offered a wrong list in too many games of the run
+  (:mod:`areneon_ml.loop.refused_games`). Counted from the last accepted stop of this cause on, and
+  no more once the run plays on Showdown;
 * ``calibration``: the declared generation took too long against the prediction, or
   ``calibration_unchecked``: that one and the next have no metrics to tell by;
 * ``collapse``: a fresh run's network has collapsed (:mod:`..inspector.checkpoint_health`; a
-  warm-started run is only noted), or ``collapse_unchecked``: the check could not be made;
+  warm-started run is only noted), by the rule of :mod:`areneon_ml.loop.collapse_rule` for its
+  alarms, or ``collapse_unchecked``: the check could not be made;
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
   several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU), or
   ``plateau_unchecked``: two of those matches in a row gave no score;
@@ -47,7 +51,9 @@ But for pruning the run directory is only read. What the watchdog writes is besi
 * ``watch.json``, every few seconds: the time (``heartbeat_unix``), the watchdog's process, what
   this start of the run is known by, the time used, the last generation judged and whether the
   calibration was checked, the tries of the next generation, the last fault, and the exit code
-  of a run that has ended (null while it plays);
+  of a run that has ended (null while it plays); and, when there are any, ``refused_games``: in how
+  many games of the whole run the native engine offered a wrong list or refused a choice from its
+  own, and in how many it offered a wrong list since the last accepted stop for that;
 * ``watchdog.log`` and ``run.log``: what the watchdog says, and all output of the run;
 * ``stop.json``, after a stop: counts and the cause only. A run with a stop record is not started
   again until its owner has renamed it to ``accepted-stop-<n>.json``. ``watch.json`` counts the
@@ -81,9 +87,11 @@ from typing import Any
 import torch
 
 from areneon_ml.checkpoint.rebind import REPO
+from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
-from areneon_ml.loop import layout, tether
+from areneon_ml.loop import layout, refused_games, tether
 from areneon_ml.loop.backend_events import OnShowdown, known_events, on_showdown
+from areneon_ml.loop.collapse_rule import collapsed
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.left_behind import Started, match_mark, named
 from areneon_ml.loop.metrics import metrics_path
@@ -96,6 +104,10 @@ from areneon_ml.loop.prune import (
 )
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
+#: What ``scripts/start_run.py`` gives a run whose experiment has a budget: the hours it may use in
+#: all, those used on other machines, since when this one counts and when to warn. They are private:
+#: the log names shares only.
+BUDGET = "ARENEON_BUDGET"
 #: Apart from the run command's own codes, so that a supervisor can tell when not to start again.
 EXIT_STOPPED = 20
 EXIT_REFUSED = 21
@@ -117,7 +129,14 @@ CODE_REFUSED = 3
 #: stop's number.
 GO_ON = "ARENEON_GO_ON"
 #: The stops a run cannot go on after: its limits do not change, and its hours are used up.
-FINAL = ("max_hours",)
+FINAL = {
+    "max_hours": "this run cannot go on: its hours are used up",
+    "superseded": "another machine went on with this run: it cannot go on here",
+}
+#: What a run is found as when SIGTERM ends its watchdog: it plays, or the same signal has ended it.
+ENDED_IN_ORDER = (None, 128 + signal.SIGTERM, -signal.SIGTERM)
+#: The last line of every end that was meant: the work has ended, the rent has not.
+RENT = "a rented machine goes on costing money until its owner destroys it at the provider"
 #: How much of the run's last line the log and the state repeat.
 FAULT_CHARS = 300
 WATCH = "watch.json"
@@ -162,6 +181,10 @@ class Judge:
     calibrated: bool = False
     missed: int = 0
     notes: list[str] = field(default_factory=list)
+    #: The alarms of the generations checked in this start.
+    alarms: dict[int, list[str]] = field(default_factory=dict)
+    #: The games with a record in ``refused-games/``, of the generations counted in this start.
+    refused: dict[int, refused_games.Counted] = field(default_factory=dict)
 
     def newest(self) -> int:
         """The newest committed generation, 0 before there is one."""
@@ -207,11 +230,71 @@ class Judge:
         summary = _finite_json(folder / "generation.json")
         if summary["forfeits"] * MICRO > limits.forfeit_ppm * len(summary["games"]):
             return "forfeits"
+        if self._wrong_lists(generation):
+            return "wrong_lists"
         if not self.calibrated and generation >= limits.calibration_generation:
             slow = self._calibrate(generation)
             if slow is not None:
                 return slow
         return self._collapse(generation) if generation in limits.collapse_generations else None
+
+    def _wrong_lists(self, generation: int) -> bool:
+        """Whether the native engine offered too many wrong lists since the last accepted stop."""
+        self.refused[generation] = now = refused_games.count(self._folder(generation))
+        if now:
+            self.notes.append(
+                f"ALERT: generation {generation}: games with a wrong list from the native engine: "
+                f"{now.wrong_list}, with a refused choice from its own list: {now.refused_choice}. "
+                f"Their records are in {layout.REFUSED_GAMES}/"
+            )
+        self.count_refused(generation)
+        counted = range(self._accepted_wrong_lists() + 1, generation + 1)
+        found = self._wrong_since(counted)
+        if not found or not refused_games.over_limit(found, map(self._folder, counted)):
+            return False
+        return on_showdown(known_events(self.run_dir).events) is None
+
+    def _wrong_since(self, generations: range) -> int:
+        return refused_games.total(self.refused[g] for g in generations).wrong_list
+
+    def refused_state(self) -> dict[str, int] | None:
+        """The run's refused games for the state file: over the whole run, and the wrong lists since
+        the last stop for them that a person accepted. None when there are none."""
+        if not (whole := self.count_refused(self.done)):
+            return None
+        try:
+            accepted = self._accepted_wrong_lists()
+        except UNREADABLE:  # the start checks these files, and refuses one that cannot be read
+            accepted = 0
+        return {
+            "refused_choice": whole.refused_choice,
+            "wrong_list": whole.wrong_list,
+            "wrong_list_since_accepted": self._wrong_since(range(accepted + 1, self.done + 1)),
+        }
+
+    def _folder(self, generation: int) -> Path:
+        return layout.generation_dir(self.run_dir, generation)
+
+    def _accepted_wrong_lists(self) -> int:
+        """The generation of the last stop for wrong lists that was accepted, or 0. Nothing here
+        accepts one: a person renames the record or gives ``start_run`` the stop's number."""
+        stops = [_finite_json(p) for p in watch_dir(self.run_dir).glob("accepted-stop-*.json")]
+        return max(
+            (int(s["generation"]) for s in stops if s.get("cause") == "wrong_lists"), default=0
+        )
+
+    def count_refused(self, last: int) -> refused_games.Counted:
+        """The run's games with a record, to this generation. After a new start the earlier
+        generations are counted again; one that cannot be read is noted and counts none."""
+        for g in range(1, last + 1):
+            if g in self.refused:
+                continue
+            try:
+                self.refused[g] = refused_games.count(self._folder(g))
+            except UNREADABLE as exc:
+                self.notes.append(f"generation {g}: its refused games: {type(exc).__name__}")
+                self.refused[g] = refused_games.Counted()
+        return refused_games.total(self.refused[g] for g in range(1, last + 1))
 
     def _calibrate(self, generation: int) -> str | None:
         """The time of the calibration generation, or of the next one when its metrics are lost."""
@@ -226,6 +309,25 @@ class Judge:
         return "calibration" if slow else None
 
     def _collapse(self, generation: int) -> str | None:
+        """What the alarms say (:mod:`areneon_ml.loop.collapse_rule`). After a new start the alarms
+        of the generations before are not known any more: those that matter are checked again."""
+        checked, in_a_row = self.limits.collapse_generations, self.limits.collapse_alarms_in_a_row
+        first, last = min(checked), max(checked)
+        rows: list[dict[str, Any]] = []
+        for g in range(generation, max(first, generation - in_a_row + 1) - 1, -1):
+            if g not in self.alarms and (unchecked := self._check(g)) is not None:
+                return unchecked
+            rows.insert(0, {"generation": g, "alarms": self.alarms[g]})
+            if not self.alarms[g]:
+                break
+        why = collapsed(rows, in_a_row, last)
+        if self.alarms[generation]:
+            said = why or f"an alarm, no stop ({', '.join(self.alarms[generation])})"
+            self.notes.append(f"generation {generation}: {said}")
+        return None if why is None else "collapse"
+
+    def _check(self, generation: int) -> str | None:
+        """Note the alarms of a generation; the cause of a stop if the check cannot be made."""
         try:
             report = self.check(self.run_dir, generation)
         except (HealthError, RuntimeError, *UNREADABLE) as exc:
@@ -233,7 +335,10 @@ class Judge:
             self.notes.append(f"generation {generation}: {why}")
             return "collapse_unchecked"
         self.notes.extend(report.text().splitlines())
-        return "collapse" if report.exit_code else None
+        # A warm-started run is only noted.
+        found = report.alarms if report.exit_code else ()
+        self.alarms[generation] = [f"{alarm.role}: {alarm.check}" for alarm in found]
+        return None
 
 
 def unpushed_generations(run_dir: Path, newest: int) -> int:
@@ -246,6 +351,15 @@ def unpushed_generations(run_dir: Path, newest: int) -> int:
         return newest + 1 - len(confirmed_manifests(run_dir))
     except PruneError:
         return newest + 1  # a state that says nothing sure confirms nothing
+
+
+def superseded(run_dir: Path) -> bool:
+    """Whether the results push ended because another machine has claimed the run."""
+    try:
+        beat = _finite_json(run_dir.with_name(f"{run_dir.name}.push") / "heartbeat.json")
+        return bool(beat["failing"] == "superseded")
+    except UNREADABLE:
+        return False
 
 
 def push_silence(run_dir: Path, now: float) -> str | None:
@@ -273,7 +387,8 @@ def disk_used_permille(path: Path) -> int:
 
 @dataclass(frozen=True)
 class Tries:
-    """The starts since ``committed`` that brought no new generation; the one that did is none."""
+    """The starts since ``committed`` that brought no new generation; the one that did is none, and
+    neither is one that was ended in order, by SIGTERM."""
 
     committed: int = 0
     count: int = 0
@@ -323,6 +438,9 @@ class Watch:
     tries: Tries = field(default_factory=Tries)
     last_fault: dict[str, Any] | None = None
     go_on: str = ""
+    #: The budget of the whole experiment (``BUDGET``); its warnings said so far.
+    budget: Mapping[str, Any] | None = None
+    told: int = 0
 
     def __post_init__(self) -> None:
         self.started = self.clock()
@@ -350,12 +468,32 @@ class Watch:
             "tries": self.tries.as_dict(),
             "used_seconds": int(self.seconds()),
         }
+        if (refused := self.judge.refused_state()) is not None:
+            state["refused_games"] = refused
         layout.write_atomic(
             watch_dir(self.judge.run_dir) / WATCH, json.dumps(state, sort_keys=True).encode()
         )
 
+    def tell_budget(self, now: float) -> None:
+        """Say once that the experiment's budget is nearly used, and once that it is."""
+        if self.budget is None:
+            return
+        whole = float(self.budget["hours"])
+        used = self.budget["before_hours"] + (now - self.budget["since_unix"]) / 3600
+        level = 2 if used >= whole else int(used * 1000 >= whole * self.budget["warn_permille"])
+        if level > self.told:
+            words = "THE BUDGET IS USED UP" if level == 2 else "WARNING: BUDGET"  # noqa: PLR2004
+            self.say(
+                f"watchdog: {words}: {int(used * 100 / whole)}% used. The run goes on, and "
+                "nothing here ends the rental"
+            )
+            self.told = level
+
     def _find(self) -> Stop | None:
         limits, judge = self.judge.limits, self.judge
+        self.tell_budget(time.time())
+        if superseded(judge.run_dir):
+            return Stop("superseded", judge.newest())
         if self.seconds() >= limits.max_hours * 3600:
             return Stop("max_hours", judge.newest())
         if self.disk(judge.run_dir.parent) >= limits.disk_used_permille:
@@ -395,9 +533,11 @@ class Watch:
         for then nobody has looked whether the bucket still holds what the push state says."""
         if self.pruner is None or push_silence(self.judge.run_dir, time.time()) is not None:
             return
-        # A generation not judged yet, or that a plateau match reads, stays whole.
+        # A generation not judged yet, one the collapse check may look back at, or one that a
+        # plateau match reads, stays whole.
+        judged = self.judge.done + 2 - self.judge.limits.collapse_alarms_in_a_row
         try:
-            freed = self.pruner.step(newest, min(self.judge.done + 1, self.plateau.needed))
+            freed = self.pruner.step(newest, min(judged, self.plateau.needed))
         except (PruneError, OSError) as exc:
             why = exc if isinstance(exc, PruneError) else f"a file could not be deleted ({exc})"
             self.say(f"watchdog: pruning is over: {why}")
@@ -423,8 +563,25 @@ class Watch:
                 if code is not None:
                     return code
                 self.sleep(POLL_SECONDS)
+        except (SystemExit, KeyboardInterrupt):  # SIGTERM or Ctrl-C: somebody ended the run
+            if self.child.poll() in ENDED_IN_ORDER:
+                self._give_try_back()
+            raise
         finally:
             self._reap()
+
+    def _give_try_back(self) -> None:
+        """This start was no failed one. Only the count changes in the state on disk: what was
+        being judged when the signal came has perhaps not got its stop yet, and must not be called
+        judged."""
+        path = watch_dir(self.judge.run_dir) / WATCH
+        with contextlib.suppress(*UNREADABLE):
+            state = _finite_json(path)
+            if state["started"] == self.started_as.as_dict() and state["tries"]["count"] > 0:
+                tries = state["tries"] | {"count": state["tries"]["count"] - 1}
+                layout.write_atomic(
+                    path, json.dumps(state | {"tries": tries}, sort_keys=True).encode()
+                )
 
     def _record(self, stop: Stop) -> None:
         judge = self.judge
@@ -453,13 +610,19 @@ def go_on_words(env: Mapping[str, str], run_dir: Path, stops: int) -> str:
 def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None]) -> None:
     say(f"watchdog: the run ended after {stop.cause}")
     if stop.cause in FINAL:
-        say("watchdog: this run cannot go on: its hours are used up")
+        say(f"watchdog: {FINAL[stop.cause]}")
     else:
+        if stop.cause == "collapse_unchecked":
+            words = collapse_check.command(run_dir, stop.generation)
+            say(f"watchdog: make the check by hand first: {words}")
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
-    if (why := push_silence(run_dir, time.time())) is not None:
+    # A run that is with another machine has nothing here to be taken off.
+    if stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
         say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
-        say("watchdog: a rented machine goes on costing money: start the push,")
-        say("watchdog: then ask with `run-archive.ts release` if it may go")
+        say(
+            "watchdog: start the push, then ask with `run-archive.ts release` if the machine may go"
+        )
+    say(f"watchdog: {RENT}")
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -483,6 +646,8 @@ class Saved:
     stops: int = 0
     tries: Tries = Tries()
     last_fault: dict[str, Any] | None = None
+    #: The last start ended because every generation it was asked for was played.
+    finished: bool = False
 
 
 def _last_start(run_dir: Path) -> Started | None:
@@ -559,6 +724,7 @@ def _saved(run_dir: Path, limits: RunLimits, *, never_watched: bool = False) -> 
             # A state of before, or one a pull made, has neither.
             Tries(**{key: int(value) for key, value in state.get("tries", {}).items()}),
             state.get("last_fault"),
+            state.get("exit_code") == 0,
         )
     except PreflightError:
         raise
@@ -711,6 +877,8 @@ def _watched(  # noqa: PLR0913, PLR0917
     watch = Watch(judge, child, plateau, last, saved.used, saved.stops, pruner=pruner, say=say)
     watch.tries, watch.last_fault = saved.tries, saved.last_fault
     watch.go_on = go_on_words(env, run_dir, saved.stops)
+    if (words := env.get(BUDGET)) is not None:
+        watch.budget = json.loads(words)
     return watch.run(), watch
 
 
@@ -725,6 +893,9 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
     if code == 0:  # finished: asking for it again, or for more generations, is no failed try
         watch.tries = replace(watch.tries, count=0)
         watch._save(code)
+        watch.say(f"watchdog: the run has played all its generations; {RENT}")
+    if code == CODE_USAGE:
+        watch.say(f"watchdog: {RENT}")
     if code in (0, CODE_USAGE, EXIT_STOPPED):
         return code
     run_dir, tries = watch.judge.run_dir, watch.tries
@@ -774,6 +945,10 @@ def _once(  # noqa: PLR0913, PLR0917
     limits, saved = checked()
     judge = Judge(run_dir, limits)
     newest = judge.newest()
+    if saved.finished and newest >= args.generations:
+        # A service starts with the machine. Nothing is to be played, so no record changes.
+        say(f"watchdog: the run was finished before: nothing is started; {RENT}")
+        return 0
     tries = saved.tries.next(newest, saved.stops)
     if tries.count > MAX_TRIES:
         say(f"watchdog: {MAX_TRIES} starts without a new generation: no other one")
@@ -876,13 +1051,19 @@ def main(
             say = _speaker(watch_dir(run_dir) / LOG)
 
             with _signals():
-                while True:
-                    code = _once(run_dir, args, rest, command, env, checked, say)
-                    if code is not None:
-                        return code
+                try:
+                    while True:
+                        code = _once(run_dir, args, rest, command, env, checked, say)
+                        if code is not None:
+                            return code
+                except SystemExit:  # SIGTERM: somebody ended the run
+                    say(f"watchdog: ended from outside; {RENT}")
+                    raise
     except (PreflightError, PruneError) as exc:
         for line in str(exc).splitlines():
             print(f"watchdog: refused: {line}", file=sys.stderr)
+        if not args.check_only:
+            print(f"watchdog: {RENT}", file=sys.stderr)
         return EXIT_REFUSED
 
 

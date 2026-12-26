@@ -16,7 +16,7 @@ import { poolHash } from "../src/differential-battle.ts";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
-import { RerouteError } from "../src/native-wave-host.ts";
+import { RerouteError } from "../src/refused-games.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
@@ -150,21 +150,22 @@ describe("the defaults and error paths of a native generation", () => {
         ...real,
         play(entries, tools, ctx) {
           const failing = entries.filter((e) => games.includes(e.game));
-          if (failing.length > 0) throw new RerouteError(new Map(failing.map((e) => [e.game, "a table is missing"])));
+          if (failing.length > 0) throw new RerouteError(new Set(failing.map((e) => e.game)), 0, new Map(failing.map((e) => [e.game, "a table is missing"])));
           return real.play(entries, tools, ctx);
         },
       };
     };
     const run = await playNativeGeneration(input(fresh("rows-rerouted"), newStanding(ledger), cannot([2])));
     expect(run.summary.committed_attempt).toBe(1);
-    expect(run.summary.rerouted).toEqual({ games: [2], by_cause: { "a table is missing": 1 } });
-    expect(reference.summary).not.toHaveProperty("rerouted");
+    expect(run.summary).not.toHaveProperty("rerouted"); // no list was wrong
+    expect(run.summary.unfeatured).toEqual({ games: [2], by_cause: { "a table is missing": 1 } });
+    expect(reference.summary).not.toHaveProperty("unfeatured");
     expect(run.summary.native.native_games).toBe(reference.summary.native.native_games - 1);
     expect(run.summary.native.routed_games).toBe(reference.summary.native.routed_games + 1);
     const rows = (r: typeof run) => r.result.games.map(({ game, engine, winner, turns }) => ({ game, engine, winner, turns }));
     expect(rows(run)[2]?.engine).toBe("showdown");
     expect(rows(run).filter((r) => r.game !== 2)).toEqual(rows(reference).filter((r) => r.game !== 2));
-    await expect(playNativeGeneration(input(fresh("rows-defect"), newStanding(ledger), cannot([0, 2])))).rejects.toMatchObject({ cause: { cause: expect.any(RerouteError) } });
+    await expect(playNativeGeneration(input(fresh("rows-defect"), newStanding(ledger), cannot([0, 2])))).rejects.toThrow(/together more than the cap allows/);
   }, 300_000);
 
   it("lets a defect of the backend through whole, neither as an abort nor as a canary", async () => {

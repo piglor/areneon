@@ -88,7 +88,7 @@ impl TrapProbe for Recorded {
         self.decline
     }
 
-    fn shows(&self, _: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+    fn shows(&self, input: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
         if self.decline {
             return None;
         }
@@ -99,9 +99,13 @@ impl TrapProbe for Recorded {
             c.item.clone().unwrap_or_default()
         );
         let table = self.shows.lock().unwrap();
-        Some(levels(table.get(&key).unwrap_or_else(|| {
-            panic!("the reference never asked about {key}")
-        })))
+        // A question about more own actives than the reference judged has no recorded answer: told that all may be trapped, the block asks
+        // again about those the shared reader's state leaves.
+        let told = table
+            .get(&key)
+            .map(levels)
+            .filter(|told| told.len() == input.indices.len());
+        Some(told.unwrap_or_else(|| vec![TrapLevel::Maybe; input.indices.len()]))
     }
 }
 

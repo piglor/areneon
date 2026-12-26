@@ -34,9 +34,17 @@ def stand_in(words: list[str]) -> int:
     return 0
 
 
+def forget_the_end(words: list[str]) -> None:
+    """The state as a crash leaves it: the watchdog starts nothing of a run that has finished."""
+    run_dir = Path(words[words.index("--run-dir") + 1]).resolve()
+    path = watchdog.watch_dir(run_dir) / watchdog.WATCH
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"exit_code": None}))
+
+
 def main(words: list[str]) -> int:
     if words[0] == STAND_IN:
         return stand_in(words[1:])
+    forget_the_end(words)
     code = watchdog.main(words, command=(sys.executable, __file__, STAND_IN))
     plateau = plateau_of(words)
     print(json.dumps(plateau))

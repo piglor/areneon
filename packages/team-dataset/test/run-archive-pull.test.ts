@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { InMemoryObjectStore } from "@areneon/object-store";
-import { jcs, readRunArchiveIndex, type RunArchiveIndex } from "@areneon/showdown-bridge";
+import { jcs, readRunArchiveIndex, type RunArchiveIndex, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { indexKey, openRun, partKey, RunArchiveError, sha256Of, stopKey, watchKey } from "../src/run-archive.ts";
-import { type PullInput, pullRun, receiptFile } from "../src/run-archive-pull.ts";
+import { isBulkFile, oldestWhole, type PullInput, pullRun, receiptFile } from "../src/run-archive-pull.ts";
 import { pushCommitted, readPushState } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
 import { commit, CONFIG_HASH, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
@@ -106,6 +106,23 @@ describe("pulling a run", () => {
     expect(added).toEqual([indexKey(RUN_KEY, 2), watchKey(RUN_KEY, 1)]);
   });
 
+  it("carries the accepted stops to the new machine, and a third one gets the same from there", async () => {
+    const { dir, store } = await pushed(2);
+    const record = JSON.parse(stopRecord()) as object;
+    put(`${dir}.watch`, "accepted-stop-1.json", JSON.stringify({ ...record, collapse_check: { spread: 0.25 } }));
+    put(`${dir}.watch`, "accepted-stop-2.json", stopRecord());
+    await push(store, dir);
+    const accepted = (at: string): string[] => [1, 2].map((n) => readFileSync(join(`${at}.watch`, `accepted-stop-${n}.json`), "utf8"));
+    await pull(store, { toGoOn: true });
+    expect(accepted(out)[0]).toBe(accepted(dir)[0]);
+    expect(JSON.parse(accepted(out)[1] as string)).toEqual(record);
+    put(`${out}.watch`, "watch.json", watchState({ judged_generation: 2, used_seconds: 90 }));
+    await push(store, out);
+    const third = join(root, "third", "run");
+    await pull(store, { out: third });
+    expect(accepted(third)).toEqual(accepted(out));
+  });
+
   it("carries a stop to the new machine, and refuses records of the watchdog that are missing or do not hold together", async () => {
     const { dir, store } = await pushed(2);
     put(`${dir}.watch`, "stop.json", stopRecord());
@@ -151,6 +168,30 @@ describe("pulling a run", () => {
     expect(readFileSync(join(`${out}.watch`, "watch.json"), "utf8")).toBe('{"read_only":true}');
     expect(existsSync(join(`${out}.push`, "state.json"))).toBe(false);
     await expect(push(newStore(), out)).rejects.toThrow(RunArchiveError); // and it is no source of an archive either
+  });
+
+  it("leaves only the bulk files of older generations out of a pull to go on, and is a run to go on with", async () => {
+    const { dir, store } = await pushed(3);
+    const receipt = await pull(store, { toGoOn: true, provenance: () => { throw new Error("it needs every generation whole"); } });
+    const files = (at: string): string[] => readdirSync(at, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name !== ".lock").map((entry) => join(entry.parentPath, entry.name).slice(at.length + 1)).sort();
+    const missing = files(dir).filter((path) => isBulkFile(path) && !path.startsWith("generations/g000002/"));
+    expect(missing.length).toBeGreaterThan(2);
+    expect(files(out)).toEqual(files(dir).filter((path) => !missing.includes(path)));
+    for (const path of files(out)) expect(readFileSync(join(out, path)).equals(readFileSync(join(dir, path))), path).toBe(true);
+    expect(receipt).toMatchObject({ slim: false, read_only: false, to_go_on: true, left_out: { files: missing.length } });
+    commit(out, 3); // it plays on, and the push goes on from what the pull confirmed
+    await push(store, out);
+    expect(store.keys()).toContain(indexKey(RUN_KEY, 3));
+  });
+
+  it.each([
+    ["without search distillation", undefined, 9],
+    ["with the labels of one generation", 1, 9],
+    ["with the labels of four generations", 4, 7], // generation 10 trains on the labels of 7 to 10
+    ["with more labels than there are generations", 20, -9],
+  ])("keeps every generation whole that the next one reads, %s", (_, aggregate_generations, oldest) => {
+    const ppo = aggregate_generations === undefined ? {} : { search_distill: { aggregate_generations } };
+    expect(oldestWhole(10, { ppo } as unknown as TrainingRunConfig)).toBe(oldest);
   });
 
   it("still finds a changed byte in what a slim pull keeps", async () => {

@@ -30,13 +30,16 @@ use areneon_observe_core::encoder::Candidate as EncCandidate;
 
 use crate::damage_seat::{self, DamageAwareError, GameReport, GameSeat, SeatOpen};
 use crate::encode::{EncodeError, RowArena, RowEncoder, RowOut, RowRef, SeatRows};
-use crate::engine::{Candidate, Engine, EngineError, Picked, Request, Role, Slot, Start, Tail};
+use crate::engine::{Engine, EngineError, Picked, Request, Role, Slot, Start, Tail};
 use crate::json::Json;
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
 use crate::priors::{PriorsError, rescore_key};
-use crate::record::{ChoiceRecord, DecisionRecord, Forfeit, NativeGameRecord, StateRows};
+use crate::record::{
+    ChoiceRecord, DecisionRecord, Forfeit, NativeGameRecord, OfferedList, Refusal, RefusedGame,
+    StateRows,
+};
 use crate::sampler::{Player, SamplerError, Sampling, sample_u, select};
 use crate::seat_log::{self, SeatLogError};
 
@@ -340,6 +343,8 @@ struct Game {
     parked: [Option<Request>; 2],
     choices: Vec<ChoiceRecord>,
     decisions: Vec<DecisionRecord>,
+    /// The list of each forced switch so far.
+    forced_lists: Vec<OfferedList>,
     /// Each policy seat's reader of its own channel, when the observer encodes rows (step L3c).
     seats: [Option<SeatRows>; 2],
     /// Each scripted seat's stream state (random-legal); a refused pick draws again from it.
@@ -542,13 +547,13 @@ fn state_rows(cfg: &Config, game: &Game) -> Option<StateRows> {
 /// A slot whose game stops, with the cause of the skip; without one when a seat forfeited it.
 type Refused = (Slot, Option<SkipCause>);
 
-/// The slots of the picks the engine called invalid, in the order picked.
-fn invalid_slots(slots: impl Iterator<Item = Slot>, answers: &[Picked]) -> Vec<Slot> {
-    slots
-        .zip(answers)
-        .filter(|(_, answer)| answer.invalid)
-        .map(|(slot, _)| slot)
-        .collect()
+/// A submitted choice with the request it answered and what the engine said to it.
+type Answered = (Slot, Player, Request, String, Picked);
+
+/// The turn a stream is in, by its last `|turn|` line; 0 before the first.
+fn turn_of(lines: &[String]) -> u32 {
+    let last = lines.iter().rev().find_map(|l| l.strip_prefix("|turn|"));
+    last.and_then(|turn| turn.parse().ok()).unwrap_or(0)
 }
 
 /// One half-wave: its engine, its games and the policy rows waiting for answers.
@@ -564,6 +569,8 @@ pub struct Half<E: Engine> {
     skips: bool,
     /// The games skipped, in the order they were.
     skipped: Vec<Skip>,
+    /// What is left of the games skipped for a refused choice.
+    refused_games: Vec<RefusedGame>,
     /// The games a seat forfeited to a refusal of the feature builder.
     forfeits: Vec<Forfeit>,
     stats: Stats,
@@ -593,6 +600,7 @@ impl<E: Engine> Half<E> {
             finished: Vec::new(),
             skips: false,
             skipped: Vec::new(),
+            refused_games: Vec::new(),
             forfeits: Vec::new(),
             stats: Stats::default(),
         }
@@ -609,6 +617,11 @@ impl<E: Engine> Half<E> {
     /// The games skipped since the last call, emptying the list.
     pub fn take_skipped(&mut self) -> Vec<Skip> {
         std::mem::take(&mut self.skipped)
+    }
+
+    /// What is left of the games skipped for a refused choice since the last call, emptying the list.
+    pub fn take_refused_games(&mut self) -> Vec<RefusedGame> {
+        std::mem::take(&mut self.refused_games)
     }
 
     /// The games forfeited since the last call, emptying the list.
@@ -752,6 +765,7 @@ impl<E: Engine> Half<E> {
                     parked: [None, None],
                     choices: Vec::new(),
                     decisions: Vec::new(),
+                    forced_lists: Vec::new(),
                     seats,
                     damage,
                 });
@@ -785,6 +799,8 @@ impl<E: Engine> Half<E> {
                     return Err(AttemptError::NoCandidate);
                 }
                 let game = self.games[slot].as_mut().expect("filtered to live games");
+                game.forced_lists
+                    .extend(OfferedList::at_forced_switch(seat, &request));
                 match game.entry.kind(seat) {
                     SeatKind::Policy => {
                         if bucket_for(&self.cfg.buckets, request.candidates.len()).is_none() {
@@ -806,17 +822,15 @@ impl<E: Engine> Half<E> {
                         let index = actor
                             .choose(&request.candidates, &mut game.rng[seat.index()])
                             .ok_or(AttemptError::NoCandidate)?;
-                        notes.push((
-                            request.request_seq,
-                            request.candidates[index].choice.clone(),
-                        ));
+                        let chosen = request.candidates[index].choice.clone();
+                        notes.push((request, chosen));
                         picks.push((slot, seat, index));
                         self.stats.scripted_decisions += 1;
                     }
                     SeatKind::DamageAware => {
                         let (chosen, index) =
                             damage_choice(&mut self.engine, slot, seat, &request, game)?;
-                        notes.push((request.request_seq, chosen));
+                        notes.push((request, chosen));
                         picks.push((slot, seat, index));
                         self.stats.scripted_decisions += 1;
                     }
@@ -829,13 +843,12 @@ impl<E: Engine> Half<E> {
             if picked.len() != picks.len() {
                 return Err(short("choose", picks.len(), picked.len()));
             }
-            let invalid = invalid_slots(picks.iter().map(|p| p.0), &picked);
-            for (((slot, seat, _), (request_seq, choice)), answer) in
-                picks.iter().zip(notes).zip(picked)
-            {
-                self.record_choice(*slot, *seat, request_seq, choice, answer.refused);
-            }
-            self.skip_refused(&invalid)?;
+            let answered = picks.iter().zip(notes).zip(picked);
+            self.take_answers(
+                answered.map(|(((slot, seat, _), (request, choice)), answer)| {
+                    (*slot, *seat, request, choice, answer)
+                }),
+            )?;
             self.finish_ended(picks.iter().map(|p| p.0))?;
         }
         self.timed_build_rows()?;
@@ -887,23 +900,52 @@ impl<E: Engine> Half<E> {
         Ok(picked?)
     }
 
-    /// Drop the games of `slots`, whose engine refused a candidate it had listed as legal: they cannot go on. The attempt
-    /// fails instead when the half does not skip games.
-    fn skip_refused(&mut self, slots: &[Slot]) -> Result<(), AttemptError> {
-        if slots.is_empty() {
+    /// Record the choices the engine took and drop the games in which it refused one it had listed as legal.
+    fn take_answers(
+        &mut self,
+        answered: impl Iterator<Item = Answered>,
+    ) -> Result<(), AttemptError> {
+        let mut refused = Vec::new();
+        for (slot, seat, request, choice, answer) in answered {
+            if answer.invalid {
+                let list = OfferedList::of(seat, &request);
+                refused.push((slot, Refusal { choice, list }));
+            } else {
+                self.record_choice(slot, seat, request.request_seq, choice, answer.refused);
+            }
+        }
+        self.skip_refused(refused)
+    }
+
+    /// Drop the games whose engine refused a candidate it had listed as legal: they cannot go on. What is needed to play one
+    /// again up to there is kept ([`Half::take_refused_games`]). The attempt fails instead when the half does not skip games.
+    fn skip_refused(&mut self, refused: Vec<(Slot, Refusal)>) -> Result<(), AttemptError> {
+        if refused.is_empty() {
             return Ok(());
         }
         if !self.skips {
             return Err(EngineError("the engine refused a candidate as invalid".to_owned()).into());
         }
-        for slot in slots {
-            // Both seats of a game can be refused at once: the game is dropped, and named, once.
-            if let Some(game) = self.games[*slot].take() {
-                self.skipped.push(Skip {
-                    plan_index: game.entry.index,
-                    cause: SkipCause::RefusedChoice,
-                });
-            }
+        for (slot, refusal) in refused {
+            // Both seats of a game can be refused at once, one after the other here: the game is dropped, and named, once.
+            let Some(game) = self.games[slot].take() else {
+                if let Some(last) = self.refused_games.last_mut() {
+                    last.refusals.push(refusal);
+                }
+                continue;
+            };
+            let turn = turn_of(&self.engine.channel(slot, refusal.list.player)?.lines);
+            self.skipped.push(Skip {
+                plan_index: game.entry.index,
+                cause: SkipCause::RefusedChoice,
+            });
+            self.refused_games.push(RefusedGame {
+                plan_index: game.entry.index,
+                turn,
+                choices: game.choices,
+                forced_lists: game.forced_lists,
+                refusals: vec![refusal],
+            });
         }
         Ok(())
     }
@@ -1171,8 +1213,8 @@ impl<E: Engine> Half<E> {
         if picked.len() != picks.len() {
             return Err(short("choose", picks.len(), picked.len()));
         }
-        let invalid = invalid_slots(picks.iter().map(|p| p.0), &picked);
         let rows = std::mem::take(&mut self.rows);
+        let mut answered = Vec::with_capacity(rows.len());
         for ((row, index), answer) in rows.iter().zip(indices).zip(picked) {
             let game = self.games[row.slot]
                 .as_mut()
@@ -1180,16 +1222,10 @@ impl<E: Engine> Half<E> {
             let request = game.parked[row.seat.index()]
                 .take()
                 .expect("a row is parked");
-            let Candidate { choice, .. } = request.candidates[index].clone();
-            self.record_choice(
-                row.slot,
-                row.seat,
-                request.request_seq,
-                choice,
-                answer.refused,
-            );
+            let choice = request.candidates[index].choice.clone();
+            answered.push((row.slot, row.seat, request, choice, answer));
         }
-        self.skip_refused(&invalid)?;
+        self.take_answers(answered.into_iter())?;
         self.finish_ended(rows.iter().map(|r| r.slot))
     }
 
@@ -1300,6 +1336,7 @@ impl<E: Engine> Half<E> {
                 request_hashes,
                 choices: game.choices,
                 decisions: game.decisions,
+                forced_lists: game.forced_lists,
                 winner: outcome.winner,
                 turns: outcome.turns,
                 feature_state,

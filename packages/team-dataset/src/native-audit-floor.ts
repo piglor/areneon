@@ -63,7 +63,7 @@ export async function auditToFloor(input: AuditFloorInput): Promise<AuditFloorSe
     if (sheets !== undefined) sheetMs += performance.now() - began;
     const result = await auditNativeTensors({ decisions: input.recorded.get(plan_index) } as unknown as NativeGameRecord, seat.player, episode, input.digest, observed, sheets?.blocks);
     checked += result.checked;
-    if (result.mismatched.length > 0) throw new NativeAuditError();
+    if (result.mismatched.length > 0) throw new NativeAuditError({ comparison: "tensor_digest", plan_index, player: seat.player, request_seqs: result.mismatched });
   }
   return { eligible, required, sampled, checked, sheet_ms: sheetMs };
 }

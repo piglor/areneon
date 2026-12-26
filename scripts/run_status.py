@@ -1,12 +1,12 @@
 """What the runs on this machine are doing (standard library only; it reads and changes nothing).
 
-  .venv/bin/python -m scripts.run_status [--price 0.53]
+  .venv/bin/python -m scripts.run_status [--price 0.69 | --price google-g2-standard-12]
 
 From home: `ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'`.
 
 For each run under `.tmp/runs/` that a watchdog has started: whether it plays, why it does not, its last generation, its
 hours and the last fault. Below them the hours since the machine started (in a container: since this checkout was made),
-and the least they cost: the machine may have been rented earlier. Exit code 0: a run plays; 1: none does, so the machine costs money for nothing.
+and the least they cost: the machine may have been rented earlier. A machine with the sheet experiment also shows how much of its budget is used. Exit code 0: a run plays; 1: none does, so the machine costs money for nothing.
 """
 
 # ruff: noqa: E501  (the lines are read by a person)
@@ -17,13 +17,15 @@ import json
 import sys
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = ".tmp/runs"
-#: USD an hour of the machine E1 is planned for, read on 2026-12-23.
-PRICE = 0.53
+#: What the machines we looked at cost, each with the day it was read, and which one is meant by default.
+PRICES = ROOT / "config/run-host/prices.json"
+PRICE_HELP = "of the machine: USD an hour, or a name in config/run-host/prices.json"
 #: The watchdog writes its state every 15 seconds; a check beside it may take some minutes.
 SILENT_SECONDS = 900
 
@@ -80,6 +82,27 @@ def boot_time(host: Path = Path("/")) -> float | None:
     return next((float(line.split()[1]) for line in lines if line.startswith("btime ")), None)
 
 
+@dataclass(frozen=True)
+class Machine:
+    """Since when this machine costs money, as far as it can tell."""
+
+    #: The time the checkout was made: the same after a reboot, another on another machine.
+    id: int
+    since: float
+    what: str
+
+
+def machine(root: Path, booted: float | None) -> Machine | None:
+    # git writes this file when it makes the checkout, and never again.
+    made = root / ".git/description"
+    if not made.exists():
+        return None
+    setup = made.stat().st_mtime
+    if booted is not None and booted < setup:
+        return Machine(int(setup), booted, "the machine started")
+    return Machine(int(setup), setup, "the setup began")
+
+
 def report(
     root: Path,
     price: float,
@@ -111,28 +134,45 @@ def report(
             lines.append(
                 f"  last fault {when} ago, in generation {fault['generation']}: exit code {fault['code']}: {fault['said']}"
             )
+        if refused := state.get("refused_games"):
+            lines.append(
+                f"  ALERT: games with a wrong list from the native engine: {refused['wrong_list']} in the whole run (Showdown played them), {refused['wrong_list_since_accepted']} of them since the last accepted stop for this; with a refused choice from its own list: {refused['refused_choice']} in the whole run (left out). Their records are in refused-games/ of the generations"
+            )
         if why := state.get("push_silent"):
             lines.append(f"  no push takes its results away: {why}")
     if not lines:
         lines.append("no run was started here")
-    # git writes this file when it makes the checkout, and never again.
-    made = root / ".git/description"
-    if made.exists():
-        since, what = made.stat().st_mtime, "the setup began"
-        if booted is not None and booted < since:
-            since, what = booted, "the machine started"
-        hours = (now - since) / 3600
+    if (here := machine(root, booted)) is not None:
+        hours = (now - here.since) / 3600
         lines.append(
-            f"machine: {hours:.1f} h since {what}, so at least {hours * price:.2f} USD at {price:g} an hour"
+            f"machine: {hours:.1f} h since {here.what}, so at least {hours * price:.2f} USD at {price:g} an hour"
         )
+    # Here, and not above: that module reads the runs with this one.
+    from scripts import run_budget  # noqa: PLC0415
+
+    lines += run_budget.lines(root, now, booted)
     if not plays:
         lines.append("NOTHING PLAYS HERE. The machine costs money until you destroy it.")
     return lines, plays
 
 
+def price(text: str) -> float:
+    """USD an hour: a number, or the name of a machine in `config/run-host/prices.json`; empty for its default."""
+    known = json.loads(PRICES.read_text(encoding="utf-8"))
+    machines = known["machines"]
+    found = machines.get(text or known["default"])
+    try:
+        value = float(text if found is None else found["usd_per_hour"])
+    except ValueError:
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise argparse.ArgumentTypeError(f"a number above 0, or one of {', '.join(machines)}")
+    return value
+
+
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.run_status", allow_abbrev=False)
-    parser.add_argument("--price", type=float, default=PRICE, help="of the machine, USD an hour")
+    parser.add_argument("--price", type=price, default="", help=PRICE_HELP)
     args = parser.parse_args(argv)
     lines, plays = report(root, args.price, time.time(), watching, boot_time())
     print("\n".join(lines))

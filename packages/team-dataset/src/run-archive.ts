@@ -6,6 +6,7 @@
 //   watch/000003.json           a RunWatchRecord: the hours used and the stop, if any
 //   evaluations/progress-000000.json   what an evaluation of the run left beside it, in parts as well
 //   stops/000003.json           the same record a second time, when it is the first with its stop
+//   stops/<sha256>.json         the file of an accepted stop that holds the output of a check made by hand
 //
 // This module holds what the machine that writes and the one that reads share:
 // the keys, the layout given to the object store client (these keys and nothing
@@ -37,6 +38,9 @@ export const RUN_ARCHIVE_REFUSALS = [
   "record_too_large",
   "record_personal",
   "watch_invalid",
+  "claim_invalid",
+  "superseded",
+  "not_claimed",
   "part_mismatch",
   "index_invalid",
   "index_mismatch",
@@ -76,6 +80,9 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   record_too_large: "a JSON record in the run's native/ directory, or a line of another file, is larger than any should be",
   record_personal: "a file of the run names a home directory or this machine's user",
   watch_invalid: "the watchdog's state of this run, or a stored record of it, cannot be read or is not this run's",
+  claim_invalid: "a claim on this run, in the bucket or on this machine, cannot be read, is not this run's or is missing",
+  superseded: "another machine went on with this run, so this one ends it here; nothing in the bucket is harmed",
+  not_claimed: "a machine has claimed this run, and this copy of it has no claim, so nothing is stored from here; only if no machine plays the run any more, give `claim` first: it would end the run there",
   part_mismatch: "a stored part is not the bytes its name states",
   index_invalid: "a stored index is not a valid RunArchiveIndex of its generation",
   index_mismatch: "the bucket holds another archive of this generation",
@@ -118,6 +125,8 @@ const HASH = /^[0-9a-f]{64}$/;
 const WATCH_NAME = /^[0-9]{6}\.json$/;
 /** The roots beside a run whose evaluations are kept: `<run>.progress`, `<run>.progress-<word>`, `<run>.plateau` and `<run>.campaign`. */
 export const EVALUATION_ROOT = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)$/;
+/** An accepted stop's own file, beside the records of the stops. */
+const ACCEPTED_NAME = /^[0-9a-f]{64}\.json$/;
 const EVALUATION_NAME = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)-[0-9]{6}\.json$/;
 const INDEX_NAME = /^g[0-9]{6}\.json$/;
 
@@ -133,24 +142,29 @@ export const evaluationsPrefix = (runKey: string): string => `${resultsPrefix(ru
 export const evaluationKey = (runKey: string, root: string, sequence: number): string => `${evaluationsPrefix(runKey)}${root}-${String(sequence).padStart(6, "0")}.json`;
 export const stopsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}stops/`;
 export const stopKey = (runKey: string, sequence: number): string => `${stopsPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
+export const acceptedStopKey = (runKey: string, hash: string): string => `${stopsPrefix(runKey)}${hash}.json`;
 export const partKey = (runKey: string, hash: string): string => `${partsPrefix(runKey)}${hash}`;
 export const indexKey = (runKey: string, generation: number): string => `${indexesPrefix(runKey)}${generationName(generation)}.json`;
+export const claimsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}claims/`;
+export const claimKey = (runKey: string, claim: number): string => `${claimsPrefix(runKey)}${String(claim).padStart(6, "0")}.json`;
 /** A key no archive ever holds: what the check of the machine's credential asks to delete. */
 export const deleteProbeKey = (runKey: string): string => `${resultsPrefix(runKey)}delete-probe`;
 
-/** What a run's archive admits through the shared client: its parts, indexes and watch records, their listing prefixes, no overwrite. */
+/** What a run's archive admits through the shared client: its parts, indexes, watch records and claims, their listing prefixes, no overwrite. */
 export function runArchiveLayout(runKey: string): ObjectLayout {
   const parts = partsPrefix(runKey);
   const indexes = indexesPrefix(runKey);
   const watch = watchPrefix(runKey);
   const stops = stopsPrefix(runKey);
+  const claims = claimsPrefix(runKey);
   const evaluations = evaluationsPrefix(runKey);
   return {
     allowsKey: (key) =>
-      [watch, stops].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
+      [watch, stops, claims].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
+      (key.startsWith(stops) && ACCEPTED_NAME.test(key.slice(stops.length))) ||
       (key.startsWith(evaluations) && EVALUATION_NAME.test(key.slice(evaluations.length))) ||
       (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
-    allowsListPrefix: (prefix) => [parts, indexes, watch, stops, evaluations].includes(prefix),
+    allowsListPrefix: (prefix) => [parts, indexes, watch, stops, claims, evaluations].includes(prefix),
     overwriteKey: null,
   };
 }
