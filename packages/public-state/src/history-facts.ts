@@ -51,7 +51,7 @@
 //   `[from] gem`, or a `[from]` in `item_use_sources` (Fling) sets `last_item`; any other `[from]` is a theft or a removal that sets neither.
 //   A berry can be eaten again (Cud Chew): that sets `ate_berry` only. Its `[eat]` follows an `-activate` of an ability of the Pokemon, and so does the
 //   one of a held berry whose effect an ability changes. It is eaten again if the Pokemon is known to hold nothing, or another item; if it is known to
-//   hold the same berry, or has eaten one before and what it holds is not known, the lines cannot tell, and `last_item` is `UNSETTLED`. A thrown berry is eaten by its target
+//   hold the same berry, or what it holds is not known and it ate one before (or its last item is unsettled), the lines cannot tell, and `last_item` is `UNSETTLED`. A thrown berry is eaten by its target
 //   only if the throw did damage to it (an ability that stops the throw still ends the item).
 // - `moves_used` (own Pokemon only) is `moveSlots[].used`: the ids of the own moves the Pokemon's own move lines
 //   used since its switch-in, among the moves its own request lists.
@@ -936,7 +936,7 @@ export class HistoryFactsReader {
     const byAbility = this.#acting === line.args[0];
     if ([...line.tags.keys()].some((tag) => this.#eatTags.has(tag))) {
       if (entry !== undefined) {
-        const either = byAbility && (entry.holds === item || (entry.holds === "" && entry.ate));
+        const either = byAbility && (entry.holds === item || (entry.holds === "" && (entry.ate || entry.last_item === "?")));
         entry.ate = true;
         if (either) entry.last_item = "?";
         else if (!byAbility || entry.holds === "") entry.last_item = item;

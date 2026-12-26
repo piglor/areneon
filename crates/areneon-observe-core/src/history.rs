@@ -1756,7 +1756,8 @@ impl<'a> HistoryReader<'a> {
             if let Some(entry) = self.roster_mut(reference.side, reference.name) {
                 // Its own berry, or one eaten again (Cud Chew)? See the reference.
                 let unknown = entry.holds.is_some_and(|held| held.is_empty());
-                let either = by_ability && (entry.holds == Some(item) || (unknown && entry.ate));
+                let before = entry.ate || entry.last_item.as_str() == "?";
+                let either = by_ability && (entry.holds == Some(item) || (unknown && before));
                 entry.ate = true;
                 if either {
                     let mut unsettled = Id::new();
@@ -3310,6 +3311,10 @@ mod tests {
         assert_eq!(last(&[&[eat, given, weaken, lum]]), "lumberry");
         let ripen = "|-activate|p1a: A|ability: Ripen";
         assert_eq!(last(&[&[eat, given, weaken, ripen, lum]]), "unsettled");
+        let thrown = "|-enditem|p1a: A|Oran Berry|[from] move: Fling";
+        let handed = "|-activate|p1b: C|ability: Symbiosis|Oran Berry|[of] p1a: A";
+        let picked_up = "|-item|p2a: B|Oran Berry|[from] ability: Pickup";
+        assert_eq!(last(&[&[thrown, handed, picked_up], &again]), "unsettled");
         let herb = "|-enditem|p1a: A|White Herb";
         let herb_given = "|-item|p1a: A|White Herb|[from] move: Trick";
         assert_eq!(last(&[&[herb, given, herb_given, ripen, lum]]), "lumberry");

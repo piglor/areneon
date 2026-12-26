@@ -902,7 +902,8 @@ class HistoryTracker:
     @staticmethod
     def _eat(entry: _Roster, item: str, by_ability: bool) -> bool:
         """It eats a berry: its own, or one eaten before (Cud Chew: false)? See the TS module."""
-        either = by_ability and (entry.holds == item or (entry.holds == "" and entry.ate))
+        before = entry.ate or entry.last_item == "?"
+        either = by_ability and (entry.holds == item or (entry.holds == "" and before))
         entry.ate = True
         if either:
             entry.last_item = "?"
