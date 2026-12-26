@@ -18,7 +18,7 @@
     "@areneon/schema": "workspace:*",
     "@areneon/showdown-bridge": "workspace:*",
     "hyparquet": "1.35.0",
-    "hyparquet-compressors": "1.1.4"
+    "hyparquet-compressors": "1.1.5"
   },
   "devDependencies": {
     "hyparquet-writer": "0.18.6"
