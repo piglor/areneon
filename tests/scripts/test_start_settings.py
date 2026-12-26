@@ -104,6 +104,8 @@ def started(root: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """Starts a run by its name: the exit code, and the watchdog's command and environment."""
     monkeypatch.setattr(start_run, "check_experiment", lambda *_: None)
     monkeypatch.setattr(start_run, "check_budget", lambda *_: None)
+    # A production run also needs a record of its own; another test covers that.
+    monkeypatch.setattr(start_run, "check_production", lambda *_: None, raising=False)
     monkeypatch.chdir(root)
 
     def begin(key: str, *words: str) -> tuple[int, Sequence[str], Mapping[str, str]]:

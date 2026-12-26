@@ -195,10 +195,16 @@ def test_an_open_stop_of_any_run_holds_every_other_one_back(
     if going:  # also one that has begun long ago
         played(root, key, 13)
     stop = write(root / run_status.RUNS / f"{stopped}.watch/stop.json", {"cause": "disk"})
-    with pytest.raises(rb.OverBudget, match=f"{stopped} has an open stop"):
+    with pytest.raises(rb.OverBudget, match=f"{stopped} has an open stop") as refused:
+        started(root, key)
+    # Two runs can stop together: the way out accepts this stop without a start of its run.
+    way = f"scripts.start_run --accept-stop 1 --run-dir {root / run_status.RUNS / stopped}"
+    assert str(refused.value).endswith(way)
+    (root / run_status.RUNS / f"{stopped}.watch/accepted-stop-1.json").write_text("{}")
+    with pytest.raises(rb.OverBudget, match=" --accept-stop 2 "):
         started(root, key)
     started(root, stopped)  # its own stop is for the watchdog and --accept-stop
-    stop.rename(stop.with_name("accepted-stop-1.json"))
+    stop.rename(stop.with_name("accepted-stop-2.json"))
     started(root, key)
 
 
