@@ -5,7 +5,7 @@
 // package itself is engine-free.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { type PublicSide, interpretChannel, toId } from "@areneon/public-state";
+import { type PublicSide, interpretChannel, setFactsSide, toId } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { loadEngine } from "../../showdown-bridge/src/index.ts";
 import type { Engine, PokemonSet } from "../../showdown-bridge/src/engine.ts";
@@ -145,7 +145,7 @@ describe("invariance: the belief and the worlds do not depend on what the oppone
         const view = (lines: string[]) => {
           const run = interpretChannel("p1", lines);
           const state = run.frames[run.frames.length - 1]!.state;
-          return beliefAt({ state, flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, skewedPrior(state.opponent.roster.map((m) => m.base_species)));
+          return beliefAt({ state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, skewedPrior(state.opponent.roster.map((m) => m.base_species)));
         };
         const one = view(mine);
         const two = view(yours);
@@ -173,7 +173,7 @@ describe("invariance: the belief and the worlds do not depend on what the oppone
         const run = interpretChannel("p1", lines);
         const state = run.frames[run.frames.length - 1]!.state;
         const prior = skewedPrior(state.opponent.roster.map((m) => m.base_species));
-        const mk = (team: PokemonSet[]): OpponentBelief => beliefAt({ state, flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior, { opponent: leaked(state.opponent, team) });
+        const mk = (team: PokemonSet[]): OpponentBelief => beliefAt({ state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior, { opponent: leaked(setFactsSide("p1", lines, state.opponent), team) });
         const left = mk(theirs);
         const right = mk(other);
         compared += 1;
@@ -195,7 +195,7 @@ describe("invariance with the damage evidence on", () => {
     const state = run.frames[run.frames.length - 1]!.state;
     const real = createDamageCheck({ engine, vocabulary: realVocabulary, config: loadDamageAwareConfig("v1", realVocabulary), mechanics: loadMechanicsConfig(FORMAT), belief: damageConfig, data_class: "synthetic" }, { player: "p1", lines, team, run });
     const damage = port === undefined ? real : real === null ? null : port([...real.events]);
-    return beliefAt({ state, flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, skewedPrior(state.opponent.roster.map((m) => m.base_species)), { config, damage: damage as never });
+    return beliefAt({ state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, skewedPrior(state.opponent.roster.map((m) => m.base_species)), { config, damage: damage as never });
   }
 
   it("beliefs and worlds are byte-identical at every request with an equal player channel, with events asked of the real probe", async () => {
@@ -259,7 +259,7 @@ describe("invariance with the speed evidence on (ticket #1133)", () => {
     const state = run.frames[run.frames.length - 1]!.state;
     const real = createSpeedCheck({ engine, vocabulary: realVocabulary, config: loadDamageAwareConfig("v1", realVocabulary), mechanics: loadMechanicsConfig(FORMAT), belief: speedConfig, data_class: "synthetic" }, { player: "p1", lines, team, run });
     const speed = port === undefined ? real : real === null ? null : port([...real.events] as Event[]);
-    return beliefAt({ state, flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, skewedPrior(state.opponent.roster.map((m) => m.base_species)), { config, speed: speed as never });
+    return beliefAt({ state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, skewedPrior(state.opponent.roster.map((m) => m.base_species)), { config, speed: speed as never });
   }
 
   it("beliefs and worlds are byte-identical at every request with an equal player channel, with events asked of the real probe", async () => {
@@ -317,9 +317,9 @@ describe("invariance: the opponent sheet block (ADR-025 erratum E4) does not dep
   const blockAt = (lines: string[], opponentOf: (o: PublicSide) => PublicSide = (o) => o): string => {
     const run = interpretChannel("p1", lines);
     const state = run.frames[run.frames.length - 1]!.state;
-    const opponent = opponentOf(state.opponent);
+    const opponent = opponentOf(setFactsSide("p1", lines, state.opponent));
     const prior = skewedPrior(state.opponent.roster.map((m) => m.base_species));
-    const b = beliefAt({ state, flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior, { opponent });
+    const b = beliefAt({ state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior, { opponent });
     return JSON.stringify(opponentSheet(b, opponent, HASH));
   };
 
@@ -418,7 +418,7 @@ describe("canary: marker values in the opponent's unrevealed fields never reach 
         const run = interpretChannel("p1", lines);
         const state = run.frames[run.frames.length - 1]!.state;
         const revealed = new Set(state.opponent.roster.flatMap((m) => [...m.moves_revealed, ...(m.item_known && m.item !== null ? [m.item] : [])]));
-        const b = beliefAt({ state, flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior(state.opponent.roster.map((m) => m.base_species)));
+        const b = beliefAt({ state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior(state.opponent.roster.map((m) => m.base_species)));
         const out = text({ b, w: sampler.sampleWorlds(b, stream(prefixes.indexOf(lines)), 3) });
         for (const marker of [...markers.items, ...markers.moves, ...markers.natures]) {
           if (out.includes(`"${marker}"`) && !revealed.has(marker)) hits.add(marker);
@@ -450,7 +450,7 @@ describe("canary: marker values in the opponent's unrevealed fields never reach 
         const run = interpretChannel("p1", lines);
         const state = run.frames[run.frames.length - 1]!.state;
         const revealed = new Set(state.opponent.roster.flatMap((m) => [...m.moves_revealed, ...(m.item_known && m.item !== null ? [m.item] : [])]));
-        const b = beliefAt({ state, flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior(state.opponent.roster.map((m) => m.base_species)));
+        const b = beliefAt({ state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1", request: 0, truth: null }, prior(state.opponent.roster.map((m) => m.base_species)));
         const out = JSON.stringify(opponentSheet(b, state.opponent, "c".repeat(64)));
         for (const marker of [...markers.items, ...markers.moves, ...markers.natures]) if (out.includes(`"${marker}"`) && !revealed.has(marker)) hits.add(marker);
       }

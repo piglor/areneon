@@ -30,7 +30,7 @@
 
 #![allow(clippy::pedantic)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -50,6 +50,7 @@ use areneon_observe_core::encoder::{
     Request as EncRequest, SLOTS,
 };
 use areneon_observe_core::history::{HistoryData, SlotCondition};
+use areneon_observe_core::reducer::state::Mon;
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
 use serde_json::Value;
@@ -57,6 +58,7 @@ use sha2::{Digest, Sha256};
 
 use crate::engine::Request;
 use crate::features::{FeatureError, FeatureServing, SeatFeatures};
+use crate::held_facts::HeldFactsTracker;
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
@@ -1332,6 +1334,8 @@ pub struct SeatRows {
     /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
     /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
     shown: Vec<String>,
+    /// What the lines say of the opposing Pokemon's sets, for the belief (`setFactsSide` of the reference).
+    held: HeldFactsTracker,
     /// The seat's feature rows, for an encoder with a feature set.
     features: Option<SeatFeatures>,
 }
@@ -1401,6 +1405,11 @@ fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError
     Ok(sha256_hex(&text))
 }
 
+/// The letter of the position at `index`.
+fn letter_of(index: usize) -> Option<char> {
+    ['a', 'b', 'c'].get(index).copied()
+}
+
 /// The id of a forme name (`toId`): lower-case letters and digits only.
 fn id_of_name(name: &str) -> String {
     crate::routing::to_id(name)
@@ -1428,6 +1437,9 @@ impl SeatRows {
             last: None,
             last_at: None,
             shown: Vec::new(),
+            // The belief knows the ability of each Mega form itself, so the tracker is given none: it tells what a line showed.
+            held: HeldFactsTracker::new(player, BTreeMap::new())
+                .map_err(|e| EncodeError::Reader(e.to_string()))?,
             features: encoder
                 .features
                 .as_ref()
@@ -1535,6 +1547,9 @@ impl SeatRows {
             feed_line(&mut self.reducer, &self.player, at, line)
                 .map_err(|record| reader_error(&record))?;
             self.note_preview(line);
+            self.held
+                .feed(line)
+                .map_err(|e| EncodeError::Reader(e.to_string()))?;
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
                 self.last_at = Some(at);
@@ -1671,12 +1686,22 @@ impl SeatRows {
                 ));
             }
         };
+        let held = self.held.snapshot();
+        let facts_of = |mon: &Mon| {
+            held.iter().find(|one| {
+                if mon.phantom {
+                    one.phantom && one.position == mon.active_slot.and_then(letter_of)
+                } else {
+                    !one.phantom && mon.name.as_ref().is_some_and(|n| n.as_str() == one.name)
+                }
+            })
+        };
         let foes: Vec<TrapMon> = opponent
             .roster
             .as_slice()
             .iter()
             .map(|mon| {
-                let own_ability = !mon.ability_received
+                let own_ability = !facts_of(mon).is_some_and(|one| one.ability_borrowed)
                     && !mon.ability_suppressed
                     && !mon
                         .volatiles
@@ -1709,6 +1734,7 @@ impl SeatRows {
                 let text = |id: &Option<areneon_observe_core::reducer::text::Id>| {
                     id.as_ref().map(|i| i.as_str().to_owned())
                 };
+                let facts = facts_of(mon);
                 OpponentMon {
                     // The shown `|poke|` forme; an entry the preview did not list (an Illusion twin) is the forme it shows.
                     base_species: self
@@ -1723,25 +1749,14 @@ impl SeatRows {
                         settled: mon.brought == Some(true)
                             || mon.fainted
                             || mon.active_slot.is_some(),
-                        item: if mon.item_known && !mon.item_received {
-                            text(&mon.item)
-                        } else {
-                            None
-                        },
-                        ability: if mon.ability_received {
-                            None
-                        } else {
-                            text(&mon.ability)
-                        },
-                        moves: if transformed {
-                            Vec::new()
-                        } else {
-                            mon.moves_revealed
-                                .as_slice()
-                                .iter()
-                                .map(|m| m.as_str().to_owned())
-                                .collect()
-                        },
+                        item: facts.and_then(|one| one.own_item.clone()),
+                        // Of a Mega Evolved Pokemon its form's, once shown.
+                        ability: facts.and_then(|one| match (mon.mega, one.ability_borrowed) {
+                            (false, _) => one.own_ability.clone(),
+                            (true, false) => one.ability.clone(),
+                            (true, true) => None,
+                        }),
+                        moves: facts.map_or_else(Vec::new, |one| one.own_moves.clone()),
                         transformed,
                         mega: mon.mega,
                         mega_stone: if mon.mega {

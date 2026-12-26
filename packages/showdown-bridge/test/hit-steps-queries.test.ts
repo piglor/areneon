@@ -69,7 +69,7 @@ describe("the hit steps of a damage query", () => {
   });
 
   it("are named by the identity of the two sets that ask them", () => {
-    for (const set of [FEATURE_SET_4, FEATURE_SET_SHEET] as const) expect(featureSetIdentity(engine, configs(), set)).toMatchObject({ shown_state_format: "shown-state/2" });
+    for (const set of [FEATURE_SET_4, FEATURE_SET_SHEET] as const) expect(featureSetIdentity(engine, configs(), set)).toMatchObject({ shown_state_format: "shown-state/4" });
     for (const set of [FEATURE_SET, "probe-damage/2"] as const) expect(featureSetIdentity(engine, configs(), set)).not.toHaveProperty("shown_state_format");
   });
 });

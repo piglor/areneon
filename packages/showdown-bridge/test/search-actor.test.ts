@@ -61,7 +61,7 @@ describe("the world facts' engine data", () => {
 describe("the decision's inputs (section 7)", () => {
   it("are the player's own view, the candidates in prior rank and the harness stream, and nothing else", () => {
     expectTypeOf<keyof SearchInput>().toEqualTypeOf<"world" | "channel" | "top" | "stream">();
-    expectTypeOf<keyof WorldRequest>().toEqualTypeOf<"request" | "team" | "state" | "flags" | "facts">();
+    expectTypeOf<keyof WorldRequest>().toEqualTypeOf<"request" | "team" | "state" | "believed" | "flags" | "facts">();
   });
 
   it("has no field for the live battle, a BattleRecord, an OmniscientLog, hidden verdicts or the seed", () => {

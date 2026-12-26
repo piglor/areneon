@@ -51,7 +51,11 @@ fn loop_fixture(name: &str) -> PathBuf {
 }
 
 fn load() -> Value {
-    let path = loop_fixture("games.json");
+    read("games.json")
+}
+
+fn read(name: &str) -> Value {
+    let path = loop_fixture(name);
     serde_json::from_slice(&fs::read(path).expect("the games fixture")).expect("valid JSON")
 }
 
@@ -263,13 +267,18 @@ fn play(
 #[test]
 fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
     on_a_worker(|| {
-        let fixture = load();
+        // the second is one game whose first terrain another one replaced: both readers keep it
+        let fixtures = [load(), read("replaced-terrain.json")];
         let tables = SeatTables::shared(&root()).expect("the seat tables");
         let mut decisions = 0;
         let mut scored = 0;
-        for game in list(&fixture["games"]) {
+        for (fixture, game) in fixtures.iter().flat_map(|fixture| {
+            list(&fixture["games"])
+                .iter()
+                .map(move |game| (fixture, game))
+        }) {
             let at = format!("{}/{}", text(&game["corpus"]), text(&game["battle"]));
-            let played = play(&fixture, tables, game, &game["team"], None)
+            let played = play(fixture, tables, game, &game["team"], None)
                 .unwrap_or_else(|e| panic!("{at}: {e}"));
             for (i, record) in list(&game["decisions"]).iter().enumerate() {
                 decisions += 1;
@@ -289,7 +298,7 @@ fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
             scored += uint(&game["counts"]["scored_decisions"]);
         }
         assert!(
-            decisions == 193 && scored == 152,
+            decisions == 206 && scored == 164,
             "{decisions} decisions, {scored} scored"
         );
     });

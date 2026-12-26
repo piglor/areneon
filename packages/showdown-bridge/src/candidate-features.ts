@@ -58,8 +58,8 @@ export type FeatureSetId = typeof FEATURE_SET | "probe-damage/2" | typeof FEATUR
  * superset of `probe-damage/2` or `/3` and holds none of their arrays.
  */
 export const FEATURE_SET_4 = "probe-damage/4";
-/** How the state on the field is priced (`shown-state.ts`, and the steps before the damage, `RowSides.hit_steps`). A change of the rule is another format, so another `feature_set_hash`. */
-export const SHOWN_STATE_FORMAT = "shown-state/2";
+/** How the state on the field is priced (`shown-state.ts`, the steps before the damage, `RowSides.hit_steps`, and the terrain in play, `RowSides.terrain_in_play`). A change of the rule is another format, so another `feature_set_hash`. */
+export const SHOWN_STATE_FORMAT = "shown-state/4";
 /**
  * `probe-damage-sheet/1` (`candidate-features-sheet.ts`): `probe-damage/4`'s rows with an opposing active's set read from the opponent's
  * engine-sent sheet in an open-sheet game, and exactly `probe-damage/4`'s rows in a closed one.
@@ -281,8 +281,21 @@ export function lastRequest(channel: PlayerChannel): Record<string, unknown> {
   return object(JSON.parse((lines[last] as string).slice(REQUEST.length)) as unknown, "request");
 }
 
+const TERRAINS = new WeakMap<Engine, Map<string, readonly string[]>>();
+/** The engine's terrains, sorted: those its moves set (it has no table of them). */
+export function terrainIds(engine: Engine, formatId: string): readonly string[] {
+  const known = TERRAINS.get(engine) ?? new Map<string, readonly string[]>();
+  TERRAINS.set(engine, known);
+  let ids = known.get(formatId);
+  if (ids === undefined) {
+    const moves = engine.sim.Dex.mod(engine.sim.Dex.formats.get(formatId).mod).moves as unknown as { all(): readonly { terrain?: string }[] };
+    known.set(formatId, (ids = [...new Set(moves.all().flatMap(({ terrain }) => (terrain === undefined ? [] : [terrain])))].sort()));
+  }
+  return ids;
+}
+
 /** The view of one request: the shared damage view (with this game's memo) and the reader's state, fed the whole channel. */
-export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: RulesSnapshot, channel: PlayerChannel, memo: FeatureMemo, history?: HistoryDeclarer, hitSteps?: true): { view: DamageView; state: PublicState; allFlags: PublicFlag[] } {
+export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: RulesSnapshot, channel: PlayerChannel, memo: FeatureMemo, history?: HistoryDeclarer, sides: Pick<RowSides, "hit_steps" | "terrain_in_play"> = {}): { view: DamageView; state: PublicState; allFlags: PublicFlag[] } {
   const view = damageView({
     engine, vocabulary: configs.vocabulary, config: configs.config, v1: configs.config, mechanics: configs.mechanics, snapshot,
     data_class: configs.data_class, probe: configs.probe ?? probeMechanics, counts: memo.counts, memo: memo.results,
@@ -290,13 +303,13 @@ export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: R
     // while `feature_set_hash` stays: ticket #1180 decided so because no run, checkpoint or stored record used the rows yet.
     engine_targets: true,
     ...(history === undefined ? {} : { history }),
-    ...(hitSteps === undefined ? {} : { hit_steps: hitSteps }),
+    ...(sides.hit_steps === undefined ? {} : { hit_steps: sides.hit_steps }),
     ...(configs.assume === undefined ? {} : { assume: configs.assume }),
   });
 
   // The reader, fed the whole channel; a line it could not take since the previous request makes the state untrustworthy (as for the baseline).
   const lines = channel.lines;
-  const reader = createInterpreter({ player: channel.player });
+  const reader = createInterpreter({ player: channel.player, ...(sides.terrain_in_play === undefined ? {} : { dex: { terrains: [...terrainIds(engine, configs.config.format_id)] } }) });
   const since = requestBefore(lines, lines.length - 1);
   const flags: PublicFlag[] = [];
   const allFlags: PublicFlag[] = [];
@@ -438,6 +451,11 @@ export interface RowSides {
   foes: (view: DamageView, state: PublicState) => Gen<Foe[]>;
   /** The damage queries ask for the steps the hit loop runs before the damage (`probe-damage/4`, `probe-damage-sheet/1`). */
   hit_steps?: true;
+  /**
+   * The reader is told which field conditions are terrains, so that one ends when another replaces it (the same two sets). Without that it keeps
+   * the replaced one, for which the channel has no line; the other sets keep that reading, which their stored rows and hashes were made with.
+   */
+  terrain_in_play?: true;
 }
 
 /** The damage rows of one decision between the sides `sides` gives. */
@@ -453,7 +471,7 @@ export function* requestRowsG(
   const body = lastRequest(channel);
   // Only a move request has a damaging move to featurise; the others have no active entries to read.
   if (body.teamPreview !== undefined || body.active === undefined) return [];
-  const { view, state } = openRequest(engine, configs, configs.snapshot, channel, memo, undefined, sides.hit_steps);
+  const { view, state } = openRequest(engine, configs, configs.snapshot, channel, memo, undefined, sides);
   return yield* refusingG(function* () {
     const own = sides.own(view, state, body);
     let foes: Foe[] | null = null;
