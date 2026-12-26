@@ -9,7 +9,7 @@ import { newStanding, runShadow, type ShadowInput, type ShadowReport } from "@ar
 import { activeFormatSample, actorRule, GOLDEN_FORMAT, loadEngine, type PolicyClient, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
+import { NativeGenerationAborted, type PlayedStream, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 import type { RescoreInput, RescoreWorker } from "../src/native-rescore.ts";
 import { ReplayPool } from "../src/native-wave-pool.ts";
@@ -73,6 +73,7 @@ interface Change {
   shadow?: (input: ShadowInput) => Promise<ShadowReport | null>;
   worker?: () => RescoreWorker;
   max_attempts?: number;
+  on_played?: (played: PlayedStream) => void;
 }
 const play = (name: string, change: Change = {}) => {
   const out = join(dir, name);
@@ -94,6 +95,7 @@ const play = (name: string, change: Change = {}) => {
     ...(change.max_attempts === undefined ? {} : { max_attempts: change.max_attempts }),
     ...(change.parallel === undefined ? {} : { parallel_checks: change.parallel }),
     ...(change.processes === undefined ? {} : { check_processes: change.processes }),
+    ...(change.on_played === undefined ? {} : { on_played: change.on_played }),
   });
 };
 /** Every file of a directory with the hash of its bytes. */
@@ -198,6 +200,25 @@ describe("the shadow check beside the re-score", () => {
   it("is refused for a generation played in shares, whose parts replay their own games", async () => {
     await expect(playNativeGeneration({ parallel_checks: true, shares: {}, audit: { mode: "full", digest: () => Promise.resolve("") }, options: { generation: 1, config, pool } } as never)).rejects.toThrow(/shares/);
   });
+});
+
+describe("word of a stream that is written", () => {
+  it("comes once for each attempt, before its checks begin, with the stream and the TrainingSet that are committed if they pass, and changes no file", async () => {
+    for (const parallel of [false, true]) {
+      const happened: Happened = [];
+      const told: { played: PlayedStream; stream: string }[] = [];
+      const name = `told-${String(parallel)}`;
+      const corrupt = (attempt: number): boolean => attempt === 1; // the shadow voids the first attempt
+      const run = await play(name, { corrupt, parallel, worker: worker(happened), on_played: (played) => (happened.push("stream written"), told.push({ played, stream: readFileSync(played.stream_path, "utf8") })) });
+      expect(run.summary.committed_attempt).toBe(2);
+      expect(happened).toEqual(Array.from({ length: 2 }, () => ["stream written", "rescore starts", "rescore ends"]).flat());
+      expect(told.map(({ played }) => played.attempt)).toEqual([1, 2]);
+      expect(told[1]?.stream).toBe(readFileSync(join(dir, name, "stream.jsonl"), "utf8"));
+      expect(told[1]?.played.training_set).toEqual(JSON.parse(readFileSync(join(dir, name, "training-set.json"), "utf8")));
+      await play(`${name}-not`, { corrupt, parallel });
+      expect(files(name)).toEqual(files(`${name}-not`));
+    }
+  }, 300_000);
 });
 
 describe("the two checks in several parts", () => {
