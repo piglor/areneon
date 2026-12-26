@@ -524,7 +524,8 @@ class HeldFacts:
         entry = self._named.get(name)
         if entry is None:
             return None
-        where = next((letter for letter, one in self._field.items() if one.entry is entry), None)
+        # Of two positions (only lines no battle prints put one entry on both), the first by letter.
+        where = next((one for one in sorted(self._field) if self._field[one].entry is entry), None)
         return _fact(name, entry, where, False)
 
     def snapshot(self) -> list[HeldFact]:
