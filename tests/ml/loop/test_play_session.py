@@ -296,7 +296,7 @@ def test_a_session_that_is_gone_is_the_next_generations_failure_not_the_reloads(
     child.kill()
     child.wait()
     session.reload(2, "p", "b")
-    with pytest.raises(PlayError, match="is not running"):
+    with pytest.raises(PlayError, match=r"(?s)is not running.*stderr of 1"):  # with its last words
         rig.player.play(rig.request(2))
 
 
