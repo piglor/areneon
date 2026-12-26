@@ -7,6 +7,7 @@ import { entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/tes
 import { poolHash } from "../src/differential-battle.ts";
 import type { NativeGenerationInput } from "../src/native-generation.ts";
 import { nativeRunnerWith } from "../src/native-run.ts";
+import type { WaveBackendOptions } from "../src/native-wave-host.ts";
 import { scriptedHost } from "./support/fake-wave-host.ts";
 
 const asked = vi.hoisted((): NativeGenerationInput[] => []);
@@ -14,6 +15,12 @@ vi.mock("../src/native-generation.ts", async (original) => ({
   ...(await original<typeof import("../src/native-generation.ts")>()),
   playNativeGeneration: (input: NativeGenerationInput) => (asked.push(input), Promise.reject(new Error("only the input is wanted"))),
 }));
+/** The number of replay threads each generation's native host was given; undefined: none. */
+const threads = vi.hoisted((): (number | undefined)[] => []);
+vi.mock("../src/native-wave-host.ts", async (original) => {
+  const real = await original<typeof import("../src/native-wave-host.ts")>();
+  return { ...real, waveBackend: (options: WaveBackendOptions) => (threads.push((options.replays as { size?: number } | undefined)?.size), real.waveBackend(options)) };
+});
 afterEach(() => vi.unstubAllEnvs());
 
 it("runs the two checks after the play at once when the standing file says so, and one after the other when it does not", async () => {
@@ -32,5 +39,6 @@ it("runs the two checks after the play at once when the standing file says so, a
   expect(asked.map((input) => input.parallel_checks)).toEqual([false, false, true, false]);
   // The number of parts of each check: 1 unless the standing file names another. Only then has the backend threads to give its replays to.
   expect(asked.map((input) => input.check_processes)).toEqual([1, 1, 1, 3]);
+  expect(threads).toEqual([undefined, undefined, undefined, 3]);
   expect(asked.every((input) => input.rescore !== undefined)).toBe(true);
 }, 60_000);
