@@ -90,7 +90,13 @@ const isService = (seen: Seen): boolean => seen.command.includes("areneon_ml.nat
 const isUnit = (seen: Seen): boolean => seen.command.includes("play-generation.ts") && !seen.command.includes("--native-units");
 /** A policy worker on the CPU: the one of the routed games, or one that scores a sample of the decisions again. */
 const isPolicyWorker = (seen: Seen): boolean => seen.command.includes("areneon_ml.worker ");
+/** A native engine that plays the shadow check's games again: one for the play process, or one for each of its replay threads. */
+const isReplayEngine = (seen: Seen): boolean => seen.command.includes("battle_server.py");
 const isPlayWorker = (seen: Seen): boolean => seen.command.startsWith(worker as string);
+interface CheckProcesses {
+  policyWorkers: number;
+  replayEngines: number;
+}
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 describe.skipIf(!available)("the training loop on one inference service for the run", () => {
@@ -98,8 +104,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   let config: string;
   let persistent: string;
   let service: string;
-  /** The most policy workers the persistent run had at one time. */
-  let policyWorkers: number;
+  /** The most processes of its two checks the persistent run had at one time. */
+  let wholeChecks: CheckProcesses;
 
   const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config, guard: readonly string[] = ["--no-memory-guard"]): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
@@ -121,13 +127,15 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     const { code, stderr } = await start(runDir, extra).ended;
     expect(code, stderr).toBe(0);
   };
-  /** Waits for a started run to end well; the most policy workers it had at one time. */
-  const mostPolicyWorkers = async ({ child, ended }: ReturnType<typeof start>): Promise<number> => {
+  /** Waits for a started run to end well; the most policy workers and replay engines it had at one time. */
+  const mostOfChecks = async ({ child, ended }: ReturnType<typeof start>): Promise<CheckProcesses> => {
     let over = false;
     void ended.then(() => (over = true));
-    let most = 0;
+    const most: CheckProcesses = { policyWorkers: 0, replayEngines: 0 };
     while (!over) {
-      most = Math.max(most, below(child.pid as number).filter(isPolicyWorker).length);
+      const seen = below(child.pid as number);
+      most.policyWorkers = Math.max(most.policyWorkers, seen.filter(isPolicyWorker).length);
+      most.replayEngines = Math.max(most.replayEngines, seen.filter(isReplayEngine).length);
       await pause(50);
     }
     const { code, stderr } = await ended;
@@ -219,7 +227,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
     ]);
     persistent = join(dir, "persistent");
-    policyWorkers = await mostPolicyWorkers(start(persistent));
+    wholeChecks = await mostOfChecks(start(persistent));
   }, 1_800_000);
   afterAll(() => {
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -256,12 +264,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   it("runs the two checks after the games at once, each in two parts, to the same bytes, with the memory guard on", async () => {
     const split = join(dir, "split-checks");
     // One game worker and two parts: with more of either the guard's sum is above the free memory of the smaller of CI's runners. A runner it does not fit fails here, in the guard's words.
-    const most = await mostPolicyWorkers(start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2"], service, GENERATIONS, config, []));
+    const most = await mostOfChecks(start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2"], service, GENERATIONS, config, []));
     sameRun(split, 1);
     expect(serviceStarts(split)).toHaveLength(1);
-    // The sample was scored by two workers beside each other: one more than in the run whose checks are whole.
-    expect(policyWorkers).toBeGreaterThan(0);
-    expect(most).toBe(policyWorkers + 1);
+    // Both checks had two parts beside each other: one more worker that scores and one more engine that replays than in the run whose checks are whole.
+    expect(wholeChecks.policyWorkers).toBeGreaterThan(0);
+    expect(wholeChecks.replayEngines).toBeGreaterThan(0);
+    expect(most).toEqual({ policyWorkers: wholeChecks.policyWorkers + 1, replayEngines: wholeChecks.replayEngines + 1 });
     for (const g of [1, 2, 3]) {
       const { native } = json<{ native: { shadow_games: number; divergences: number } }>(split, "generations", gen(g), "league-run.json");
       expect(native.shadow_games, gen(g)).toBeGreaterThan(1); // each of the two threads had a game to replay
