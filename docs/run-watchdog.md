@@ -77,6 +77,11 @@ native module, the inference service's command and `--native-profile config/nati
 variable from your shell. `--config`, `--limits` and `--run-dir` are read from the directory you call it in. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
 is refused: its seat record is not part of the setup.
 
+**A declared run needs no settings on this line.** For a run of the sheet experiment, and for one of a declaration in `config/production/`,
+`start_run` takes the native engine's settings file, the learner's settings and the way the checks run from the field `start_settings` of
+the declaration. What you type all the same has to say the same. Any other option than `--generations`, `--prune-keep`, `--check-only` and `--profile` is
+refused, so runs that are compared, and one run before and after a stop, cannot differ in them.
+
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
 
 - the limits file is incomplete, names another run, changed since the first start, or allows fewer generations;
@@ -171,7 +176,7 @@ ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
 ```
 
 It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
-Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 0.53 USD an hour (`--price 0.69`, or the name of a
+Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 1.03 USD an hour, one L4 on demand (`--price 0.69`, or the name of a
 machine in `config/run-host/prices.json`, for another price). On a machine of the sheet experiment a line says which share of the
 experiment's budget is used, with `WARNING` from 90% on. The watchdog says the same in its log at 90% and again when the budget is
 used up. It does not stop the run for it, and nothing here ends the rental.

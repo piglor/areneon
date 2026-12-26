@@ -191,11 +191,13 @@ Measured on one L4 (12 CPUs), 384 games a generation, minibatches of 256, the le
 | without shared parts, the fastest setting (CUDA graphs, parts of 128) | 45.2 to 45.4 | 4,922 MiB | 12,658 MiB |
 
 In the training loop, without shared parts and in parts of 64, the train phase of the second generation took 43.7 to 44.2 s. Early loading cut the load phase
-from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. The training loop has not
-yet run with shared parts on a GPU.
+from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. With shared parts
+whole generations were timed on an L4 with 12 CPUs, six writers, the full tensor audit and networks that had learned nothing: 355 s for 1,536
+games, and 449 s for 2,304 games with both checks at once in three parts (`--parallel-checks --check-processes 3`). Without damage rows.
 
-**The memory beside the running inference service was not measured, only added up**: about 10,300 MiB for the service and 4,069 MiB
-for the learner of a card with 22,563 MiB. A larger generation fills more of the 4096 MB store, and wider decisions need more. So
+**Beside the running inference service it fits on an L4**, measured with the memory check below: decisions as wide as they can be and a
+full store took 7,427 MiB for the learner. With 10,288 MiB for the service at its fullest, 4,848 of the card's 22,563 MiB were left.
+That was without the damage rows. Damage rows need more. So
 before a long run, start the run's own command once through the memory check, with a run directory to throw away:
 
 ```bash
@@ -1581,8 +1583,8 @@ a resume included, is the full one.
 - **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
   a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
   anything of the generation is kept or trained on, and the result is the same. It is refused together with
-  `--native-units` above 1, where each unit checks its own games. It is off by default, because nobody has measured yet
-  how much the two slow each other down. To measure it, name a file in `ARENEON_PHASE_LOG` and compare the
+  `--native-units` above 1, where each unit checks its own games. It is off by default. On an L4 with
+  12 CPUs, together with `--check-processes 3`, it saved about 37 s of a generation of 1,536 games (318 s, not 355). To measure it elsewhere, name a file in `ARENEON_PHASE_LOG` and compare the
   phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
   and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
 - **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
@@ -1590,8 +1592,8 @@ a resume included, is the full one.
   decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
   fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
   `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
-  It is 1 by default, because nobody has measured yet what it saves on a rented machine: compare the phases `rescore` and
-  `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
+  It is 1 by default. Only 3 was measured on an L4, together with `--parallel-checks` (above); for others compare the phases
+  `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
   process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
   The memory guard counts it.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
@@ -1636,7 +1638,8 @@ the run says on its error output which fields of `inference-env.json` changed, a
 others. But a generation played again gives equal bytes only in the environment it was played in: the dashboard says where the
 environment changed and which generations share one. So change the machine between two generations only when you need to, and not in a
 run that you compare with another one byte by byte. A run with `--native-units` above 1 does not go on: it stops before that
-generation is committed, and goes on when it is started on machines like the ones before.
+generation is committed, and goes on when it is started on machines like the ones before. Or play one generation with one unit in
+the new environment: after that the run may go on with several units there.
 
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in

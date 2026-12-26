@@ -298,3 +298,25 @@ def test_the_rehearsal_covers_both_settings_a_failing_pair_and_the_time_limit() 
     whole = next(line for line in runs.splitlines() if "tee first.log" in line)
     assert "REGIMES" not in whole, "the default, as a training run plays"
     assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_the_smoke_changes_only_settings_that_the_measured_module_has() -> None:
+    """The writer count takes the place of the two units under the same name, and its steps name their own settings files."""
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["smoke"]["steps"]
+    shared = next(s["run"] for s in steps if "run_notebook.py" in s.get("run", ""))
+    command, _, kept = shared.partition("\nEOF\n")
+    runs = [s["run"] for s in steps if 'bash "$RUNNER_TEMP/run.sh"' in s.get("run", "")]
+    assert len(runs) == 4
+    for text in runs:
+        module = wc if 'MEASURE="writers"' in text else tu
+        given = kept if '"$UNITS"' in text else ""
+        changed = set(re.findall(r"\btu\.(\w+)=", command + given + text))
+        assert all(hasattr(module, name) for name in changed), changed
+        assert changed == (set() if module is wc else {"PROFILE"})
+    declared = json.loads((ROOT / wc.DECLARATION).read_text())["steps"]
+    assert all(
+        "profile" in unit
+        for name in declared
+        if name != "larger"
+        for unit in declared[name]["units"]
+    )

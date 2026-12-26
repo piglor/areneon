@@ -28,10 +28,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +76,43 @@ class Refused(Exception):
 
 def refuse(code: str, rule: str) -> Refused:
     return Refused(Refusal(code, rule))
+
+
+# ---- downloads ----
+
+#: How often a download is tried, and an install command; the pause between two tries.
+TRIES = 5
+STEP_TRIES = 3
+PAUSE_S = 10.0
+Sleep = Callable[[float], None]
+
+
+def _absent(error: OSError) -> bool:
+    """Whether the site answered that the file is not there; any other failure may pass."""
+    if isinstance(error, urllib.error.HTTPError):
+        passing = (HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUESTS)
+        return error.code < HTTPStatus.INTERNAL_SERVER_ERROR and error.code not in passing
+    return isinstance(getattr(error, "reason", error), FileNotFoundError)
+
+
+def patiently[T](download: Callable[[], T], sleep: Sleep) -> T:
+    """The download, tried again while its failure may pass."""
+    for _ in range(TRIES - 1):
+        try:
+            return download()
+        except OSError as error:
+            if _absent(error):
+                raise
+        print("run-host: a download failed, trying again", file=sys.stderr)
+        sleep(PAUSE_S)
+    return download()
+
+
+def release_refusal(error: OSError, code: str, rule: str) -> Refused:
+    """The refusal `code` when the site says the Release is not there, else that nobody could tell."""
+    if _absent(error):
+        return refuse(code, rule)
+    return refuse("release_unreachable", "the Releases cannot be read now: give the command again")
 
 
 # ---- the machine ----
@@ -322,26 +362,28 @@ def check_probe_ledger(root: Path, form: Path, header: Mapping[str, Any]) -> Pat
     return path
 
 
-def check_ledger_release(base: str, form: Path, admission_hash: str) -> None:
+def check_ledger_release(base: str, form: Path, admission_hash: str, sleep: Sleep) -> None:
     """Refuses when the full battle ledger has no public Release (`native-campaign-ledger-asset.ts` downloads it)."""
     short = admission_hash[:12]
     name = f"{form.name.partition('.')[0]}.native-battle.admission-{short}.jsonl.gz"
+    url = f"{base}/native-battle-ledger-{short}/{name}"
     try:
-        with urllib.request.urlopen(f"{base}/native-battle-ledger-{short}/{name}", timeout=60):
-            pass
-    except OSError:
-        raise refuse("ledger_release_missing", "the battle ledger has no Release") from None
+        patiently(lambda: urllib.request.urlopen(url, timeout=60).close(), sleep)
+    except OSError as error:
+        rule = "the battle ledger has no Release"
+        raise release_refusal(error, "ledger_release_missing", rule) from None
 
 
-def check_release(base: str, commit: str, fork: str, scratch: Path) -> None:
+def check_release(base: str, commit: str, fork: str, scratch: Path, sleep: Sleep) -> None:
     """Refuses before the long install when this commit has no published native module."""
     name = native_module_release.asset_names(commit)[1]
     url = f"{base}/{native_module_release.tag_of(commit)}/{name}"
     try:
-        data = native_profile.read_url(url, native_module_release.MAX_MANIFEST_BYTES)
-    except OSError:
+        limit = native_module_release.MAX_MANIFEST_BYTES
+        data = patiently(lambda: native_profile.read_url(url, limit), sleep)
+    except OSError as error:
         rule = "this commit has no native module Release (docs/colab-native-profile.md says how to publish one)"
-        raise refuse("module_release_missing", rule) from None
+        raise release_refusal(error, "module_release_missing", rule) from None
     scratch.mkdir(parents=True, exist_ok=True)
     manifest = scratch / name
     manifest.write_bytes(data)
@@ -351,12 +393,12 @@ def check_release(base: str, commit: str, fork: str, scratch: Path) -> None:
 # ---- the install ----
 
 
-def install_node(needs: Mapping[str, Any], dest: Path, base: str) -> Path:
+def install_node(needs: Mapping[str, Any], dest: Path, base: str, sleep: Sleep) -> Path:
     """The pinned Node, checked against its SHA-256; returns its `bin`."""
     name = f"node-v{needs['node_version']}-linux-x64"
     if not (dest / name / "bin/node").exists():
         url = f"{base}/v{needs['node_version']}/{name}.tar.xz"
-        data = native_profile.read_url(url, 400 * MIB)
+        data = patiently(lambda: native_profile.read_url(url, 400 * MIB), sleep)
         if hashlib.sha256(data).hexdigest() != needs["node_sha256"]:
             raise refuse("hash_mismatch", "the Node download does not match its pinned SHA-256")
         dest.mkdir(parents=True, exist_ok=True)
@@ -368,6 +410,20 @@ def install_node(needs: Mapping[str, Any], dest: Path, base: str) -> Path:
             shutil.rmtree(dest / name, ignore_errors=True)
             os.replace(Path(scratch) / name, dest / name)
     return dest / name / "bin"
+
+
+def run_steps(steps: Sequence[Step], run: Callable[[Step], str], sleep: Sleep) -> None:
+    """Runs the install. Each command may be given twice, and most download something: one that fails is given again."""
+    for step in steps:
+        for left in reversed(range(STEP_TRIES)):
+            try:
+                run(step)
+                break
+            except subprocess.CalledProcessError:
+                if left == 0:
+                    raise
+            print("run-host: that failed, trying again", file=sys.stderr)
+            sleep(PAUSE_S)
 
 
 def install_steps(
@@ -446,6 +502,7 @@ class Seams:
     step: Callable[[Step], str] = native_profile.run_step
     releases: str = native_module_release.DEFAULT_BASE
     node_site: str = "https://nodejs.org/dist"
+    sleep: Sleep = time.sleep
 
 
 def check_commit(
@@ -454,7 +511,9 @@ def check_commit(
     """What a native run needs of the commit itself, whatever the machine: its ledgers and its module's Release."""
     form, header = check_ledger_form(root, ledger)
     probe_ledger = check_probe_ledger(root, form, header)
-    check_release(seams.releases, commit, header["backend"]["backend_commit"], root / STATE)
+    check_release(
+        seams.releases, commit, header["backend"]["backend_commit"], root / STATE, seams.sleep
+    )
     return form, header, probe_ledger
 
 
@@ -468,7 +527,7 @@ def trial_setup(commit: str, ledger: str) -> str:
             "SUDO=$(command -v sudo)  # empty in a container, where you are root already",
             "$SUDO apt-get update &&",
             "  $SUDO apt-get install -y ca-certificates git curl make xz-utils",
-            f"curl -fsSLO {address}/{commit}/scripts/{script}",
+            f"curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 {address}/{commit}/scripts/{script}",
             f"bash {script} {options} --ledger {ledger} --check-only &&",
             f"  bash {script} {options} --ledger {ledger}",
         )
@@ -479,7 +538,7 @@ def ready(root: Path, ledger: str, seams: Seams) -> dict[str, Any]:
     """The checks of the commit alone, for the day before the renting."""
     commit = seams.run(["git", "-C", str(root), "rev-parse", "HEAD"]).strip()
     form, header, _ = check_commit(root, commit, ledger, seams)
-    check_ledger_release(seams.releases, form, header["admission_hash"])
+    check_ledger_release(seams.releases, form, header["admission_hash"], seams.sleep)
     return {"ready": True, "commit": commit, "ledger_hash": header["admission_hash"]}
 
 
@@ -510,9 +569,9 @@ def set_up(
     )
     if check_only:
         return facts
-    node_bin = install_node(needs, root / STATE, seams.node_site)
+    node_bin = install_node(needs, root / STATE, seams.node_site, seams.sleep)
     steps = install_steps(root, node_bin, plan, commit=commit, base=seams.releases, form=form)
-    native_profile.execute(steps, seams.step)
+    run_steps(steps, seams.step, seams.sleep)
 
     def probe(python: Path) -> dict[str, Any]:
         found: dict[str, Any] = json.loads(seams.run([str(python), "-W", "ignore", "-c", PROBE]))

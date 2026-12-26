@@ -320,7 +320,7 @@ def _add_run(commands: Any) -> None:
         action="store_true",
         help="with --native-wave: after each generation's games, run the check against Showdown "
         "and the re-score of a sample of decisions at the same time, not one after the other "
-        "(operational; both must still pass before anything trains; not measured yet)",
+        "(operational; both must still pass before anything trains)",
     )
     run.add_argument(
         "--check-processes",
@@ -329,7 +329,7 @@ def _add_run(commands: Any) -> None:
         help="with --native-wave: how many threads replay the games of the check against Showdown "
         "beside each other, and how many processes score the sample of decisions again "
         f"(1 to {MAX_CHECK_PROCESSES}; default 1; operational; the same games and decisions are "
-        "checked and the same things fail; each further one takes memory; not measured yet)",
+        "checked and the same things fail; each further one takes memory)",
     )
     run.add_argument(
         "--native-workers",

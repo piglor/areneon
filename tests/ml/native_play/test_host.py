@@ -19,7 +19,7 @@ from areneon_ml.native_play.__main__ import main
 from areneon_ml.native_play.fake_host import FakeHost, FakeHostError, PoolQuerySource
 from areneon_ml.native_play.host import (
     AttemptFailed,
-    EnvironmentChanged,
+    EnvironmentNotChecked,
     NativeDriver,
     NullRegistrar,
     RinvFailed,
@@ -356,9 +356,7 @@ def test_the_environment_is_checked_once_and_written_into_each_generation(
     assert one["r_inv"]["result"] == "passed"
     assert one["graph_config_hash"] == drv.inference.config_hash
     assert fp.read_fingerprint(first / fp.FINGERPRINT_FILE) == one
-    two = drv.ensure_environment(
-        second, pool(), checks=40, seed=1, committed=first / fp.FINGERPRINT_FILE
-    )
+    two = drv.ensure_environment(second, pool(), checks=40, seed=1)
     assert two == one
     assert calls == [40]  # the same environment: R-inv is not run again
 
@@ -385,25 +383,6 @@ def test_r_inv_runs_again_when_the_fingerprint_changes(
     assert calls == [20, 20]
     written = fp.read_fingerprint(tmp_path / "b" / fp.FINGERPRINT_FILE)
     assert written["torch_version"] == "other"
-
-
-def test_a_changed_environment_is_refused_unless_accepted(tmp_path: Path) -> None:
-    drv = driver()
-    (tmp_path / "g1").mkdir()
-    document = drv.ensure_environment(tmp_path / "g1", pool(), checks=20, seed=1)
-    document["torch_version"] = "elsewhere"
-    (tmp_path / "old").mkdir()
-    committed = fp.write_fingerprint(tmp_path / "old", document)
-    (tmp_path / "g2").mkdir()
-    with pytest.raises(EnvironmentChanged):
-        drv.ensure_environment(
-            tmp_path / "g2", pool(), checks=20, seed=1, committed=Path(committed)
-        )
-    assert not (tmp_path / "g2" / fp.FINGERPRINT_FILE).exists()
-    accepted = drv.ensure_environment(
-        tmp_path / "g2", pool(), checks=20, seed=1, committed=Path(committed), accept_change=True
-    )
-    assert accepted["torch_version"] == torch.__version__
 
 
 def test_a_failed_r_inv_writes_nothing_and_stops_native_play(
@@ -454,7 +433,7 @@ def test_the_host_smoke_command_runs_the_driver_twice_on_the_fake_host(
 
 def test_play_needs_the_environment_gate_by_default(tmp_path: Path) -> None:
     gated = NativeDriver(inference(), PoolQuerySource(queries()), NullRegistrar())
-    with pytest.raises(EnvironmentChanged, match="ensure_environment"):
+    with pytest.raises(EnvironmentNotChecked, match="ensure_environment"):
         gated.run_attempt(fake)
     assert gated.attempts == 0
     (tmp_path / "g").mkdir()
