@@ -33,6 +33,7 @@ NOT_IN_THE_TRACKER = {"own_moves"}
 # The cases whose lines the reducer refuses, and why: it checks every name against the vocabulary of
 # the format and the lines of a stalling move, which the tracker does not.
 REFUSED_BY_THE_REDUCER = {
+    "called-then-chosen": "unknown move 'Tackle'",
     "clear-amulet": "unknown item 'clearamulet'",
     "mega-of-an-unlisted-form": "unknown species 'Gengar-Mega-Q'",
     "moves-used": "a stalling move with no -singleturn or -fail",
@@ -218,6 +219,40 @@ def test_a_handed_over_item_leaves_the_one_that_had_it() -> None:
 def test_a_line_that_changes_no_other_state_still_shows_an_ability() -> None:
     state = run("|-immune|p2a: Venusaur|[from] ability: Levitate")
     assert _held(state, "Venusaur")[3] == "levitate"
+
+
+CALLED = ("|move|{0}|Copycat|{0}", "|move|{0}|Dig||[from] move: Copycat|[still]")
+GOES_ON = ("|turn|2", "|move|{0}|Dig||[still]", "|-fail|{0}")
+
+
+def _moves(state: Any, name: str) -> list[str]:
+    return list(opp(state, name).moves_revealed)
+
+
+def test_a_called_move_that_goes_on_is_no_own_move_of_a_foe() -> None:
+    foe = [line.format("p2a: Venusaur") for line in (*CALLED, *GOES_ON)]
+    assert _moves(run(*foe), "Venusaur") == ["copycat"]
+    # Another call in between (Magic Bounce) does not end it.
+    bounced = "|move|p2a: Venusaur|Screech|p1a: Venusaur|[from] ability: Magic Bounce"
+    assert _moves(run(*foe[:2], bounced, *foe[2:]), "Venusaur") == ["copycat"]
+    # With an animation it is chosen; and Struggle in between does not end what was called.
+    chosen = "|move|p2a: Venusaur|Dig|p1a: Venusaur"
+    assert _moves(run(*foe, chosen), "Venusaur") == ["copycat", "dig"]
+    struggle = "|move|p2a: Venusaur|Struggle|p1a: Venusaur"
+    assert _moves(run(*foe[:2], struggle, *foe[2:]), "Venusaur") == ["copycat", "struggle"]
+
+
+def test_a_called_move_of_an_own_pokemon_is_read_as_before() -> None:
+    lines = [line.format("p1a: Venusaur") for line in (*CALLED, *GOES_ON)]
+    assert own(run(*lines), "Venusaur").moves_revealed == ["copycat", "dig"]
+
+
+def test_a_called_move_goes_to_the_illusion_user() -> None:
+    lines = [line.format("p2a: Venusaur") for line in CALLED]
+    shown = "|replace|p2a: Gengar|Gengar, L50, M"
+    after = [line.format("p2a: Gengar") for line in GOES_ON]
+    state = run(*lines, shown, *after)
+    assert _moves(state, "Gengar") == ["copycat"]
 
 
 def test_the_mega_forms_come_from_the_engine_data() -> None:

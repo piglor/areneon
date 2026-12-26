@@ -165,6 +165,7 @@ _ACTIVE_KEYS = frozenset(
 )
 _MOVE_KEYS = frozenset({"move", "id", "pp", "maxpp", "target", "disabled", "disabledSource"})
 ILLUSION = "Illusion"  # the ability whose end `|replace|` reports (protocol: "Illusion has ended")
+STRUGGLE = "struggle"  # what the engine has a Pokemon with no usable move do
 _SET_KEYS = ("species", "name", "item", "ability", "moves", "level", "gender")
 
 
@@ -1026,6 +1027,7 @@ class _Reducer:
         mon.types = None
         mon.temp_species = None
         mon.ability_suppressed = False
+        mon.called = ()
         if mon.moves_base is not None:  # Transform ends with the stay on the field
             mon.moves_revealed, mon.moves_base = mon.moves_base, None
 
@@ -1261,6 +1263,7 @@ class _Reducer:
             for move in shown.moves_revealed
             if move not in real.moves_revealed and move not in before.moves_revealed
         ]
+        real.called = shown.called
         real.recent = copy.deepcopy(shown.recent)
         real.active_slot, real.brought = letter, True
 
@@ -1360,8 +1363,7 @@ class _Reducer:
                 shown = f"{'own' if side is self.state.own else 'opponent'}:{letter}"
         self._require_stall_outcome(line)
         self._actor = mon  # a called move (`[from]`) is still its user's
-        if "from" not in line.tags and move not in mon.moves_revealed:
-            mon.moves_revealed.append(move)
+        self._reveal_move(mon, move, line)
         if "from" in line.tags and line.tags["from"] != "lockedmove":
             return  # not the Pokemon's own action: a called, reflected or copied move
         if self.vocab.stall_moves is None:
@@ -1372,6 +1374,25 @@ class _Reducer:
         if move in self.vocab.stall_moves:
             self._stalling, self._stalling_move = mon, move
             self._stalling_player = self._ref(line.args[0], line)[0].player
+
+    @staticmethod
+    def _reveal_move(mon: PokemonState, move: str, line: _Line) -> None:
+        """A move no other effect called is the Pokemon's own.
+
+        A called move that goes on in the next turn (a charge, a rampage) names its caller no more
+        when a choice item forbids it. Such a line has no animation (`[still]`), as the first turn
+        of a chosen charge has: it says nothing if that move was called since the Pokemon
+        entered or last chose one, whatever else was called in between (Magic Bounce)."""
+        if "from" in line.tags:
+            if not mon.own and move not in mon.called:
+                mon.called = (*mon.called, move)
+            return
+        if "still" in line.tags and move in mon.called:
+            return
+        if move != STRUGGLE:  # which no set holds: it does not end what was called
+            mon.called = ()
+        if move not in mon.moves_revealed:
+            mon.moves_revealed.append(move)
 
     def _faint(self, line: _Line) -> None:
         _arity(line, 1, 1)

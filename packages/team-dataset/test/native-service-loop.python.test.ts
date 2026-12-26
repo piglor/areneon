@@ -133,17 +133,21 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(alive(seen)).toEqual([]);
   };
   /** The reload gates of a run, in order: `<generation> <kind>`. */
-  const gateEvents = (runDir: string): { generation: number; gate: string; passed: boolean; pid: number }[] =>
+  const gateEvents = (runDir: string): { generation: number; gate: string; start_checks?: string; passed: boolean; pid: number }[] =>
     [...filesOf(`${runDir}-cache`).values()]
       .flatMap((file) => file.toString("utf8").split("\n"))
       .filter((line) => line.includes('"reload_gate"'))
-      .map((line) => JSON.parse(line) as { generation: number; gate: string; passed: boolean; pid: number });
+      .map((line) => JSON.parse(line) as { generation: number; gate: string; start_checks?: string; passed: boolean; pid: number });
   /** The service processes of a run, in order: each one records once that its environment was checked. */
   const serviceStarts = (runDir: string): number[] =>
     [...filesOf(`${runDir}-cache`).values()]
       .flatMap((file) => file.toString("utf8").split("\n"))
       .filter((line) => line.includes('"kind":"rinv_cache"'))
       .map((line) => (JSON.parse(line) as { pid: number }).pid);
+  /** What the first gate after each start of a service said of the start's own checks: they stand, or why they do not. */
+  const startChecks = (runDir: string): string[] => gateEvents(runDir).flatMap(({ generation, start_checks }) => (start_checks === undefined ? [] : [`${generation} ${start_checks}`]));
+  /** A service that finds the results of an earlier one in the run's cache takes them over and measures nothing in full. */
+  const NOT_MEASURED = "the start did not measure and pass both";
   const gates = (runDir: string): string[] =>
     gateEvents(runDir)
       .map((event) => `${event.generation} ${event.gate}${event.passed ? "" : " failed"}`);
@@ -219,7 +223,9 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       expect(native.divergences).toBe(0);
     }
     expect(new Set(served.map((found) => found.battle.id)).size).toBe(GENERATIONS); // the learner moved the weights each time
-    expect(gates(persistent)).toEqual(["1 full", "2 probe", "3 probe"]);
+    // This service measured both checks in full at its start, on the weights of the first generation: they are not made twice.
+    expect(gates(persistent)).toEqual(["1 probe", "2 probe", "3 probe"]);
+    expect(startChecks(persistent)).toEqual(["1 stand"]);
     // One process gave all three: the service outlived the learner's phases between them.
     expect(new Set(gateEvents(persistent).map((event) => event.pid)).size).toBe(1);
     expect(serviceStarts(persistent)).toHaveLength(1);
@@ -249,6 +255,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     await run(killed);
     sameRun(killed);
     expect(gates(killed).slice(before)).toEqual(["2 full", "3 probe"]);
+    expect(startChecks(killed)).toEqual(["1 stand", `2 ${NOT_MEASURED}`]);
   }, 1_800_000);
 
   /** Waits until both shares of the second generation are in play, each unit's service reloaded; the units of the driver then. */
@@ -375,7 +382,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(moved, "generations", gen(g), "league-run.json").native.native_games);
     expect(nativeGames[0]).toBeGreaterThan(0);
     expect(nativeGames.slice(1)).toEqual([0, 0]);
-    expect(gates(moved)).toEqual(["1 full", "2 full", "3 probe"]); // the service is there, reloaded each time, and asked nothing
+    expect(gates(moved)).toEqual(["1 probe", "2 full", "3 probe"]); // the service is there, reloaded each time, and asked nothing
+    expect(startChecks(moved)).toEqual(["1 stand", `2 ${NOT_MEASURED}`]);
     expect(json<{ training_set_hash: string | null }>(moved, "generations", gen(3), "manifest.json").training_set_hash).not.toBeNull();
   }, 1_800_000);
 

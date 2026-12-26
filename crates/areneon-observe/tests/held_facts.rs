@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use areneon_observe::reducer_driver::{ReducerData, make_reducer};
 use areneon_observe_core::fixed::FixedStr;
 use areneon_observe_core::held_facts::{FORMAT, HeldFact, HeldFacts};
+use areneon_observe_core::reducer::state::Mon;
 use serde_json::{Map, Value, json};
 
 /// The facts of the file this tracker does not give: the moves of the set are the reducer's.
@@ -20,8 +21,12 @@ const NOT_IN_THE_TRACKER: [&str; 1] = ["own_moves"];
 
 /// The cases whose lines the reducer refuses: it checks every name against the vocabulary of the format, and the lines of a
 /// stalling move, which the tracker does not.
-const REFUSED_BY_THE_REDUCER: [&str; 3] =
-    ["clear-amulet", "moves-used", "mega-of-an-unlisted-form"];
+const REFUSED_BY_THE_REDUCER: [&str; 4] = [
+    "clear-amulet",
+    "moves-used",
+    "called-then-chosen",
+    "mega-of-an-unlisted-form",
+];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -201,6 +206,15 @@ fn the_reducer_shows_a_foe_with_the_facts_of_every_shared_case() {
                     for (key, value) in given.as_object().unwrap() {
                         assert_eq!(value, &want[key], "{id}: {key} of {}", want["name"]);
                     }
+                    let moves = mon.moves_base.as_ref().unwrap_or(&mon.moves_revealed);
+                    let own_moves: Vec<&str> = moves
+                        .as_slice()
+                        .iter()
+                        .map(FixedStr::as_str)
+                        .filter(|one| *one != "struggle") // a revealed move to the reducer; no set holds it
+                        .collect();
+                    let set = one.get("own_moves").unwrap_or(&absent["own_moves"]);
+                    assert_eq!(&json!(own_moves), set, "{id}: moves of {}", want["name"]);
                     compared += 1;
                 }
             }
@@ -209,6 +223,68 @@ fn the_reducer_shows_a_foe_with_the_facts_of_every_shared_case() {
     .unwrap();
     assert_eq!(refused, REFUSED_BY_THE_REDUCER);
     assert!(compared > 80, "{compared}");
+}
+
+/// The moves the reducer gives the Pokemon `name` of a side (0 the own one) after these lines.
+fn moves_after(side: usize, name: &str, lines: &[&str]) -> Vec<String> {
+    let start = [
+        "|switch|p1a: Persian|Persian, L50, F|100/100",
+        "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+    ];
+    let case = json!({ "steps": [{ "lines": start }] });
+    let data = ReducerData::load(&root()).unwrap();
+    data.with_vocab(|vocab| {
+        let mut reducer = make_reducer("p1", &own_team(&case, "p1"), vocab).unwrap();
+        let before = [
+            "|gametype|doubles",
+            "|poke|p2|Snorlax, L50|",
+            "|poke|p2|Zoroark, L50|",
+        ];
+        for line in before.iter().chain(&start).chain(lines) {
+            reducer.feed(line).unwrap();
+        }
+        let (_, sides) = reducer.view();
+        let roster = sides[side].roster.as_slice();
+        let mon = roster
+            .iter()
+            .find(|mon| shown_name(mon) == Some(name))
+            .unwrap();
+        let moves = mon.moves_revealed.as_slice().iter();
+        moves.map(|one| one.as_str().to_owned()).collect()
+    })
+    .unwrap()
+}
+
+fn shown_name(mon: &Mon) -> Option<&str> {
+    mon.name.as_ref().map(FixedStr::as_str)
+}
+
+#[test]
+fn a_called_move_that_goes_on_is_no_own_move_of_a_foe() {
+    let foe = [
+        "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+        "|move|p2a: Snorlax|Dig||[from] move: Copycat|[still]",
+        "|move|p2a: Snorlax|Screech|p1a: Persian|[from] ability: Magic Bounce",
+        "|move|p2a: Snorlax|Struggle|p1a: Persian",
+        "|move|p2a: Snorlax|Dig||[still]",
+        "|-fail|p2a: Snorlax",
+    ];
+    assert_eq!(moves_after(1, "Snorlax", &foe), ["copycat", "struggle"]);
+    // The Illusion user takes what was called with it.
+    let shown = [
+        foe[0],
+        foe[1],
+        "|replace|p2a: Zoroark|Zoroark, L50, M",
+        "|move|p2a: Zoroark|Dig||[still]",
+    ];
+    assert_eq!(moves_after(1, "Zoroark", &shown), ["copycat"]);
+    // An own Pokemon is read as before: its request states its moves.
+    let own = [
+        "|move|p1a: Persian|Copycat|p1a: Persian",
+        "|move|p1a: Persian|Dig||[from] move: Copycat|[still]",
+        "|move|p1a: Persian|Dig||[still]",
+    ];
+    assert_eq!(moves_after(0, "Persian", &own), ["copycat", "dig"]);
 }
 
 #[test]

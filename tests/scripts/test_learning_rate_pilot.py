@@ -310,6 +310,10 @@ def commit(run_dir: Path, generation: int, weights: str = "w") -> None:
     (run_dir / "metrics" / f"g{generation:06d}.json").write_text(
         json.dumps({"phase_ms": {"play": 90_000, "train": 30_500}})
     )
+    (run_dir / "native").mkdir(exist_ok=True)
+    (run_dir / "native" / f"g{generation:06d}.json").write_text(
+        json.dumps({"rescore": {"sampled": 256, "differing": generation}})
+    )
     (run_dir / ".lock").touch()
     # Generation 1 holds the start; after it a generation takes 100 seconds.
     os.utime(where / "manifest.json", (0, 1000 + 100 * generation))
@@ -490,6 +494,7 @@ def test_a_session_plays_one_run_and_gives_its_block(stage: lp.Stage, loop: Loop
     assert not lp.complete(play, RISING)
     assert (found["variant"], found["seed"], found["finished"]) == ("steady", 6101, True)
     assert (found["out"], found["smoke"], found["alarms"]) == (None, False, {})
+    assert found["rescore"] == {str(g): {"sampled": 256, "differing": g} for g in (1, 2, 3)}
     assert {g: match["pairs"] for g, match in found["scores"].items()} == {
         "1": [1, 1],
         "3": [2, 2, 2, 1],

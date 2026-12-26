@@ -191,7 +191,7 @@
  "packages/showdown-bridge/test/golden.test.ts": 2,
  "packages/showdown-bridge/test/gpu-inference.test.ts": 2,
  "packages/showdown-bridge/test/held-facts-data.test.ts": 1,
- "packages/showdown-bridge/test/held-facts-engine.test.ts": 3,
+ "packages/showdown-bridge/test/held-facts-engine.test.ts": 100,
  "packages/showdown-bridge/test/history-facts-data.test.ts": 1,
  "packages/showdown-bridge/test/history-facts-parity.test.ts": 131,
  "packages/showdown-bridge/test/hp-display.test.ts": 1,

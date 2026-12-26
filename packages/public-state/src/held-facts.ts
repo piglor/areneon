@@ -21,18 +21,25 @@
 //     An effect line while a thrown item is on its way (from the Fling until its `-enditem`) may be that item's, so it says nothing.
 //   - Cud Chew's `-enditem` names a berry eaten before, not one that is held.
 //   - An item can act before the line that says it was handed over: `-enditem` (used up at once) or `-item` (it shows itself), then `-item`.
-//     It is then the one received, not the own one. Where the lines allow both, item and own item are unknown.
+//     It is then the one received, not the own one. Where the lines allow both, item and own item are unknown. This holds for each item that
+//     acted in the action: a stolen one can be used up and replaced by Symbiosis before the line of the theft.
+//   - An item another Pokemon takes is not used up: it can come straight back (Thief, then Pickpocket).
+//   - The effect line of a used item can follow the Symbiosis that replaced it, and so can the second line of a resist berry (`[weaken]`).
 //   - A Mega Evolution shows the stone.
 // Abilities
 //   - A line that shows one: it is in force; it is the Pokemon's own, or its Mega form's, unless the one in force is borrowed.
 //   - A line that hands one over: the one in force is borrowed until the Pokemon leaves the field or Mega Evolves. The line may name the one
 //     it replaces.
 //   - The ability it gave up may show its effect once more in the same action (Poison Touch after Mummy): that says nothing of the one in force.
+//     Where it is not known which one it gave up, no ability shown in that action settles the one in force.
 //   - Transform borrows the copied Pokemon's ability: known only if that one is an opposing Pokemon too.
 //   - A Mega Evolution puts the form's ability in force.
 // Moves
 //   - A move the Pokemon used is its own, unless another effect called it (`[from]`), it has copied another Pokemon since it entered the field
 //     (the moves are that one's), or it is Struggle, which no set holds.
+//   - A called move that goes on in the next turn (a charge, a rampage) names its caller no more when a choice item forbids it. Such a line has
+//     no animation (`[still]`), as the first turn of a chosen charge has: it says nothing if that move was called since
+//     the Pokemon entered or last chose one, whatever else was called in between (Magic Bounce).
 // Whether an ability is suppressed is the shared reader's `ability_suppressed`; this module says which one it is.
 //
 // Illusion: what the lines said of the Pokemon shown goes to the real one with `|replace|`, and the one shown is again as it was before.
@@ -85,6 +92,14 @@ export class HeldFactsError extends Error {
   override name = "HeldFactsError";
 }
 
+interface Act {
+  item: string;
+  ended: boolean;
+  /** It was known to hold nothing. */
+  nothing: boolean;
+  ownItem: string | null;
+}
+
 interface Entry {
   item: string | null;
   known: boolean;
@@ -93,8 +108,8 @@ interface Entry {
   received: boolean;
   /** In an item swap, before the line that says what it got: what is said of its item in between is said of the received one. */
   swapping: boolean;
-  /** What was said of an item in the running action before a line that hands it over: whether it ended, and what was known before. */
-  early: { action: number; item: string; ended: boolean; nothing: boolean; ownItem: string | null } | null;
+  /** The items that acted in an action, which a line may still say were handed over before: whether each ended, and what was known before it. */
+  early: { action: number; acts: readonly Act[] };
   /** The next item that ends is a berry eaten again. */
   chewing: boolean;
   /** The last item that ended, and the last one it ate that was not in its hands (another's, or one eaten again): their effect lines come after. */
@@ -112,6 +127,8 @@ interface Entry {
   ownAbility: string | null;
   /** It has the moves of the Pokemon it copied. */
   copying: boolean;
+  /** The moves other effects called since it entered or last chose one: one may go on in the turns after, on a line that names no caller. */
+  called: readonly string[];
   ownMoves: readonly string[];
   fainted: boolean;
 }
@@ -121,9 +138,12 @@ type Change =
   | { do: "species"; species: string }
   | { do: "mega"; stone: string }
   | { do: "holds"; item: string; effect: boolean }
-  | { do: "ends"; item: string }
+  /** `ends`: used up or destroyed. `loses`: another Pokemon has it now. */
+  | { do: "ends" | "loses"; item: string }
   | { do: "swaps" | "chews" | "copies" }
-  | { do: "uses"; move: string }
+  /** `still`: the line shows no animation, as when a choice item forbids a move that goes on. */
+  | { do: "uses"; move: string; still: boolean }
+  | { do: "called"; move: string }
   /** `by`: how it came. A used item is followed by Symbiosis; a thief holds nothing; the rest name what is held from then on. */
   | { do: "gets"; item: string; by: "swap" | "theft" | "symbiosis" | "return" }
   | { do: "had"; item: string }
@@ -143,7 +163,7 @@ interface Occupant {
   changes: Said[];
 }
 
-const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: null, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, ownMoves: [], fainted: false });
+const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: { action: 0, acts: [] }, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, called: [], ownMoves: [], fainted: false });
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const REF = /^(p[12])([a-c])?: (.*)$/;
@@ -172,28 +192,33 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
 
   const formOf = (entry: Entry): string | null => (entry.species !== null && Object.hasOwn(data.mega_abilities, entry.species) ? (data.mega_abilities[entry.species] as string) : null);
 
+  /** The items that acted in this action, without `item`. */
+  const acts = (entry: Entry, now: number, item: string): readonly Act[] => (entry.early.action === now ? entry.early.acts.filter((one) => one.item !== item) : []);
+
   /** An item that was handed over, by another Pokemon, and may have acted before the line that says so. */
   function got(entry: Entry, { item, by, action: now }: Said & { do: "gets" }): void {
-    const early = entry.early?.action === now && entry.early.item === item ? entry.early : null;
-    entry.early = null;
+    const early = entry.early.action === now ? entry.early.acts.find((one) => one.item === item) : undefined;
+    entry.early = { action: now, acts: acts(entry, now, item) };
     entry.received = true;
     if (by === "swap" && entry.swapping) {
       entry.swapping = false;
       if (entry.known) return;
     }
     if (by === "symbiosis" && early?.ended === true && early.nothing) return;
-    if (by === "theft" && early !== null) {
+    if (by === "theft" && early !== undefined) {
       entry.ownItem = early.ownItem;
       if (early.ended) {
-        // It held nothing before, so the stolen one is used up; or its own was used up in the same move, and it holds the stolen one.
-        if (!early.nothing) [entry.item, entry.known, entry.lost] = [null, false, false];
+        // Only empty hands steal. It held nothing before, or holds another item since: the stolen one is used up. Else its own may have been
+        // used up in the same move, and it holds the stolen one.
+        if (!early.nothing && entry.item === null) [entry.known, entry.lost] = [false, false];
         return;
       }
     }
     entry.item = item;
     entry.known = true;
     entry.lost = false;
-    entry.ended = null;
+    // Symbiosis answers a used item, whose effect may be shown after it.
+    if (by !== "symbiosis") entry.ended = null;
   }
 
   function apply(entry: Entry, change: Said): void {
@@ -202,6 +227,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
       case "leave":
         entry.borrowed = false;
         entry.copying = false;
+        entry.called = [];
         entry.ability = entry.evolved ? entry.form : entry.ownAbility;
         return;
       case "faint":
@@ -224,8 +250,8 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         entry.ownItem = change.stone;
         return;
       case "holds":
-        if (change.effect && (entry.ate === change.item || (entry.known && entry.item === null && entry.ended === change.item))) return;
-        entry.early = { action: change.action, item: change.item, ended: false, nothing: entry.known && entry.item === null, ownItem: entry.ownItem };
+        if (change.effect && (entry.ate === change.item || (entry.known && entry.item !== change.item && entry.ended === change.item))) return;
+        entry.early = { action: change.action, acts: [...acts(entry, change.action, change.item), { item: change.item, ended: false, nothing: entry.known && entry.item === null, ownItem: entry.ownItem }] };
         // It holds something no line gave it: where it came from is not known.
         if (entry.known && entry.item !== change.item) entry.received = true;
         entry.item = change.item;
@@ -243,12 +269,16 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
           entry.ate = change.item;
           return;
         }
-        entry.early = entry.item === null ? { action: change.action, item: change.item, ended: true, nothing: entry.known, ownItem: entry.ownItem } : null;
+        entry.early = { action: change.action, acts: [...acts(entry, change.action, change.item), ...(entry.item === null ? [{ item: change.item, ended: true, nothing: entry.known, ownItem: entry.ownItem }] : [])] };
         if (!entry.known && !entry.received && change.item !== "") entry.ownItem ??= change.item;
         entry.item = null;
         entry.known = true;
         entry.lost = true;
         if (change.item !== "") entry.ended = change.item;
+        return;
+      case "loses":
+        if (!entry.known && !entry.received && change.item !== "") entry.ownItem ??= change.item;
+        [entry.item, entry.known, entry.lost] = [null, true, true];
         return;
       case "swaps":
         [entry.item, entry.known, entry.lost, entry.received, entry.swapping, entry.ended] = [null, false, false, true, true, null];
@@ -256,7 +286,12 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
       case "copies":
         entry.copying = true;
         return;
+      case "called":
+        entry.called = [...entry.called, change.move];
+        return;
       case "uses":
+        if (change.still && entry.called.includes(change.move)) return;
+        entry.called = [];
         if (!entry.copying && !entry.ownMoves.includes(change.move)) entry.ownMoves = [...entry.ownMoves, change.move];
         return;
       case "chews":
@@ -271,7 +306,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         entry.ate = change.item;
         return;
       case "shows":
-        if (entry.borrowed && entry.gave?.action === change.action && entry.gave.ability === change.ability) return;
+        if (entry.borrowed && entry.gave?.action === change.action && (entry.gave.ability ?? change.ability) === change.ability) return;
         entry.ability = change.ability;
         if (entry.borrowed) return;
         if (entry.evolved) entry.form = change.ability;
@@ -361,7 +396,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
       if (other !== undefined && swap.length === 2 && !other.received) say(other.who, { do: "had", item: name });
       return say(who, { do: "gets", item: name, by: "swap" });
     }
-    say(of, { do: "ends", item: name });
+    say(of, { do: "loses", item: name });
     say(who, { do: "gets", item: name, by: of === undefined ? "return" : "theft" });
   }
 
@@ -433,8 +468,10 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         ability(kind, who, args, from, of, undefined);
         return item(who, toId(args[1] ?? ""), from, of);
       case "-enditem":
+        // The effect of a berry whose end an earlier line has told; the partner may have handed over another one since.
+        if (parts.includes("[weaken]")) return;
         if (toId(from ?? "") === "movefling") flying = false;
-        say(who, { do: "ends", item: toId(args[1] ?? "") });
+        say(who, { do: parts.includes("[silent]") ? "loses" : "ends", item: toId(args[1] ?? "") });
         if (from === "stealeat") say(of, { do: "ate", item: toId(args[1] ?? "") });
         return;
       case "-transform": {
@@ -444,14 +481,15 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
       }
       default:
         if (!kind.startsWith("-") && kind !== "move" && kind !== "cant") return;
-        if (kind === "move" && from === undefined && toId(args[1] ?? "") !== STRUGGLE) say(who, { do: "uses", move: toId(args[1] ?? "") });
+        if (kind === "move" && from !== undefined) say(who, { do: "called", move: toId(args[1] ?? "") });
+        else if (kind === "move" && toId(args[1] ?? "") !== STRUGGLE) say(who, { do: "uses", move: toId(args[1] ?? ""), still: parts.includes("[still]") });
         if (kind === "-heal" && ref(who) !== null && find(who)?.entry.fainted === true) say(who, { do: "revive" });
         if (kind === "-activate" && SWAPS.includes(toId(args[1] ?? "")) && of !== undefined) {
           swap = [who, of].map((one) => ({ who: one, received: find(one)?.entry.received ?? true }));
           for (const one of [who, of]) say(one, { do: "swaps" });
         }
         if (kind === "-activate" && toId(args[1] ?? "") === "abilitysymbiosis" && args[2] !== undefined) {
-          say(who, { do: "ends", item: toId(args[2]) });
+          say(who, { do: "loses", item: toId(args[2]) });
           say(of, { do: "gets", item: toId(args[2]), by: "symbiosis" });
         }
         itemEffect(kind, who, args, from, of);

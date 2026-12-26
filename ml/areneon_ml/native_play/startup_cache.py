@@ -65,7 +65,7 @@ from areneon_ml.native_play import rinv
 from areneon_ml.native_play.buckets import Bucket, bucket_index
 
 CACHE_FORMAT = "rinv-cache/3"
-CROSS_FORMAT = "cross-cache/2"
+CROSS_FORMAT = "cross-cache/3"
 CACHE_ENV = "ARENEON_RINV_CACHE"
 KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 #: Probe queries per role on a hit: four, at even steps of the candidate counts, so the probe
@@ -353,6 +353,7 @@ def cross_key(  # noqa: PLR0913
     pool_identity: str,
     buckets: Sequence[Bucket],
     checks: int,
+    graph_checks: Mapping[str, int],
     seed: int,
 ) -> str:
     """The key of a cross-worker check result.
@@ -360,7 +361,7 @@ def cross_key(  # noqa: PLR0913
     The check replays seeded placements of queries drawn from the pool's probe through the
     service's own graphs, so it depends on what an R-inv result does (code, environment, runtime,
     engine data, fillers, pool identity, seed) plus the bucket shapes it places rows in
-    and the number of placements. It runs no worker, so a worker binary or a ring layout is not
+    and the numbers of placements. It runs no worker, so a worker binary or a ring layout is not
     an input, and neither are the weights. The key never
     equals an R-inv key: the format and the kind differ.
     """
@@ -375,6 +376,7 @@ def cross_key(  # noqa: PLR0913
     )
     document["format"] = CROSS_FORMAT
     document["kind"] = "cross-worker"
+    document["graph_checks"] = dict(graph_checks)
     document["buckets"] = [[b.max_candidates, b.rows] for b in buckets]
     return sha256_hex(jcs(document))
 

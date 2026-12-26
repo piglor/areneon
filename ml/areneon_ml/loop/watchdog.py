@@ -99,6 +99,10 @@ from areneon_ml.loop.prune import (
 )
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
+#: What ``scripts/start_run.py`` gives a run whose experiment has a budget: the hours it may use in
+#: all, those used on other machines, since when this one counts and when to warn. They are private:
+#: the log names shares only.
+BUDGET = "ARENEON_BUDGET"
 #: Apart from the run command's own codes, so that a supervisor can tell when not to start again.
 EXIT_STOPPED = 20
 EXIT_REFUSED = 21
@@ -367,6 +371,9 @@ class Watch:
     tries: Tries = field(default_factory=Tries)
     last_fault: dict[str, Any] | None = None
     go_on: str = ""
+    #: The budget of the whole experiment (``BUDGET``); its warnings said so far.
+    budget: Mapping[str, Any] | None = None
+    told: int = 0
 
     def __post_init__(self) -> None:
         self.started = self.clock()
@@ -398,8 +405,24 @@ class Watch:
             watch_dir(self.judge.run_dir) / WATCH, json.dumps(state, sort_keys=True).encode()
         )
 
+    def tell_budget(self, now: float) -> None:
+        """Say once that the experiment's budget is nearly used, and once that it is."""
+        if self.budget is None:
+            return
+        whole = float(self.budget["hours"])
+        used = self.budget["before_hours"] + (now - self.budget["since_unix"]) / 3600
+        level = 2 if used >= whole else int(used * 1000 >= whole * self.budget["warn_permille"])
+        if level > self.told:
+            words = "THE BUDGET IS USED UP" if level == 2 else "WARNING: BUDGET"  # noqa: PLR2004
+            self.say(
+                f"watchdog: {words}: {int(used * 100 / whole)}% used. The run goes on, and "
+                "nothing here ends the rental"
+            )
+            self.told = level
+
     def _find(self) -> Stop | None:
         limits, judge = self.judge.limits, self.judge
+        self.tell_budget(time.time())
         if superseded(judge.run_dir):
             return Stop("superseded", judge.newest())
         if self.seconds() >= limits.max_hours * 3600:
@@ -785,6 +808,8 @@ def _watched(  # noqa: PLR0913, PLR0917
     watch = Watch(judge, child, plateau, last, saved.used, saved.stops, pruner=pruner, say=say)
     watch.tries, watch.last_fault = saved.tries, saved.last_fault
     watch.go_on = go_on_words(env, run_dir, saved.stops)
+    if (words := env.get(BUDGET)) is not None:
+        watch.budget = json.loads(words)
     return watch.run(), watch
 
 
