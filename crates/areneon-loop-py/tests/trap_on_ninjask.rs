@@ -293,6 +293,24 @@ fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declin
         };
         let traced = input(own("meowsticfmega", "Meowstic-F", "meowsticite", "trace"));
         assert_eq!(probe.shows(&traced, &candidate), None);
+        // An ability the Mega traced from a foe that has left, or was given by a swap: Showdown's scenario evolves the brought
+        // forme, which gives the Mega forme its own ability back, so the check declines there, on the bench too.
+        let mega = |ability: &str| own("meowsticfmega", "Meowstic-F", "meowsticite", ability);
+        assert_eq!(probe.shows(&input(mega("blaze")), &candidate), None);
+        let swapped = own("clefablemega", "Clefable", "clefablite", "unaware");
+        assert_eq!(probe.shows(&input(swapped), &candidate), None);
+        let mut benched = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
+        benched.own.push(mega("blaze"));
+        assert_eq!(probe.shows(&benched, &candidate), None);
+        // The controls: a Mega forme with its own ability, active and (where nothing traces) on the bench, and a fallen Mega,
+        // which Showdown's scenario does not evolve.
+        let plain_mega = own("clefablemega", "Clefable", "clefablite", "magicbounce");
+        assert!(probe.shows(&input(plain_mega), &candidate).is_some());
+        benched.own[2] = mega("trace");
+        assert!(probe.shows(&benched, &candidate).is_some());
+        benched.own[2] = mega("blaze");
+        benched.own[2].fainted = true;
+        assert!(probe.shows(&benched, &candidate).is_some());
         // The control: an ability the start leaves alone is judged.
         let plain = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
         assert!(probe.shows(&plain, &candidate).is_some());
