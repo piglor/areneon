@@ -45,6 +45,11 @@ from areneon_ml.inspector.readers import (
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import EVENT_LOG, OnShowdown, known_events, on_showdown
+from areneon_ml.loop.environment_change import (
+    ENVIRONMENT_CHANGE,
+    EnvironmentChange,
+    read_change,
+)
 from areneon_ml.loop.league import (
     LeagueRecordError,
     LeagueRunRecord,
@@ -346,6 +351,8 @@ class ReportModel:
     progress_members: dict[int, str] = field(default_factory=dict)
     #: A run with a native engine that plays on Showdown: since when and why; None otherwise.
     on_showdown: OnShowdown | None = None
+    #: The generations that were the first in another inference environment; empty for most runs.
+    environment_changes: dict[int, EnvironmentChange] = field(default_factory=dict)
     #: What is wrong with the run's backend event log; None when nothing is.
     event_log_warning: str | None = None
 
@@ -909,6 +916,7 @@ def read_report_model(
         built, facts = read_population_model(run_dir, config, numbers, shas, inputs)
         generations = list(built)
     metrics = read_metrics(run_dir, config, sorted(shas), inputs, population=population)
+    environment_changes = _environment_changes(run_dir, numbers, inputs)
     progress = (
         {} if progress_dir is None else read_progress_root(progress_dir, config, shas, inputs, tie)
     )
@@ -929,7 +937,26 @@ def read_report_model(
         progress_members=tie.found if tie is not None else {},
         on_showdown=halted,
         event_log_warning=log_warning,
+        environment_changes=environment_changes,
     )
+
+
+def _environment_changes(
+    run_dir: Path, numbers: list[int], inputs: dict[str, str]
+) -> dict[int, EnvironmentChange]:
+    """The generations that were the first in another inference environment."""
+    found = {}
+    for number in numbers:
+        path = layout.generation_dir(run_dir, number)
+        try:
+            change = read_change(path)
+        except ValueError as exc:
+            raise ReportError(f"generation {number}: {exc}") from exc
+        if change is not None:
+            data = (path / ENVIRONMENT_CHANGE).read_bytes()
+            inputs[f"generations/g{number:06d}/{ENVIRONMENT_CHANGE}"] = sha256_hex(data)
+            found[number] = change
+    return found
 
 
 def _on_showdown(run_dir: Path, inputs: dict[str, str]) -> tuple[OnShowdown | None, str | None]:

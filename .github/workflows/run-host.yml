@@ -25,6 +25,7 @@ on:
       - scripts/native_profile.py
       - scripts/run_host.py
       - scripts/setup-run-host.sh
+      - scripts/run_budget.py
       - scripts/start_run.py
       - scripts/stop_run.py
       - scripts/with_credentials.py
