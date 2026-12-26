@@ -88,7 +88,15 @@ const alive = (seen: readonly Seen[]): Seen[] => seen.filter(({ pid, command }) 
 const isService = (seen: Seen): boolean => seen.command.includes("areneon_ml.native_play.service");
 /** A play process that another one started. */
 const isUnit = (seen: Seen): boolean => seen.command.includes("play-generation.ts") && !seen.command.includes("--native-units");
+/** A policy worker on the CPU: the one of the routed games, or one that scores a sample of the decisions again. */
+const isPolicyWorker = (seen: Seen): boolean => seen.command.includes("areneon_ml.worker ");
+/** A native engine that plays the shadow check's games again: one for the play process, or one for each of its replay threads. */
+const isReplayEngine = (seen: Seen): boolean => seen.command.includes("battle_server.py");
 const isPlayWorker = (seen: Seen): boolean => seen.command.startsWith(worker as string);
+interface CheckProcesses {
+  policyWorkers: number;
+  replayEngines: number;
+}
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 describe.skipIf(!available)("the training loop on one inference service for the run", () => {
@@ -96,15 +104,17 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   let config: string;
   let persistent: string;
   let service: string;
+  /** The most processes of its two checks the persistent run had at one time. */
+  let wholeChecks: CheckProcesses;
 
-  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config, guard: readonly string[] = ["--no-memory-guard"]): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
       python as string,
       [
         "-I", "-m", "areneon_ml.loop", "run", "--config", from, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(generations), "--node", process.execPath,
         "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2",
         // The guard counts with a real network on a GPU, 4 GiB for its service alone. This one is tiny and on the CPU, and a runner's free memory is just at that sum.
-        "--no-memory-guard", ...extra,
+        ...guard, ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
       { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
@@ -116,6 +126,21 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   const run = async (runDir: string, ...extra: string[]): Promise<void> => {
     const { code, stderr } = await start(runDir, extra).ended;
     expect(code, stderr).toBe(0);
+  };
+  /** Waits for a started run to end well; the most policy workers and replay engines it had at one time. */
+  const mostOfChecks = async ({ child, ended }: ReturnType<typeof start>): Promise<CheckProcesses> => {
+    let over = false;
+    void ended.then(() => (over = true));
+    const most: CheckProcesses = { policyWorkers: 0, replayEngines: 0 };
+    while (!over) {
+      const seen = below(child.pid as number);
+      most.policyWorkers = Math.max(most.policyWorkers, seen.filter(isPolicyWorker).length);
+      most.replayEngines = Math.max(most.replayEngines, seen.filter(isReplayEngine).length);
+      await pause(50);
+    }
+    const { code, stderr } = await ended;
+    expect(code, stderr).toBe(0);
+    return most;
   };
   /** Starts a run and waits until its second generation is in play on the service; the processes of the driver then. */
   const intoGenerationTwo = async (runDir: string, ...extra: string[]): Promise<ReturnType<typeof start> & { seen: Seen[] }> => {
@@ -152,8 +177,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     gateEvents(runDir)
       .map((event) => `${event.generation} ${event.gate}${event.passed ? "" : " failed"}`);
 
-  /** Holds a run to the persistent one, but for the three files that say which service played. */
-  const sameRun = (other: string): void => {
+  /** Holds a run to the persistent one, but for the three files that say which service played; `workers`: its game workers, which the environment names. */
+  const sameRun = (other: string, workers = WORKERS): void => {
     const checkpoints = (runDir: string): Map<string, Buffer> => filesOf(join(runDir, "checkpoints"));
     expect([...checkpoints(other).keys()]).toEqual([...checkpoints(persistent).keys()]);
     for (const [name, bytes] of checkpoints(persistent)) expect(checkpoints(other).get(name)?.equals(bytes), name).toBe(true);
@@ -172,7 +197,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
         const found = json<{ r_inv: object }>(directory, "inference-env.json");
         return { ...found, r_inv: { ...found.r_inv, report_sha256: "" } };
       };
-      expect(environment(b), `${gen(g)} environment`).toEqual(environment(a));
+      expect(environment(b), `${gen(g)} environment`).toEqual({ ...(environment(a) as object), workers });
       const served = (directory: string): unknown => {
         const { preview, battle } = json<{ preview: { id: string }; battle: { id: string } }>(directory, "served-weights.json");
         return { preview: preview.id, battle: battle.id };
@@ -206,7 +231,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
     ]);
     persistent = join(dir, "persistent");
-    await run(persistent);
+    wholeChecks = await mostOfChecks(start(persistent));
   }, 1_800_000);
   afterAll(() => {
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -240,6 +265,23 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(json(fresh, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service-per-generation" }] });
     expect(new Set(serviceStarts(fresh)).size).toBe(GENERATIONS);
     expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
+  }, 1_800_000);
+
+  it("runs the two checks after the games at once, each in two parts, to the same bytes, with the memory guard on", async () => {
+    const split = join(dir, "split-checks");
+    // One game worker and two parts: with more of either the guard's sum is above the free memory of the smaller of CI's runners. A runner it does not fit fails here, in the guard's words.
+    const most = await mostOfChecks(start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2"], service, GENERATIONS, config, []));
+    sameRun(split, 1);
+    expect(serviceStarts(split)).toHaveLength(1);
+    // Both checks had two parts beside each other: one more worker that scores and one more engine that replays than in the run whose checks are whole.
+    expect(wholeChecks.policyWorkers).toBeGreaterThan(0);
+    expect(wholeChecks.replayEngines).toBeGreaterThan(0);
+    expect(most).toEqual({ policyWorkers: wholeChecks.policyWorkers + 1, replayEngines: wholeChecks.replayEngines + 1 });
+    for (const g of [1, 2, 3]) {
+      const { native } = json<{ native: { shadow_games: number; divergences: number } }>(split, "generations", gen(g), "league-run.json");
+      expect(native.shadow_games, gen(g)).toBeGreaterThan(1); // each of the two threads had a game to replay
+      expect(native.divergences, gen(g)).toBe(0);
+    }
   }, 1_800_000);
 
   it("gives the same bytes after a kill in the second generation and a new start, which takes the full gate; nothing outlives the kill", async () => {
