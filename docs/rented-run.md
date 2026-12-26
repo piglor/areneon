@@ -309,13 +309,14 @@ bucket until you decide.
   ```bash
   sudo apt-get update && sudo apt-get install -y ca-certificates git curl make xz-utils
   COMMIT=<full commit hash>
-  curl -fsSLO "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
+  curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
   bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon --generations <GENERATIONS> --games <GAMES> --runs <K> \
     --ledger <first 12 digits of the ledger's hash> --check-only
   # nothing refused? The same command again without --check-only
   ```
 
-  If it refuses the machine, give the machine back now.
+  If it refuses the machine, give the machine back now. `release_unreachable`, `fetch_failed`, `download_failed` and
+  `install_failed` are not about the machine: give the same command again.
 
 ## 4. Bring the inputs and the credentials
 
