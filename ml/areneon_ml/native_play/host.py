@@ -52,8 +52,8 @@ class AttemptFailed(DriverError):
         self.phase = phase
 
 
-class EnvironmentChanged(DriverError):
-    """The fingerprint differs from the committed generations' and no change was accepted."""
+class EnvironmentNotChecked(DriverError):
+    """Something was to be played before this process's environment was checked."""
 
 
 class RinvFailed(DriverError):
@@ -232,7 +232,7 @@ class NativeDriver:
     def run_attempt(self, make_host: Callable[[], HostPort]) -> AttemptResult:
         """Play a host's whole plan; any failure is ``AttemptFailed`` and no records."""
         if self.require_environment and self._verified is None:
-            raise EnvironmentChanged("run ensure_environment (R-inv and the fingerprint) first")
+            raise EnvironmentNotChecked("run ensure_environment (R-inv and the fingerprint) first")
         self.attempts += 1
         self._phase, self._rows = "start", 0
         replays = self.inference.replays
@@ -374,8 +374,6 @@ class NativeDriver:
         pool: Sequence[EncodedQuery],
         checks: int,
         seed: int,
-        committed: Path | None = None,
-        accept_change: bool = False,
         cached: Mapping[str, Any] | None = None,
         graph_queries: Sequence[EncodedQuery] = (),
     ) -> dict[str, Any]:
@@ -383,9 +381,8 @@ class NativeDriver:
 
         R-inv (``run_rinv`` on ``pool`` and ``graph_queries``) runs on the first call and again
         whenever this process's fingerprint changes; a failed R-inv raises ``RinvFailed`` and
-        writes nothing. A fingerprint that differs from the committed generations' (``committed``,
-        an earlier ``inference-env.json``) raises ``EnvironmentChanged`` unless ``accept_change``
-        (``--accept-environment-change``).
+        writes nothing. Whether the run's earlier generations had the same environment is the
+        loop's question, not this one's.
 
         ``cached`` is a *passed* R-inv entry that an earlier process measured under the very same
         inputs (``startup_cache.rinv_key``: the caller holds the proof); it stands in for the
@@ -393,12 +390,6 @@ class NativeDriver:
         """
         config_hash = self.inference.config_hash
         base = fp.fingerprint(config_hash, fp.r_inv_entry(False, 0, NO_REPORT))
-        if (
-            committed is not None
-            and not accept_change
-            and not fp.same_environment(base, fp.read_fingerprint(committed))
-        ):
-            raise EnvironmentChanged("the inference environment differs from the committed one")
         if self._verified is None or not fp.same_environment(base, self._verified):
             if cached is not None:
                 self.report = None

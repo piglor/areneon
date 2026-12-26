@@ -359,6 +359,9 @@ class Loop:
         #: memory their results may take in all. 0 reads everything in the load phase.
         self.early_load_workers = 0
         self.early_load_mb = DEFAULT_LIMIT_MB
+        #: ``--load-beside-checks`` (operational): with early load workers, read the stream while
+        #: the checks after the games still run. Used only once they have passed.
+        self.load_beside_checks = False
         #: Fetch the teacher draw (``ppo.imitation``) while the generation plays instead of in the
         #: train phase (operational: every file is the same bytes; off keeps the fetch in train).
         self.prefetch_teacher = True
@@ -693,7 +696,14 @@ class Loop:
         )
         if found is None:
             raise LoopError("early loading needs a platform with fork")
+        if self.load_beside_checks:
+            marker = self._played_marker(generation)
+            found.follow(marker, marker.with_name(f".stream-g{generation:06d}.jsonl"))
         return found
+
+    def _played_marker(self, generation: int) -> Path:
+        """Where the play side leaves word that a stream is written: scratch of the run."""
+        return summary_dir(self.run_dir.resolve()) / f".played-g{generation:06d}.json"
 
     def _play_and_train(  # noqa: PLR0915
         self,
@@ -915,6 +925,8 @@ class Loop:
             standing["writers"] = self.native.profile.writers
         if self.native.parallel_checks:
             standing["parallel_checks"] = True
+        if self.load_beside_checks:
+            standing["played"] = str(self._played_marker(generation))
         if self.native.check_processes > 1:
             standing["check_processes"] = self.native.check_processes
         if self.native.programs is not None:

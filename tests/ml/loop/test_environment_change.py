@@ -142,6 +142,13 @@ def test_a_run_with_shares_refuses_another_environment_and_keeps_nothing_of_the_
     assert layout.generation_dir(run, 2).exists()
 
 
+def test_after_a_generation_with_one_unit_there_several_units_go_on(tmp_path: Path) -> None:
+    played(tmp_path, Moving({1: A}), 1, units=2)
+    played(tmp_path, Moving({1: B}), 2, units=1)
+    played(tmp_path, Moving({1: B}), 3, units=2)
+    assert list(changes(tmp_path / "run")) == [2]
+
+
 @pytest.mark.parametrize(
     "raw",
     [

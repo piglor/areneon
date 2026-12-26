@@ -91,21 +91,42 @@ def unrevealed_ids(team: list[dict[str, Any]], channel_text: str) -> set[str]:
     return secrets
 
 
+def mega_abilities_shown(lines: list[str], opponent_id: str) -> dict[str, str]:
+    """By name, the ability of the Mega form that the lines showed that Pokemon to take: the line of
+    its change of form and then its ``-mega`` line. What the state says is no evidence."""
+    forms: dict[str, str] = {}
+    shown: dict[str, str] = {}
+    for line in lines:
+        kind, who, what = [*line.split("|"), "", "", ""][1:4]
+        name = who.partition(": ")[2]
+        if not who.startswith(opponent_id):
+            continue
+        if kind == "detailschange":
+            forms[name] = to_id(what.split(",")[0])
+        elif kind == "-mega" and forms.get(name) in VOCAB.form_abilities:
+            shown[name] = VOCAB.form_abilities[forms[name]]
+    return shown
+
+
 def unattributed(opponent: dict[str, Any], lines: list[str], opponent_id: str) -> list[str]:
     """Revealed opponent items, abilities and moves that no line about the opponent names.
 
     A value must come from a line that mentions one of the opponent's Pokemon; a value
-    only the opponent's team holds and no such line prints is a leak.
+    only the opponent's team holds and no such line prints is a leak. A Mega Evolution is a line
+    about its Pokemon that names the form, and the form's ability is public engine data: it counts
+    as named by that line, and only that Pokemon's own ability may come from it.
     """
-    about = "\n".join(
-        to_id(line)
+    mentions = [
+        line
         for line in lines
         if any(f"{opponent_id}{slot}: " in line for slot in ("a", "b", "c", ""))
-    )
+    ]
+    about = "\n".join(to_id(line) for line in mentions)
+    megas = mega_abilities_shown(lines, opponent_id)
     found = []
     for mon in opponent["roster"]:
         for value in {mon["item"], mon["ability"], *mon["moves_revealed"]} - {None}:
-            if value not in about:
+            if value not in about and not (value == mon["ability"] == megas.get(mon["name"])):
                 found.append(f"{value} on {mon['name']}")
     return found
 
@@ -159,16 +180,20 @@ def leaks(
     opponent: dict[str, Any],
     secret_ids: set[str],
     public_taken: dict[str, tuple[int, int]] | None = None,
+    megas: dict[str, str] | None = None,
 ) -> list[str]:
     """What in the opponent half of a state is an exact value or an unrevealed id.
 
     ``public_taken`` (from :func:`public_hp_taken`) names the ``hp_taken_*`` values the channel's
-    public lines give; only those are left out of the integer scan."""
+    public lines give; only those are left out of the integer scan. ``megas`` (from
+    :func:`mega_abilities_shown`) names the ability of the Mega form the lines showed a Pokemon to
+    take: public engine data, for that Pokemon's ability only."""
     found = []
     for mon in opponent["roster"]:
         if mon["stats"] is not None or mon["moves_own"] is not None or mon["pp"]:
             found.append(f"exact own-side fields on {mon['name']}")
-        known = {mon["item"], mon["ability"], *mon["moves_revealed"], *mon["volatiles"]}
+        ability = None if mon["ability"] == (megas or {}).get(mon["name"]) else mon["ability"]
+        known = {mon["item"], ability, *mon["moves_revealed"], *mon["volatiles"]}
         found.extend(f"secret {name}" for name in known & secret_ids)
     # `recent.hp_dealt_*` of an opponent Pokemon is damage to an OWN Pokemon, in the player's own
     # exact units (known to the player), so it is not scanned; its `hp_taken_*` is.

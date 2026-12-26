@@ -208,6 +208,13 @@ describe("parseWaveEvent", () => {
     expect(parseWaveEvent({ kind: "forfeit", forfeit: forfeit(entry) }).kind).toBe("forfeit");
   });
 
+  it("takes a record with the lists of its forced switches, when they are whole", () => {
+    const line = (forced_lists: unknown) => ({ kind: "record", record: { ...goodRecord(entries(1)[0] as GamePlan), forced_lists } });
+    const list = { player: "p2", request_seq: 5, offered: ["pass, switch 3"] };
+    expect(parseWaveEvent(line([list]))).toEqual(line([list]));
+    for (const bad of [[], {}, [null], [{ ...list, request_seq: 0 }], [{ ...list, offered: [1] }], [{ ...list, offered: "x" }], [{ player: "p2", request_seq: 5 }]]) expect(() => parseWaveEvent(line(bad))).toThrow(/record is malformed/);
+  });
+
   it("refuses everything else with a rule", () => {
     for (const bad of [null, 5, [], "x", {}, { kind: "record" }, { kind: "record", record: {}, steps: 1 }, { kind: "record", record: {}, steps: [] }, { kind: "record", record: { ...goodRecord(entries(1)[0] as GamePlan), team_indices: {} }, steps: [] }, { kind: "record", record: { ...goodRecord(entries(1)[0] as GamePlan), decisions: 1 }, steps: [] }, { kind: "forfeit" }, { kind: "forfeit", forfeit: {} }, { kind: "forfeit", forfeit: { ...forfeit(entries(1)[0] as GamePlan), loser: "p3" } }, { kind: "sample", dt_ms: -1, live: 0, slots: 0, busy: true }, { kind: "sample", dt_ms: 1, live: 0, slots: 0, busy: 1 }, { kind: "done" }, { kind: "done", games: 1.5 }]) {
       expect(() => parseWaveEvent(bad)).toThrow(WaveHostError);
@@ -231,6 +238,21 @@ describe("a game the host skipped for a reader capacity refusal", () => {
     const refused: WaveEvent = { kind: "skipped", skipped: { plan_index: 11, cause: "refused_choice" } };
     const { items } = await collect(scriptedHost([played(2), refused, played(0), done(3)]), plan);
     expect(items[1]).toEqual({ plan_index: 11, skipped: "refused_choice" });
+  });
+
+  it("may carry what is left of a game whose choice was refused, which play does not hand on", async () => {
+    const refused = { turn: 2, choices: [{ player: "p2", request_seq: 1, choice: "team 1" }, { player: "p1", request_seq: 1, choice: "team 2", refused: "why" }], refusals: [{ player: "p1", request_seq: 4, choice: "switch 3, pass", offered: ["switch 3, pass", "switch 4, pass"] }], forced_lists: [{ player: "p1", request_seq: 4, offered: ["switch 3, pass", "switch 4, pass"] }] };
+    const line = (change: Record<string, unknown> = {}, cause = "refused_choice"): unknown => ({ kind: "skipped", skipped: { plan_index: 11, cause, refused: { ...refused, ...change } } });
+    expect(parseWaveEvent(line())).toEqual(line());
+    expect(parseWaveEvent(line({ forced_lists: undefined, turn: 0, choices: [] })).kind).toBe("skipped");
+    const { items } = await collect(scriptedHost([played(2), line() as WaveEvent, played(0), done(3)]), plan);
+    expect(items[1]).toEqual({ plan_index: 11, skipped: "refused_choice" });
+    const refusal = refused.refusals[0];
+    for (const bad of [{ turn: -1 }, { turn: "2" }, { choices: {} }, { choices: [{ player: "p1", request_seq: 0, choice: "x" }] }, { choices: [{ player: "p1", request_seq: 1 }] }, { choices: [{ player: "p1", request_seq: 1, choice: "x", refused: 1 }] }, { refusals: [] }, { refusals: 1 }, { refusals: [{ ...refusal, choice: "switch 5, pass" }] }, { refusals: [{ ...refusal, player: "p3" }] }, { refusals: [{ ...refusal, offered: [] }] }, { forced_lists: [] }, { forced_lists: [{ ...refused.forced_lists[0], seed: "x" }] }, { extra: 1 }]) {
+      expect(() => parseWaveEvent(line(bad)), JSON.stringify(bad)).toThrow(/refused game belongs to a refused choice/);
+    }
+    expect(() => parseWaveEvent(line({}, "reader_capacity"))).toThrow(WaveHostError);
+    expect(() => parseWaveEvent({ kind: "skipped", skipped: { plan_index: 11, cause: "refused_choice", refused, extra: 1 } })).toThrow(/and nothing else/);
   });
 
   it("is not a damage-aware seat to wait a report for", async () => {

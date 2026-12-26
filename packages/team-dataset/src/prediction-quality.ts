@@ -46,7 +46,7 @@ import { verifiedDatasetHash } from "./dataset-hash.ts";
 import { DATASETS_DIR, REPO_ROOT } from "./fixtures.ts";
 import { datasetTeamPool } from "./loop-pool.ts";
 import { playSweepBattle } from "./reducer-sweep.ts";
-import { type PublicFlag, type PublicMon, type PublicState, interpretChannel, toId } from "../../public-state/src/index.ts";
+import { type PublicFlag, type PublicMon, type PublicSide, type PublicState, interpretChannel, setFactsSide, toId } from "../../public-state/src/index.ts";
 import type { TeamGeneratorConfig } from "@areneon/schema/types/v1/team-generator-config.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { beliefIdentityHash, createSampler, shownSpeciesPart } from "@areneon/opponent-model";
@@ -317,6 +317,8 @@ export interface Point {
   /** The position of the request's line in the seat's channel. */
   readonly index: number;
   readonly state: PublicState;
+  /** The opponent's half as the belief reads it. */
+  readonly believed: PublicSide;
   readonly flags: readonly PublicFlag[];
   readonly truth: Truth | null;
 }
@@ -346,6 +348,7 @@ function pointsOf(game: OracleGame): Point[] {
         request,
         index: frame.index,
         state: frame.state,
+        believed: setFactsSide(seat, (game.channels[seat] as string[]).slice(0, frame.index + 1), frame.state.opponent),
         flags: run.flags.filter((f) => f.index <= frame.index),
         truth: at === null ? null : { team: at.map((i) => team[i] as PokemonSet), brought: new Set(at.flatMap((i, p) => (brought.has(i) ? [p] : []))) },
       });
@@ -423,7 +426,7 @@ export function scoreGame(ctx: QualityContext, game: OracleGame, acc: Accumulato
     }
     let b: OpponentBelief;
     try {
-      b = belief({ prior: ctx.prior, vocabulary: ctx.vocabulary, config: ctx.config, opponent: p.state.opponent, flags: p.flags });
+      b = belief({ prior: ctx.prior, vocabulary: ctx.vocabulary, config: ctx.config, opponent: p.believed, flags: p.flags });
     } catch (e) {
       if (!(e instanceof BeliefError)) throw e;
       bump(acc.refusals, e.code);
@@ -448,7 +451,7 @@ export function scoreGame(ctx: QualityContext, game: OracleGame, acc: Accumulato
     });
     // sampled worlds: the joint consistency of item and moves
     try {
-      const sampled = ctx.port.sample({ opponent: p.state.opponent, flags: p.flags, stream: streamOf(game.id, p.seat, p.request), n: ctx.worlds });
+      const sampled = ctx.port.sample({ opponent: p.believed, flags: p.flags, stream: streamOf(game.id, p.seat, p.request), n: ctx.worlds });
       acc.joint.worlds += sampled.worlds.length;
       acc.joint.redraws += sampled.redraws;
       for (const { world } of sampled.worlds) {

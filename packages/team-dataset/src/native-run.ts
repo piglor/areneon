@@ -9,7 +9,7 @@
 // it through the digest port (`native-audit-port.ts`, the process of ARENEON_AUDIT_COMMAND), full by default or sampled (ARENEON_NATIVE_AUDIT), and a mismatch voids
 // the attempt. The other native paths record no digest here: their audit stays off, and the summary says so (`tensor_audit.mode` "off").
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
@@ -21,7 +21,7 @@ import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
-import { playNativeGeneration } from "./native-generation.ts";
+import { type PlayedStream, playNativeGeneration } from "./native-generation.ts";
 import { priorsDir } from "./native-rescore-priors.ts";
 import { playUnitTask, unitTaskOf } from "./native-unit.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
@@ -303,6 +303,11 @@ const commandsOf = (config: TrainingRunConfig, command: (format: string) => Retu
 
 /** The commit of this repository that plays. */
 const headOf = (dir: string): string => execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+/** Leaves word of a written stream in the file the driver named (`played` of the standing file), whole or not at all. */
+export const playedMarker = (path: string) => (played: PlayedStream): void => {
+  writeFileSync(`${path}.tmp`, JSON.stringify(played));
+  renameSync(`${path}.tmp`, path);
+};
 /** A share on Showdown recomputes no tensor. */
 const noDigest = (): Promise<string> => Promise.reject(new NativeRunError("games on Showdown have no tensor audit"));
 
@@ -312,7 +317,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
   // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
   if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; played?: string };
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
   const task = unitTaskOf(state);
   const standingEnded = startPhase("play", "standing");
@@ -411,6 +416,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...common,
       out,
       root_ledger: root,
+      ...(state.played === undefined ? {} : { on_played: playedMarker(state.played) }),
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.

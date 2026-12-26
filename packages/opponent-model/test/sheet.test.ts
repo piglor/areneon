@@ -77,7 +77,7 @@ describe("revealed facts are 1,000,000 ppm with source revealed", () => {
     const moves = slot(sheetOf([SWITCH("a", "Alp", "Alpha"), "|move|p2a: Alp|Mb"]), "alpha").moves;
     expect(moves.slots_known).toBe(1);
     expect(moves.entries.slice(0, 2)).toEqual([{ id: "ma", inclusion_ppm: 1_000_000 }, { id: "mb", inclusion_ppm: 1_000_000 }]);
-    expect(slot(sheetOf([SWITCH("a", "Alp", "Alpha"), "|move|p2a: Alp|Mb|[from]Copycat"]), "alpha").moves.slots_known).toBe(0);
+    expect(slot(sheetOf([SWITCH("a", "Alp", "Alpha"), "|move|p2a: Alp|Mb|[from] move: Copycat"]), "alpha").moves.slots_known).toBe(0);
   });
 
   it("a revealed move the belief does not place is skipped: not counted in slots_known, so the entries at 1,000,000 cover it (Transform's copies)", () => {

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { type Proc } from "../../src/throughput/procfs.ts";
 import { readArmReport } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
+import { NODE_FLAGS } from "../../src/node-flags.ts";
 import { readLoopPlay, routedPolicyIdOf } from "../../src/throughput/loop-play.ts";
 import { classifyNative, nativeLoopArm, type NativeLoopArmOptions, prepareStanding, standingServerArgs, startStandingServer } from "../../src/throughput/native-loop-arm.ts";
 import { defaultRunOptions, runArm } from "../../src/throughput/runner.ts";
@@ -41,6 +42,7 @@ describe("nativeLoopArm: the command", () => {
   it("is the loop's own play call, with the standing, the summary and the routed id, and the native module in its environment", () => {
     const arm = nativeLoopArm(options("/x"));
     expect(arm.args).toEqual([
+      ...NODE_FLAGS,
       "/repo/packages/team-dataset/scripts/play-generation.ts",
       "--config", "/runs/config.json", "--generation", "1", "--policy-id", POLICY, "--preview", "p".repeat(64), "--battle", "b".repeat(64),
       "--run-dir", "/runs/lr1", "--engine-data", "/repo/engine-data.json", "--encoder-version", "enc1:abc", "--worker-python", "/repo/.venv/bin/python", "--out", "/x/arm",

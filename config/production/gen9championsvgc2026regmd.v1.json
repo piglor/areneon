@@ -11,7 +11,7 @@
   },
   "closed_share_ppm": 500000,
   "excluded_abilities": ["Illusion"],
-  "encoder_format": 4,
+  "encoder_format": 5,
   "engine_data": 2,
   "arm": null,
   "ledger": null,

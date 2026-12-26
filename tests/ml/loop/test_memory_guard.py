@@ -142,6 +142,7 @@ def player(tmp_path: Path, script: str, **extra: object) -> NodePlayer:
     return NodePlayer(
         repo=tmp_path,
         node=sys.executable,
+        node_flags=(),  # Python stands in for Node
         worker_python="/venv/python",
         run_dir=tmp_path / "run",
         config_path=tmp_path / "run" / "run-config.json",
@@ -474,6 +475,15 @@ def test_the_parts_of_the_checks_are_counted_beside_the_one_worker_of_any_run() 
         "the 3 parts of the checks after the games": 3 * guard.REPLAY_THREAD_BYTES
         + 2 * guard.DEFAULT_POLICY_WORKER_BYTES
     }
+
+
+def test_the_early_load_and_the_parts_of_the_checks_are_counted_at_once() -> None:
+    """With ``--load-beside-checks`` both run after the games: the sum holds the two together."""
+    early = guard.NativePlay(early_load_workers=4, early_load_mb=4096).parts
+    checks = guard.NativePlay(check_processes=3).parts
+    both = guard.NativePlay(early_load_workers=4, early_load_mb=4096, check_processes=3).parts
+    assert both == {**early, **checks}
+    assert len(both) == 2
 
 
 def test_the_early_load_workers_and_their_limit_are_counted(tmp_path: Path) -> None:

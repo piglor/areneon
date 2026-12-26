@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readArmReport } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
+import { NODE_FLAGS } from "../../src/node-flags.ts";
 import { classifyShowdown, parsePlayOutput, poolOf, resolveIds, showdownArm, type ShowdownArmOptions } from "../../src/throughput/showdown-arm.ts";
 import { tempDir } from "./support.ts";
 
@@ -58,6 +59,7 @@ describe("showdownArm: the command", () => {
     expect(arm.command).toBe("/usr/bin/node");
     expect(arm.cwd).toBe("/repo");
     expect(arm.args).toEqual([
+      ...NODE_FLAGS,
       "/repo/packages/team-dataset/scripts/play-generation.ts",
       "--config", "/runs/config.json",
       "--generation", "1",
@@ -78,7 +80,7 @@ describe("showdownArm: the command", () => {
   it("wraps the command in nice when asked and caps the V8 heap when told", () => {
     const arm = showdownArm(options("/x", { nice: 19, nodeHeapMb: 640, gameProcesses: 6, policyWorkers: 2 }));
     expect(arm.command).toBe("nice");
-    expect(arm.args.slice(0, 5)).toEqual(["-n", "19", "/usr/bin/node", "--max-old-space-size=640", "/repo/packages/team-dataset/scripts/play-generation.ts"]);
+    expect(arm.args.slice(0, 5 + NODE_FLAGS.length)).toEqual(["-n", "19", "/usr/bin/node", ...NODE_FLAGS, "--max-old-space-size=640", "/repo/packages/team-dataset/scripts/play-generation.ts"]);
     expect(arm.args).toContain("6");
     expect(arm.args.slice(arm.args.indexOf("--policy-workers"), arm.args.indexOf("--policy-workers") + 4)).toEqual(["--policy-workers", "2", "--game-processes", "6"]);
   });

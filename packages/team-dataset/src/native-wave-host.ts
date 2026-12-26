@@ -16,9 +16,10 @@ import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/diff
 import { compareBattles } from "@areneon/differential/battle";
 import type { ForcedOutcome } from "@areneon/native-engine-bridge";
 import { nativeBattleBackend, PLAY_JUDGE, playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Actor, declareReadsLegal, type Engine, type GamePlan, loadEngine, type NativeForfeit, type NativeGameRecord, type NativeProbeCommand, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
+import { type Actor, declareReadsLegal, type Engine, type GamePlan, loadEngine, type NativeForfeit, type NativeGameRecord, type NativeProbeCommand, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, SKIP_REFUSED_CHOICE, type SkipCause, skipCap } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
+import { forcedListsOk, type RecordWithLists, type RefusedGame, refusedGameOk } from "./offered-lists.ts";
 import { buildWaveRequest, SEAT_DAMAGE_AWARE, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
 import type { ReplayPool } from "./native-wave-pool.ts";
 
@@ -38,9 +39,10 @@ export type { WaveRequest } from "./native-wave-request.ts";
  * replay of its choices (`natural`), the start output and each step's merged output, once the shadow samples the game; a record that carries steps keeps them.
  */
 export type WaveEvent =
-  | { kind: "record"; record: NativeGameRecord; steps?: BattleStepOutput[] }
+  | { kind: "record"; record: RecordWithLists; steps?: BattleStepOutput[] }
   | { kind: "forfeit"; forfeit: NativeForfeit }
-  | { kind: "skipped"; skipped: { plan_index: number; cause: SkipCause } }
+  /** `refused` is what is left of a `refused_choice` game, from a host that hands it over. */
+  | { kind: "skipped"; skipped: { plan_index: number; cause: SkipCause; refused?: RefusedGame } }
   | ({ kind: "sample" } & WaveSample)
   /** `games` counts every game of the plan the host accounted for: its records, forfeits and skips. */
   | { kind: "done"; games: number; stats?: WaveHostStats; stages?: WaveStages; seat_reports?: WaveSeatReport[] };
@@ -83,7 +85,7 @@ const isSeat = (value: unknown): boolean => value === "p1" || value === "p2";
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 const recordShapeOk = (r: Record<string, unknown>): boolean =>
-  isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
+  isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels) && forcedListsOk(r.forced_lists);
 const forfeitShapeOk = (f: Record<string, unknown>): boolean => isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
 
 const countMap = (value: unknown): boolean => isObject(value) && Object.values(value).every(isCount);
@@ -133,6 +135,11 @@ export function parseWaveEvent(value: unknown): WaveEvent {
       if (!forfeitShapeOk(value.forfeit)) throw new WaveHostError("a wave host forfeit is malformed");
       return value as unknown as WaveEvent;
     case "skipped":
+      if (isObject(value.skipped) && value.skipped.refused !== undefined) {
+        const { refused, ...skipped } = value.skipped;
+        if (skipped.cause !== SKIP_REFUSED_CHOICE || !refusedGameOk(refused)) throw new WaveHostError("a wave host skipped line's refused game belongs to a refused choice, with its choices, its turn and the list each refused choice was on");
+        return { ...parseWaveEvent({ ...value, skipped }), skipped: value.skipped } as unknown as WaveEvent;
+      }
       if (!isObject(value.skipped) || Object.keys(value.skipped).sort().join() !== "cause,plan_index" || !isCount(value.skipped.plan_index) || !(SKIP_CAUSES as readonly unknown[]).includes(value.skipped.cause)) throw new WaveHostError("a wave host skipped line needs a plan index and a known cause, and nothing else");
       return value as unknown as WaveEvent;
     case "sample":

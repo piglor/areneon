@@ -1,7 +1,7 @@
 // The ability in force as a damage query declares it (`ability`, beside a set that stays legal), against the engine's own damage in a battle where
 // the Pokemon really has it, and how `probe-damage/4` reads it from the player's own channel.
 import { withoutTurnChoice } from "../src/waiting-switches.ts";
-import type { PublicMon } from "@areneon/public-state";
+import { interpretChannel, type PublicMon } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { emitted } from "../src/battle-trace.ts";
 import { candidateFeatures, type FeatureConfigs, type FeatureRow } from "../src/candidate-features.ts";
@@ -16,7 +16,7 @@ import { probeMechanics } from "../src/mechanics-probe.ts";
 import { playerChannel } from "../src/player-channel.ts";
 import { declaresAbility } from "../src/query-history.ts";
 import { decodeRequest } from "../src/request.ts";
-import { abilityLine, abilityToDeclare, foeAbility } from "../src/shown-state.ts";
+import { abilityToDeclare, heldFactsNow, shownFoe } from "../src/shown-state.ts";
 import { exportPaste } from "../src/teams.ts";
 import { config, engine, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
 
@@ -245,76 +245,43 @@ describe("probe-damage/4 declares the ability in force", () => {
   });
 });
 
-describe("what the channel shows of an opponent's ability", () => {
-  const mon = (change: Partial<PublicMon> = {}): PublicMon => ({ name: "Milotic", ability: "levitate", ability_received: true, ...change }) as unknown as PublicMon;
-  const OPEN = ["|switch|p2a: Milotic|Milotic, L50, F|100/100"];
+describe("what the channel shows of an opponent's Pokemon", () => {
+  const OPEN = ["|gametype|doubles", "|player|p1|A|", "|player|p2|B|", "|clearpoke", "|poke|p2|Milotic, L50, F|", "|switch|p2a: Milotic|Milotic, L50, F|100/100"];
   const gained = "|-ability|p2a: Milotic|Levitate|[from] ability: Trace|[of] p1a: Rotom";
+  const back = "|switch|p2a: Milotic|Milotic, L50, F|100/100";
+  const mega = ["|detailschange|p2a: Milotic|Milotic-Mega, L50, F", "|-mega|p2a: Milotic|Milotic|Miloticite"];
+  const foe = (...lines: string[]) => {
+    const all = [...OPEN, ...lines];
+    const mon = interpretChannel("p1", all).frames.at(-1)?.state.opponent.roster[0] as PublicMon;
+    return shownFoe(heldFactsNow(engine, GOLDEN_FORMAT, "p1", all), mon);
+  };
 
-  it("a gained one holds until it enters again or Mega Evolves, and is never its own", () => {
-    expect(foeAbility([...OPEN, gained], "p1", mon())).toEqual({ inForce: "levitate", own: null });
-    expect(foeAbility([...OPEN, gained, "|drag|p2a: Milotic|Milotic, L50, F|100/100"], "p1", mon())).toEqual({ inForce: null, own: null });
-    expect(foeAbility([...OPEN, gained, "|-mega|p2a: Milotic|Milotic|Miloticite"], "p1", mon())).toEqual({ inForce: null, own: null });
-    // Another Pokemon's lines, and another side's, say nothing of it.
-    expect(foeAbility([...OPEN, gained, "|switch|p2b: Gengar|Gengar, L50, M|100/100", "|switch|p1a: Milotic|Milotic, L50, F|100/100"], "p1", mon()).inForce).toBe("levitate");
-    // A gained ability that announces itself is that ability still.
-    expect(foeAbility([...OPEN, "|-ability|p2a: Milotic|Intimidate|[from] ability: Trace|[of] p1a: Arcanine", "|-ability|p2a: Milotic|Intimidate|boost"], "p1", mon()).inForce).toBe("intimidate");
+  it("a gained ability holds until it enters again or Mega Evolves, and is never its own", () => {
+    expect(foe(gained)).toMatchObject({ inForce: "levitate", own: null });
+    expect(foe(gained, back)).toMatchObject({ inForce: null, own: null });
+    expect(foe(gained, ...mega)).toMatchObject({ inForce: null, own: null });
+    // What a Mega Evolved Pokemon gained counts again.
+    expect(foe(...mega, "|-ability|p2a: Milotic|Drizzle|[from] ability: Trace|[of] p1a: Pelipper").inForce).toBe("drizzle");
   });
 
   it("one shown before it Mega Evolved is not in force after it", () => {
-    expect(foeAbility([], "p1", mon({ ability: "intimidate", ability_received: false, mega: true }))).toEqual({ inForce: null, own: "intimidate" });
-    const evolved = [...OPEN, gained, "|-mega|p2a: Milotic|Milotic|Miloticite"];
-    expect(foeAbility([...evolved, "|-ability|p2a: Milotic|Pressure"], "p1", mon({ mega: true }))).toEqual({ inForce: null, own: null });
-    expect(foeAbility([...evolved, "|-ability|p2a: Milotic|Drizzle|[from] ability: Trace|[of] p1a: Pelipper"], "p1", mon({ mega: true })).inForce).toBe("drizzle");
+    expect(foe("|-ability|p2a: Milotic|Competitive|boost", ...mega)).toMatchObject({ inForce: null, own: "competitive" });
   });
 
-  it("its own is learned after a gained one was lost, and from the line that replaces it", () => {
-    const back = "|switch|p2a: Milotic|Milotic, L50, F|100/100";
-    const own = { inForce: "competitive", own: "competitive" };
-    expect(foeAbility([...OPEN, gained, back, "|-ability|p2a: Milotic|Competitive|boost"], "p1", mon())).toEqual(own);
-    expect(foeAbility([...OPEN, gained, back, "|-immune|p2a: Milotic|[from] ability: Competitive"], "p1", mon())).toEqual(own);
-    // The holder of that ability is the other one.
-    expect(foeAbility([...OPEN, gained, back, "|-damage|p2a: Milotic|90/100|[from] ability: Rough Skin|[of] p1a: Garchomp"], "p1", mon())).toEqual({ inForce: null, own: null });
+  it("its own is in force again once it enters, also when the line that replaced it named it", () => {
     const seed = "|-ability|p2a: Milotic|Insomnia|Competitive|[from] move: Worry Seed";
-    expect(foeAbility([...OPEN, seed], "p1", mon())).toEqual({ inForce: "insomnia", own: "competitive" });
-    expect(foeAbility([...OPEN, seed, back], "p1", mon())).toEqual(own);
-    // The one replaced was a gained one, so it says nothing of its own.
-    expect(foeAbility([...OPEN, gained, "|-ability|p2a: Milotic|Insomnia|Levitate|[from] move: Worry Seed", back], "p1", mon()).own).toBeNull();
+    expect(foe(seed)).toMatchObject({ inForce: "insomnia", own: "competitive" });
+    expect(foe(seed, back)).toMatchObject({ inForce: "competitive", own: "competitive" });
   });
 
-  it("is read from every general form of a line, whoever its holder is", () => {
-    const shown = (who: string, ability: string) => ({ shown: { who, ability } });
-    expect(abilityLine("|-ability|p2a: Milotic|Competitive|boost")).toEqual(shown("p2a: Milotic", "competitive"));
-    expect(abilityLine("|-activate|p2a: Slaking|ability: Telepathy")).toEqual(shown("p2a: Slaking", "telepathy"));
-    expect(abilityLine("|cant|p2a: Golduck|ability: Damp|Explosion|[of] p1a: Gengar")).toEqual(shown("p2a: Golduck", "damp"));
-    expect(abilityLine("|-block|p2b: Milotic|ability: Aroma Veil|[of] p2a: Aromatisse")).toEqual(shown("p2a: Aromatisse", "aromaveil"));
-    expect(abilityLine("|-weather|RainDance|[from] ability: Drizzle|[of] p2a: Pelipper")).toEqual(shown("p2a: Pelipper", "drizzle"));
-    expect(abilityLine("|-damage|p1a: Garchomp|90/100|[from] ability: Rough Skin|[of] p2a: Sharpedo")).toEqual(shown("p2a: Sharpedo", "roughskin"));
-    expect(abilityLine("|-immune|p2a: Gengar|[from] ability: Levitate")).toEqual(shown("p2a: Gengar", "levitate"));
-    // The other Pokemon here is the holder for one ability and not for the next: nothing is taken.
-    expect(abilityLine("|-item|p2a: Weavile|Leftovers|[from] ability: Pickpocket|[of] p1a: Garchomp")).toEqual({});
-    expect(abilityLine("|-heal|p2a: Toxicroak|81/100|[from] ability: Dry Skin|[of] p1b: Tauros")).toEqual({});
-    expect(abilityLine("|-end|p2a: Heatran|ability: Flash Fire|[silent]")).toEqual({});
-    expect(abilityLine("|move|p2a: Reuniclus|Skill Swap|p1a: Garchomp")).toEqual({});
-    expect(abilityLine("|-weather|RainDance|[upkeep]")).toEqual({});
+  it("an eaten berry is not held again because its effect is shown after it", () => {
+    const eaten = ["|-damage|p2a: Milotic|40/100", "|-enditem|p2a: Milotic|Sitrus Berry|[eat]", "|-heal|p2a: Milotic|65/100|[from] item: Sitrus Berry"];
+    expect(foe(...eaten).mon).toMatchObject({ item: null, item_known: true, item_lost: true });
   });
 
-  it("changes hands by a Skill Swap that names both, and by contact with a Mummy", () => {
-    const swap = "|-activate|p2a: Milotic|Skill Swap|Rough Skin|Competitive|[of] p1a: Garchomp";
-    expect(foeAbility([...OPEN, swap], "p1", mon({ ability: null, ability_received: false }))).toEqual({ inForce: "roughskin", own: "competitive" });
-    // Swapped by ours: the second name is what the other one got.
-    const byOurs = "|-activate|p1a: Garchomp|Skill Swap|Competitive|Rough Skin|[of] p2a: Milotic";
-    expect(foeAbility([...OPEN, byOurs], "p1", mon({ ability: null, ability_received: false }))).toEqual({ inForce: "roughskin", own: "competitive" });
-    // Between allies the line names none; one that shows itself afterwards is the one it got.
-    const allies = "|-activate|p2a: Milotic|Skill Swap|||[of] p2b: Rotom";
-    const known = [...OPEN, "|-ability|p2a: Milotic|Competitive|boost", allies];
-    expect(foeAbility(known, "p1", mon({ ability: "competitive", ability_received: false }))).toEqual({ inForce: null, own: "competitive" });
-    expect(foeAbility([...known, "|-immune|p2a: Milotic|[from] ability: Levitate"], "p1", mon({ ability: "levitate", ability_received: false }))).toEqual({ inForce: "levitate", own: "competitive" });
-    const mummy = "|-activate|p1a: Cofagrigus|ability: Mummy|p2a: Milotic|[ability] Competitive";
-    expect(foeAbility([...OPEN, mummy], "p1", mon({ ability: null, ability_received: false }))).toEqual({ inForce: "mummy", own: "competitive" });
-  });
-
-  it("one that was not gained is its own and in force", () => {
-    expect(foeAbility(OPEN, "p1", mon({ ability: "competitive", ability_received: false }))).toEqual({ inForce: "competitive", own: "competitive" });
+  it("nothing is known of a Pokemon no line has named", () => {
+    const mon = interpretChannel("p1", ["|poke|p2|Milotic, L50, F|"]).frames.at(-1)?.state.opponent.roster[0] as PublicMon;
+    expect(shownFoe([], mon)).toEqual({ mon, inForce: null, own: null });
   });
 
   it("is declared only where the set does not give it", () => {

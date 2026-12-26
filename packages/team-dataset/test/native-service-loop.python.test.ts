@@ -284,6 +284,23 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     }
   }, 1_800_000);
 
+  it("loads beside the two checks after the games, to the same bytes, with the memory guard on", async () => {
+    const beside = join(dir, "load-beside");
+    // Whole checks, not the parts of the case above: with both, the guard's sum is above the free memory of the smaller of CI's runners.
+    // One early load worker with a small budget of its own reads the training data while the checks run; the guard counts it too.
+    const early = ["--early-load-workers", "1", "--early-load-mb", "64", "--load-beside-checks"];
+    const { code, stderr } = await start(beside, ["--native-workers", "1", "--parallel-checks", ...early], service, GENERATIONS, config, []).ended;
+    expect(code, stderr).toBe(0);
+    sameRun(beside, 1);
+    expect(serviceStarts(beside)).toHaveLength(1);
+    for (const g of [1, 2, 3]) {
+      // Episodes were ready before the load began, and the stream was read while the checks ran.
+      const { early_load } = json<{ early_load: { used: number } }>(beside, "metrics", `${gen(g)}.json`);
+      expect(early_load.used, gen(g)).toBeGreaterThan(0);
+      expect(stderr).toMatch(new RegExp(`generation ${g}: early load: .*loaded beside the checks`));
+    }
+  }, 1_800_000);
+
   it("gives the same bytes after a kill in the second generation and a new start, which takes the full gate; nothing outlives the kill", async () => {
     const killed = join(dir, "killed");
     const { child, ended, seen } = await intoGenerationTwo(killed);

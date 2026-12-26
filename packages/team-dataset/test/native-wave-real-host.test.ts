@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, type GamePlan, loadEngine, type PokemonSet, teamFixtures } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, decodeRequestShared, enumerateCandidates, type GamePlan, loadEngine, type PokemonSet, teamFixtures, withoutTurnChoice, withWaitingSwitches } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WaveHostError, type WaveEvent } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
@@ -67,6 +67,29 @@ describe.skipIf(!available)("the real wave host process", () => {
       expect(r.team_indices).toEqual({ p1: r.plan_index % 2, p2: (r.plan_index + 1) % 2 });
       expect(r.decisions.length).toBeGreaterThan(0);
     }
+    // Every forced switch of either seat, and no other request, has its list: the seat's own, whether or not the engine leaves out a Pokemon that is on its way.
+    let forced = 0;
+    for (const r of records) {
+      const lists = [];
+      for (const player of ["p1", "p2"] as const) {
+        const lines = r.channels[player];
+        let request_seq = 0;
+        for (const [at, line] of lines.entries()) {
+          if (!line.startsWith("|request|")) continue;
+          request_seq += 1;
+          const asked = decodeRequestShared(line.slice("|request|".length));
+          if (asked.phase !== "forceSwitch") continue;
+          const list = r.forced_lists?.find((l) => l.player === player && l.request_seq === request_seq);
+          const own = r.choices.filter((c) => c.player === player);
+          const of = (listed: Parameters<typeof enumerateCandidates>[0]): string[] => enumerateCandidates(listed).candidates.map((c) => c.choice);
+          expect([of(withoutTurnChoice(asked)), of(withWaitingSwitches(asked, lines.slice(0, at + 1), own))]).toContainEqual(list?.offered);
+          lists.push(list);
+        }
+      }
+      expect(r.forced_lists?.length ?? 0).toBe(lists.length);
+      forced += lists.length;
+    }
+    expect(forced).toBeGreaterThan(0);
     const done = got[got.length - 1] as Extract<WaveEvent, { kind: "done" }>;
     expect(done.games).toBe(GAMES);
     expect(done.stages?.policy_ns).toBeGreaterThan(0);

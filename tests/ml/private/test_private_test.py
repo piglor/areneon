@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop import layout
 from areneon_ml.loop.records import policy_id
+from areneon_ml.node_flags import NODE_FLAGS
 from areneon_ml.private.owner_session import OwnerSession, OwnerSessionError
 from areneon_ml.private.private_root import PrivateRootError
 from areneon_ml.private.private_test import (
@@ -693,7 +694,7 @@ def test_the_node_child_shows_only_fixed_refusals(setup: Setup, tmp_path: Path) 
     start = source.index("const FLAGS = {")
     flags_block = source[start : source.index("} as const;", start)]
     node_flags = set(re.findall(r'^\s+"?([a-z0-9-]+)"?: \{ type: "string" \}', flags_block, re.M))
-    assert {a[2:] for a in argv if a.startswith("--")} == node_flags
+    assert {a[2:] for a in argv if a.startswith("--") and a not in NODE_FLAGS} == node_flags
     assert play("private-test: team_invalid 2", "", 1) == "private-test: team_invalid 2"
     assert play("private-test: play_failed", "", 1) == "private-test: play_failed"
     for text in (
