@@ -174,6 +174,8 @@ export interface RefusedGamesPlace {
   known_synthetic: ReadonlySet<string>;
   /** Where the alert goes. */
   log: (line: string) => void;
+  /** Told the file of every record that was written. */
+  kept?: (file: string) => void;
 }
 
 /** What a game was planned as. */
@@ -210,6 +212,7 @@ export async function keepRefusedGame(place: RefusedGamesPlace, planned: Planned
   } catch (error) {
     throw new RefusedGameError("the record of a refused game cannot be written: the attempt stops", { cause: error });
   }
+  place.kept?.(join(place.dir, name));
   for (const { player, turn, request_seq } of seen.at) place.log(`ALERT native play: ${seen.cause} in generation ${run.generation}, attempt ${planned.attempt}, game ${seen.game}, ${player}, turn ${turn}, request ${request_seq}: kept as ${REFUSED_GAMES}/${name}`);
   return record;
 }

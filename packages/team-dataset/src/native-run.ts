@@ -309,7 +309,7 @@ const headOf = (dir: string): string => execFileSync("git", ["-C", dir, "rev-par
 const noDigest = (): Promise<string> => Promise.reject(new NativeRunError("games on Showdown have no tensor audit"));
 
 /** What keeps the records of a generation's refused games in `dir`. */
-export function keeper({ engine, config, generation, pair, pool, policy_id }: Pick<NativeGenerationContext, "engine" | "config" | "generation" | "pair" | "pool" | "policy_id">, backend_commit: string, dir: string, env: NodeJS.ProcessEnv = process.env): NonNullable<WaveBackendOptions["keep"]> {
+export function keeper({ engine, config, generation, pair, pool, policy_id }: Pick<NativeGenerationContext, "engine" | "config" | "generation" | "pair" | "pool" | "policy_id">, backend_commit: string, dir: string, env: NodeJS.ProcessEnv = process.env, kept?: (file: string) => void): NonNullable<WaveBackendOptions["keep"]> {
   const { preview, battle } = pair;
   const place: RefusedGamesPlace = {
     dir,
@@ -317,6 +317,7 @@ export function keeper({ engine, config, generation, pair, pool, policy_id }: Pi
     run: { run_key: config.seeds.run_key, generation, backend_commit, networks: { preview, battle }, max_turns: config.generation.max_turns, module_sha256: () => playedModule(env) },
     known_synthetic: pool.known_synthetic,
     log: (line) => void process.stderr.write(`${line}\n`),
+    ...(kept === undefined ? {} : { kept }),
   };
   return (seen, entry, attempt) => {
     const seat = (player: "p1" | "p2"): string => (entry.opponent !== "self" && entry.policy_seat !== player ? entry.opponent.policy_id : policy_id);
@@ -340,6 +341,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
   if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number };
+  /** The files of the records that are kept of refused games. */
+  const refused = new Set<string>();
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
   const task = unitTaskOf(state);
   const standingEnded = startPhase("play", "standing");
@@ -391,7 +394,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             natural: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(commandsOf(config, command)),
             forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
-            keep: keeper(context, backend.backend_commit, task?.refused_games ?? join(out, REFUSED_GAMES)),
+            keep: keeper(context, backend.backend_commit, task?.refused_games ?? join(out, REFUSED_GAMES), process.env, (file) => void refused.add(file)),
             yields: state.parallel_checks === true,
             ...(checkProcesses === 1 ? {} : { replays: new ReplayPool(checkProcesses, { showdown_commit: engine.commit, backend_commit: backend.backend_commit, commands: Object.fromEntries(commandsOf(config, command)) }) }),
           });
@@ -431,7 +434,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
     if (task !== undefined) {
       const { order } = task;
       if (order.play.kind === "native" && auditPort === undefined) throw new NativeRunError("a play unit plays its native shares with --native-wave");
-      await playUnitTask({ ...common, task: { ...task, standing }, pair, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), service_started: () => waveHost?.started?.() === true, scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
+      await playUnitTask({ ...common, task: { ...task, standing }, pair, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), service_started: () => waveHost?.started?.() === true, scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), refused_games: () => [...refused], audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
       return { training_set_hash: "", examples: 0, summary: budget === undefined ? {} : { wave: waveSummary(budget, counters) } };
     }
     const shares = wave?.units === undefined ? undefined : (context.early?.handle as PlayUnits).generation({ generation, out, pair, policy_id: context.policy_id, routed_policy_id: context.routed_policy_id, code_commit: headOf(ROOT), state: { last_committed: state.last_committed, writers: state.writers, threads: state.threads, audit: state.audit } });

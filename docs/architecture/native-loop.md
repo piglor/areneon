@@ -551,7 +551,8 @@ player's own channel and own choices. The cause of a difference decides what hap
 The games sent to Showdown this way and the skipped games count together against the cap of skipped games; more of them end the generation. `generation.json` names
 the games in the optional field `rerouted`. A generation without such a game has the same bytes as before.
 
-When the generation is played in shares or by several play units, a `candidate_list` game still ends the run instead of going to Showdown. Its record is kept.
+When the generation is played in shares or by several play units, each share does this for its own games and carries their records; the cap is held over all shares together
+(`shared-generation.md`).
 
 **The kept record.** Every such game is written to `refused-games/game-<n>-<hash>.json` in the generation's folder before anything is played again. If it cannot be
 written, the attempt stops. The record holds what playing the game again needs: the Showdown pin, the native engine's commit and the SHA-256 of its worker program (null when

@@ -46,7 +46,7 @@ import { jcs, type Json, phased, phasedAsync, type SheetBuild, startPhase, start
 import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
-import { OfferedListError, RerouteError } from "./refused-games.ts";
+import { OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
@@ -287,13 +287,14 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       early = undefined;
       if (input.shares !== undefined) {
         rmSync(priorsDir(out, attempt), { recursive: true, force: true });
-        const gathered = await gatherAttempt({ ...input, source: input.shares, attempt, standing, plan, dir, priors_dir: priorsDir(out, attempt), entities_of: routing.entities, audit: audit.mode === "sampled" ? { kind: "sampled", stride: audit.stride as number } : { kind: "full" } });
+        const gathered = await gatherAttempt({ ...input, source: input.shares, attempt, standing, plan, dir, priors_dir: priorsDir(out, attempt), refused_dir: join(out, REFUSED_GAMES), entities_of: routing.entities, audit: audit.mode === "sampled" ? { kind: "sampled", stride: audit.stride as number } : { kind: "full" } });
         if ("followUp" in gathered) return followUp(gathered.followUp);
         if ("differs" in gathered) {
           joined.differs = gathered.differs;
           return attemptPlay(natives.filter(({ id }) => gathered.differs.has(id)));
         }
         shared = joined.shares = gathered;
+        for (const game of gathered.rerouted) rerouted.add(game);
       }
       // With shares the stored order says how the tensors are audited, whoever wrote it.
       const audited = shared?.native?.audit;
@@ -403,7 +404,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           const late = nextFollowUp(standing, generation, attempt, await storedFailures(input.shares, { run_key, generation, attempt }));
           if (late !== null) return followUp(late);
         }
-        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
+        state.set(attempt, { result, natives: shadowed, routed: [...routed].filter((game) => !rerouted.has(game)).length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
         return attemptPlay(shadowed);
       } finally {
         phased("play", "drop_spool", () => rmSync(spool, { recursive: true, force: true }));

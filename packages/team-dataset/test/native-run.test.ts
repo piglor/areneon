@@ -328,11 +328,12 @@ describe("keeping a refused game", () => {
     const program = join(dir, "worker");
     writeFileSync(program, "the program");
     const said: string[] = [];
+    const files: string[] = [];
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation((text) => (said.push(String(text)), true));
     const base = context(withBackend, dir);
     const seen = { game: 4, cause: "refused_choice" as const, at: [{ player: "p1" as const, turn: 0, request_seq: 1, native: ["team 1"], choice: "team 1" }], choices: [] };
     const kept = async (name: string, env: Record<string, string>, change: object = {}): Promise<Record<string, unknown>> => {
-      await keeper(base, "e".repeat(40), join(dir, name), env)(seen, { ...selfEntry(4, { p1: 0, p2: 1 }), ...change } as never, 2);
+      await keeper(base, "e".repeat(40), join(dir, name), env, (file) => void files.push(file))(seen, { ...selfEntry(4, { p1: 0, p2: 1 }), ...change } as never, 2);
       return JSON.parse(readFileSync(join(dir, name, readdirSync(join(dir, name))[0] as string), "utf8")) as Record<string, unknown>;
     };
     try {
@@ -341,6 +342,7 @@ describe("keeping a refused game", () => {
       const baseline = await kept("baseline", { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["service", `--worker-bin=${program}`]) }, { opponent: { actor: "random-legal", policy_id: "random-legal@v1" }, policy_seat: "p2" });
       expect(baseline).toMatchObject({ seats: { p1: "random-legal@v1", p2: base.policy_id }, module_sha256 });
       expect(await kept("in-process", {})).toMatchObject({ module_sha256: null });
+      expect(files).toEqual(["self", "baseline", "in-process"].map((name) => join(dir, name, readdirSync(join(dir, name))[0] as string)));
       expect(said.filter((line) => line.startsWith("ALERT native play: refused_choice in generation 1, attempt 2, game 4, p1"))).toHaveLength(3);
     } finally {
       stderr.mockRestore();
