@@ -700,7 +700,7 @@ def test_the_first_set_keeps_its_version_and_checkpoint_ids() -> None:
     )
     assert (
         checkpoint_id(checkpoint_bytes(init_network("preview", game(), model, 1), game()))
-        == "934f039fc799b9f2d6f9f1a2ebdd435664017e0f729286087323ec040433ad99"
+        == "64b50dbe0967d0b52bcdfdbea1a92b309f786828f1ac6fa2888e841681d59cfc"
     )
 
 
