@@ -38,7 +38,8 @@
 //   - A move the Pokemon used is its own, unless another effect called it (`[from]`), it has copied another Pokemon since it entered the field
 //     (the moves are that one's), or it is Struggle, which no set holds.
 //   - A called move that goes on in the next turn (a charge, a rampage) names its caller no more when a choice item forbids it. Such a line has
-//     no animation (`[still]`), as the first turn of a chosen charge has: it says nothing while the last move called is the same one.
+//     no animation (`[still]`), as the first turn of a chosen charge has: it says nothing if that move was called since
+//     the Pokemon entered or last chose one, whatever else was called in between (Magic Bounce).
 // Whether an ability is suppressed is the shared reader's `ability_suppressed`; this module says which one it is.
 //
 // Illusion: what the lines said of the Pokemon shown goes to the real one with `|replace|`, and the one shown is again as it was before.
@@ -126,8 +127,8 @@ interface Entry {
   ownAbility: string | null;
   /** It has the moves of the Pokemon it copied. */
   copying: boolean;
-  /** The move another effect called last: it may go on in the turns after, on a line that names no caller. */
-  called: string | null;
+  /** The moves other effects called since it entered or last chose one: one may go on in the turns after, on a line that names no caller. */
+  called: readonly string[];
   ownMoves: readonly string[];
   fainted: boolean;
 }
@@ -162,7 +163,7 @@ interface Occupant {
   changes: Said[];
 }
 
-const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: { action: 0, acts: [] }, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, called: null, ownMoves: [], fainted: false });
+const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: { action: 0, acts: [] }, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, called: [], ownMoves: [], fainted: false });
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const REF = /^(p[12])([a-c])?: (.*)$/;
@@ -226,7 +227,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
       case "leave":
         entry.borrowed = false;
         entry.copying = false;
-        entry.called = null;
+        entry.called = [];
         entry.ability = entry.evolved ? entry.form : entry.ownAbility;
         return;
       case "faint":
@@ -286,11 +287,11 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         entry.copying = true;
         return;
       case "called":
-        entry.called = change.move;
+        entry.called = [...entry.called, change.move];
         return;
       case "uses":
-        if (change.still && entry.called === change.move) return;
-        entry.called = null;
+        if (change.still && entry.called.includes(change.move)) return;
+        entry.called = [];
         if (!entry.copying && !entry.ownMoves.includes(change.move)) entry.ownMoves = [...entry.ownMoves, change.move];
         return;
       case "chews":
