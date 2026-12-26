@@ -52,8 +52,9 @@ def begin() -> Mark:
 
 
 def end(name: str, mark: Mark) -> None:
-    """Add the wall and CPU time since ``mark`` to ``name`` (nothing while off)."""
-    if _ON:
+    """Add the wall and CPU time since ``mark`` to ``name`` (nothing while off, or when the timers
+    were off at the mark: another thread may have started them since)."""
+    if _ON and mark != (0, 0):
         _WALL[name] = _WALL.get(name, 0) + perf_counter_ns() - mark[0]
         _CPU[name] = _CPU.get(name, 0) + thread_time_ns() - mark[1]
         _COUNT[name] = _COUNT.get(name, 0) + 1

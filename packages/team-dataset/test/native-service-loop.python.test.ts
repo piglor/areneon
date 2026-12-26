@@ -267,10 +267,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
   }, 1_800_000);
 
-  it("runs the two checks after the games at once, each in two parts, to the same bytes, with the memory guard on", async () => {
+  it("runs the two checks after the games at once, each in two parts, and loads beside them, to the same bytes, with the memory guard on", async () => {
     const split = join(dir, "split-checks");
     // One game worker and two parts: with more of either the guard's sum is above the free memory of the smaller of CI's runners. A runner it does not fit fails here, in the guard's words.
-    const most = await mostOfChecks(start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2"], service, GENERATIONS, config, []));
+    // The training data is read while the checks run, by one early load worker with a small budget of its own, which the guard counts too.
+    const early = ["--early-load-workers", "1", "--early-load-mb", "64", "--load-beside-checks"];
+    const started = start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2", ...early], service, GENERATIONS, config, []);
+    const most = await mostOfChecks(started);
     sameRun(split, 1);
     expect(serviceStarts(split)).toHaveLength(1);
     // Both checks had two parts beside each other: one more worker that scores and one more engine that replays than in the run whose checks are whole.
@@ -281,6 +284,10 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       const { native } = json<{ native: { shadow_games: number; divergences: number } }>(split, "generations", gen(g), "league-run.json");
       expect(native.shadow_games, gen(g)).toBeGreaterThan(1); // each of the two threads had a game to replay
       expect(native.divergences, gen(g)).toBe(0);
+      // Episodes were ready before the load began, and the stream was read while the checks ran.
+      const { early_load } = json<{ early_load: { used: number } }>(split, "metrics", `${gen(g)}.json`);
+      expect(early_load.used, gen(g)).toBeGreaterThan(0);
+      expect((await started.ended).stderr).toMatch(new RegExp(`generation ${g}: early load: .*loaded beside the checks`));
     }
   }, 1_800_000);
 
