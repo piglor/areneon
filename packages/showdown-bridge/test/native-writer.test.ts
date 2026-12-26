@@ -127,7 +127,13 @@ describe("writeNativeAttempt", () => {
     const digestOf = (seq: number) => seq.toString(16).padStart(64, "a");
     withDecision.decisions = [...new Set(withDecision.choices.filter((c) => c.player === "p1").map((c) => c.request_seq))].map((request_seq) => ({ player: "p1" as const, request_seq, rows: null, tensor_sha256: digestOf(request_seq) }));
     const wrong = { audit: async () => "2".repeat(64), auditSeat: (side: string) => side === sides.p1 };
-    await expect(writeNativeAttempt([withDecision], await withManifest(dir, wrong))).rejects.toBeInstanceOf(NativeAuditError);
+    const first = withDecision.decisions[0]?.request_seq as number;
+    const failed = await writeNativeAttempt([withDecision], await withManifest(dir, wrong)).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(NativeAuditError);
+    // It names the comparison, the game, the seat and the decisions, and no hash of what was compared.
+    expect((failed as NativeAuditError).seen).toEqual({ comparison: "tensor_digest", plan_index: withDecision.plan_index, player: "p1", request_seqs: withDecision.decisions.map((d) => d.request_seq) });
+    expect((failed as Error).message).toContain(`tensor digest of game ${String(withDecision.plan_index)}, p1, request ${String(first)} and ${String(withDecision.decisions.length - 1)} more`);
+    expect((failed as Error).message).not.toMatch(/[0-9a-f]{16}/);
     expect(existsSync(dir)).toBe(false);
     const ok = await writeNativeAttempt([withDecision], await withManifest(scratch(), { audit: async (o: { identity: { request_seq: number } }) => digestOf(o.identity.request_seq), auditSeat: (side: string) => side === sides.p1 }));
     expect(ok.audit).toEqual({ checked: withDecision.decisions.length, mismatched: [] });
