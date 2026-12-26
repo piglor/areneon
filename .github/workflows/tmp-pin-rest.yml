@@ -1,0 +1,97 @@
+name: the tests that stay behind a test which needs a ledger, a throwaway check that is never merged
+on:
+  push:
+    branches: [spike/1598-pin-rest]
+permissions:
+  contents: read
+env:
+  # Shard counts. The matrices below list the same shards, and the merge jobs fail if one is missing.
+  PYTHON_SHARDS: "8"
+  TS_SHARDS: "12"
+  # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-4159555f
+  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-4159555f
+jobs:
+  ninjask:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_DENY_VERSION: 0.22.1
+      CARGO_DENY_SHA256: 13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
+        with:
+          toolchain: 1.97.1
+          components: rustfmt, clippy
+      - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tmp/ninjask/target
+          key: cargo-${{ runner.os }}-1.97.1-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-1.97.1-
+      - name: build Showdown at the pin (the formats are exported from it)
+        run: make showdown
+      - run: make ninjask
+      - name: the built module names the pinned Showdown
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          built=$(PYTHONPATH=.tmp/ninjask/python python3 -c 'import ninjask; print(ninjask.SHOWDOWN_COMMIT)')
+          pinned=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
+          echo "built $built, pinned $pinned"
+          test "$built" = "$pinned"
+      - name: native loop Python host extension, fmt, clippy with the producer rule of 1593 and its tests on the real engine (ADR-032 L3b)
+        if: ${{ !cancelled() }}
+        # The tests that play on the engine (host_on_ninjask, swapped_viewer) need the format export `make ninjask` wrote and a
+        # pool of packed synthetic teams from the committed fixtures; no skip here (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          make native-loop-py-teams
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
+          CARGO_TARGET_DIR=$PWD/.tmp/loop-py/target cargo test --locked --no-fail-fast --manifest-path crates/areneon-loop-py/Cargo.toml --test surface --test swapped_viewer --test trap_on_ninjask --test worker_stack -- --nocapture
+      - name: native loop Python host extension, built and imported (CPython 3.12 abi3; a plain copy of the cdylib, no PyPI tool)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          make native-loop-py native-loop-py-smoke
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: ${{ !cancelled() }}
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: the wave host on the real module and the real engine (CPU torch; MC-8)
+        if: ${{ !cancelled() }}
+        # `python -m areneon_ml.native_play.wave_host` over the built extension: the Python test calls it in process, the
+        # TypeScript test spawns it as the generation's wave host process. No skip here (ARENEON_REQUIRE_NINJASK=1).
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          uv sync --locked
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
+          export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
+          export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
+          # the damage-aware seat's real native probe and the pins its test record is bound to (MC-DA)
+          export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
+          export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+          export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
+          test -x "$ARENEON_NINJASK_PROBE"
+          pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
