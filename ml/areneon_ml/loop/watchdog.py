@@ -52,7 +52,8 @@ But for pruning the run directory is only read. What the watchdog writes is besi
   this start of the run is known by, the time used, the last generation judged and whether the
   calibration was checked, the tries of the next generation, the last fault, and the exit code
   of a run that has ended (null while it plays); and, when there are any, ``refused_games``: in how
-  many games the native engine offered a wrong list or refused a choice from its own;
+  many games of the whole run the native engine offered a wrong list or refused a choice from its
+  own, and in how many it offered a wrong list since the last accepted stop for that;
 * ``watchdog.log`` and ``run.log``: what the watchdog says, and all output of the run;
 * ``stop.json``, after a stop: counts and the cause only. A run with a stop record is not started
   again until its owner has renamed it to ``accepted-stop-<n>.json``. ``watch.json`` counts the
@@ -79,7 +80,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -246,18 +247,37 @@ class Judge:
                 f"{now.wrong_list}, with a refused choice from its own list: {now.refused_choice}. "
                 f"Their records are in {layout.REFUSED_GAMES}/"
             )
-        counted = range(self._accepted_wrong_lists() + 1, generation + 1)
         self.count_refused(generation)
-        found = refused_games.total(self.refused[g] for g in counted).wrong_list
+        counted = range(self._accepted_wrong_lists() + 1, generation + 1)
+        found = self._wrong_since(counted)
         if not found or not refused_games.over_limit(found, map(self._folder, counted)):
             return False
         return on_showdown(known_events(self.run_dir).events) is None
+
+    def _wrong_since(self, generations: range) -> int:
+        return refused_games.total(self.refused[g] for g in generations).wrong_list
+
+    def refused_state(self) -> dict[str, int] | None:
+        """The run's refused games for the state file: over the whole run, and the wrong lists since
+        the last stop for them that a person accepted. None when there are none."""
+        if not (whole := self.count_refused(self.done)):
+            return None
+        try:
+            accepted = self._accepted_wrong_lists()
+        except UNREADABLE:  # the start checks these files, and refuses one that cannot be read
+            accepted = 0
+        return {
+            "refused_choice": whole.refused_choice,
+            "wrong_list": whole.wrong_list,
+            "wrong_list_since_accepted": self._wrong_since(range(accepted + 1, self.done + 1)),
+        }
 
     def _folder(self, generation: int) -> Path:
         return layout.generation_dir(self.run_dir, generation)
 
     def _accepted_wrong_lists(self) -> int:
-        """The generation of the last stop for wrong lists that the owner accepted, or 0."""
+        """The generation of the last stop for wrong lists that was accepted, or 0. Nothing here
+        accepts one: a person renames the record or gives ``start_run`` the stop's number."""
         stops = [_finite_json(p) for p in watch_dir(self.run_dir).glob("accepted-stop-*.json")]
         return max(
             (int(s["generation"]) for s in stops if s.get("cause") == "wrong_lists"), default=0
@@ -448,8 +468,8 @@ class Watch:
             "tries": self.tries.as_dict(),
             "used_seconds": int(self.seconds()),
         }
-        if refused := self.judge.count_refused(self.judge.done):
-            state["refused_games"] = asdict(refused)
+        if (refused := self.judge.refused_state()) is not None:
+            state["refused_games"] = refused
         layout.write_atomic(
             watch_dir(self.judge.run_dir) / WATCH, json.dumps(state, sort_keys=True).encode()
         )

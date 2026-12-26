@@ -1407,6 +1407,8 @@ def test_wrong_lists_stop_a_run_from_three_games_and_one_in_ten_thousand_on(tmp_
     write(tmp_path / "run.watch/accepted-stop-2.json", {"cause": "wrong_lists", "generation": 4})
     refused(run, 5, 10, {1: LIST, 2: LIST})
     assert again.judge() is None
+    whole = {"refused_choice": 3, "wrong_list": 7, "wrong_list_since_accepted": 2}
+    assert again.refused_state() == whole
     refused(run, 6, 10, {1: LIST})
     assert again.judge() == watchdog.Stop("wrong_lists", 6)
 
@@ -1428,6 +1430,35 @@ def test_a_record_that_cannot_be_read_stops_its_generation_and_is_noted_later(
     later = judge(tmp_path)
     assert later.count_refused(1) == refused_games.Counted()
     assert later.notes == ["generation 1: its refused games: ValueError"]
+    refused(tmp_path / "run", 2, 10, {1: LIST})
+    later.done = 2
+    (tmp_path / "run.watch").mkdir()
+    (tmp_path / "run.watch/accepted-stop-1.json").write_text("{")
+    state = later.refused_state()
+    assert state is not None
+    assert (state["wrong_list"], state["wrong_list_since_accepted"]) == (1, 1)
+
+
+def test_only_a_person_starts_the_count_of_wrong_lists_again(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(refused_games, "count", lambda folder: refused_games.Counted(3, 0))
+    monkeypatch.setattr(refused_games, "native_games", lambda folder: 10)
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    stop = host / "run.watch/stop.json"
+    before = stop.read_bytes()
+    assert json.loads(before)["cause"] == "wrong_lists"
+    # However often a supervisor starts it again, the run stays stopped.
+    for _ in range(3):
+        assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
+    assert stop.read_bytes() == before
+    assert not list((host / "run.watch").glob("accepted-stop-*"))
+    assert json.loads(before)["generation"] == 1
+    stop.rename(host / "run.watch/accepted-stop-1.json")
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads(stop.read_text())["generation"] == 2
+    found = watched(host)[1]["refused_games"]
+    assert (found["wrong_list"], found["wrong_list_since_accepted"]) == (6, 3)
 
 
 def test_the_state_counts_the_refused_games_only_when_there_are_any(tmp_path: Path) -> None:
@@ -1439,6 +1470,6 @@ def test_the_state_counts_the_refused_games_only_when_there_are_any(tmp_path: Pa
     refused(tmp_path / "run", 2, 10, {1: LIST})
     found, said = watch(tmp_path, FakeChild(0))
     found.run()
-    counted = {"wrong_list": 1, "refused_choice": 0}
+    counted = {"wrong_list": 1, "refused_choice": 0, "wrong_list_since_accepted": 1}
     assert json.loads(state.read_text())["refused_games"] == counted
     assert any("ALERT: generation 2" in line for line in said)

@@ -136,7 +136,7 @@ def report(
             )
         if refused := state.get("refused_games"):
             lines.append(
-                f"  ALERT: games with a wrong list from the native engine: {refused['wrong_list']} (Showdown played them), with a refused choice from its own list: {refused['refused_choice']} (left out); their records are in refused-games/ of the generations"
+                f"  ALERT: games with a wrong list from the native engine: {refused['wrong_list']} in the whole run (Showdown played them), {refused['wrong_list_since_accepted']} of them since the last accepted stop for this; with a refused choice from its own list: {refused['refused_choice']} in the whole run (left out). Their records are in refused-games/ of the generations"
             )
         if why := state.get("push_silent"):
             lines.append(f"  no push takes its results away: {why}")
