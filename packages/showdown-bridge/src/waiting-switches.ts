@@ -3,7 +3,8 @@
 // Both Pokémon of a side switch in one turn. The first one in may have to leave at once (Emergency Exit after an entry
 // hazard) while the partner's switch still waits. The pinned engine counts that switch as chosen (`sim/side.ts`
 // `clearChoice` fills `choice.switchIns` from `queue.getSwitches(side)`) and refuses its Pokémon, and the request does
-// not say so. The player knows it: it is the own choice of the turn, minus the switches the own channel already shows.
+// not say so. The player knows it: it is the own choice of the turn, minus the switches the own channel already shows
+// as done or as cancelled.
 //
 // Player perspective only: one player's own channel and own choice. The opponent's waiting switches are hidden from the
 // player and never an input here; nor is the engine's queue.
@@ -32,20 +33,24 @@ const SWITCH = /^switch (\d+)$/;
 
 /**
  * The team slots (from 1, as in a choice) that the switches of `choice`, the player's answer to the turn's move request,
- * will still bring in: those whose slot has had no own `|switch|` or `|drag|` line since the turn began. The number
+ * will still bring in: those whose slot has had no own `|switch|` or `|drag|` line since the turn began, and whose Pokémon
+ * the engine did not hold back: when Dondozo comes in first beside a Tatsugiri that is to leave, Commander cancels every
+ * action of the Tatsugiri (`queue.cancelAction`), its switch too, and the own channel says so. The number
  * stays right while the switch waits: another switch only swaps the two Pokémon it names.
  */
 export function waitingSlots(player: string, lines: readonly string[], choice: string): number[] {
-  const entered = new Set<number>();
+  const over = new Set<number>();
   for (let i = lines.length - 1; i >= 0 && !(lines[i] as string).startsWith("|turn|"); i -= 1) {
     for (let slot = 0; slot < ACTIVE_SLOTS; slot += 1) {
       const position = `${player}${"ab"[slot] as string}: `;
-      if ((lines[i] as string).startsWith(`|switch|${position}`) || (lines[i] as string).startsWith(`|drag|${position}`)) entered.add(slot);
+      const line = lines[i] as string;
+      const cancelled = line.startsWith(`|-activate|${position}`) && line.split("|")[3] === "ability: Commander";
+      if (cancelled || line.startsWith(`|switch|${position}`) || line.startsWith(`|drag|${position}`)) over.add(slot);
     }
   }
   return choice.split(", ").flatMap((part, slot) => {
     const target = SWITCH.exec(part)?.[1];
-    return target === undefined || entered.has(slot) ? [] : [Number(target)];
+    return target === undefined || over.has(slot) ? [] : [Number(target)];
   });
 }
 
