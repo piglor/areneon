@@ -1,7 +1,7 @@
-name: weather and terrain rules once more on the last fork head, and one battle that differed, a throwaway check that is never merged
+name: what changes between two hits, and the weather rules once more, on the last fork head, a throwaway check that is never merged
 on:
   push:
-    branches: [spike/1598-final-head-2]
+    branches: [spike/1598-final-head-3]
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0]
+        part: [bond, weather]
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -93,28 +93,29 @@ jobs:
           echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: native-module-4159555f
+          name: ${{ matrix.part == 'bond' && 'native-module-3d4260ff' || 'native-module-4159555f' }}
           path: .tmp/old
-          run-id: 51851683052
+          run-id: ${{ matrix.part == 'bond' && '51969480402' || '51851683052' }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: native-module-d482920f
+          name: ${{ matrix.part == 'bond' && 'native-module-3d4260ff' || 'native-module-d482920f' }}
           path: .tmp/before
-          run-id: 51949569218
+          run-id: ${{ matrix.part == 'bond' && '51969480402' || '51949569218' }}
           github-token: ${{ github.token }}
-      - name: battle 110000175, which differed on the head before
+      - name: a battle that differed on a head before, there and here (30003109 or 110000175)
         env:
           DATASET_DIR: ${{ steps.data.outputs.dir }}
-          SEED: view-2-2
-          KEY: "move:grassyglide.onModifyPriority|grassyterrain|air:levitate"
+          SEED: ${{ matrix.part == 'bond' && 'view-3-0' || 'view-2-2' }}
+          KEY: ${{ matrix.part == 'bond' && 'move:synthesis.onHit|sandstorm|megasol' || 'move:grassyglide.onModifyPriority|grassyterrain|air:levitate' }}
+          AT: ${{ matrix.part == 'bond' && '30003109' || '110000175' }}
         run: |
           set -euo pipefail
           (cd .tmp/before && sha256sum -c SHA256SUMS --quiet)
           export PY=$(command -v python3)
           for m in before/ninjask ninjask; do
             export MOD="$PWD/.tmp/$m"; export FORK=$(jq -r .fork_commit "$MOD/SOURCE.json")
-            node --max-old-space-size=3000 spike-aim/view.mjs 110000175 110000176 "$RUNNER_TEMP/one-$(basename $(dirname "$m")).json" > "$RUNNER_TEMP/one.log" 2>&1
+            node --max-old-space-size=3000 spike-aim/view.mjs $AT $((AT + 1)) "$RUNNER_TEMP/one-$(basename $(dirname "$m")).json" > "$RUNNER_TEMP/one.log" 2>&1
             grep '^END' "$RUNNER_TEMP/one.log"
             case "$m" in before*) grep -q '^END battles 1 .* differences 1 ' "$RUNNER_TEMP/one.log";; *) grep -q '^END battles 1 .* differences 0 ' "$RUNNER_TEMP/one.log";; esac
           done
@@ -123,16 +124,16 @@ jobs:
           DATASET_DIR: ${{ steps.data.outputs.dir }}
           PART: ${{ matrix.part }}
           MAX_SECONDS: "4200"
-          SEED: view-3-${{ matrix.part }}
+          SEED: final-4-${{ matrix.part }}
         run: |
           set +e -uo pipefail
           (cd .tmp/old && sha256sum -c SHA256SUMS --quiet) || exit 1
           mkdir -p out; export PY=$(command -v python3)
           for k in 0 1 2 3; do
             export MOD="$PWD/.tmp/ninjask"; name=new-$k
-            if [ "$PART$k" = 03 ]; then export MOD="$PWD/.tmp/old/ninjask"; name=old-$k; fi
-            export FORK=$(jq -r .fork_commit "$MOD/SOURCE.json"); at=$(( (PART * 4 + k + 1) * 10000000 ))
-            (node --max-old-space-size=3000 spike-aim/view.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1; echo $? > out/$name.exit) > /dev/null 2>&1 < /dev/null &
+            if [ "$k" = 3 ]; then export MOD="$PWD/.tmp/old/ninjask"; name=old-$k; fi
+            export FORK=$(jq -r .fork_commit "$MOD/SOURCE.json"); at=$(( (k + 1) * 10000000 )); script=view; [ "$PART" != bond ] || script=bond
+            (node --max-old-space-size=3000 spike-aim/$script.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1; echo $? > out/$name.exit) > /dev/null 2>&1 < /dev/null &
           done
       - name: wait 15 minutes or until they have ended (1)
         run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
@@ -167,13 +168,14 @@ jobs:
           DATASET_DIR: ${{ steps.data.outputs.dir }}
           PART: ${{ matrix.part }}
           MAX_SECONDS: "4200"
-          SEED: view-3-${{ matrix.part }}
+          SEED: final-4-${{ matrix.part }}
         run: |
           set +e -uo pipefail
           for _ in $(seq 120); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done
           bad=0; test "$(cat out/*.exit | sort -u)" = 0 && test "$(ls out/*.exit | wc -l)" = 4 || bad=1
           for f in out/*.log; do echo "== $f"; { grep -v '^\[' "$f" || true; } | cut -c1-300; { grep '^\[' "$f" || true; } | head -n 12 | cut -c1-520; done
-          [ "$PART" != 0 ] || { n=$(jq -r '.diffs[]|.[2:4]|join(" ")' out/old-3.json | grep -c 'Blizzard'); echo "the old module differs with Blizzard: $n"; test "$n" -gt 0 || bad=1; }
+          said() { jq -r '.diffs[]|.[2:4]|join(" ")' out/old-3.json | grep -c "$1" || true; }
+          for word in $([ "$PART" = bond ] && echo "Poltergeist Exit Magician" || echo Blizzard); do n=$(said "$word"); echo "the old module differs with $word: $n"; test "$n" -gt 0 || bad=1; done
           test "$(jq -s 'all(.[]; .n > 0)' out/new-*.json)" = true || bad=1
           test "$bad" = 0 && test "$(grep -h "^END" out/new-*.log | grep -c "differences 0 ")" = "$(ls out/new-*.log | wc -l)"
       - if: always()
