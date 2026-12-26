@@ -77,24 +77,6 @@ jobs:
           tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
           [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
           echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
-      - name: what the block costs, the check before, with a reader per seat, and now (one machine, interleaved)
-        if: matrix.part == 0
-        run: |
-          set -euo pipefail
-          make native-loop-py-teams
-          export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
-          mkdir -p out && cp -r crates /tmp/now
-          for v in before seat now; do
-            cp /tmp/now/areneon-loop/src/encode.rs crates/areneon-loop/src/encode.rs
-            cp /tmp/now/areneon-loop/src/belief/trapping.rs crates/areneon-loop/src/belief/trapping.rs
-            if [ "$v" != now ]; then cp "packages/team-dataset/scripts/spike-$v-encode.rs.txt" crates/areneon-loop/src/encode.rs; fi
-            touch crates/areneon-loop/src/encode.rs crates/areneon-loop/src/belief/trapping.rs
-            cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example sheet_block_profile --example zz_size
-            cp "$CARGO_TARGET_DIR/release/examples/sheet_block_profile" "/tmp/profile-$v"
-          done
-          "$CARGO_TARGET_DIR/release/examples/zz_size"
-          f="$(node -p "require('./config/regulation/active.json').format_id")"; o="$(node -p "require('./config/regulation/active.json').open_format_id")"
-          for round in 1 2 3; do for v in before seat now; do echo "== $v, round $round"; "/tmp/profile-$v" ".tmp/ninjask/data/format/$f.json" ".tmp/ninjask/data/format/$o.json" 5 | tee -a "out/profile-$v.txt" | grep ", move:"; done; done
       - name: the reference, four processes side by side
         env:
           DATASET: ${{ steps.data.outputs.dir }}
@@ -119,7 +101,7 @@ jobs:
           for form in fixed; do
             for k in 0 1 2 3; do
               log=out/test-$form-$k.log
-              if one out/ref-$k.json $log; then echo "$form part $k EQUAL"; else
+              if one out/ref-$k.json $log; then echo "$form part $k EQUAL"; grep "^TIMES" $log; else
                 [ "$form" = fixed ] && bad=1
                 echo "$form part $k DIFFERENT: $(grep -m1 -o '[0-9]* mismatches over.*' $log)"
                 echo "  blocks that differ: $(grep -c 'the block differs' $log), not served: $(grep -c 'the block is not served' $log), observations: $(grep -c 'the observation differs' $log), answers: $(grep -c ': Showdown ' $log)"

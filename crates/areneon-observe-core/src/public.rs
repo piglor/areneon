@@ -996,22 +996,6 @@ impl<'a> PublicReader<'a> {
         side.roster.get(index).map(Mon::facts)
     }
 
-    /// Whether the state shows any condition of the field: of a reader without the terrain ids that is a terrain too, one that another
-    /// replaced included (no line ends it, and the reference keeps it).
-    #[must_use]
-    pub fn field_shown(&self) -> bool {
-        !self.field_conditions.as_slice().is_empty()
-    }
-
-    /// Whether the state shows the player's own Pokemon called `name` standing and with no volatile condition.
-    #[must_use]
-    pub fn own_is_plain(&self, name: &str) -> bool {
-        self.sides
-            .first()
-            .and_then(|own| own.roster.as_slice().iter().find(|mon| mon.named(name)))
-            .is_some_and(|mon| !mon.fainted && mon.volatiles.as_slice().is_empty())
-    }
-
     /// The flags so far: line index and reason.
     pub fn flags(&self) -> impl Iterator<Item = (usize, &str)> {
         self.flags
@@ -2819,35 +2803,6 @@ mod tests {
 
     fn lines(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| String::from(*s)).collect()
-    }
-
-    /// Without the terrain ids a terrain that another one replaced stays among the field conditions, and a volatile stays that ends
-    /// under another name than it started: the reference reads both so, and what asks the reader must see the same.
-    #[test]
-    fn a_reader_without_the_terrain_ids_keeps_a_replaced_terrain() {
-        const BARE: PublicData<'static> = PublicData {
-            species: &[],
-            terrains: &[],
-            volatile_copy: None,
-        };
-        let mut reader = PublicReader::new(0, &BARE).unwrap();
-        let mut take = |line: &str| {
-            reader.feed(line, None).unwrap();
-            (reader.field_shown(), reader.own_is_plain("Arbok"))
-        };
-        assert_eq!(take("|poke|p1|Arbok, L50, F|"), (false, false));
-        assert_eq!(
-            take("|switch|p1a: Arbok|Arbok, L50, F|135/135"),
-            (false, true)
-        );
-        assert_eq!(take("|-fieldstart|move: Electric Terrain"), (true, true));
-        assert_eq!(take("|-fieldstart|move: Grassy Terrain"), (true, true));
-        assert_eq!(take("|-fieldend|move: Grassy Terrain"), (true, true));
-        assert_eq!(take("|-fieldend|move: Electric Terrain"), (false, true));
-        assert_eq!(take("|-start|p1a: Arbok|stockpile1"), (false, false));
-        assert_eq!(take("|-end|p1a: Arbok|Stockpile"), (false, false));
-        assert_eq!(take("|-end|p1a: Arbok|stockpile1"), (false, true));
-        assert_eq!(take("|faint|p1a: Arbok"), (false, false));
     }
 
     fn repeated(count: usize, make: impl Fn(usize) -> String) -> Vec<String> {

@@ -163,6 +163,18 @@ fn played(battle: &Value, format: &str) -> Value {
     read(&format!("fixtures/showdown/{format}/random/{id}.json"))
 }
 
+/// A seat's own team and its channel's lines.
+fn seat_of(file: &Value, player: &str) -> (Vec<Value>, Vec<String>) {
+    let lines = file["channels"][player]["lines"].as_array().unwrap();
+    (
+        file["teams"][player].as_array().unwrap().clone(),
+        lines
+            .iter()
+            .map(|l| l.as_str().unwrap().to_owned())
+            .collect(),
+    )
+}
+
 #[test]
 fn ninjask_answers_the_trapping_check_as_showdown_does() {
     let Some(inputs) = common::inputs() else {
@@ -210,24 +222,30 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
         )
         .unwrap();
 
+        let (mut read_ns, mut blocks_ns) = (Vec::new(), [Vec::new(), Vec::new()]);
         let (mut mismatches, mut answers, mut requests, mut swept) = (Vec::new(), 0, 0, 0);
         for battle in reference["battles"].as_array().unwrap() {
             let id = battle["id"].as_str().unwrap();
             let file = played(battle, format);
             for seat in battle["seats"].as_array().unwrap() {
                 let player = seat["player"].as_str().unwrap();
-                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
-                let lines: Vec<String> = file["channels"][player]["lines"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|l| l.as_str().unwrap().to_owned())
-                    .collect();
+                let (team, lines) = seat_of(&file, player);
                 let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
                 for want in seat["outcomes"].as_array().unwrap() {
                     let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
                     let at = format!("{id} {player} line {line}");
                     rows.sync(&lines[..=line]).unwrap();
+                    let clock = std::time::Instant::now();
+                    let _ = rows.belief_sheet(&belief, Some(&probe));
+                    let block_ns = clock.elapsed().as_nanos();
+                    let clock = std::time::Instant::now();
+                    let read = rows.trap_input().unwrap().is_some();
+                    if read {
+                        read_ns.push(clock.elapsed().as_nanos());
+                    }
+                    if lines[line].contains("\"active\":[") {
+                        blocks_ns[usize::from(read)].push(block_ns);
+                    }
                     match rows.belief_sheet(&belief, Some(&probe)) {
                         Ok(block) if sha(&block) == want["sha256"].as_str().unwrap() => {}
                         Ok(_) => mismatches
@@ -249,17 +267,31 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
                     answers +=
                         compare(&probe, &input, &want["trap"]["shows"], &at, &mut mismatches);
                     // The sweeps are at one request each: the whole roster there.
-                    for sweep in reference["sweeps"].as_array().unwrap() {
-                        if sweep["battle"] == id
-                            && sweep["player"] == player
-                            && sweep["line"] == line
-                        {
-                            let at = format!("{at} (sweep)");
-                            swept += compare(&probe, &input, &sweep["shows"], &at, &mut mismatches);
-                        }
+                    let sweeps = reference["sweeps"].as_array().unwrap().iter();
+                    for sweep in sweeps
+                        .filter(|s| s["battle"] == id && s["player"] == player && s["line"] == line)
+                    {
+                        let at = format!("{at} (sweep)");
+                        swept += compare(&probe, &input, &sweep["shows"], &at, &mut mismatches);
                     }
                 }
             }
+        }
+        for (what, list) in [("the reader alone", &mut read_ns)].into_iter().chain(
+            ["block, not judged", "block, judged"]
+                .into_iter()
+                .zip(blocks_ns.iter_mut()),
+        ) {
+            list.sort_unstable();
+            let at = |p: usize| list.get(list.len() * p / 100).map_or(0, |n| n / 1000);
+            println!(
+                "TIMES {what}: n {} median {} us p90 {} p99 {} mean {}",
+                list.len(),
+                at(50),
+                at(90),
+                at(99),
+                list.iter().sum::<u128>() / 1000 / (list.len().max(1) as u128)
+            );
         }
         assert!(
             mismatches.is_empty(),
@@ -585,13 +617,7 @@ fn an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
             let file = played(battle, format);
             for seat in battle["seats"].as_array().unwrap() {
                 let player = seat["player"].as_str().unwrap();
-                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
-                let lines: Vec<String> = file["channels"][player]["lines"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|l| l.as_str().unwrap().to_owned())
-                    .collect();
+                let (team, lines) = seat_of(&file, player);
                 let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
                 for want in seat["outcomes"].as_array().unwrap() {
                     let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
