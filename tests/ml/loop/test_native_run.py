@@ -165,6 +165,16 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     made.native = NativeRun({}, {}, wave=True, parallel_checks=True)
     made.run(1)
     assert beside.states[0]["parallel_checks"] is True
+    # Each check has one part unless the run asks for more.
+    assert "check_processes" not in player.states[0]
+    split = NativePlayer()
+    made = make_loop(tmp_path / "split", player=split)
+    made.native = NativeRun({}, {}, wave=True, check_processes=3)
+    made.run(1)
+    assert split.states[0]["check_processes"] == 3
+    asked = split.requests[0].native
+    assert asked is not None
+    assert asked.check_processes == 3
 
 
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(

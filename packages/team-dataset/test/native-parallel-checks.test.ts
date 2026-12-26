@@ -12,6 +12,7 @@ import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native
 import { NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 import type { RescoreInput, RescoreWorker } from "../src/native-rescore.ts";
+import { ReplayPool } from "../src/native-wave-pool.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -65,6 +66,8 @@ const standIn = (corrupt: (attempt: number) => boolean = () => false): NativeBac
 
 interface Change {
   parallel?: boolean;
+  processes?: number;
+  backend?: NativeBackend;
   corrupt?: (attempt: number) => boolean;
   far?: boolean;
   shadow?: (input: ShadowInput) => Promise<ShadowReport | null>;
@@ -79,7 +82,7 @@ const play = (name: string, change: Change = {}) => {
     routed_policy_id: `policy:${"d".repeat(64)}`,
     out,
     standing: newStanding(ledger),
-    backend: standIn(change.corrupt),
+    backend: change.backend ?? standIn(change.corrupt),
     forms: { forms: [] } as never,
     classes,
     writers: 2,
@@ -90,6 +93,7 @@ const play = (name: string, change: Change = {}) => {
     ...(change.shadow === undefined ? {} : { shadow: change.shadow }),
     ...(change.max_attempts === undefined ? {} : { max_attempts: change.max_attempts }),
     ...(change.parallel === undefined ? {} : { parallel_checks: change.parallel }),
+    ...(change.processes === undefined ? {} : { check_processes: change.processes }),
   });
 };
 /** Every file of a directory with the hash of its bytes. */
@@ -193,5 +197,68 @@ describe("the shadow check beside the re-score", () => {
 
   it("is refused for a generation played in shares, whose parts replay their own games", async () => {
     await expect(playNativeGeneration({ parallel_checks: true, shares: {}, audit: { mode: "full", digest: () => Promise.resolve("") }, options: { generation: 1, config, pool } } as never)).rejects.toThrow(/shares/);
+  });
+});
+
+describe("the two checks in several parts", () => {
+  it("commits the same files, events and summary as in one part, also when the shadow finds a difference, with the two checks one after the other or at once", async () => {
+    for (const [name, corrupt] of [["clean", () => false], ["differs", (attempt: number) => attempt === 1]] as const) {
+      const happened: Happened = [];
+      const one = await play(`parts-${name}-1`, { corrupt });
+      const three = await play(`parts-${name}-3`, { corrupt, processes: 3, worker: worker(happened) });
+      const both = await play(`parts-${name}-both`, { corrupt, processes: 3, parallel: true });
+      const attempts = name === "clean" ? 1 : 2;
+      expect(three.summary.committed_attempt).toBe(attempts);
+      expect(happened.filter((what) => what === "rescore starts")).toHaveLength(3 * attempts);
+      expect(happened.filter((what) => what === "rescore ends")).toHaveLength(3 * attempts);
+      for (const [run, dirname] of [[three, `parts-${name}-3`], [both, `parts-${name}-both`]] as const) {
+        expect(untimed(run.summary)).toEqual(untimed(one.summary));
+        expect(run.standing).toEqual(one.standing);
+        expect(files(dirname)).toEqual(files(`parts-${name}-1`));
+      }
+    }
+  }, 300_000);
+
+  it("tells the backend ahead of exactly the games the shadow then asks for, and nothing with one part", async () => {
+    for (const processes of [1, 2]) {
+      const ahead: string[] = [];
+      const asked: string[] = [];
+      const backend = standIn();
+      await play(`ahead-${processes}`, { processes, backend: { ...backend, ahead: (ids) => void ahead.push(...ids), replay: (id) => (asked.push(id), backend.replay(id)) } });
+      expect(asked.length).toBeGreaterThan(0);
+      expect(ahead).toEqual(processes === 1 ? [] : asked);
+    }
+  }, 120_000);
+
+  it("a replay thread that dies aborts the generation and leaves nothing", async () => {
+    const replays = new ReplayPool(2, {} as never, `data:text/javascript,${encodeURIComponent("export const createReplayService = () => ({ answer: () => process.exit(0), close: async () => undefined });")}`);
+    const backend = standIn();
+    const waiting = new Map<string, Promise<unknown>>();
+    const failed = await failureOf(
+      play("thread-dies", {
+        processes: 2,
+        max_attempts: 1,
+        backend: {
+          ...backend,
+          ahead: (ids) => {
+            for (const id of ids) {
+              const one = replays.replay({ battle_id: id } as never);
+              one.catch(() => undefined);
+              waiting.set(id, one);
+            }
+          },
+          replay: async (id) => (await waiting.get(id)) as never,
+        },
+      }),
+    );
+    expect(failed.message).toBe("a thread that replays the shadow's games ended");
+    expect(failed.summary.shadow).toEqual([]);
+    expect(files("thread-dies")).toEqual({});
+    await replays.close();
+  }, 60_000);
+
+  it("is a whole number of at least 1, and one for a generation played in shares", async () => {
+    for (const processes of [0, 1.5]) await expect(play(`parts-${processes}`, { processes })).rejects.toThrow("a whole number of at least 1");
+    await expect(playNativeGeneration({ check_processes: 2, shares: {}, audit: { mode: "full", digest: () => Promise.resolve("") }, options: { generation: 1, config, pool } } as never)).rejects.toThrow(/shares/);
   });
 });

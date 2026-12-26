@@ -1,4 +1,4 @@
-// The loop's `--parallel-checks` reaches the generation: the member it writes into the standing file is the one the play side reads.
+// The loop's `--parallel-checks` and `--check-processes` reach the generation: the members it writes into the standing file are the ones the play side reads.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { activeFormatSample, loadEngine, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
@@ -25,10 +25,12 @@ it("runs the two checks after the play at once when the standing file says so, a
   for (const name of ["PYTHON", "PYTHONPATH", "DATA"]) vi.stubEnv(`ARENEON_NINJASK_${name}`, "/nowhere");
   const state = { ledger: ledgerOf([{ count: 60, entities: entitiesOf(traceNamed("x")) }], poolHash(pool)), routing: { routing_format: 1, tier: "provisional", experiment_arm: false }, events: [], committed: [], journaled: [], last_committed: 0 };
   const run = nativeRunnerWith({ audit: () => ({ digest: () => Promise.resolve(""), close: () => Promise.resolve() }), wave_host: () => scriptedHost([]) as never });
-  for (const change of [{}, { parallel_checks: false }, { parallel_checks: true }]) {
+  for (const change of [{}, { parallel_checks: false }, { parallel_checks: true }, { check_processes: 3 }]) {
     const context = { engine, config, generation: 1, pair: { preview: "a".repeat(64), battle: "b".repeat(64) }, policy_id: `policy:${"c".repeat(64)}`, routed_policy_id: `policy:${"d".repeat(64)}`, client: {}, pool, out: "/nowhere", state: { ...state, ...change }, native_wave: {}, batch1: () => ({}) };
     await expect(run(context as never)).rejects.toThrow("only the input is wanted");
   }
-  expect(asked.map((input) => input.parallel_checks)).toEqual([false, false, true]);
+  expect(asked.map((input) => input.parallel_checks)).toEqual([false, false, true, false]);
+  // The number of parts of each check: 1 unless the standing file names another. Only then has the backend threads to give its replays to.
+  expect(asked.map((input) => input.check_processes)).toEqual([1, 1, 1, 3]);
   expect(asked.every((input) => input.rescore !== undefined)).toBe(true);
 }, 60_000);

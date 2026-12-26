@@ -914,6 +914,8 @@ class Loop:
             standing["writers"] = self.native.profile.writers
         if self.native.parallel_checks:
             standing["parallel_checks"] = True
+        if self.native.check_processes > 1:
+            standing["check_processes"] = self.native.check_processes
         if self.native.programs is not None:
             before = self._programs
             try:
@@ -941,6 +943,7 @@ class Loop:
             standing.get("writers", DEFAULT_WRITERS),
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
             self.native.units,
+            self.native.check_processes,
         )
 
     def _say_checkout_changed(self, when: str) -> None:

@@ -540,6 +540,12 @@ def test_the_two_checks_of_a_generation_run_at_once_only_when_asked(tmp_path: Pa
         assert st.checkpoint_step(asked).argv.count("--parallel-checks") == 1
 
 
+def test_the_checks_of_a_generation_are_divided_only_when_asked(tmp_path: Path) -> None:
+    assert "--check-processes" not in st.checkpoint_step(stage(tmp_path)).argv
+    argv = st.checkpoint_step(replace(stage(tmp_path), check_processes=3)).argv
+    assert argv[argv.index("--check-processes") + 1] == "3"
+
+
 def test_the_training_loop_is_never_started_as_an_unaudited_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1140,6 +1146,8 @@ def test_the_training_loop_is_watched_phase_by_phase(tmp_path: Path) -> None:
     assert facts["load_seconds"] == [{"validate": 1.0, "encode": 1.0}]
     assert facts["parallel_checks"] is False
     assert st.train(replace(made, parallel_checks=True), loop)["parallel_checks"] is True
+    assert facts["check_processes"] == 1
+    assert st.train(replace(made, check_processes=3), loop)["check_processes"] == 3
 
 
 def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
