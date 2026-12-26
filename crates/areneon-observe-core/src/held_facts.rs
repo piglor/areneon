@@ -1,5 +1,5 @@
 //! What each opposing Pokemon holds now, which ability is in force on it, and the item and ability its set was built
-//! with: the native twin of `packages/public-state/src/held-facts.ts` (`held-facts/1`), which defines every fact. One
+//! with: the native twin of `packages/public-state/src/held-facts.ts` (`held-facts/2`), which defines every fact. One
 //! player's own channel goes in line by line. `fixtures/held-facts/cases.json` holds the lines and the facts every
 //! implementation gives. One fact is not here, as in the Python twin: the moves of the set (`own_moves`) are the
 //! reducer's.
@@ -23,7 +23,7 @@ use crate::fixed::FixedVec;
 use crate::reducer::text::{Class, Fail, Id, Name, Res, Text, name_of, put, refuse, to_id};
 
 /// The format of the derivation, as the reference states it.
-pub const FORMAT: &str = "held-facts/1";
+pub const FORMAT: &str = "held-facts/2";
 /// Positions a side holds (`a` to `c`).
 pub const LETTERS: usize = 3;
 /// Names of the opposing side (the six, and the shown names an Illusion adds).
@@ -904,6 +904,10 @@ impl<'a> HeldFacts<'a> {
                 Class::OpponentSecret,
                 format_args!("held-facts: a |split| marker holds the other player's half"),
             );
+        }
+        // The blank line before the end of the turn: a Fling that failed has thrown nothing.
+        if line.kind.is_empty() {
+            self.flying = false;
         }
         let begins = ACTIONS.contains(&line.kind);
         if !(begins || line.kind.starts_with('-') || KINDS.contains(&line.kind)) {

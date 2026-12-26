@@ -23,7 +23,7 @@ from areneon_ml.reducer import BattleState, reduce_channel
 
 from tests.ml.model.support import TINY_ENCODER, game, observation
 
-from .support import FORMAT_DIR, VOCAB, leaks, unattributed, unrevealed_ids
+from .support import FORMAT_DIR, VOCAB, leaks, mega_abilities_shown, unattributed, unrevealed_ids
 
 BATTLE: dict[str, Any] = json.loads((FORMAT_DIR / "illusion" / "battle.json").read_text())
 PLAYERS = (("p1", "p2"), ("p2", "p1"))
@@ -83,7 +83,8 @@ def test_the_canary_holds_at_every_request_point(player: str, other: str) -> Non
         prefix = lines[:end]
         opponent = _reduce(player, prefix).to_dict()["opponent"]
         secrets = unrevealed_ids(BATTLE["teams"][other], "\n".join(prefix))
-        assert leaks(opponent, secrets) == [], (player, end)
+        megas = mega_abilities_shown(prefix, other)
+        assert leaks(opponent, secrets, None, megas) == [], (player, end)
         assert unattributed(opponent, prefix, other) == [], (player, end)
 
 

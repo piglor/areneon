@@ -70,6 +70,8 @@ export interface PublicSide {
   conditions: Record<string, number>;
   /** The engine's team sheet of this side, kept apart from what the battle reveals; absent in a closed format. */
   sheet?: PublicSheetMon[];
+  /** The roster says what each Pokemon's set holds, not what is on it now (`set-facts.ts`): the format it was derived with. */
+  set_facts?: string;
 }
 
 export interface PublicState {
@@ -311,6 +313,8 @@ export function worldFactsSha256(): string {
 }
 
 export * from "./history-facts.ts";
+export * from "./held-facts.ts";
+export * from "./set-facts.ts";
 
 /** The history-facts module's file path: its own file, so neither the reader's hash nor the world facts' hash moves with it. */
 export const HISTORY_FACTS_PATH = join(dirname(fileURLToPath(import.meta.url)), "history-facts.ts");

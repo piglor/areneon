@@ -367,7 +367,7 @@ describe("the privacy boundary of the sampler path", () => {
       void sampler.sample({ ...input, seed: "sodium,00" }, STREAM);
     };
     expect(neverRun).toBeTypeOf("function");
-    expectTypeOf<keyof WorldRequest>().toEqualTypeOf<"request" | "team" | "state" | "flags" | "facts">();
+    expectTypeOf<keyof WorldRequest>().toEqualTypeOf<"request" | "team" | "state" | "believed" | "flags" | "facts">();
     expectTypeOf<Parameters<WorldSamplePort["open"]>[0]>().toEqualTypeOf<{ readonly opponent: PublicSide; readonly flags: readonly PublicFlag[]; readonly trapping?: TrappingCheckPort | null }>();
     expectTypeOf<Parameters<WorldSource["draw"]>>().toEqualTypeOf<[stream: Uint8Array, index: number]>();
   });

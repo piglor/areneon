@@ -152,7 +152,7 @@ export function scoreSheets(setup: QualitySetup, game: OracleGame, out: SheetQua
       continue;
     }
     out.points[point] += 1;
-    const blocks = { belief: block, prior: base, "revealed-only": revealedOnlySheet(p.state.opponent, p.flags) };
+    const blocks = { belief: block, prior: base, "revealed-only": revealedOnlySheet(p.believed, p.flags) };
     for (const [i, mon] of p.state.opponent.roster.entries()) {
       const set = p.truth.team[i] as PokemonSet;
       const truth: Record<SheetField, (string | null)[]> = { item: [itemOf(set.item)], ability: [toId(set.ability)], nature: [toId(set.nature)], moves: set.moves.map(toId) };
