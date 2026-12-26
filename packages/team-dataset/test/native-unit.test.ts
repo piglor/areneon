@@ -28,7 +28,7 @@ interface Asked extends Partial<UnitInput> {
 /** What a unit is given for one share of two. */
 async function unit({ share = 0, order, replay, engine, ...change }: Asked = {}): Promise<{ input: UnitInput; task: UnitTask }> {
   const { order: made, share: asked, dir: _dir, standing, attempt: _attempt, ...rest } = await shareInput(join(dir, "none"), 2, share, standIn(engine), order === undefined ? {} : { order });
-  const task: UnitTask = { exchange: join(dir, "exchange"), order: made, share: asked, n: 0, standing: JSON.parse(JSON.stringify(standing)), worker_python: "python3", ...(replay === undefined ? {} : { replay }) };
+  const task: UnitTask = { exchange: join(dir, "exchange"), order: made, share: asked, n: 0, standing: JSON.parse(JSON.stringify(standing)), worker_python: "python3", refused_games: join(dir, "refused-games"), ...(replay === undefined ? {} : { replay }) };
   return { task, input: { ...rest, task, environment_path: join(dir, "inference-env.json"), service_environment: () => environment, service_started: () => true, scratch: join(dir, "scratch"), machine: () => environment, ...change } };
 }
 const exchange = () => localExchange(join(dir, "exchange"));

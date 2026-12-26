@@ -45,7 +45,8 @@ import { playGeneration } from "@areneon/showdown-bridge";
 import { jcs, type Json, phased, phasedAsync, type SheetBuild, startPhase, startWhole } from "@areneon/showdown-bridge";
 import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
-import { isHostFailure, RerouteError } from "./native-wave-host.ts";
+import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
+import { OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
@@ -152,7 +153,7 @@ export interface HostFailureSeen {
   message: string;
 }
 /** An attempt that a recomputed input ended: which comparison, game, seat and decisions. */
-export type AuditFailureSeen = { attempt: number } & AuditDifference;
+export type AuditFailureSeen = { attempt: number } & (AuditDifference | OfferedListError["seen"]);
 
 export interface NativeSummary {
   committed_attempt: number;
@@ -178,13 +179,15 @@ export interface NativeSummary {
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
   probe_rows: ProbeRowsSeen[];
   /** The games the native host could not build feature rows for (Showdown played them), and how many by the rule that failed. Absent when there was none. Outside every hash. */
-  rerouted?: { games: number[]; by_cause: Record<string, number> };
+  unfeatured?: { games: number[]; by_cause: Record<string, number> };
   /** What the committed attempt's batch-1 re-score saw (decisions, sampled, differing, tolerated, mismatches, ms); null when it ran none. Outside every hash. */
   rescore: RescoreSeen | null;
   /** The attempts whose native host crashed, hung or answered something invalid, with its own words; absent when none did. */
   host_failures?: HostFailureSeen[];
   /** The attempts that ended because a decision's recomputed input differs from the played one: the first seat found, by its place in the plan; absent when none did. */
   audit_failures?: AuditFailureSeen[];
+  /** The games Showdown played because the native engine offered a wrong list in them, by their place in the plan; absent when there was none. Each has its record in `refused-games/`. */
+  rerouted?: number[];
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   shadow: { attempt: number; battles: number; steps: number; reference_limit: number; count_mismatches: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
@@ -196,8 +199,8 @@ const truncationOf = (config: NativeGenerationInput["options"]["config"]): numbe
 
 const sha = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
 
-/** The rerouted games in order, and their number by cause (the causes sorted). */
-const reroutedCounts = (games: ReadonlyMap<number, string>): NonNullable<NativeSummary["rerouted"]> => ({
+/** The games without feature rows in order, and their number by cause (the causes sorted). */
+const unfeaturedCounts = (games: ReadonlyMap<number, string>): NonNullable<NativeSummary["unfeatured"]> => ({
   games: [...games.keys()].sort((a, b) => a - b),
   by_cause: Object.fromEntries([...new Set(games.values())].sort().map((cause) => [cause, [...games.values()].filter((why) => why === cause).length])),
 });
@@ -237,8 +240,6 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     return report;
   };
   const startEvents = input.standing.events.length;
-  // Games whose feature rows the native host could not build: an attempt plays them on Showdown from then on.
-  const rerouted = new Map<number, string>();
 
   const routing = nativeRouting(input);
   planEnded();
@@ -276,6 +277,14 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   let settleEnded = (): void => undefined;
   const hostFailures: HostFailureSeen[] = [];
   const auditFailures: AuditFailureSeen[] = [];
+  /** Games in which the native engine offered a wrong list, and games whose feature rows its host could not build: Showdown plays them from then on, in every attempt. */
+  const rerouted = new Set<number>();
+  /** Those of them without feature rows, each with the rule that failed. */
+  const unfeatured = new Map<number, string>();
+  /** Together the games sent to Showdown and the skipped ones are held to the cap of skipped games: more is a defect, not a rare game. */
+  const checkCap = (games: number): void => {
+    if (games > skipCap(plan.length)) throw new WaveSkipCapError("the attempt skipped games and sent games to Showdown: together more than the cap allows");
+  };
   const ports: GenerationPorts = {
     now: input.now,
     async play({ attempt, standing }): Promise<AttemptPlay> {
@@ -297,13 +306,15 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       early = undefined;
       if (input.shares !== undefined) {
         rmSync(priorsDir(out, attempt), { recursive: true, force: true });
-        const gathered = await gatherAttempt({ ...input, source: input.shares, attempt, standing, plan, dir, priors_dir: priorsDir(out, attempt), entities_of: routing.entities, audit: audit.mode === "sampled" ? { kind: "sampled", stride: audit.stride as number } : { kind: "full" } });
+        const gathered = await gatherAttempt({ ...input, source: input.shares, attempt, standing, plan, dir, priors_dir: priorsDir(out, attempt), refused_dir: join(out, REFUSED_GAMES), entities_of: routing.entities, audit: audit.mode === "sampled" ? { kind: "sampled", stride: audit.stride as number } : { kind: "full" } });
         if ("followUp" in gathered) return followUp(gathered.followUp);
         if ("differs" in gathered) {
           joined.differs = gathered.differs;
           return attemptPlay(natives.filter(({ id }) => gathered.differs.has(id)));
         }
         shared = joined.shares = gathered;
+        for (const game of gathered.rerouted) rerouted.add(game);
+        for (const [game, why] of gathered.unfeatured) unfeatured.set(game, why);
       }
       // With shares the stored order says how the tensors are audited, whoever wrote it.
       const audited = shared?.native?.audit;
@@ -343,25 +354,27 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
-        if (error instanceof NativeAuditError) {
+        if (error instanceof NativeAuditError || error instanceof OfferedListError) {
           auditFailures.push({ attempt, ...error.seen });
           return { ...attemptPlay([]), canary_failed: true };
-        }
-        // The same attempt again without the games it could not feature: play is a function of the plan, so no other game changes. More
-        // of them than an attempt may skip is a defect, not a rare game.
-        if (error instanceof RerouteError && rerouted.size + error.games.size <= skipCap(plan.length)) {
-          for (const [game, why] of error.games) rerouted.set(game, why);
-          backend.forget();
-          rmSync(dir, { recursive: true, force: true });
-          return ports.play({ generation, attempt, standing });
         }
         // The host crashed, hung or answered something invalid: nothing of the attempt is kept, and it is played again on Showdown (a `mode` event says so).
         if (isHostFailure(error)) {
           hostFailures.push({ attempt, message: error.message });
           return { ...attemptPlay([]), host_failed: true };
         }
+        // The same attempt again without the games that are Showdown's. What a game is does not depend on the others, so no other game changes.
+        if (error instanceof RerouteError) {
+          checkCap(rerouted.size + error.games.size + error.skipped);
+          for (const game of error.games) rerouted.add(game);
+          for (const [game, why] of error.unfeatured) unfeatured.set(game, why);
+          backend.forget();
+          rmSync(dir, { recursive: true, force: true });
+          return ports.play({ generation, attempt, standing });
+        }
         throw error;
       }
+      if (rerouted.size > 0) checkCap(rerouted.size + result.games.filter((row) => row.outcome === "skipped").length);
       try {
         // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
         const shadowed = natives.filter((g) => ended(g.id));
@@ -413,7 +426,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           const late = nextFollowUp(standing, generation, attempt, await storedFailures(input.shares, { run_key, generation, attempt }));
           if (late !== null) return followUp(late);
         }
-        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
+        state.set(attempt, { result, natives: shadowed, routed: [...routed].filter((game) => !rerouted.has(game)).length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
         return attemptPlay(shadowed);
       } finally {
         phased("play", "drop_spool", () => rmSync(spool, { recursive: true, force: true }));
@@ -496,9 +509,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       shadow: shadowSeen,
       probe_rows: rowsSeen,
       rescore: kept.rescore,
-      ...(rerouted.size === 0 ? {} : { rerouted: reroutedCounts(rerouted) }),
       ...(hostFailures.length === 0 ? {} : { host_failures: hostFailures }),
       ...(auditFailures.length === 0 ? {} : { audit_failures: auditFailures }),
+      ...(unfeatured.size === 0 ? {} : { unfeatured: unfeaturedCounts(unfeatured) }),
+      ...(rerouted.size === unfeatured.size ? {} : { rerouted: [...rerouted].filter((game) => !unfeatured.has(game)).sort((a, b) => a - b) }),
     },
   };
 }

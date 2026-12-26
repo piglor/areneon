@@ -2,7 +2,8 @@
 import type { GamePlan, NativeForfeit, NativeGameRecord, NativeSkip } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { WaveCounters } from "../src/native-wave-counters.ts";
-import { RerouteError, parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { RerouteError } from "../src/refused-games.ts";
+import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
 import { fakeWaveHost, recordFor, scriptedHost, stepsFor } from "./support/fake-wave-host.ts";
 import { requestOf, selfEntry, waveDefaults } from "./support/wave-pool.ts";
 
@@ -298,8 +299,9 @@ describe("a game the host skipped for a reader capacity refusal", () => {
     const unfeatured = (index: number, detail: string): WaveEvent => ({ kind: "skipped", skipped: { plan_index: (plan[index] as GamePlan).game, cause: "feature_rows", detail } });
     const failed = await collect(scriptedHost([unfeatured(1, "a rule"), played(2), unfeatured(0, "another"), done(3)]), plan).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(RerouteError);
-    expect([...(failed as RerouteError).games]).toEqual([[11, "a rule"], [10, "another"]]);
-    expect((failed as RerouteError).message).toContain("2 games: a rule");
+    expect([...(failed as RerouteError).games]).toEqual([11, 10]);
+    expect([...(failed as RerouteError).unfeatured]).toEqual([[11, "a rule"], [10, "another"]]);
+    expect((failed as RerouteError).message).toContain("in 2 games: Showdown plays them (a rule)");
     // The plan's rules hold for it too, and its line is exactly these members.
     await expect(collect(scriptedHost([played(0), played(2), unfeatured(1, "x"), unfeatured(1, "x"), done(3)]), plan)).rejects.toThrow(/twice/);
     for (const bad of [{ plan_index: 1, cause: "feature_rows" }, { plan_index: -1, cause: "feature_rows", detail: "x" }, { plan_index: 1, cause: "feature_rows", detail: 1 }, { plan_index: 1, cause: "reader_capacity", detail: "x" }]) expect(() => parseWaveEvent({ kind: "skipped", skipped: bad })).toThrow(WaveHostError);

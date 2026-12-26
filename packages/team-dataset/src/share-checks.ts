@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LEVEL_2_RULE, shadowSize } from "@areneon/differential";
+import { readRefusedGame, type RefusedGameRecord } from "./refused-games.ts";
 import { gamesOfShare, jcs, type Json, readShareManifest, type ShareManifest, type ShareOrder, shareOrderHash } from "@areneon/showdown-bridge";
 
 const RULES = {
@@ -33,6 +34,8 @@ const RULES = {
   "audit-incomplete": "the audit did not compare what the order asks for",
   "audit-difference": "the audit found a difference",
   "extra-audit-difference": "an audit beyond the order found a difference",
+  "refused-game-foreign": "it holds the record of a refused game that is not one of its games",
+  "unfeatured-game-foreign": "it names a game without feature rows that is not one of its native games",
   "shadow-not-as-ordered": "the shadow did not look at the games the order asks for",
   "shadow-difference": "the shadow found a difference",
   "file-missing": "a listed file is missing",
@@ -117,8 +120,9 @@ export async function checkShare(value: unknown, input: ShareCheck): Promise<Sha
   refuseUnless(same(manifest.environment.processor, input.environment.processor), "other-processor");
   refuseUnless(same(comparedEnvironment(manifest.environment), comparedEnvironment(input.environment)), "other-environment");
   checkGames(manifest, gamesOfShare(order, share));
-  checkOutcome(manifest, order, input.own, input.differing === true);
+  checkDifferences(manifest);
   await checkFiles(manifest.parts, input.dir);
+  checkOutcome(manifest, order, input.own, reroutedGames(manifest, order, input.own, input.dir), input.differing === true);
   return manifest;
 }
 
@@ -133,12 +137,67 @@ function checkGames({ games }: ShareManifest, asked: readonly number[]): void {
   refuseUnless(listed.length === mine.size, "game-missing");
 }
 
-function checkOutcome({ games, play }: ShareManifest, order: ShareOrder, own: OwnOrder, differing: boolean): void {
+/** An audit that found a difference is told before anything that is wrong with the files: it ends native play. */
+function checkDifferences({ play }: ShareManifest): void {
+  if (play.kind !== "native") return;
+  refuseUnless(play.audit.mismatched === 0, "audit-difference");
+  refuseUnless((play.extra_audit?.mismatched ?? 0) === 0, "extra-audit-difference");
+}
+
+/** The format of the record of a refused game, a file of a share. */
+export const REFUSED_GAME_FORMAT = "refused-game/1";
+
+/** The format of the list of the games without feature rows, a file of a share. */
+export const UNFEATURED_GAMES_FORMAT = "unfeatured-games/1";
+
+const nativeOf = (order: ShareOrder, own: OwnOrder): ReadonlySet<number> => new Set(order.play.kind === "native" && own.play.kind === "native" ? own.play.native_games : []);
+
+/** The games of a share that Showdown played because the native host could not build their feature rows, each with the rule that failed. */
+export function unfeaturedGames({ parts, games }: Pick<ShareManifest, "parts" | "games">, order: ShareOrder, own: OwnOrder, dir: string): Map<number, string> {
+  const native = nativeOf(order, own);
+  const listed = new Set([...games.played, ...games.forfeited, ...games.skipped]);
+  const unfeatured = new Map<number, string>();
+  for (const { format, path } of parts) {
+    if (format !== UNFEATURED_GAMES_FORMAT) continue;
+    for (const line of lines(readFileSync(join(dir, path), "utf8"))) {
+      const { game, why, ...more } = JSON.parse(line) as { game?: unknown; why?: unknown };
+      refuseUnless(typeof game === "number" && typeof why === "string" && Object.keys(more).length === 0 && native.has(game) && listed.has(game) && !unfeatured.has(game), "unfeatured-game-foreign");
+      unfeatured.set(game as number, why as string);
+    }
+  }
+  return unfeatured;
+}
+
+/**
+ * The games of a share that the routing gives to the native engine and Showdown played: the host could not build their feature rows, or the native engine offered
+ * a wrong list in them. Each of the latter has its record in the share, and a record that is not of this play is refused.
+ */
+export function reroutedGames({ parts, games }: Pick<ShareManifest, "parts" | "games">, order: ShareOrder, own: OwnOrder, dir: string): Set<number> {
+  const native = nativeOf(order, own);
+  const listed = new Set([...games.played, ...games.forfeited, ...games.skipped]);
+  const rerouted = new Set(unfeaturedGames({ parts, games }, order, own, dir).keys());
+  for (const { format, path } of parts) {
+    if (format !== REFUSED_GAME_FORMAT) continue;
+    let record: RefusedGameRecord | undefined;
+    try {
+      record = readRefusedGame(readFileSync(join(dir, path), "utf8"));
+    } catch {
+      throw new ShareRefusedError("refused-game-foreign");
+    }
+    const { game, cause } = record;
+    const mine = record.run_key === order.run_key && record.generation === order.generation && record.attempt === order.attempt && order.play.kind === "native" && record.backend_commit === order.play.backend_commit;
+    // A share with a list of another cause has failed, and never comes here.
+    refuseUnless(mine && native.has(game) && listed.has(game) && cause !== "other_list" && (cause === "candidate_list" || games.skipped.includes(game)), "refused-game-foreign");
+    if (cause === "candidate_list") rerouted.add(game);
+  }
+  return rerouted;
+}
+
+function checkOutcome({ games, play }: ShareManifest, order: ShareOrder, own: OwnOrder, rerouted: ReadonlySet<number>, differing: boolean): void {
   if (play.kind !== "native" || order.play.kind !== "native" || own.play.kind !== "native") return;
-  const { audit, extra_audit: extra, shadow } = play;
-  refuseUnless(audit.mismatched === 0, "audit-difference");
-  refuseUnless(extra === undefined || extra.mismatched === 0, "extra-audit-difference");
-  const played = new Set(games.played);
+  const { audit, shadow } = play;
+  // Showdown's games have no tensor to compare and nothing to replay.
+  const played = new Set(games.played.filter((game) => !rerouted.has(game)));
   const setting = order.play.audit;
   if (setting.kind === "full") refuseUnless(audit.checked === audit.eligible, "audit-incomplete");
   // How many decisions a sampled game has is not in the manifest, but it has some.
@@ -154,6 +213,8 @@ const FORMATS: Record<string, { records: (text: string) => string[]; labelled: (
   "episode/1": { records: (text) => [text], labelled: (record) => record.data_class === "synthetic" },
   // The first line, and only that, is the header.
   [SPOOL]: { records: lines, labelled: (record, at) => (at === 0 ? record.format === SPOOL : record.observation?.data_class === "synthetic") },
+  [REFUSED_GAME_FORMAT]: { records: (text) => [text], labelled: (record) => record.data_class === "synthetic" },
+  [UNFEATURED_GAMES_FORMAT]: { records: lines, labelled: () => true }, // plan places and the words of a rule
   "game-rows/1": { records: lines, labelled: () => true }, // seeds, policy ids and results: no team, no label
   "written-seats/1": { records: lines, labelled: () => true }, // hashes, request numbers and counts
   "shadow-evidence/1": { records: lines, labelled: () => true }, // counts by species, move, item and ability of synthetic teams

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { AdmissionError, addItem, admissionHash, readBackendAdmission, admissionLines, buildLedger, freshSeed, MIN_FRESH_ITEMS, newTally } from "@areneon/differential";
 import { actorRule, batchRunnerOf, type NativeProbeBackend, PINNED_NINJASK_COMMIT, featureSetup, loadEngine, type PolicyClient, readTrainingRunConfig, trainingTeamPool } from "@areneon/showdown-bridge";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { resumeStanding } from "@areneon/native-engine-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { poolHash } from "../src/differential-battle.ts";
@@ -17,7 +18,7 @@ import { requestOf, selfEntry } from "./support/wave-pool.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
-import { forgetRoot, readRootOnce, unitDevices, unitsHost, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { forgetRoot, keeper, readRootOnce, unitDevices, unitsHost, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
 import { activeFormatSample, battleBackendOf, type ShareOrder } from "@areneon/showdown-bridge";
 import { ownNativeOrder } from "../src/native-share.ts";
 import type { PlayUnits, UnitsGeneration } from "../src/native-units.ts";
@@ -320,6 +321,35 @@ describe("the native probe router in the native generation runner (M-B PC)", () 
   });
 });
 
+describe("keeping a refused game", () => {
+  it("names the run, the seats and the worker program that played", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "areneon-keeper-"));
+    dirs.push(dir);
+    const program = join(dir, "worker");
+    writeFileSync(program, "the program");
+    const said: string[] = [];
+    const files: string[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((text) => (said.push(String(text)), true));
+    const base = context(withBackend, dir);
+    const seen = { game: 4, cause: "refused_choice" as const, at: [{ player: "p1" as const, turn: 0, request_seq: 1, native: ["team 1"], choice: "team 1" }], choices: [] };
+    const kept = async (name: string, env: Record<string, string>, change: object = {}): Promise<Record<string, unknown>> => {
+      await keeper(base, "e".repeat(40), join(dir, name), env, (file) => void files.push(file))(seen, { ...selfEntry(4, { p1: 0, p2: 1 }), ...change } as never, 2);
+      return JSON.parse(readFileSync(join(dir, name, readdirSync(join(dir, name))[0] as string), "utf8")) as Record<string, unknown>;
+    };
+    try {
+      const module_sha256 = createHash("sha256").update("the program").digest("hex");
+      expect(await kept("self", { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["service", "--worker-bin", program]) })).toMatchObject({ run_key: withBackend.seeds.run_key, generation: 1, attempt: 2, game: 4, backend_commit: "e".repeat(40), networks: { preview: PAIR.preview, battle: PAIR.battle }, seats: { p1: base.policy_id, p2: base.policy_id }, format_id: withBackend.format_id, module_sha256, team_hashes: { p1: base.pool.hashes[0], p2: base.pool.hashes[1] } });
+      const baseline = await kept("baseline", { ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["service", `--worker-bin=${program}`]) }, { opponent: { actor: "random-legal", policy_id: "random-legal@v1" }, policy_seat: "p2" });
+      expect(baseline).toMatchObject({ seats: { p1: "random-legal@v1", p2: base.policy_id }, module_sha256 });
+      expect(await kept("in-process", {})).toMatchObject({ module_sha256: null });
+      expect(files).toEqual(["self", "baseline", "in-process"].map((name) => join(dir, name, readdirSync(join(dir, name))[0] as string)));
+      expect(said.filter((line) => line.startsWith("ALERT native play: refused_choice in generation 1, attempt 2, game 4, p1"))).toHaveLength(3);
+    } finally {
+      stderr.mockRestore();
+    }
+  }, 60_000);
+});
+
 describe("the native wave runner (ADR-032 L5a)", () => {
   const ok = { ARENEON_NINJASK_PYTHON: "python3", ARENEON_NINJASK_PYTHONPATH: "/nowhere", ARENEON_NINJASK_DATA: "/nowhere" };
   const stub = (env: Record<string, string> = ok): void => Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
@@ -384,7 +414,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
       const order = { schema_version: 1, data_class: "synthetic", ...own, shares: 2, play: kind === "showdown" ? { kind } : { ...native, audit: { kind: "full" }, shadow_games: [] } } as ShareOrder;
       const exchange = join(home, name);
       const out = join(home, `${name}-out`);
-      const unit = { exchange, order, share: 1, n: 0, standing: kind === "showdown" ? { ...standing, mode: "showdown" } : standing, worker_python: python };
+      const unit = { exchange, order, share: 1, n: 0, standing: kind === "showdown" ? { ...standing, mode: "showdown" } : standing, worker_python: python, refused_games: join(exchange, "refused-games") };
       const ran = await nativeRunnerWith({ audit: auditPort(), wave_host: () => ({ ...fakeHost(), environment: () => environment }) })({ ...base, ...context, out, state: { unit, last_committed: 0, writers: 1 } } as never);
       return { order, found: localExchange(exchange).finished(order), ran };
     };

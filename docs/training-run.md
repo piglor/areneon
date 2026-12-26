@@ -58,6 +58,21 @@ generation, 8 games in parallel). Copy it, then change:
 
 The config is hashed as a whole, so a change is a new run.
 
+**The learning rate of a Regulation M-D run.** That file learns at 300 (millionths). New Regulation M-D networks of this size
+collapsed at 300, so the watchdog refuses to start one at 300 or more, a rising schedule's last value included
+(`config/experiments/collapsed-learning-rates.json`). `python -m areneon_ml.loop run` without the watchdog does not check this.
+
+**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it, and what is still
+open. `open` prints the open points. `write` makes the run config, the watchdog's limits and a record of what they were made of
+in `.tmp/production/`; it refuses while anything is open. `scripts/start_run.py` starts a run of that name only from this
+config, with `--limits` naming these limits (no field may differ), and only while the declaration is unchanged. A machine that
+plays the run needs the declaration (it is in the checkout) and `.tmp/production/record-<run_key>.json`:
+
+```bash
+.venv/bin/python -m scripts.production_run open config/production/gen9championsvgc2026regmd.v1.json
+.venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
+```
+
 **The damage-aware baseline as a training opponent.** `generation.baseline_games`
 may list `{"actor": "damage-aware", "policy_id": "damage-aware@v1", "games": N}`
 beside `random-legal` and `actor-rule` (ADR-018); `"policy_id": "damage-aware@v3"` plays the corrected
@@ -2143,7 +2158,7 @@ export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/package
 ```
 
    A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
-   A run whose encoder reads `candidate_features` needs two things. Its config names the probe's ledger: a `probe-native` entry after the battle entry in `generation.backends`, with the admission hash of a ledger committed under `config/backends`. And its service command needs `"--features-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-features-config.ts --config <config> --ninjask-data <repo>/.tmp/ninjask/data --out <file>`. The run is refused before its first game when the file is missing or was written for another config or checkout. `--pinned-processes N` (default 1) sets how many Showdown probe processes each worker may start; it changes the speed, never a row. A game whose rows a worker cannot build is played on Showdown instead: the attempt starts again without it, and the generation's native summary lists it under `rerouted`, with the number of games by cause. More than one game in a hundred is treated as a defect and fails the attempt.
+   A run whose encoder reads `candidate_features` needs two things. Its config names the probe's ledger: a `probe-native` entry after the battle entry in `generation.backends`, with the admission hash of a ledger committed under `config/backends`. And its service command needs `"--features-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-features-config.ts --config <config> --ninjask-data <repo>/.tmp/ninjask/data --out <file>`. The run is refused before its first game when the file is missing or was written for another config or checkout. `--pinned-processes N` (default 1) sets how many Showdown probe processes each worker may start; it changes the speed, never a row. A game whose rows a worker cannot build is played on Showdown instead: the attempt starts again without it, and the generation's native summary lists it under `unfeatured`, with the number of games by cause. These games, the games sent to Showdown for a wrong list and the skipped games together may be at most one in a hundred of the plan; more is treated as a defect and fails the attempt.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 

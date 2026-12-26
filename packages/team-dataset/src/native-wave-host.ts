@@ -20,6 +20,7 @@ import { type Actor, declareReadsLegal, type Engine, type GamePlan, loadEngine, 
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
 import { forcedListsOk, type RecordWithLists, type RefusedGame, refusedGameOk } from "./offered-lists.ts";
+import { compareLists, OfferedListError, refusedChoice, RefusedGameError, RerouteError, type SeenGame } from "./refused-games.ts";
 import { buildWaveRequest, SEAT_DAMAGE_AWARE, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
 import type { ReplayPool } from "./native-wave-pool.ts";
 
@@ -29,16 +30,6 @@ export class WaveHostError extends Error {
 
 /** The cause of a game the host gave up because its feature rows could not be built. */
 export const SKIP_FEATURE_ROWS = "feature_rows";
-
-/** An attempt whose host could not build the feature rows of these games (with the rule that failed for each): they are Showdown's to play. */
-export class RerouteError extends WaveHostError {
-  override name = "RerouteError";
-  readonly games: ReadonlyMap<number, string>;
-  constructor(games: ReadonlyMap<number, string>) {
-    super(`the wave host could not build the feature rows of ${games.size} games: ${[...games.values()][0]}`);
-    this.games = games;
-  }
-}
 
 /** The host answered well and skipped more games than an attempt may: a defect to look at, not a host that failed. */
 export class WaveSkipCapError extends WaveHostError {
@@ -119,7 +110,7 @@ export class WaveStartError extends WaveHostError {
  * Whether an attempt ended because a host that had started crashed, hung or answered something invalid: it is played again on Showdown. Not so for too many
  * skipped games, a rule of its own, and for a host that never started, which must not turn into a slow run.
  */
-export const isHostFailure = (error: unknown): error is WaveHostError => error instanceof WaveHostError && !(error instanceof WaveSkipCapError) && !(error instanceof RerouteError) && !(error instanceof WaveStartError);
+export const isHostFailure = (error: unknown): error is WaveHostError => error instanceof WaveHostError && !(error instanceof WaveSkipCapError) && !(error instanceof WaveStartError);
 
 /**
  * A host's answer. A host has started when it said something, or wrote what it runs on: the hosts and the game workers write `inference-env.json` after the checks of
@@ -212,6 +203,11 @@ export interface WaveBackendOptions {
   yields?: boolean;
   /** Threads that replay the shadow's games beside each other (`ahead`). Absent: this thread replays each when the shadow asks for it. The replays are the same. */
   replays?: Pick<ReplayPool, "warm" | "replay" | "close">;
+  /**
+   * Keeps the record of a game that may not go on as the native engine played it (`refused-games.ts`). It has ended when the record is on disk; one that
+   * fails ends the attempt. Absent, a game with a wrong list ends the attempt, and a skipped game leaves no record.
+   */
+  keep?: (seen: SeenGame, entry: GamePlan, attempt: number) => Promise<unknown>;
   /** Test seam: a microsecond clock. */
   now_us?: () => number;
 }
@@ -402,7 +398,9 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       }
       const ready = new Map<number, { record: NativeGameRecord; steps?: BattleStepOutput[] } | { forfeit: NativeForfeit } | { skip: NativeSkip }>();
       let skips = 0;
-      const rerouted = new Map<number, string>();
+      const rerouted = new Set<number>();
+      const unfeatured = new Map<number, string>();
+      let wrong: OfferedListError | undefined;
       const seen = new Set<number>();
       let handed = 0;
       let done = false;
@@ -430,13 +428,18 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           take(event.forfeit.plan_index, "forfeit");
           ready.set(event.forfeit.plan_index, { forfeit: event.forfeit });
         } else if (event.kind === "skipped") {
-          take(event.skipped.plan_index, "skip");
+          const entry = take(event.skipped.plan_index, "skip");
+          if (event.skipped.cause === SKIP_REFUSED_CHOICE && options.keep !== undefined) {
+            if (event.skipped.refused === undefined) throw new RefusedGameError("the wave host handed over nothing of a game whose choice was refused: there is nothing to keep");
+            await options.keep(refusedChoice(entry.game, event.skipped.refused), entry, ctx.attempt);
+          }
           // A skipped game's damage-aware seat has no report to wait for.
           const seats = (request.entries.find((e) => e.game === event.skipped.plan_index) as WaveRequest["entries"][number]).seats;
           options.counters?.skipSeats((seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0));
           // The attempt ends when the host has named every such game: its games are routed again without them.
           if (event.skipped.cause === SKIP_FEATURE_ROWS) {
-            rerouted.set(event.skipped.plan_index, event.skipped.detail);
+            rerouted.add(event.skipped.plan_index);
+            unfeatured.set(event.skipped.plan_index, event.skipped.detail);
             continue;
           }
           // The host holds its own share to the cap; the generation's cap is held here, over all the hosts' shares.
@@ -447,6 +450,15 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           const entry = take(record.plan_index, "record");
           if (record.attempt !== ctx.attempt || record.ledger_hash !== ctx.ledger_hash) throw new WaveHostError("the wave host sent a record of another attempt or ledger");
           if (record.seed !== entry.seed || record.team_indices.p1 !== entry.teams.p1 || record.team_indices.p2 !== entry.teams.p2) throw new WaveHostError("the wave host sent a record that is not its plan entry's game");
+          const found = compareLists(record);
+          if (found !== null) {
+            if (options.keep === undefined) throw new RefusedGameError("the native engine offered a wrong list, and there is no place to keep the game");
+            await options.keep({ game: entry.game, ...found }, entry, ctx.attempt);
+            // The attempt ends when the host has named every such game: one replay is enough for all of them.
+            if (found.cause === "other_list") wrong ??= new OfferedListError(entry.game, found.at);
+            else rerouted.add(entry.game);
+            continue;
+          }
           ready.set(record.plan_index, { record, ...(event.steps === undefined ? {} : { steps: event.steps }) });
         }
         // Handed on as it comes, not in plan order: a long game would hold back the writing of every game after it.
@@ -468,7 +480,8 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         }
       }
       if (!done) throw new WaveHostError("the wave host's answer ended without its done line");
-      if (rerouted.size > 0) throw new RerouteError(rerouted);
+      if (wrong !== undefined) throw wrong;
+      if (rerouted.size > 0) throw new RerouteError(rerouted, skips, unfeatured);
       // The games are played: the threads load while the last ones are written.
       options.replays?.warm();
       if (handed !== entries.length) throw new WaveHostError("the wave host finished without all of the attempt's games");
