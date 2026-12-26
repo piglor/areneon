@@ -1,3 +1,4 @@
+/* eslint-disable */
 // The reference of the native closed-regime block at each request of a channel (the loop crate, `SeatRows::belief_sheet`): the
 // TypeScript belief and `opponentSheet` over the shared reader's state at every request of the first closed-regime battles, both
 // seats. Every request has the SHA-256 of the block's JCS. A move request's block reads the own request's trapping flags through the
@@ -42,7 +43,7 @@ const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", 
 const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash, shown_species: shownSpecies(FORMAT) };
 const PRIOR_NAME = basename(closedSheetFiles(root, FORMAT).generator_prior_file);
 const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
-const CONFIG_NAME = "belief.v1.json";
+const CONFIG_NAME = "belief.v2.json";
 const config = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, CONFIG_NAME), "utf8")) as BeliefConfig;
 const BLOCK_HASH = "d".repeat(64);
 
@@ -88,6 +89,22 @@ function sweep(check: NonNullable<ReturnType<typeof createTrappingCheck>>): Reco
   return shows;
 }
 
+const copied = { requests: 0, blocks: 0, games: new Set<string>() };
+/** The foes without the moves they used while they were transformed (the shared reader counts them as their own once the transformation is over). */
+function own_moves(read: any, lines: readonly string[], player: string): { opponent: any; read: any } {
+  const side = player === "p1" ? "p2" : "p1", on = new Set<string>(), before = new Map<string, Set<string>>(), took = new Map<string, Set<string>>();
+  const id = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+  for (const text of lines) {
+    const [, kind = "", who = "", what = ""] = text.split("|"); if (!who.startsWith(side)) continue; const name = who.slice(who.indexOf(": ") + 2);
+    if (kind === "-transform") on.add(name); if (kind === "switch" || kind === "drag" || kind === "faint") on.delete(name);
+    if (kind !== "move" || text.includes("|[from]")) continue; const to = on.has(name) ? took : before; if (!to.has(name)) to.set(name, new Set()); to.get(name)!.add(id(what));
+  }
+  const wrong = (mon: any, move: string) => took.get(mon.name)?.has(move) === true && !before.get(mon.name)?.has(move) && !mon.volatiles.includes("transform");
+  if (!read.roster.some((mon: any) => mon.moves_revealed.some((move: string) => wrong(mon, move)))) return { opponent: read, read };
+  copied.requests++;
+  return { opponent: { ...read, roster: read.roster.map((mon: any) => ({ ...mon, moves_revealed: mon.moves_revealed.filter((move: string) => !wrong(mon, move)) })) }, read };
+}
+
 function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: string; outcomes: Outcome[] } {
   const lines = file.channels[player].lines;
   const outcomes: Outcome[] = [];
@@ -96,7 +113,7 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
     const run = interpretChannel(player, lines.slice(0, line + 1));
     const frame = run.frames[run.frames.length - 1];
     if (frame === undefined || frame.kind !== "request") throw new Error("the channel does not end in a request");
-    const opponent = frame.state.opponent;
+    const { opponent, read } = own_moves(frame.state.opponent, lines.slice(0, line + 1), player);
     const request = JSON.parse(text.slice("|request|".length));
     const check = createTrappingCheck(context, { request, team: file.teams[player] as PokemonSet[], state: frame.state });
     const trap: TrapRecord | null = check === null ? null : { observed: check.observed, shows: {} };
@@ -120,6 +137,10 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
     try {
       const block = opponentSheet(belief({ prior, vocabulary, config, opponent, flags: run.flags, trapping }), opponent, BLOCK_HASH, SHEET_K);
       outcomes.push({ line, sha256: digest(block), refusal: null, trap });
+      if (read !== opponent) {
+        let before: string; try { before = digest(opponentSheet(belief({ prior, vocabulary, config, opponent: read, flags: run.flags, trapping }), read, BLOCK_HASH, SHEET_K)); } catch { before = "refused"; }
+        if (before !== digest(block)) { copied.blocks++; copied.games.add(file.id); }
+      }
     } catch (error) {
       const code = sheetRefusalOf(error);
       if (code === null) throw error;
@@ -170,5 +191,5 @@ for (let i = SHARD; i < COUNT && (Date.now() - T0) / 1000 < SECONDS; i += OF) {
   stats.battles++;
 }
 writeFileSync(OUT, JSON.stringify({ prior: PRIOR_NAME, config: CONFIG_NAME, block_hash: BLOCK_HASH, battles, sweeps }));
-console.log("END reference", JSON.stringify({ ...stats, taggers: [TAGGERS.length, TAGGERS_THAT_CHANGE.length, MEGAS.length], traps: [...traps], own_states: own.size, sweeps: sweeps.length, seconds: Math.round((Date.now() - T0) / 1000) }));
+console.log("END reference", JSON.stringify({ ...stats, config: CONFIG_NAME, copied: { requests: copied.requests, blocks: copied.blocks, games: [...copied.games] }, taggers: [TAGGERS.length, TAGGERS_THAT_CHANGE.length, MEGAS.length], traps: [...traps], own_states: own.size, sweeps: sweeps.length, seconds: Math.round((Date.now() - T0) / 1000) }));
 process.exit(0);
