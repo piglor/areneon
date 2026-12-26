@@ -78,8 +78,10 @@ jobs:
           jq -e '[.steps[].units[]] | length == 5 and all(.[]; .decisions > 0 and .wall_ms > 0 and .cpu_ms > 0 and .shadow_games > 0
             and .audit_checked > 0 and .audit_eligible > 0 and (.role_cpu_ms | length) > 0 and .check.queries > 0
             and .check.batching != null and .window[1] > .window[0] and .play_thread_busy_percent > 0)' first.json
-          # the phases of the other processes were seen in both generations
-          jq -e '[.steps[].units[].all_phases[]] | length == 10 and all(.[]; .["standing/build"] > 0 and .["service/gate_probe"] > 0)' first.json
+          # The phases of the other processes were seen in both generations. The standing build of the second one takes a quarter of a
+          # second right after the end of the first, and the log is read twice a second: it can be counted with the first.
+          jq -e '[.steps[].units[].all_phases[]] | length == 10 and all(.[]; .["service/gate_probe"] > 0)' first.json
+          jq -e '[.steps[].units[].all_phases.cold] | length == 5 and all(.[]; .["standing/build"] > 0)' first.json
           # without a GPU the memory is not read, but both orders give the same answers and the largest batches go first
           jq -e '.service_memory.reading | .same_answers and .largest_first and .two_fit == null' first.json
           # the service's full start check was seen, and in its first generation, not in the measured one
