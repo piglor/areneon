@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createSetLegality, type RoleSetTable, readRoleSetTable, readUsagePrior } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { beliefView } from "../src/search-worlds.ts";
-import { interpretChannel } from "../../public-state/src/index.ts";
+import { interpretChannel, setFactsSide } from "../../public-state/src/index.ts";
 import { BeliefError, belief, createSampler, type OpponentBelief, type WorldSet } from "../../opponent-model/src/index.ts";
 import { generatorSpreadSampler } from "../src/spread-sampler.ts";
 import { config, engine, FORMAT, table, vocabulary } from "./support.ts";
@@ -27,7 +27,8 @@ const names = new Map(table.species.map((s) => [s.id, s.name]));
 const header = ["|gametype|doubles", "|player|p1|Alice|", "|player|p2|Bob|", "|clearpoke", ...PREVIEW.map((id) => `|poke|p2|${names.get(id)}, L50, M|`)];
 const opponentOf = (extra: string[] = []) => {
   const run = interpretChannel("p1", [...header, ...extra]);
-  return { opponent: (run.frames[run.frames.length - 1] as NonNullable<(typeof run.frames)[number]>).state.opponent, flags: run.flags };
+  const read = (run.frames[run.frames.length - 1] as NonNullable<(typeof run.frames)[number]>).state.opponent;
+  return { opponent: setFactsSide("p1", [...header, ...extra], read), flags: run.flags };
 };
 const base = opponentOf();
 const beliefOf = (o = base): OpponentBelief => belief({ prior, vocabulary: view, config: beliefConfig, opponent: o.opponent, flags: o.flags });

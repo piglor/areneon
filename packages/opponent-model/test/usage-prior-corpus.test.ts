@@ -55,7 +55,7 @@ describe("the committed usage priors on the committed corpora", () => {
     const codes: Record<string, number> = {};
     for (const p of refusedRosters.values()) {
       try {
-        belief({ prior: second, vocabulary: realVocabulary, config: hiding, opponent: p.state.opponent, flags: p.flags });
+        belief({ prior: second, vocabulary: realVocabulary, config: hiding, opponent: p.believed, flags: p.flags });
         codes.answered = (codes.answered ?? 0) + 1;
       } catch (e) {
         if (!(e instanceof BeliefError)) throw e;

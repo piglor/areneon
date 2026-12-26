@@ -6,7 +6,9 @@
 //
 // The same is recorded for the scripted opponent (`damage-aware`): the identity of every record version, and what v1 and v3 ask, are answered
 // and choose in whole games. And all of it twice: for the active regulation on the pinned engine, and for Regulation M-C on the frozen engine
-// its runs were played on (`make sample-engine`), whose records must stay what they are.
+// its runs were played on (`make sample-engine`), whose records must stay what they are. What reads the opponent belief (`probe-damage/3`,
+// `probe-damage-belief/1`, the scripted opponent's v2) moves with `BELIEF_FORMAT` and with nothing else: make the record again then, and hold
+// that the rest of it is unchanged.
 //
 // Usage: node packages/team-dataset/scripts/feature-set-bytes.ts [<format>] > fixtures/mechanics/<format>/feature-set-bytes.json
 import { readFileSync } from "node:fs";
