@@ -188,11 +188,17 @@ meanwhile, and check afterwards that it is disconnected.
   counts every pass over a decision.
 - `regimes` and `policy_requests`, in each native run: the setting it was recorded with (`apart` or `together`) and the
   batches its workers sent in each generation.
+- `rescore`, in each native run, in `learner` and, for the extra run with more threads, in `more_threads_rescore`: what the
+  re-score of each generation saw. It scores a sample of the decisions again, one at a time. `decisions` are all of the
+  generation's, `sampled` those scored again, `differing` those that took another action, `max_prior_diff_ppm` the largest
+  difference of a probability and `bound_ppm` its limit, both in parts per million, and `ms` the time.
 - `sheets`, in each run: games per generation with open and with closed team sheets. Their processor time cannot be told
   apart, because one process plays both.
 - `machines`: processor, vCPUs, main memory in all and available at the start, GPU, driver; `runs`: every generation's counts and the machine's stolen time
   (`steal_permille`) and GPU use during the run (`gpu`: mean and highest percent, highest memory);
-  `void`: runs that were played again, with the reason.
+  `void`: runs that were played again, with the reason; `void_attempts`: of each generation of such a run, the attempts that
+  were played, whether a safety check of the games (`canary_failed`), the native host (`host_failed`) or the check against
+  Showdown (`shadow_differences`) failed, and why the run left native play (`left_native`).
 - `encoder_options`: what the network reads besides the public model's inputs.
 - `pins`: the commits of the native module, the native engine and Showdown, the ledger, and the engine table that was
   used.
