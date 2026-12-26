@@ -514,8 +514,8 @@ fn a_finished_game_hands_over_the_list_of_each_forced_switch_and_nothing_else_ch
             choice.choice = choice.choice.replace("pass, switch", "move");
         }
     }
-    let mut plain = host(&plan, 5, &cfg);
-    let wanted = run_with_policy(&mut plain, &mut NullPolicy).unwrap();
+    let mut ordinary = host(&plan, 5, &cfg);
+    let wanted = run_with_policy(&mut ordinary, &mut NullPolicy).unwrap();
     assert_eq!(bytes(&records), bytes(&wanted));
 }
 
