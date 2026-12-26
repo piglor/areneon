@@ -335,7 +335,7 @@
           "hp_den": 100,
           "hp_fraction": 0.7,
           "hp_num": 70,
-          "item": "sitrusberry",
+          "item": null,
           "item_known": true,
           "item_lost": true,
           "level": 50,

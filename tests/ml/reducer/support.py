@@ -95,17 +95,26 @@ def unattributed(opponent: dict[str, Any], lines: list[str], opponent_id: str) -
     """Revealed opponent items, abilities and moves that no line about the opponent names.
 
     A value must come from a line that mentions one of the opponent's Pokemon; a value
-    only the opponent's team holds and no such line prints is a leak.
+    only the opponent's team holds and no such line prints is a leak. A Mega Evolution is a line
+    about its Pokemon that names the form, and the form's ability is public engine data: it counts
+    as named by that line, and only that Pokemon's own ability may come from it.
     """
-    about = "\n".join(
-        to_id(line)
+    mentions = [
+        line
         for line in lines
         if any(f"{opponent_id}{slot}: " in line for slot in ("a", "b", "c", ""))
-    )
+    ]
+    about = "\n".join(to_id(line) for line in mentions)
+    formes = {
+        parts[2].split(": ", 1)[1]: to_id(parts[3].split(",")[0])
+        for parts in (line.split("|") for line in mentions)
+        if parts[1] == "detailschange"
+    }
     found = []
     for mon in opponent["roster"]:
         for value in {mon["item"], mon["ability"], *mon["moves_revealed"]} - {None}:
-            if value not in about:
+            forme = VOCAB.form_abilities.get(formes.get(mon["name"], "")) if mon["mega"] else None
+            if value not in about and not (value == mon["ability"] == forme):
                 found.append(f"{value} on {mon['name']}")
     return found
 
@@ -168,7 +177,10 @@ def leaks(
     for mon in opponent["roster"]:
         if mon["stats"] is not None or mon["moves_own"] is not None or mon["pp"]:
             found.append(f"exact own-side fields on {mon['name']}")
-        known = {mon["item"], mon["ability"], *mon["moves_revealed"], *mon["volatiles"]}
+        # The ability of a shown Mega form is public engine data, whatever else has that ability.
+        forme = VOCAB.form_abilities.get(mon["species"] or "") if mon["mega"] else None
+        ability = None if mon["ability"] == forme else mon["ability"]
+        known = {mon["item"], ability, *mon["moves_revealed"], *mon["volatiles"]}
         found.extend(f"secret {name}" for name in known & secret_ids)
     # `recent.hp_dealt_*` of an opponent Pokemon is damage to an OWN Pokemon, in the player's own
     # exact units (known to the player), so it is not scanned; its `hp_taken_*` is.

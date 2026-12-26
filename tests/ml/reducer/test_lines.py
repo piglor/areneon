@@ -122,7 +122,6 @@ def test_item_is_revealed_by_its_own_effect_only_without_of() -> None:
     state = run(
         "|-heal|p2a: Venusaur|90/100|[from] item: Leftovers",
         "|-damage|p2b: Charizard|90/100|[from] item: Life Orb",
-        "|-damage|p1a: Venusaur|100/159|[from] item: Rocky Helmet|[of] p2b: Charizard",
         "|-damage|p1b: Charizard|100/157|[from] drain|[of] p2b: Charizard",
         "|-heal|p2b: Charizard|95/100|[from] ability: Water Absorb",
     )
@@ -130,6 +129,10 @@ def test_item_is_revealed_by_its_own_effect_only_without_of() -> None:
     assert opp(state, "Charizard").item == "lifeorb"
     assert opp(state, "Charizard").ability == "waterabsorb"
     assert opp(state, "Charizard").item_known
+    # A damage line's `[of]` names the holder of the item, an opponent's by the held facts.
+    helmet = run("|-damage|p1a: Venusaur|100/159|[from] item: Rocky Helmet|[of] p2b: Charizard")
+    assert opp(helmet, "Charizard").item == "rockyhelmet"
+    assert own(helmet, "Venusaur").item == own(run(), "Venusaur").item
 
 
 def test_frisk_credits_the_item_to_the_target_and_the_ability_to_the_frisker() -> None:
@@ -284,7 +287,8 @@ def test_volatiles() -> None:
     )
     assert opp(state, "Venusaur").volatiles == {"confusion", "taunt"}
     assert opp(state, "Charizard").volatiles == {"flashfire", "typechange"}
-    assert opp(state, "Charizard").ability == "flashfire"
+    # The later line shows another ability in force.
+    assert opp(state, "Charizard").ability == "protean"
 
 
 def test_mega_forme_and_transform_lines() -> None:
@@ -473,7 +477,7 @@ def test_ability_copies_and_skill_swap() -> None:
     )
     assert opp(state, "Venusaur").ability == "intimidate"
     assert own(state, "Charizard").ability == "intimidate"
-    assert opp(state, "Charizard").ability is None
+    assert opp(state, "Charizard").ability == "blaze"  # the line names what each now has
     # Frisk (#1171): the item is the target's, the ability the `[of]` Pokemon's.
     assert own(state, "Venusaur").ability == "frisk"
     assert opp(state, "Charizard").item == "leftovers"

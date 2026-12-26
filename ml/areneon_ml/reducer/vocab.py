@@ -250,6 +250,9 @@ class Vocabulary:
     # protocol, kept in the state under its own id, and every index, prior or roster lookup takes
     # its base.
     cosmetic_forms: Mapping[str, str] = field(default_factory=dict)
+    # Forme id -> its ability, for the formes that have exactly one: every Mega form is among them,
+    # which is what the held facts read it for (`held_facts.py`).
+    form_abilities: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_engine_data(
@@ -292,6 +295,11 @@ class Vocabulary:
             format_id=str(data["format_id"]),
             species_base={str(r["id"]): str(r["base_species"]) for r in data["species"]},
             cosmetic_forms=forms,
+            form_abilities={
+                str(r["id"]): str(r["abilities"][0])
+                for r in data["species"]
+                if r["id"] != r["base_species"] and len(r["abilities"]) == 1
+            },
             moves=_ids(data, "moves"),
             items=_ids(data, "items"),
             abilities=_ids(data, "abilities"),
