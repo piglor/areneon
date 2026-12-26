@@ -399,8 +399,14 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(ask()).rejects.toThrow(/the inference service/);
     const next = await host.begin({ generation: 3, ...ids });
     expect(next).toEqual({ handle });
+    expect(() => host.check?.()).not.toThrow(); // the run knows that it is gone
     await expect(ask()).rejects.toThrow(/the inference service/);
     await host.close();
+    const other = defaultRunHost(2, { run_dir: "/r" });
+    await other.begin({ generation: 1, ...ids });
+    expect(() => other.check?.()).not.toThrow();
+    await other.close();
+    expect(() => other.check?.()).toThrow("closed");
   }, 60_000);
 
   it("leaves the games of a generation to the play units, and plays none itself", async () => {

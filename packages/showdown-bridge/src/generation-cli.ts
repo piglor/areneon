@@ -32,7 +32,7 @@ import { concurrentStarts } from "./start-slots.ts";
 import { largest, ownPeakRss } from "./process-usage.ts";
 import { combineUsage, featuresDirOf, optionalFlag, ownShard, parallelCount, POOL_FILE, readShardFile, type ResourceUsage, SHARD_FILE, type ShardProcess, startShard, USAGE_FILE, usageOf, writeShardFile } from "./shard-process.ts";
 import { readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
-import { runSession } from "./generation-session.ts";
+import { type ReloadRequest, runSession } from "./generation-session.ts";
 import { phased, phasedAsync, startPhase, startWhole } from "./phase-log.ts";
 import { servedWeights, writeServedWeights } from "./served-weights.ts";
 
@@ -114,6 +114,8 @@ export interface NativeRunSetup {
 export interface NativeRunHost {
   warm?(first: { preview: string; battle: string }): void;
   begin(next: { generation: number; preview: string; battle: string }): Promise<{ handle: unknown; /** Absent for a host that loads no weights itself. */ served?: { preview: string; battle: string } }>;
+  /** Throws what ended the host since its last reload. A host without it is not reloaded ahead of a generation: nobody would know that it had ended before the first game. */
+  check?(): void;
   close(): Promise<void>;
 }
 
@@ -358,6 +360,8 @@ export class GenerationRun {
   #early: NativeEarlyStart | undefined;
   #earlyStarted = false;
   #runHost: NativeRunHost | undefined;
+  /** The reload that was asked for before its generation (`reloadAhead`), until that generation takes it. */
+  #ahead: { request: ReloadRequest; answer: ReturnType<NativeRunHost["begin"]>; check: () => void } | undefined;
   #setupHandedOut = false;
 
   constructor(parts: { values: FlagValues; config: TrainingRunConfig; engine: Engine; dataFile: string; dataHash: string; ports: GenerationRunPorts; generation: number; calibrating: boolean; session: boolean; single: SingleSetup | undefined }) {
@@ -431,6 +435,35 @@ export class GenerationRun {
       this.#runHost.warm?.(first); // its start-up runs beside the pool read and the policy workers' start
     }
     return this.#runHost;
+  }
+
+  /** Reloads the run's host to the next generation's pair before that generation is asked for. A failure is kept and is that generation's. */
+  reloadAhead(request: ReloadRequest): void {
+    this.assertOpen();
+    const { nativeWave, runLifetime = false } = this.single ?? {};
+    if (nativeWave === undefined || !runLifetime) throw new UsageError("a reload request is for a run whose inference service lives for the run");
+    if (this.#ahead !== undefined) throw new UsageError("a reload is asked for once before its generation");
+    const host = this.runHost(nativeWave, request);
+    const check = host.check?.bind(host);
+    if (check === undefined) throw new UsageError("a reload ahead of its generation needs a host that says whether it still serves");
+    const answer = phasedAsync("play", "reload_ahead", () => host.begin(request));
+    answer.catch(() => undefined); // the generation that takes it fails with it
+    this.#ahead = { request, answer, check };
+  }
+
+  /**
+   * The run's host with this generation's pair, reloaded now or ahead of it. A reload made for another generation or pair is never played with, nor is a host that
+   * has ended since: that is a failed reload of this generation, as without the reload ahead, and not a service lost in play.
+   */
+  async reloaded(host: NativeRunHost, next: ReloadRequest): ReturnType<NativeRunHost["begin"]> {
+    const ahead = this.#ahead;
+    this.#ahead = undefined;
+    if (ahead === undefined) return host.begin(next);
+    const { generation, preview, battle } = ahead.request;
+    if (generation !== next.generation || preview !== next.preview || battle !== next.battle) throw new UsageError("the host was reloaded ahead for another generation or pair");
+    const answer = await ahead.answer;
+    ahead.check();
+    return answer;
   }
 
   /** End what the native runner started early, once; safe to call again and when nothing was started. */
@@ -603,6 +636,7 @@ function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<
   return runSession({
     input,
     print: run.ports.print,
+    reload: (request) => run.reloadAhead(request),
     play: async (request) => {
       try {
         // Fail closed: the native flags are the run's, so a request that is not native must not play with them silently ignored.
@@ -850,7 +884,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     mkdirSync(request.out, { recursive: true });
     // The weights this generation is played with, read from the checkpoints it names (both arms; the generation's hashed tree carries it).
     // The run's host is reloaded to this generation's pair now (nothing is in play), and what it says it serves is what the record names.
-    const began = runHost === undefined ? undefined : await phasedAsync("play", "reload", () => runHost.begin({ generation, preview, battle }));
+    const began = runHost === undefined ? undefined : await phasedAsync("play", "reload", async () => run.reloaded(runHost, { generation, preview, battle }));
     if (began !== undefined) early = { handle: began.handle, cancel: () => Promise.resolve() };
     phased("play", "served_weights", () => writeServedWeights(request.out, servedWeights(need("run-dir"), preview, battle, began?.served)));
     if (request.native_state !== undefined) {
