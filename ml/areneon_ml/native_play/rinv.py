@@ -20,7 +20,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import random
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +33,7 @@ from areneon_ml.native_play.inference import BucketedInference
 
 MODES = ("full", "alone", "partial", "rows")
 MAX_MISMATCHES_KEPT = 20
+MIN_MIXED_ROWS = 2  # a graph of one row has nothing to mix
 
 
 @dataclass
@@ -44,7 +45,20 @@ class RinvReport:
     mismatches: list[dict[str, Any]] = field(default_factory=list)
     mismatch_count: int = 0
     digests: dict[str, str] = field(default_factory=dict)
+    graphs: dict[str, dict[str, int]] = field(default_factory=dict)
+    """Per graph (``role:candidates``): its checks and how many of them differed."""
     seed: int = 0
+
+    def count(self, graph: str, mode: str) -> None:
+        self.queries += 1
+        self.modes[mode] = self.modes.get(mode, 0) + 1
+        self.graphs.setdefault(graph, {"checks": 0, "mismatches": 0})["checks"] += 1
+
+    def differ(self, graph: str, mismatch: dict[str, Any]) -> None:
+        self.mismatch_count += 1
+        self.graphs[graph]["mismatches"] += 1
+        if len(self.mismatches) < MAX_MISMATCHES_KEPT:
+            self.mismatches.append({"graph": graph, **mismatch})
 
     @property
     def passed(self) -> bool:
@@ -59,6 +73,7 @@ class RinvReport:
             "modes": dict(sorted(self.modes.items())),
             "mismatch_count": self.mismatch_count,
             "mismatches": self.mismatches,
+            "graphs": dict(sorted(self.graphs.items())),
             "seed": self.seed,
             "digests": dict(sorted(self.digests.items())),
         }
@@ -96,6 +111,58 @@ def _digest(logits: torch.Tensor, value: torch.Tensor) -> str:
     return h.hexdigest()
 
 
+def graph_name(inference: BucketedInference, role: str, index: int) -> str:
+    return f"{role}:{inference.buckets[index].max_candidates}"
+
+
+def graph_names(inference: BucketedInference, roles: Iterable[str]) -> list[str]:
+    """Every graph the inference has for ``roles``."""
+    return [
+        graph_name(inference, role, index)
+        for role in sorted(roles)
+        for index in range(len(inference.buckets))
+    ]
+
+
+def by_graph(
+    inference: BucketedInference, queries: Sequence[EncodedQuery]
+) -> dict[tuple[str, int], list[EncodedQuery]]:
+    """The queries by the (role, bucket) graph that serves them."""
+    found: dict[tuple[str, int], list[EncodedQuery]] = {}
+    for query in queries:
+        index = bucket_index(int(query.pending.shape[0]), inference.buckets)
+        found.setdefault((query.kind, index), []).append(query)
+    return found
+
+
+def mixed_placement(
+    inference: BucketedInference,
+    role: str,
+    index: int,
+    pool: Sequence[EncodedQuery],
+    rng: random.Random,
+) -> bool:
+    """One placement of the check across workers (ADR-034 §3): the sections of two simulated
+    workers, drawn from ``pool``, share a replay in either order, and every row's logits and value
+    must equal the bits its section gets when it is served alone."""
+    rows = inference.buckets[index].rows
+    n1 = rng.randrange(1, rows)
+    n2 = rng.randrange(1, rows - n1 + 1)
+    a = [pool[rng.randrange(len(pool))] for _ in range(n1)]
+    b = [pool[rng.randrange(len(pool))] for _ in range(n2)]
+    alone = [inference.forward_rows(role, index, part) for part in (a, b)]
+    for first, second, order in ((a, b, (0, 1)), (b, a, (1, 0))):
+        together = inference.forward_rows(role, index, first + second)
+        at = 0
+        for which in order:
+            n = len(alone[which][0])
+            for k in (0, 1):  # logits and value
+                if not torch.equal(together[k][at : at + n], alone[which][k]):
+                    return False
+            at += n
+    return True
+
+
 def run_rinv(
     inference: BucketedInference,
     pool: Sequence[EncodedQuery],
@@ -128,15 +195,11 @@ def run_rinv(
         position: int, row: int, logits: torch.Tensor, value: torch.Tensor, mode: str
     ) -> None:
         want_logits, want_value = reference_of(position)
-        report.queries += 1
-        report.modes[mode] = report.modes.get(mode, 0) + 1
+        graph = graph_name(inference, role, index)
+        report.count(graph, mode)
         got_logits, got_value = _row_answer(logits, value, row)
         if not (torch.equal(got_logits, want_logits) and torch.equal(got_value, want_value)):
-            report.mismatch_count += 1
-            if len(report.mismatches) < MAX_MISMATCHES_KEPT:
-                report.mismatches.append(
-                    {"query": query_key(pool[position]), "row": row, "mode": mode}
-                )
+            report.differ(graph, {"query": query_key(pool[position]), "row": row, "mode": mode})
 
     while report.queries < checks:
         role, index = keys[rng.randrange(len(keys))]

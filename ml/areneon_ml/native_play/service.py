@@ -71,7 +71,7 @@ from areneon_ml.native_play import cuda_sync, rinv, setup
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
 from areneon_ml.native_play import startup_cache as cache
-from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
+from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS
 from areneon_ml.native_play.host import NO_REPORT, NativeDriver, RinvFailed
 from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
@@ -83,7 +83,6 @@ from areneon_ml.phase_log import phase, started
 WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3 + 2i and 4 + 2i
 IDLE_SECONDS = 1.0
 STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
-MIN_MIXED_ROWS = 2
 #: How every worker plays a generation with open and closed team sheets: one regime after the other
 #: (``apart``, also when it is unset) or both at the same time. The games are the same either way.
 REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
@@ -342,32 +341,15 @@ class InferenceService:
         in either arrival order, and every row's logits and value must equal the bits its section
         gets served alone (the per-worker replay). Seeded; a bucket that cannot hold two rows is
         skipped (nothing to mix)."""
-        by: dict[tuple[str, int], list[EncodedQuery]] = {}
-        for q in queries:
-            index = bucket_index(int(q.pending.shape[0]), self.inference.buckets)
-            by.setdefault((q.kind, index), []).append(q)
-        keys = sorted(k for k in by if self.inference.buckets[k[1]].rows >= MIN_MIXED_ROWS)
+        by = rinv.by_graph(self.inference, queries)
+        keys = sorted(k for k in by if self.inference.buckets[k[1]].rows >= rinv.MIN_MIXED_ROWS)
         if not keys:
             return True
         rng = random.Random(seed)
         for _ in range(checks):
             role, index = keys[rng.randrange(len(keys))]
-            rows = self.inference.buckets[index].rows
-            n1 = rng.randrange(1, rows)
-            n2 = rng.randrange(1, rows - n1 + 1)
-            pool = by[(role, index)]
-            a = [pool[rng.randrange(len(pool))] for _ in range(n1)]
-            b = [pool[rng.randrange(len(pool))] for _ in range(n2)]
-            alone = [self.inference.forward_rows(role, index, part) for part in (a, b)]
-            for first, second, order in ((a, b, (0, 1)), (b, a, (1, 0))):
-                together = self.inference.forward_rows(role, index, first + second)
-                at = 0
-                for which in order:
-                    n = len(alone[which][0])
-                    for k in (0, 1):  # logits and value
-                        if not torch.equal(together[k][at : at + n], alone[which][k]):
-                            return False
-                    at += n
+            if not rinv.mixed_placement(self.inference, role, index, by[(role, index)], rng):
+                return False
         return True
 
     def set_ready(self) -> None:

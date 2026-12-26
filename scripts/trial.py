@@ -151,7 +151,9 @@ def limits(run_key: str, hours: int) -> dict[str, Any]:
         "clip_ppm": 1_000_000,
         "kl_ppm": 1_000_000,
         "forfeit_ppm": 20_000,
-        "collapse_generations": [TIMED],
+        # As in the real runs: the check of the generation before runs beside the timed one's play.
+        "collapse_generations": list(range(1, TIMED + 1)),
+        "collapse_alarms_in_a_row": 2,
         "disk_used_permille": 900,
         "max_unpushed_generations": TIMED + 1,
         "plateau_every": TIMED + 1,

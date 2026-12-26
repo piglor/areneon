@@ -108,6 +108,14 @@ a GPU with 24 GB or more.
   sleep 60; tail -n 5 .tmp/trial/trial-control-small.log
   ```
 
+- [ ] Time one collapse check here, while nothing else runs. The real runs make one after every generation, on one CPU core beside the
+  play; the timed generation had one too, so its seconds include what the check takes from the play:
+
+  ```bash
+  { time OMP_NUM_THREADS=1 .venv/bin/python -m areneon_ml.inspector.checkpoint_health --run-dir .tmp/runs/trial-sheet \
+      --generation 2; } 2>&1 | tee .tmp/trial/collapse-check.txt
+  ```
+
 - [ ] Ask what the real runs would cost here, in each size that is open (768 or 2,304 games, 40 or 120 generations). 12 hours
   for setup, final matches and the campaign are added, which is a guess:
 
