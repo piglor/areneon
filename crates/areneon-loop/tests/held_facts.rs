@@ -1,4 +1,11 @@
 //! The native tracker of the held facts against the shared cases (`fixtures/held-facts/cases.json`), which every twin reads.
+#![allow(
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -100,7 +107,7 @@ fn lines_that_place_no_opposing_pokemon_say_nothing() {
     ] {
         tracker.feed(line).unwrap();
     }
-    assert_eq!(tracker.snapshot(), []);
+    assert!(tracker.snapshot().is_empty());
     for (line, position) in [
         ("|switch|p2a: Snorlax|Snorlax, L50|100/100", 'a'),
         ("|swap|p2a: Snorlax|7", 'a'),
