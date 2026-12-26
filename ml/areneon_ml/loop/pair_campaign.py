@@ -58,6 +58,7 @@ from areneon_ml.loop.native_check_rule import (
 )
 from areneon_ml.loop.pair_identity import PairIdentityError, pair_identity
 from areneon_ml.loop.run_limits import is_secret
+from areneon_ml.node_flags import NODE_FLAGS
 
 FORMAT = "pair-campaign/1"
 STATE, FILES, LOCK, LOGS = "campaign.json", "files.json", ".lock", "logs"
@@ -159,7 +160,7 @@ def native_facts(node: str) -> dict[str, str]:
     """The native engine of this checkout, as the campaign's own command states it: its commit and
     the hash of its build."""
     done = subprocess.run(
-        [node, CAMPAIGN, "host"], cwd=REPO, capture_output=True, text=True, check=False
+        [node, *NODE_FLAGS, CAMPAIGN, "host"], cwd=REPO, capture_output=True, text=True, check=False
     )
     if done.returncode != 0:
         raise wrong("the native module is not installed (docs/run-host.md)")
@@ -179,7 +180,7 @@ class Commands:
         path = self.out / folder / f"shard-{shard:03d}.jsonl"
         member = () if self.pair.member is None else ("--pair-member", self.pair.member)
         command = (
-            self.host.node, CAMPAIGN, "shard",
+            self.host.node, *NODE_FLAGS, CAMPAIGN, "shard",
             "--fork-commit", self.host.native["fork_commit"], "--shard", f"{shard}/{self.shards}",
             "--from", str(first), "--battles", str(end), "--pool", f"dataset:{self.host.dataset}",
             "--pair-run-dir", str(self.pair.run_dir),

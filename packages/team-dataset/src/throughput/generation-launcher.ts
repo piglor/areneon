@@ -21,6 +21,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import { NODE_FLAGS } from "../node-flags.ts";
 import { jcs, type Json, PHASE_LOG_ENV, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { checkProfiledCommand, machineDifferences, NativeProfileError, type NativeProfile, parseNativeProfile, profileDifferences, readMachine, serviceRecord, speedEnvironment } from "../native-profile.ts";
 import { UsageError } from "./errors.ts";
@@ -586,7 +587,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   });
   const script = resolve(io.repoRoot, values["play-script"] as string);
   const args = [
-    script, "--session", "--config", config, "--run-dir", runDir, "--engine-data", engineData, "--encoder-version", checkpoints.a.encoderVersion, "--worker-python", python, "--policy-workers", String(policyWorkers),
+    ...NODE_FLAGS, script, "--session", "--config", config, "--run-dir", runDir, "--engine-data", engineData, "--encoder-version", checkpoints.a.encoderVersion, "--worker-python", python, "--policy-workers", String(policyWorkers),
     ...(native ? ["--game-processes", "1", "--native-wave", "--native-threads", String(setting), ...(workers === undefined ? [] : ["--native-workers", String(workers)])] : ["--game-processes", String(setting)]),
   ];
   const auditCommand = io.env.ARENEON_AUDIT_COMMAND !== undefined && io.env.ARENEON_AUDIT_COMMAND !== "" ? io.env.ARENEON_AUDIT_COMMAND : auditCommandOf(idsPython, config, engineData);

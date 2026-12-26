@@ -39,6 +39,7 @@ GOOD: dict[str, dict[str, Any]] = {
 NODE = """#!{python}
 import json, os, sys, time
 from pathlib import Path
+assert sys.argv.pop(1) == "--no-wasm-code-gc"
 o = dict(zip(sys.argv[3::2], sys.argv[4::2]))
 here = Path(__file__).parent
 if sys.argv[2] == "host":
