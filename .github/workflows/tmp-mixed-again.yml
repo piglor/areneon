@@ -98,7 +98,7 @@ jobs:
           MAX_SECONDS: "8400"
           SEED: mixed-2
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           mkdir -p out; export PY=$(command -v python3); pids=()
           for k in 0 1 2 3; do
             export MOD="$PWD/.tmp/ninjask"; name=new-$k
@@ -106,7 +106,7 @@ jobs:
             node --max-old-space-size=3000 spike-aim/mixed.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
-          for f in out/*.log; do echo "== $f"; grep -v '^\[' "$f" | cut -c1-300; grep '^\[' "$f" | head -n 12 | cut -c1-520; done
+          for f in out/*.log; do echo "== $f"; grep -v '^\[' "$f" | cut -c1-300; { grep '^\[' "$f" || true; } | head -n 12 | cut -c1-520; done
           test "$bad" = 0 && test "$(grep -h "^END" out/new-*.log | grep -c "differences 0 ")" = "$(ls out/new-*.log | wc -l)"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
