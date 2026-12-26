@@ -98,8 +98,19 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data" ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt" CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
           one() { cp "$1" fixtures/native-loop/belief-blocks.json; cargo test --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --test trap_on_ninjask ninjask_answers -- --nocapture > "$2" 2>&1; }
           bad=0
-          for k in 0 1 2 3; do
-            if one out/ref-$k.json out/test-$k.log; then echo "EQUAL part $k"; else bad=1; echo "DIFFERENT part $k"; grep -m1 -A40 "mismatches over" out/test-$k.log | cut -c1-300; tail -n 15 out/test-$k.log | cut -c1-300; fi
+          for form in asis fixed; do
+            if [ "$form" = fixed ]; then cp packages/team-dataset/scripts/spike-trap-fixed.rs.txt crates/areneon-loop-ninjask/src/trap.rs; fi
+            for k in 0 1 2 3; do
+              log=out/test-$form-$k.log
+              if one out/ref-$k.json $log; then echo "$form part $k EQUAL"; else
+                [ "$form" = fixed ] && bad=1
+                echo "$form part $k DIFFERENT: $(grep -m1 -o '[0-9]* mismatches over.*' $log)"
+                echo "  blocks that differ: $(grep -c 'the block differs' $log), not served: $(grep -c 'the block is not served' $log), observations: $(grep -c 'the observation differs' $log), answers: $(grep -c ': Showdown ' $log)"
+                grep -m12 'the block differs\|the block is not served\|the observation differs' $log | cut -c1-300
+                grep ': Showdown ' $log | sed 's/^[^:]* line [0-9]*\( (sweep)\)\? //' | sort | uniq -c | sort -rn | head -12
+                grep -q 'mismatches over' $log || tail -n 20 $log | cut -c1-300
+              fi
+            done
           done
           node -e 'const fs=require("fs"),r=JSON.parse(fs.readFileSync("out/ref-0.json"));r.battles=r.battles.slice(0,20);const o=r.battles.flatMap(b=>b.seats.flatMap(s=>s.outcomes)).find(o=>o.trap);const k=Object.keys(o.trap.shows)[0];o.trap.shows[k]=o.trap.shows[k].map(x=>x===2?0:2);fs.writeFileSync("out/planted.json",JSON.stringify(r))'
           if one out/planted.json out/planted.log; then echo "the planted answer was not seen"; bad=1; else grep -m1 -A3 "mismatches over" out/planted.log | cut -c1-300; grep -q "^1 mismatches over\|: 1 mismatches\|1 mismatches over" out/planted.log || bad=1; fi
