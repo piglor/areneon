@@ -44,7 +44,8 @@ VERSIONS = ("encoder_format", "engine_data")
 KEYS = {
     *("format", "format_id", "run_key", "template", "learning_rate", "minibatch_size"),
     *("feature_sets", "closed_share_ppm", *VERSIONS, "arm", "ledger", "experiment_arm", "games"),
-    *("generations", "open_only_generations", "seed", "seconds_per_generation", "open"),
+    *("generations", "open_only_generations", "seed", "seconds_per_generation"),
+    *("start_settings", "open"),
 }
 #: The least each number may be.
 NUMBERS = {
@@ -58,10 +59,12 @@ NUMBERS = {
     "seed": 0,
     "seconds_per_generation": 1,
 }
+#: The option every start of the run needs: the native engine's settings.
+PLAY = "--native-play"
 #: What may still be undecided.
 UNDECIDED = {
     *("arm", "ledger", "experiment_arm", "games", "generations", "open_only_generations"),
-    *("seed", "seconds_per_generation"),
+    *("seed", "seconds_per_generation", "start_settings"),
 }
 OPEN_KEYS = {"name", "waits_for", "question"}
 REFUSALS = (
@@ -91,6 +94,13 @@ def expected(name: str, value: Any) -> str | None:
     elif name == "feature_sets":
         good = isinstance(value, dict) and set(value) == set(experiment.ARMS)
         rule = "an object that names one set for each arm"
+    elif name == "start_settings":
+        good = (
+            isinstance(value, dict)
+            and type(value.get(PLAY)) is str
+            and all(one is True or (isinstance(one, str) and one != "") for one in value.values())
+        )
+        rule = f"an object from an option of the start to its text, or to true for an option without one; {PLAY} is needed"
     elif name == "open":
         good = isinstance(value, list) and all(
             isinstance(one, dict) and set(one) == OPEN_KEYS for one in value

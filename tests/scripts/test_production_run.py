@@ -28,6 +28,7 @@ CHOSEN: dict[str, Any] = {
     "seed": 71,
     "seconds_per_generation": 600,
     "experiment_arm": True,
+    "start_settings": {"--native-play": "a-profile", "--parallel-checks": True},
 }
 
 
@@ -151,6 +152,12 @@ def test_a_declaration_that_is_not_whole_or_not_true_here_is_refused(
         ({"run_key": ""}, "run_key is a text"),
         ({"run_key": None}, "run_key is a text"),
         ({"feature_sets": ["probe-damage/4"]}, "feature_sets is an object that names one set"),
+        ({"start_settings": "--native-play"}, "start_settings is an object"),
+        ({"start_settings": {}}, "start_settings is an object"),
+        ({"start_settings": {"--parallel-checks": True}}, "start_settings is an object"),
+        ({"start_settings": {"--native-play": True}}, "start_settings is an object"),
+        ({"start_settings": {"--native-play": "x", "--load-processes": 4}}, "start_settings is an"),
+        ({"start_settings": {"--native-play": "x", "--parallel-checks": False}}, "start_settings"),
         ({"open": None}, "open is a list"),
         ({"open": ["arm"]}, "open is a list"),
     ],
@@ -263,6 +270,15 @@ def test_a_config_of_an_earlier_declaration_does_not_start(
 ) -> None:
     root, config, file = decided
     file.write_text(json.dumps(closed(arm="control", games=1536, seed=5)))
+    with pytest.raises(start_run.Refused, match="declaration has changed"):
+        production_check(root, config)
+
+
+def test_other_start_settings_than_the_declared_need_a_new_config(
+    decided: tuple[Path, dict[str, Any], Path],
+) -> None:
+    root, config, file = decided
+    file.write_text(json.dumps(closed(start_settings={"--native-play": "another"})))
     with pytest.raises(start_run.Refused, match="declaration has changed"):
         production_check(root, config)
 

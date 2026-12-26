@@ -20,6 +20,7 @@
   "open_only_generations": null,
   "seed": null,
   "seconds_per_generation": null,
+  "start_settings": null,
   "open": [
     {
       "name": "arm",
@@ -40,6 +41,11 @@
       "name": "seconds_per_generation",
       "waits_for": "trial",
       "question": "Measured on the production machine at the chosen size; the watchdog's hours and its speed stop come from it."
+    },
+    {
+      "name": "start_settings",
+      "waits_for": "trial",
+      "question": "The options of every start of the run (engine profile, learner profile, processes), as the trial on the production machine had them. Some of them change how the weights are rounded."
     },
     {
       "name": "games",
