@@ -102,7 +102,7 @@ def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
 def test_the_plan_plays_what_each_settings_file_says(path: str) -> None:
     plan, profile = committed(st.PLAN), committed(path)
     assert profile["native_threads"] in plan["native_threads"]
-    assert profile["writers"] == 2
+    assert profile["writers"] == 3
     for key in ("native_workers", "service_slots", "seat_shadow"):
         assert plan[key] == profile[key], key
     assert profile["audit"].endswith(f",{plan['audit_mode']}")
@@ -200,6 +200,16 @@ def test_a_machine_with_no_gpu_can_only_run_the_smoke() -> None:
     assert st.gpu_index(none, smoke_only=True) == "cpu"
     with pytest.raises(st.Refused, match="no usable GPU"):
         st.gpu_index(none, smoke_only=False)
+
+
+@pytest.mark.parametrize(("new", "old"), [("v4", "v3"), ("6-threads-v4", "6-threads-v3")])
+def test_the_l4_settings_are_the_earlier_ones_with_three_writers(new: str, old: str) -> None:
+    found, before = (committed(f"config/native-play/colab-l4-{name}.json") for name in (new, old))
+    parse_profile(found)
+    assert (found["writers"], before["writers"]) == (3, 2)
+    same = {key: before[key] for key in ("name", "basis", "writers")}
+    assert found | same == before
+    assert {f"config/native-play/colab-l4-{new}.json"} <= set(PROFILES)
 
 
 def test_a_machine_other_than_the_settings_files_is_named_and_not_refused() -> None:

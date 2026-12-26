@@ -66,9 +66,9 @@ REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
 #: A worker process as the kernel names it: the first 15 letters of its program.
 WORKER_COMM = "areneon-wave-worker"[:15]
 #: The settings of the native arm and of the training loop: one named file, which both read themselves.
-NATIVE_PROFILE = "config/native-play/colab-l4-v3.json"
+NATIVE_PROFILE = "config/native-play/colab-l4-v4.json"
 #: The settings of the extra native run: the same with more engine threads for each worker.
-MORE_THREADS_PROFILE = "config/native-play/colab-l4-6-threads-v3.json"
+MORE_THREADS_PROFILE = "config/native-play/colab-l4-6-threads-v4.json"
 #: The Showdown arm's setting in the pairs: the one that makes more decisions per core-hour.
 SHOWDOWN_PROCESSES = 4
 #: The setting of the extra Showdown run: more games per hour, for more processor time per decision.

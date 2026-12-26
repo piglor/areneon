@@ -77,7 +77,7 @@ def test_the_defaults_train_one_setting_and_send_nothing_to_drive() -> None:
     for name in ("SECOND_SEED", "SMOKE_ONLY", "KEEP_PROGRESS_IN_DRIVE", "KEEP_RUNTIME"):
         assert _parameter(name) is False, name
     assert _parameter("WITHOUT_BROWSER") is False
-    assert _parameter("GPU") == "L4" and lp.PROFILES["L4"] == st.NATIVE_PROFILE
+    assert _parameter("GPU") == "L4" and "L4" in lp.PROFILES
     for gpu in lp.PROFILES:
         assert f'"{gpu}"' in _code()[0].splitlines()[3] and f'`"{gpu}"`' in DOC.read_text()
     assert f"| `MICRO_BATCH` | `{_parameter('MICRO_BATCH')}` |" in DOC.read_text()

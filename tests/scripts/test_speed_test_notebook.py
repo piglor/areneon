@@ -898,10 +898,10 @@ def test_the_runner_can_replace_a_setting_of_a_module_the_notebook_imports(tmp_p
 def test_the_smokes_smaller_profile_changes_only_the_workers_of_the_training_loop() -> None:
     text = WORKFLOW.read_text()
     assert (
-        "jq '.native_workers = 2' \"$GITHUB_WORKSPACE/config/native-play/colab-l4-v3.json\"" in text
+        "jq '.native_workers = 2' \"$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json\"" in text
     )
     assert text.count('st.NATIVE_PROFILE="\\"$RUNNER_TEMP/runner-profile.json\\""') == 3
-    assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v3.json"
+    assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v4.json"
     assert "no-memory-guard" not in text + NOTEBOOK.read_text()
 
 
