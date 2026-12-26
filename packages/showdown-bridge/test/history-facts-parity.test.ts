@@ -57,6 +57,9 @@ function engineAttackers(p: any, viewerSide: string): string[] {
 }
 
 /** Compares the facts with the live battle; returns the differences. */
+/** The live sides that have shown an Illusion. */
+const illusionSeen = new WeakSet<object>();
+
 export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", where: string): Diff[] {
   const diffs: Diff[] = [];
   const check = (what: string, fact: unknown, engineValue: unknown): void => {
@@ -87,12 +90,7 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
       check(`${at} move_actions`, f.move_actions, p.activeMoveActions);
       check(`${at} stall_counter`, f.stall_counter, p.volatiles.stall?.counter ?? null);
       check(`${at} times_attacked`, f.times_attacked, p.timesAttacked);
-      // A hit at 1 HP under Endure has damage 0: the engine's damage step sets `hurtThisTurn` only for a damage other than 0, and the
-      // damage line still comes (see `config/sweep/explained-classes.json`). The difference is kept, tagged, for the sweep to count.
-      const endureAtOne = p.hp === 1 && p.lastMove?.id === "endure" && !p.hurtThisTurn;
-      const before = diffs.length;
       check(`${at} hurt_this_turn`, f.hurt_this_turn, p.hurtThisTurn !== null && p.hurtThisTurn !== undefined);
-      if (endureAtOne && diffs.length > before) diffs[diffs.length - 1] += " [explained: endure-at-one-hp]";
       check(`${at} attackers_this_turn`, f.attackers_this_turn, engineAttackers(p, viewer));
       check(`${at} last_move_failed`, f.last_move_failed, p.moveLastTurnResult === false);
       check(`${at} stats_raised_this_turn`, f.stats_raised_this_turn, !!p.statsRaisedThisTurn);
@@ -113,7 +111,9 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
       }
     }
     // Until its `|replace|` an Illusion shows another Pokemon's name: the roster facts are attributed to the Pokemon shown (as every reader's are), not to the one that holds the item.
-    const disguised = liveSide.pokemon.some((m: any) => m.illusion);
+    // One that faints in its disguise never gets that line, and the engine forgets the disguise: the side stays skipped to the end of the battle.
+    if (liveSide.pokemon.some((m: any) => m.illusion)) illusionSeen.add(liveSide);
+    const disguised = illusionSeen.has(liveSide);
     if (disguised) hit("roster facts skipped under an Illusion");
     for (const [name, roster] of disguised ? [] : Object.entries(side.roster)) {
       const p = liveSide.pokemon.find((m: any) => m.name === name);
@@ -135,67 +135,25 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
  * The tag of a known class (`config/sweep/explained-classes.json`) for a difference whose cause the channel shows. A tag is only given when the lines
  * that cause it are there: a difference of the same shape without them stays untagged and fails the sweep.
  */
-const idOf = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-/** The lines since the Pokemon last came in (a `switch`, `drag` or `replace`): a count of its own actions lives as long as it stays. */
-const sinceEntry = (lines: readonly string[], name: string): readonly string[] => {
-  const slots = new Map<string, string>();
-  let entry = 0;
-  lines.forEach((l, i) => {
-    const m = /^\|(?:switch|drag|replace)\|(p\d[a-c]): ([^|]+)\|/.exec(l);
-    if (m === null) return;
-    // a switch line that names the Pokemon already in the slot is a reprint (a status change), not an entry
-    if (slots.get(m[1] as string) !== m[2] && m[2] === name) entry = i;
-    slots.set(m[1] as string, m[2] as string);
-  });
-  return lines.slice(entry);
-};
-/** A `|move|MON|MOVE||[still]` directly followed by that Pokemon's `-fail`: the mover of each such pair. */
-const stillFails = (lines: readonly string[]): { mover: string; at: number }[] =>
-  lines.flatMap((l, i) => {
+/**
+ * The moves a choice lock stopped after Magic Room ended in the same turn: `|move|MON|MOVE||[still]` directly followed by that Pokemon's `-fail`. The holder
+ * chose another move while the room was up; the engine runs no move then. The item is not in the lines, so other failed moves of such a turn look the same.
+ */
+const lockedMoves = (lines: readonly string[]): { mover: string; at: number }[] => {
+  let ended = false;
+  return lines.flatMap((l, at) => {
+    if (l.startsWith("|turn|")) ended = false;
+    if (l.startsWith("|-fieldend|move: Magic Room")) ended = true;
     const mover = /^\|move\|([^|]+)\|[^|]+\|\|\[still\]$/.exec(l)?.[1];
-    return mover !== undefined && ((lines[i + 1] ?? "") === `|-fail|${mover}` || (lines[i + 1] ?? "").startsWith(`|-fail|${mover}|`)) ? [{ mover, at: i }] : [];
+    return ended && mover !== undefined && (lines[at + 1] === `|-fail|${mover}` || lines[at + 1]?.startsWith(`|-fail|${mover}|`) === true) ? [{ mover, at }] : [];
   });
+};
 
 export function explainedBy(diff: string, lines: readonly string[]): string {
-  const named = /: (?:own|opponent)(?::[a-z])? ([^ ]+) /.exec(diff)?.[1];
-  if (/ (?:move_actions|moves_used): fact /.test(diff)) {
-    // the named Pokemon's own `[still]` move, failed, while it has been in
-    const stay = named === undefined ? [] : sinceEntry(lines, named);
-    const pair = named !== undefined && stillFails(stay).some((f) => f.mover.endsWith(`: ${named}`));
-    if (pair) return " [explained: unknown-still-then-fail]";
-    return "";
-  }
-  if (diff.includes(": field_last_move: fact ")) {
-    // the field's last move is a failed `[still]` move (the Pokemon whose move it is, is that one)
-    const last = lines.findLastIndex((l) => l.startsWith("|move|"));
-    return last >= 0 && stillFails(lines).some((f) => f.at === last) ? " [explained: unknown-still-then-fail]" : "";
-  }
-  const flung = /: (?:own|opponent)(?::[a-z])? ([^ ]+) last_item: fact "([a-z0-9]+)" engine null$/.exec(diff);
-  if (flung !== null && !lines.some((l) => l.includes("ability: Cud Chew"))) {
-    // the Pokemon's own item thrown by Fling, and the item is a Mega stone
-    const [, who, item] = flung as unknown as [string, string, string];
-    const stone = (engine.sim as any).Dex.items.get(item).megaStone !== undefined;
-    const thrown = lines.some((l) => l.startsWith("|-enditem|") && l.includes(`: ${who}|`) && idOf(l.split("|")[3] ?? "") === item && l.includes("[from] move: Fling"));
-    return stone && thrown ? " [explained: unknown-fling-of-a-mega-stone]" : "";
-  }
-  const name = /: (?:own|opponent)(?::[a-z])? ([^ ]+) (?:last_item|ate_berry)\b/.exec(diff)?.[1];
-  if (name === undefined) return "";
-  const at = (l: string): boolean => l.includes(`: ${name}|`);
-  if (diff.includes("last_item: fact") && diff.endsWith("engine null")) {
-    // a second eat by Cud Chew: the `-activate` of the ability comes right before the eat
-    const cud = lines.some((l, i) => at(l) && l.startsWith("|-enditem|") && l.includes("[eat]") && (lines[i - 1] ?? "").includes("ability: Cud Chew") && at(lines[i - 1] as string));
-    return cud ? " [explained: cud-chew-last-item]" : "";
-  }
-  if (diff.includes("ate_berry: fact true engine false")) {
-    // a thrown berry whose action has an ability's `-activate` on the Pokemon before the item's end
-    const blocked = lines.some((l, i) => {
-      if (!at(l) || !l.startsWith("|-activate|") || !l.includes("|ability: ")) return false;
-      const action = lines.slice(0, i).findLastIndex((m) => m.startsWith("|move|"));
-      return action >= 0 && (lines[action] as string).includes("|Fling|") && lines.slice(i, i + 3).some((m) => m.includes("[from] move: Fling"));
-    });
-    return blocked ? " [explained: thrown-berry-blocked-by-ability]" : "";
-  }
-  return "";
+  const user = /: own:[a-c] (.+) moves_used: fact /.exec(diff)?.[1];
+  const last = lines.findLastIndex((l) => l.startsWith("|move|"));
+  const locked = lockedMoves(lines).some((f) => (user === undefined ? diff.includes(": field_last_move: fact ") && f.at === last : f.mover.endsWith(`: ${user}`)));
+  return locked ? " [explained: choice-lock-after-magic-room]" : "";
 }
 
 function note(facts: HistoryFacts): void {

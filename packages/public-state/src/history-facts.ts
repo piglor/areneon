@@ -36,7 +36,9 @@
 //   when it is revived (Revival Blessing sets no `timesAttacked`), so the revived Pokemon returns with it (to its slot at once, or at its next switch-in from the bench).
 // - `hurt_this_turn` is `hurtThisTurn !== null`: a `-damage` that went through `Battle.damage` (a direct damage
 //   line is the user's own `-damage` with no tag in its own move action, or `[from] recoil`).
-//   It resets at a turn rollover (not at turn 1) and when the Pokemon leaves play.
+//   It resets at a turn rollover (not at turn 1) and when the Pokemon leaves play. A `-damage` that leaves a Pokemon at the lowest health it was
+//   already shown at (`1/...`) dealt 0 (Endure at 1 HP), which the engine does not count as hurt. An opponent's health is shown in percent, so an
+//   opponent of 200 HP or more that falls from 2 to 1 reads the same: it is taken for a hit of 0 too.
 // - `attackers_this_turn` is the positions (`own:a`, `opponent:b`) of the sources of the move actions that dealt a
 //   counted hit this turn (`attackedBy` entries of this turn with a numeric damage value); it resets at every `|turn|`.
 // - `last_move_failed` is `moveLastTurnResult === false`: the result of the Pokemon's action of the previous turn.
@@ -47,6 +49,8 @@
 // - `ate_berry` and `last_item` (per Pokemon of the roster, never reset on a switch): `-enditem` with a tag in `eat_tags` (`[eat]`, `[weaken]`) sets
 //   both for the Pokemon; `[from] stealeat` sets `ate_berry` for the `[of]` Pokemon; a plain `-enditem` (or
 //   `[from] gem`, or a `[from]` in `item_use_sources` (Fling) sets `last_item`; any other `[from]` is a theft or a removal that sets neither.
+//   A berry eaten by a Pokemon known to hold nothing is one it eats again (Cud Chew): that sets `ate_berry` only. A thrown berry is eaten by its target
+//   only if the throw did damage to it (an ability that stops the throw still ends the item).
 // - `moves_used` (own Pokemon only) is `moveSlots[].used`: the ids of the own moves the Pokemon's own move lines
 //   used since its switch-in, among the moves its own request lists.
 // - `total_fainted` (per side) is `side.totalFainted`; `field_last_move` is `battle.lastMove` (the latest `|move|` line,
@@ -58,7 +62,7 @@
 // A line the module cannot place is a typed `HistoryFactsError`; the facts before it stand.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
-export const HISTORY_FACTS_FORMAT = "history-facts/6";
+export const HISTORY_FACTS_FORMAT = "history-facts/7";
 
 export type HistoryPlayer = "p1" | "p2";
 
@@ -211,6 +215,8 @@ interface Occupant {
   /** The hits the action's move made on this Pokemon so far (a Substitute's hits included). */
   hit_count: number;
   hurt: boolean;
+  /** Its health was last shown at the lowest step (`1/...`). */
+  lowest: boolean;
   attackers: Set<string>;
   /** A hit this turn came from a Pokemon the channel cannot place (a delayed attack whose user left play). */
   attackers_unsettled: boolean;
@@ -236,7 +242,7 @@ interface SideState {
   active: Map<string, Occupant | null>;
   total_fainted: number;
   slots: Map<string, Map<string, Slot>>;
-  roster: Map<string, { ate: boolean; last_item: string; unknown: boolean; attacked: number }>;
+  roster: Map<string, { ate: boolean; last_item: string; unknown: boolean; attacked: number; /** It is known to hold nothing. */ bare: boolean }>;
 }
 
 interface Line {
@@ -280,6 +286,8 @@ interface Action {
 
 const TAG = /^\[([A-Za-z_]+)\]\s?(.*)$/;
 const IDENT = /^(p[12])([a-c])?: (.+)$/;
+/** A shown health at its lowest step above fainting. */
+const LOWEST = /^1\//;
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 /** The protocol token of a hit a Substitute absorbs: the `[damage]` tag of its `-activate` line. Its break is its own `-end` line, named by the volatile Shed Tail copies (engine data). */
 const ABSORBED_TAG = "damage";
@@ -573,7 +581,9 @@ export class HistoryFactsReader {
       case "-miss": this.#missed(); break;
       case "-hitcount": this.#hitCount(a[0], a[1]); break;
       case "-immune": this.#missed(); break;
-      case "-damage": this.#damage(line); break;
+      case "-damage": this.#damage(line); this.#shown(a[0], a[1]); break;
+      case "-heal":
+      case "-sethp": this.#shown(a[0], a[1]); break;
       case "-boost": this.#stat(a[0], true, a[2]); break;
       case "-unboost": this.#stat(a[0], false, a[2]); break;
       // The engine prints `-setboost` only from its boost step, after a boost that went through (Belly Drum, Anger Point): the stat was raised.
@@ -688,7 +698,7 @@ export class HistoryFactsReader {
     const entry = side.roster.get(ref.name);
     const attacked = entry?.attacked ?? 0;
     if (entry !== undefined) entry.attacked = 0;
-    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: attacked, hit_action: null, hit_base: 0, hit_count: 0, hurt: false, attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
+    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: attacked, hit_action: null, hit_base: 0, hit_count: 0, hurt: false, lowest: LOWEST.test(line.args[2] ?? ""), attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
     // A Baton Pass hands over the volatiles the copy table says (the stall counter among them); a Shed Tail only its own list.
     const from = line.tags.get("from");
     if (out !== null && !out.unknown && (from === "Baton Pass" || from === "Shed Tail")) {
@@ -702,7 +712,7 @@ export class HistoryFactsReader {
     this.#lastLetter.set(`${ref.side}:${ref.name}`, ref.letter);
     // The Pokemon that came in has not been listed by a request yet: it cannot act before the next one.
     if (ref.side === this.#player) this.#requestMoves.delete(ref.letter);
-    if (!side.roster.has(ref.name)) side.roster.set(ref.name, { ate: false, last_item: "", unknown: false, attacked: 0 });
+    if (!side.roster.has(ref.name)) side.roster.set(ref.name, { ate: false, last_item: "", unknown: false, attacked: 0, bare: false });
   }
 
   #swap(text: string | undefined, target: string | undefined): void {
@@ -736,7 +746,7 @@ export class HistoryFactsReader {
     if (shown !== undefined) shown.unknown = true;
     occupant.unknown = true;
     occupant.name = ref.name;
-    side.roster.set(ref.name, { ate: false, last_item: "", unknown: true, attacked: 0 });
+    side.roster.set(ref.name, { ate: false, last_item: "", unknown: true, attacked: 0, bare: false });
   }
 
   #faint(text: string | undefined): void {
@@ -813,6 +823,12 @@ export class HistoryFactsReader {
     action.other = true;
   }
 
+  /** The health a line shows for a Pokemon. */
+  #shown(text: string | undefined, health: string | undefined): void {
+    const found = this.#at(text);
+    if (found !== null) found.occupant.lowest = LOWEST.test(health ?? "");
+  }
+
   #damage(line: Line): void {
     const target = this.#at(line.args[0]);
     if (target === null) return;
@@ -825,7 +841,9 @@ export class HistoryFactsReader {
       target.occupant.move_actions += 1;
       target.occupant.result = "failed";
     }
-    if (!direct) target.occupant.hurt = true;
+    // Its last point of health that it keeps: the damage was 0.
+    const none = target.occupant.lowest && LOWEST.test(line.args[1] ?? "");
+    if (!direct && !none) target.occupant.hurt = true;
     if (from === undefined && action !== null && !own) {
       this.#hit(action, target, true);
       action.hit = true;
@@ -912,7 +930,7 @@ export class HistoryFactsReader {
     if ([...line.tags.keys()].some((tag) => this.#eatTags.has(tag))) {
       if (entry !== undefined) {
         entry.ate = true;
-        entry.last_item = item;
+        if (!entry.bare) entry.last_item = item;
       }
     } else if (from !== undefined && this.#stealEat.has(from)) {
       const of = line.tags.get("of");
@@ -927,18 +945,27 @@ export class HistoryFactsReader {
       if (from !== undefined && !this.#gem.has(from) && target !== null && target !== undefined && this.#berries.has(item)) {
         const eater = this.#sides[target.side].active.get(target.letter);
         const roster = eater === undefined || eater === null ? undefined : this.#sides[target.side].roster.get(eater.name);
-        // It is eaten when the throw lands (the target's `onHit`): a Substitute's absorbing or a miss, before or after this line, takes it back.
+        // It is eaten when the throw lands (the target's `onHit`), after its damage: a Substitute's absorbing or a miss, before or after this line, takes it back.
         const action = this.#action as Action;
-        if (roster !== undefined && !action.absorbed && action.misses === 0) {
+        if (roster !== undefined && action.targets.has(eater as Occupant) && !action.absorbed && action.misses === 0) {
           action.eats.push({ entry: roster, was: roster.ate });
           roster.ate = true;
         }
       }
     }
+    if (entry !== undefined) entry.bare = true;
+  }
+
+  /** The Pokemon a line names may hold an item again. */
+  #holds(text: string | undefined): void {
+    const match = IDENT.exec(text ?? "");
+    const entry = match === null ? undefined : this.#sides[match[1] as HistoryPlayer].roster.get(match[3] as string);
+    if (entry !== undefined) entry.bare = false;
   }
 
   /** `-item` with a `[from]` that restores the Pokemon's `lastItem` (it is cleared) or takes another's (an unsettled one). */
   #item(line: Line): void {
+    this.#holds(line.args[0]);
     const from = line.tags.get("from");
     if (from === undefined) return;
     const ref = this.#ident(line.args[0]);
@@ -982,6 +1009,8 @@ export class HistoryFactsReader {
 
   /** `-activate|TARGET|move: NAME` of a move that breaks Protect-like volatiles: the target's `stall` volatile is deleted. */
   #activate(line: Line): void {
+    // An ability that hands its holder's item to the `[of]` Pokemon names the item, and no `-item` line follows (Symbiosis).
+    if (line.args[2] !== undefined) this.#holds(line.tags.get("of"));
     if (!(line.args[1] ?? "").startsWith("move: ") || !this.#breakers.has(effectId(line.args[1] as string))) return;
     const found = this.#at(line.args[0]);
     if (found !== null) {
