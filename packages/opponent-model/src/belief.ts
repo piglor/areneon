@@ -15,7 +15,7 @@ import { BeliefError, SHEET_DISAGREES } from "./error.ts";
 import { enumerate, hasMatching } from "./disguise.ts";
 import { type DamageCounts, type DamageEvent, type DamageCheck, type DamageRules, applyDamage, emptyDamageCounts } from "./damage.ts";
 import { type SpeedCheck, type SpeedCounts, type SpeedEvent, type SpeedRules, applySpeed, emptySpeedCounts } from "./speed.ts";
-import { type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
+import { SET_FACTS, type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
 import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
 import { moveModel } from "./moves.ts";
 import { type MemoCounts, Recent } from "./recent.ts";
@@ -594,6 +594,8 @@ function believe(ctx: Context, request: BeliefRequest, make: MakeRatio): Opponen
   if (prior.vocabulary_hash !== vocabulary.vocabulary_hash) {
     throw new BeliefError("format_mismatch", "the usage prior was derived against another team vocabulary than this one");
   }
+  // The reader's half shows what is on a Pokemon now: read as a set it would make wrong evidence. A defect of the caller, never a refusal.
+  if (opponent.set_facts !== SET_FACTS && opponent.roster.some((mon) => mon.brought === true)) throw new TypeError("the opponent's half does not say what the sets hold (setFactsSide)");
   const clause = vocabulary.rules.item_clause;
   if (clause !== undefined && clause !== 1) throw new BeliefError("item_clause_unsupported", "the rule table's Item Clause is neither absent nor 1");
   const mons: readonly PublicMon[] = opponent.roster;

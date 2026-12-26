@@ -28,7 +28,7 @@ import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts
 import * as model from "../../opponent-model/src/belief.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
-import { slotEvidence, trapEvidence } from "../../opponent-model/src/evidence.ts";
+import { SET_FACTS, slotEvidence, trapEvidence } from "../../opponent-model/src/evidence.ts";
 import { beliefDigest } from "../../opponent-model/src/identity.ts";
 import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
@@ -167,11 +167,14 @@ function group({ format, prior: priorName, cases, seed, ties = false }: Group): 
         count("ability shown");
       }
       const story = below(100);
-      if (story < 25) [m.item, m.item_known] = [item, true];
-      else if (story < 35) Object.assign(m, { item_known: true, item_lost: true });
-      else if (story < 42) Object.assign(m, { item: pick(vocabulary.items), item_known: true, item_lost: true, item_received: true });
+      // The half says what the set holds: an item that is gone was still its own, and one it got is not.
+      if (story < 35) [m.item, m.item_known] = [item, true];
+      else if (story < 42) pick(vocabulary.items);
       if (story < 42) count(story < 25 ? "item shown" : story < 35 ? "item used up or knocked off" : "item received");
-      if (chance(4)) [m.ability, m.ability_received] = [pick(vocabulary.roster).abilities[0], true];
+      if (chance(4)) {
+        pick(vocabulary.roster);
+        [m.ability, m.ability_received] = [null, true];
+      }
       if (chance(4)) m.ability_suppressed = true;
       if (chance(3)) m.volatiles = ["transform"];
     });
@@ -243,7 +246,7 @@ function group({ format, prior: priorName, cases, seed, ties = false }: Group): 
     const floor = ties || !chance(75) ? 0 : 10;
     const solver = solvers.get(floor) as Solver;
     const trap = !ties && chance(50) ? trapping() : null;
-    const opponent = { roster: mons, ...(sheet === null ? {} : { sheet }) } as unknown as PublicSide;
+    const opponent = { roster: mons, set_facts: SET_FACTS, ...(sheet === null ? {} : { sheet }) } as unknown as PublicSide;
     const head = {
       floor,
       mons: mons.map((m) => {

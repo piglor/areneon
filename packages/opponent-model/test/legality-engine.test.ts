@@ -7,7 +7,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { interpretChannel } from "@areneon/public-state";
+import { interpretChannel, setFactsSide } from "@areneon/public-state";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSetLegality } from "../../showdown-bridge/src/set-legality.ts";
 import { loadEngine } from "../../showdown-bridge/src/index.ts";
@@ -47,10 +47,10 @@ describe("sampled worlds on the committed random-play channels", () => {
             return m === null ? [] : [m[1] as string];
           }),
         );
-        const states = run.frames.filter((f) => f.kind === "request").map((f) => f.state);
+        const states = run.frames.filter((f) => f.kind === "request").map((f) => ({ ...f.state, believed: setFactsSide(player, battle.channels[player].lines.slice(0, f.index + 1), f.state.opponent) }));
         for (const state of [states[0]!, states[Math.floor(states.length / 2)]!, states[states.length - 1]!]) {
           const ids = state.opponent.roster.map((m) => m.base_species);
-          const b = belief({ prior: uniformPrior(ids), vocabulary: realVocabulary, config, opponent: state.opponent, flags: run.flags });
+          const b = belief({ prior: uniformPrior(ids), vocabulary: realVocabulary, config, opponent: state.believed, flags: run.flags });
           const out = sampler.sampleWorlds(b, Uint8Array.from({ length: 32 }, (_, i) => (worlds + i) & 255), 4);
           expect(out.redraws).toBe(0);
           for (const { world } of out.worlds) {
@@ -60,7 +60,7 @@ describe("sampled worlds on the committed random-play channels", () => {
             const items = sets.flatMap((s) => (s.item === null ? [] : [s.item]));
             expect(new Set(items).size).toBe(items.length);
             for (const set of sets) expect(port.legal(set), `${set.forme} is legal`).toBe(true);
-            state.opponent.roster.forEach((mon, i) => {
+            state.believed.roster.forEach((mon, i) => {
               const slot = world.slots[i] as { brought: boolean; set: WorldSet | null };
               if (mon.brought === true || mon.active_slot !== null || mon.fainted) expect(slot.brought).toBe(true);
               if (slot.set === null) return;

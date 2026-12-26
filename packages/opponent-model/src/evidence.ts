@@ -1,20 +1,24 @@
 // The evidence allowlist of slice 2 (ADR-025 section 3): which parts of the shared reader's state
-// the belief treats as hard constraints. The belief reads the reader's state at the request and
+// the belief treats as hard constraints. The belief reads the reader's state at the request, with what the
+// held facts say of each SET in place of what is on the Pokemon now (`setFactsSide` of the public-state package), and
 // never folds lines itself, so this module is a projection of one opponent `PublicMon`. The
 // allowlist is protocol semantics that the reader (and the Python reducer) already encode, not a
 // game rule, and a test pins it to the reader's line grammar:
 //
 //   species, forme, level, gender   `|poke|` and the switch-in details
 //   brought                         the Pokemon has been in play, so it is in the brought set
-//   moves_revealed                  a `|move|` the Pokemon chose (no `[from]` call by another effect)
-//   ability, item                   an ability or item revealed on the Pokemon itself (not one it received or copied)
+//   moves_revealed                  a `|move|` the Pokemon chose (no `[from]` call by another effect, none it copied)
+//   ability, item                   the ability or item its set was built with, once a line proved it, also when it is used up or gone
 //   mega, mega_stone, species       a Mega Evolution (`detailschange`, `-mega`): forme and stone
 //
 // Everything else the reader tracks (hit points, status, boosts, volatiles, conditions) adds no
 // constraint in this slice: the belief stays wider, never wrong. Damage taken and move order are
-// slice 4. A Pokemon under Transform shows the copied Pokemon's moves, so its moves add none.
+// slice 4.
 
 import type { PublicMon, PublicSheetMon } from "@areneon/public-state";
+
+/** What `PublicSide.set_facts` names in a half the belief reads (`HELD_FACTS_FORMAT` of the public-state package; a test holds them equal). */
+export const SET_FACTS = "held-facts/1";
 
 /** The `PublicMon` fields the belief reads. */
 export const EVIDENCE_FIELDS = [
@@ -27,8 +31,6 @@ export const EVIDENCE_FIELDS = [
   "fainted",
   "active_slot",
   "item",
-  "item_known",
-  "item_received",
   "ability",
   "ability_received",
   "ability_suppressed",
@@ -42,6 +44,8 @@ export const EVIDENCE_FIELDS = [
 
 /** The `PublicMon` fields the belief deliberately does not read. */
 export const IGNORED_FIELDS = [
+  "item_known",
+  "item_received",
   "own",
   "shiny",
   "hp_num",
@@ -75,7 +79,7 @@ export interface SlotEvidence {
   /** The item revealed on the Pokemon, if any. */
   readonly item: string | null;
   readonly ability: string | null;
-  /** Moves the Pokemon chose, empty while it is transformed. */
+  /** Moves of its set the Pokemon chose, none it copied. */
   readonly moves: readonly string[];
   readonly transformed: boolean;
   readonly mega: boolean;
@@ -90,10 +94,10 @@ export function slotEvidence(mon: PublicMon): SlotEvidence {
     level: mon.level,
     gender: mon.gender,
     settled: mon.brought === true || mon.fainted || mon.active_slot !== null,
-    // An item or ability the Pokemon received or copied (Trick, Trace, Mummy, ...) is not its own: no evidence about its set.
-    item: mon.item_known && mon.item !== null && !mon.item_received ? mon.item : null,
-    ability: mon.ability_received ? null : mon.ability,
-    moves: transformed ? [] : [...mon.moves_revealed],
+    // The side is the sets' (`set_facts`): an item, ability or move that came from elsewhere is not in these fields.
+    item: mon.item,
+    ability: mon.ability,
+    moves: [...mon.moves_revealed],
     transformed,
     mega: mon.mega,
     megaStone: mon.mega ? mon.mega_stone : null,
