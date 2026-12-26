@@ -548,8 +548,8 @@ player's own channel and own choices. The cause of a difference decides what hap
 | `refused_choice` | the engine refused a choice of its own list | the game is skipped, as described above |
 | `other_list` | anything else | native play ends as it does when an audited tensor differs, and the generation is played on Showdown |
 
-The games sent to Showdown this way and the skipped games count together against the cap of skipped games; more of them end the generation. `generation.json` names
-the games in the optional field `rerouted`. A generation without such a game has the same bytes as before.
+The games sent to Showdown this way and the skipped games count together against the cap of skipped games; more of them end the generation. The native summary names
+the games in the optional field `rerouted`; `generation.json` shows them as Showdown's. A generation without such a game has the same bytes as before.
 
 When the generation is played in shares or by several play units, a `candidate_list` game still ends the run instead of going to Showdown. Its record is kept.
 
