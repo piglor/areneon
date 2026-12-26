@@ -22,9 +22,11 @@ from typing import Any
 from areneon_contracts.contracts import jcs
 
 from areneon_ml.loop import layout
-from areneon_ml.native_play.fingerprint import FINGERPRINT_FILE, SERVICE_FIELDS
+from areneon_ml.loop.audit_schedule import ENVIRONMENT
 
 ENVIRONMENT_CHANGE = "environment-change.json"
+#: How the service is run; a test holds them to the fields its writer has.
+SERVICE_FIELDS = ("transport", "workers", "gpus", "host_register", "batching")
 _NOT_COMPARED = frozenset({"r_inv", *SERVICE_FIELDS})
 
 
@@ -58,7 +60,7 @@ def read_change(directory: Path) -> EnvironmentChange | None:
 def _environment(directory: Path) -> dict[str, Any] | None:
     """What of a generation's environment is compared; None when none of its games had one (all
     were played on Showdown)."""
-    path = directory / FINGERPRINT_FILE
+    path = directory / ENVIRONMENT
     if not path.exists():
         return None
     return {k: v for k, v in layout.read_json(path).items() if k not in _NOT_COMPARED}

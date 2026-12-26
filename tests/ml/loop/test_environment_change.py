@@ -7,12 +7,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from areneon_ml.loop import layout
-from areneon_ml.loop.audit_schedule import FULL, SAMPLED, ProgramFiles
+from areneon_ml.loop import environment_change, layout
+from areneon_ml.loop.audit_schedule import ENVIRONMENT, FULL, SAMPLED, ProgramFiles
 from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.environment_change import ENVIRONMENT_CHANGE, EnvironmentChange, read_change
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayRequest
+from areneon_ml.native_play import fingerprint
 
 from tests.ml.loop.support import make_loop
 from tests.ml.loop.test_audit_schedule import AuditedPlayer, tree
@@ -27,6 +28,11 @@ A = {
     "batching": "mixed",
 }
 B = A | {"gpu_name": "card B", "driver_version": "2"}
+
+
+def test_the_names_are_those_the_file_is_written_with() -> None:
+    assert environment_change.SERVICE_FIELDS == fingerprint.SERVICE_FIELDS
+    assert ENVIRONMENT == fingerprint.FINGERPRINT_FILE
 
 
 class Moving(AuditedPlayer):
