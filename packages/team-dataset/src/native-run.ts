@@ -9,13 +9,14 @@
 // it through the digest port (`native-audit-port.ts`, the process of ARENEON_AUDIT_COMMAND), full by default or sampled (ARENEON_NATIVE_AUDIT), and a mismatch voids
 // the attempt. The other native paths record no digest here: their audit stays off, and the summary says so (`tensor_audit.mode` "off").
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, type PokemonSet, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -34,7 +35,8 @@ import { allowedProcessors, splitProcessors } from "./processors.ts";
 import { DEFAULT_ROUTED, PYTHON_THREADS, routedCores, threadBudget, type ThreadBudget, TOTAL_THREADS } from "./native-wave-budget.ts";
 import { WaveCounters } from "./native-wave-counters.ts";
 import { nativeWaveRefusals } from "./native-wave-eligible.ts";
-import { type WaveHost, waveBackend } from "./native-wave-host.ts";
+import { type WaveBackendOptions, type WaveHost, waveBackend } from "./native-wave-host.ts";
+import { keepRefusedGame, REFUSED_GAMES, type RefusedGamesPlace } from "./refused-games.ts";
 import { processWaveHost } from "./native-wave-process.ts";
 import { ringWaveHost } from "./native-wave-ring.ts";
 import { ReplayPool } from "./native-wave-pool.ts";
@@ -306,6 +308,31 @@ const headOf = (dir: string): string => execFileSync("git", ["-C", dir, "rev-par
 /** A share on Showdown recomputes no tensor. */
 const noDigest = (): Promise<string> => Promise.reject(new NativeRunError("games on Showdown have no tensor audit"));
 
+/** What keeps the records of a generation's refused games in `dir`. */
+export function keeper({ engine, config, generation, pair, pool, policy_id }: Pick<NativeGenerationContext, "engine" | "config" | "generation" | "pair" | "pool" | "policy_id">, backend_commit: string, dir: string, env: NodeJS.ProcessEnv = process.env): NonNullable<WaveBackendOptions["keep"]> {
+  const { preview, battle } = pair;
+  const place: RefusedGamesPlace = {
+    dir,
+    engine,
+    run: { run_key: config.seeds.run_key, generation, backend_commit, networks: { preview, battle }, max_turns: config.generation.max_turns, module_sha256: () => playedModule(env) },
+    known_synthetic: pool.known_synthetic,
+    log: (line) => void process.stderr.write(`${line}\n`),
+  };
+  return (seen, entry, attempt) => {
+    const seat = (player: "p1" | "p2"): string => (entry.opponent !== "self" && entry.policy_seat !== player ? entry.opponent.policy_id : policy_id);
+    const team = (player: "p1" | "p2"): PokemonSet[] => pool.teams[entry.teams[player]] as PokemonSet[];
+    return keepRefusedGame(place, { attempt, format_id: entry.format_id ?? config.format_id, seed: entry.seed, seats: { p1: seat("p1"), p2: seat("p2") }, teams: { p1: team("p1"), p2: team("p2") } }, seen);
+  };
+}
+
+/** SHA-256 of the worker program that the service command names (`--worker-bin`); null when there is none: another host plays then. */
+function playedModule(env: NodeJS.ProcessEnv): string | null {
+  const list = env.ARENEON_WAVE_SERVICE_COMMAND === undefined ? [] : (JSON.parse(env.ARENEON_WAVE_SERVICE_COMMAND) as string[]);
+  const at = list.indexOf("--worker-bin");
+  const program = at < 0 ? list.find((word) => word.startsWith("--worker-bin="))?.slice("--worker-bin=".length) : list[at + 1];
+  return program === undefined ? null : createHash("sha256").update(readFileSync(program)).digest("hex");
+}
+
 async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost, audit_port?: () => DigestPort): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
@@ -364,6 +391,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             natural: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(commandsOf(config, command)),
             forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
+            keep: keeper(context, backend.backend_commit, task?.refused_games ?? join(out, REFUSED_GAMES)),
             yields: state.parallel_checks === true,
             ...(checkProcesses === 1 ? {} : { replays: new ReplayPool(checkProcesses, { showdown_commit: engine.commit, backend_commit: backend.backend_commit, commands: Object.fromEntries(commandsOf(config, command)) }) }),
           });

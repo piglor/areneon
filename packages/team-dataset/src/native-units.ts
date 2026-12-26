@@ -14,6 +14,7 @@ import type { Standing } from "@areneon/native-engine-bridge";
 import { type NativeRunHost, SERVED_WEIGHTS_FILE, type ShareManifest, type ShareOrder } from "@areneon/showdown-bridge";
 import type { UnitTask } from "./native-unit.ts";
 import type { ShadowReplay } from "./native-share.ts";
+import { REFUSED_GAMES } from "./refused-games.ts";
 import { type ShareExchange, localExchange } from "./share-exchange.ts";
 import type { ShareSource } from "./share-gather.ts";
 import { issueShare, ShareStopError } from "./share-issues.ts";
@@ -172,7 +173,7 @@ export function playUnits(options: PlayUnitsOptions): PlayUnits {
         const work = workOf(order, share, issue.n);
         mkdirSync(work, { recursive: true });
         const [native_state, native_summary] = [join(work, "state.json"), join(work, "summary.json")];
-        const task: UnitTask = { exchange: join(root, "exchange"), order, share, n: issue.n, standing: standing as Standing, worker_python: options.worker_python, ...(replay === undefined ? {} : { replay: [...replay] }) };
+        const task: UnitTask = { exchange: join(root, "exchange"), order, share, n: issue.n, standing: standing as Standing, worker_python: options.worker_python, refused_games: join(play.out, REFUSED_GAMES), ...(replay === undefined ? {} : { replay: [...replay] }) };
         writeFileSync(native_state, JSON.stringify({ ...play.state, unit: task }));
         const { preview, battle } = play.pair;
         const child = await processOf(unit, order.play.kind, play.state.writers ?? 2);

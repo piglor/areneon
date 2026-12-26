@@ -46,6 +46,7 @@ import type { ShareManifest } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { type AuditDigest, nativeRouting, nativeSeam, type RoutingInput } from "./native-seam.ts";
 import { isHostFailure } from "./native-wave-host.ts";
+import { OfferedListError } from "./refused-games.ts";
 import { checkOrder, type OwnOrder } from "./share-checks.ts";
 
 /** The files of a share beside its Episodes. */
@@ -106,7 +107,7 @@ export class NativeHostFailure extends Error {
 
 /** What a machine stores about a share it could not finish well; null for a share that is finished and found no difference. */
 export async function shareFailure(order: ShareOrder, share: number, outcome: { played: Pick<NativeShare, "shadow"> } | { error: unknown }): Promise<ShareFailure | null> {
-  const ruleOf = (error: unknown): ShareFailure["rule"] => (error instanceof NativeAuditError ? "tensor_difference" : error instanceof NativeHostFailure ? "host_failure" : "other");
+  const ruleOf = (error: unknown): ShareFailure["rule"] => (error instanceof NativeAuditError || error instanceof OfferedListError ? "tensor_difference" : error instanceof NativeHostFailure ? "host_failure" : "other");
   if ("played" in outcome && outcome.played.shadow.differing.length === 0) return null;
   const { run_key, generation, attempt } = order;
   return { schema_version: 1, data_class: "synthetic", run_key, generation, attempt, share, order_hash: await shareOrderHash(order), rule: "played" in outcome ? "shadow_difference" : ruleOf(outcome.error) };

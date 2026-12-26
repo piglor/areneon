@@ -705,8 +705,7 @@ class Loop:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
         generation = previous.generation + 1
-        work = layout.partial_dir(self.run_dir, generation)
-        work.mkdir(parents=True)
+        work = layout.begin_generation(self.run_dir, generation)
         pair = previous.policy_id
         timing = Timing(self.clock)
         with timing.phase("play"):

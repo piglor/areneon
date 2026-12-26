@@ -22,6 +22,8 @@ export interface UnitTask {
   standing: Standing;
   /** The interpreter of the policy workers: it says what this machine is when no inference service does. */
   worker_python: string;
+  /** Where the records of refused games go: the generation's own directory, which outlives the share's. */
+  refused_games: string;
   /** Replay these games for the shadow, and leave no share. The share is played again for it, so it can fail now although it was finished before. */
   replay?: number[];
 }
