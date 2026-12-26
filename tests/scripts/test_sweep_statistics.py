@@ -19,7 +19,7 @@ import pytest
 from scripts import sweep_explained as sx
 
 SWEEP = 1020
-POOLED_RATE = 2 / 3060  # (1 + 1) / 3,060: unknown-still-then-fail
+POOLED_RATE = 2 / 3060  # (1 + 1) / 3,060: choice-lock-after-magic-room
 RATES = {"x": POOLED_RATE}
 POOLED_RANGES = [(13000, 14020)]
 

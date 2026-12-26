@@ -8,32 +8,39 @@ import pytest
 from scripts import sweep_explained as sx
 
 EXPLAINED = (
-    "facts s000587/p1/turn 10: opponent:b Baxcalibur hurt_this_turn: fact true engine false "
-    "[explained: endure-at-one-hp]"
+    'facts s000587/p1/turn 10: field_last_move: fact "instruct" engine "magicroom" '
+    "[explained: choice-lock-after-magic-room]"
 )
 UNEXPLAINED = "facts s000001/p1/turn 2: own:a Kecleon times_attacked: fact 1 engine 2"
 
 
 def test_the_committed_classes_each_have_a_reason_and_match_their_own_tag() -> None:
     classes = sx.load_classes(sx.DEFAULT_CLASSES)
-    assert {name for name, _ in classes} >= {"endure-at-one-hp", "cud-chew-last-item"}
+    assert {name for name, _ in classes} >= {"choice-lock-after-magic-room"}
     assert len(classes) == len({name for name, _ in classes})
     counts, unexplained = sx.classify([EXPLAINED, UNEXPLAINED], classes)
-    assert counts == {"endure-at-one-hp": 1}
+    assert counts == {"choice-lock-after-magic-room": 1}
     assert unexplained == [UNEXPLAINED]
     # a class the readers have fixed is gone: its old tag explains nothing, a return fails
-    fixed = ("guard-up-mid-turn", "sleep-usable-move-after-cant", "gravity-ends-magnet-rise")
+    fixed = (
+        *("guard-up-mid-turn", "sleep-usable-move-after-cant", "gravity-ends-magnet-rise"),
+        *("endure-at-one-hp", "cud-chew-last-item", "thrown-berry-blocked-by-ability"),
+        *("unknown-still-then-fail", "unknown-fling-of-a-mega-stone"),
+    )
     assert not {name for name, _ in classes} & set(fixed)
     reducer = (
         'reducer sweep/s1/2/p1: {"base":{"column":"own_side_3"}} [explained: guard-up-mid-turn]'
     )
     assert sx.classify([reducer], classes)[1] == [reducer]
+    count = "facts s013142/p1/turn 23: opponent:b Vileplume move_actions: fact 5 engine 4"
+    for tag in ("", " [explained: unknown-still-then-fail]", EXPLAINED[EXPLAINED.index(" [") :]):
+        assert sx.classify([count + tag], classes)[1] == [count + tag]
 
 
 def _with_ceiling(tmp_path: Path) -> Path:
-    """The endure class with a fixed ceiling in place of its pooled numbers."""
+    """The committed class with a fixed ceiling in place of its pooled numbers."""
     document = json.loads(sx.DEFAULT_CLASSES.read_text(encoding="utf-8"))
-    entry = next(c for c in document["classes"] if c["id"] == "endure-at-one-hp")
+    entry = next(c for c in document["classes"] if c["id"] == "choice-lock-after-magic-room")
     entry.pop("pooled_battles"), entry.pop("pooled_count")
     entry["max_battles_per_1000"] = 2
     path = tmp_path / "ceiling.json"
@@ -67,7 +74,7 @@ def test_a_class_over_its_ceiling_fails_even_when_every_line_is_explained(
     )
     classes = str(_with_ceiling(tmp_path))
     assert sx.main(["--battles", "3000", "--first", "50000", str(many), classes]) == 1
-    assert "over its ceiling: endure-at-one-hp" in capsys.readouterr().out
+    assert "over its ceiling: choice-lock-after-magic-room" in capsys.readouterr().out
     assert sx.main(["--battles", "4000", "--first", "50000", str(many), classes]) == 0
     # the same battle many times is one battle
     once = tmp_path / "once.txt"
@@ -81,7 +88,7 @@ def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(
     good = tmp_path / "good.txt"
     good.write_text(EXPLAINED + "\n\n")
     assert sx.main(["--battles", "3000", "--first", "50000", str(good)]) == 0
-    assert "explained endure-at-one-hp: 1" in capsys.readouterr().out
+    assert "explained choice-lock-after-magic-room: 1" in capsys.readouterr().out
     bad = tmp_path / "bad.txt"
     bad.write_text(EXPLAINED + "\n" + UNEXPLAINED + "\n")
     assert sx.main(["--battles", "3000", "--first", "50000", str(bad)]) == 1
@@ -92,16 +99,13 @@ def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(
 
 def test_the_lines_of_one_battle_count_as_one_battle() -> None:
     classes = sx.load_classes(sx.DEFAULT_CLASSES)
+    tag = " [explained: choice-lock-after-magic-room]"
     line = (
-        "facts s016521/p1/turn {n}: own:a Oranguru last_move: fact null engine magicroom"
-        " [explained: unknown-still-then-fail]"
-    )
-    cluster = [line.format(n=n) for n in range(1, 5)]
-    other = (
-        "facts s000042/p2/turn 3: own:a Maushold hurt_this_turn: fact true engine false"
-        " [explained: endure-at-one-hp]"
-    )
-    counts, unexplained = sx.classify([*cluster, other, other], classes)
+        "facts s016521/p2/turn {n}: own:b Oranguru moves_used: fact "
+        '["instruct","psychic","round"] engine ["psychic","round"]'
+    ) + tag
+    cluster = [line.format(n=n) for n in range(4, 7)]
+    last = 'facts s016521/p1/turn 4: field_last_move: fact "instruct" engine "magicroom"' + tag
+    counts, unexplained = sx.classify([*cluster, last, EXPLAINED, EXPLAINED], classes)
     assert unexplained == []
-    assert counts["unknown-still-then-fail"] == 1  # four lines, one battle
-    assert counts["endure-at-one-hp"] == 1
+    assert counts["choice-lock-after-magic-room"] == 2  # six lines, two battles
