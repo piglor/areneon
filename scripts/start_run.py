@@ -9,6 +9,9 @@ It fills in what the machine and the run config already say, and then becomes th
 * for a run with a native engine, the inference service's command (`ARENEON_WAVE_SERVICE_COMMAND`) and the settings file
   `config/native-play/NAME.json`.
 
+A run of the sheet experiment and a production run start with the settings their declaration names (`scripts/start_settings.py`):
+they need not be typed, and other ones are refused.
+
 A run of the sheet experiment starts only when its hours fit into what is left of the experiment's budget, and no other
 one before the first has reached its generation (`scripts/run_budget.py`).
 
@@ -35,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 
-from scripts import run_budget, run_host, run_status
+from scripts import run_budget, run_host, run_status, start_settings
 
 ROOT = Path(__file__).resolve().parent.parent
 #: Which version of the engine-data table each format uses; a checkout without the record has version 1 of each.
@@ -170,6 +173,19 @@ def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) 
     return Command([*argv, *rest], env)
 
 
+def declared_settings(
+    root: Path, config: Path, play: str | None, rest: Sequence[str]
+) -> tuple[str | None, Sequence[str]]:
+    """The settings file of the native engine and the other options: a declared run's are those of its declaration."""
+    run_key = str(read(config, "the run config").get("seeds", {}).get("run_key"))
+    try:
+        ours = EXPERIMENT_RUN.search(run_key) is not None
+        settings = start_settings.of_run(root, run_key, experiment=ours)
+        return (play, rest) if settings is None else start_settings.fill(settings, play, rest)
+    except start_settings.Wrong as exc:
+        raise Refused(str(exc)) from None
+
+
 def check_budget(root: Path, config: Path, limits: Path | None, run_dir: Path | None) -> str | None:
     """Whether the hours of this run fit into the experiment's; what the watchdog is told, None for any other run."""
     run_key = str(read(config, "the run config").get("seeds", {}).get("run_key"))
@@ -287,7 +303,8 @@ def main(
         found = None
         if args.config is not None:  # first: a start that is refused accepts nothing
             config = args.config.resolve()
-            found = command(root, config, args.profile, [*named, *rest])
+            play, options = declared_settings(root, config, args.profile, rest)
+            found = command(root, config, play, [*named, *options])
             if (words := check_budget(root, config, args.limits, args.run_dir)) is not None:
                 found.env[run_budget.ENV] = words
         if args.accept_stop is not None:
@@ -299,8 +316,8 @@ def main(
     if found is None:
         return 0
     if args.run_dir is not None:
-        play = [] if args.profile is None else ["--native-play", args.profile]
-        again = ["--config", str(config), *play, *named, *rest]
+        typed = [] if args.profile is None else ["--native-play", args.profile]
+        again = ["--config", str(config), *typed, *named, *rest]
         found.env[GO_ON] = go_on(root, args.run_dir.resolve(), again)
     print(f"start-run: {shlex.join(found.argv)}", file=sys.stderr, flush=True)
     os.chdir(root)
