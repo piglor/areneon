@@ -86,8 +86,9 @@ struct Entry {
     own_item: Option<String>,
     own_ability: Option<String>,
     copying: bool,
-    /// The move another effect called last: it may go on in the turns after, on a line that names no caller.
-    called: Option<String>,
+    /// The moves other effects called since it entered or last chose one: one may go on in the turns after, on a line that names
+    /// no caller.
+    called: Vec<String>,
     own_moves: Vec<String>,
     fainted: bool,
 }
@@ -269,10 +270,10 @@ impl Entry {
     }
 
     fn uses(&mut self, id: &str, still: bool) {
-        if still && self.called.as_deref() == Some(id) {
+        if still && self.called.iter().any(|one| one == id) {
             return;
         }
-        self.called = None;
+        self.called.clear();
         if !self.copying && !self.own_moves.iter().any(|one| one == id) {
             self.own_moves.push(id.to_owned());
         }
@@ -295,7 +296,7 @@ impl Entry {
             Change::Moves => {
                 self.borrowed = false;
                 self.copying = false;
-                self.called = None;
+                self.called.clear();
                 self.ability = if self.evolved {
                     self.form.clone()
                 } else {
@@ -331,7 +332,7 @@ impl Entry {
             }
             Change::Copies => self.copying = true,
             Change::Uses { id, still } => self.uses(id, *still),
-            Change::Called(id) => self.called = Some(id.clone()),
+            Change::Called(id) => self.called.push(id.clone()),
             Change::Chews => self.chewing = true,
             Change::Gets { item, by } => self.got(item, *by, now),
             Change::Had(item) => {
