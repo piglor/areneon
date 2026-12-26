@@ -385,7 +385,7 @@ def gpu_memory(csv: Path) -> dict[str, int]:
 
 
 def loop_reached(log: Path) -> dict[str, Any]:
-    """How far a training loop came, from its phase log: the generation it was in and the last phase it wrote. A phase
+    """How far a training loop came, from its phase log: the generation it was in and the last step it wrote. A step
     that fails is written too, so after a failure in a phase this is the one."""
     try:
         text = log.read_text()
@@ -395,7 +395,8 @@ def loop_reached(log: Path) -> dict[str, Any]:
     for line in text.splitlines():
         with suppress(ValueError, KeyError, TypeError):
             row = json.loads(line)
-            phases += [row["phase"]] if row["process"] == "loop" else []
+            step = row["process"] == "loop" and row["phase"] in LOOP_STEPS
+            phases += [row["phase"]] if step else []
     whole = phases.count("seal")
     return {
         "generation": whole + (phases[-1:] != ["seal"]),
@@ -705,9 +706,12 @@ GPU_SAMPLER = (
     *("--format=csv,noheader,nounits", "-lms", "500"),
 )
 PHASE_LOG_ENV = "ARENEON_PHASE_LOG"
-#: The processes whose phases are read, and the phase that ends a generation of each.
-PLAY_PHASES = ("play", "native_generation")
-LOOP_PHASES = ("loop", "seal")
+#: The processes whose phases are read, and the last line each writes for a generation: the whole of it. The line before,
+#: `generation_unnamed`, is the part of it in which none of its phases ran.
+PLAY_PHASES = ("play", "generation")
+LOOP_PHASES = ("loop", "generation")
+#: The phases of the training loop a run's metrics have too; its other lines are parts of these or stand between them.
+LOOP_STEPS = ("play", "load", "train", "learn", "write", "seal")
 #: The parts of the training loop's load phase: seconds added up over its worker processes, not time on the clock.
 LOAD_PARTS = ("load", "encode")
 

@@ -208,6 +208,7 @@ for g in (3, 4):
     for line in lines:
         print(line, file=log, flush=True)
         if json.loads(line)["phase"] == "native_generation":
+            print(line.replace("native_generation", "generation"), file=log, flush=True)
             break
     played = work / f"play/g{g}"
     (played / "episodes").mkdir(parents=True)
@@ -319,16 +320,16 @@ def test_the_check_of_each_new_pair_of_checkpoints_stays_in_the_generations_time
         (unit.work / f"play/g{generation}/inference-env.json").write_bytes(
             (REAL / "inference-env.json").read_bytes()
         )
-    marks = [("play", "native_generation", 0.0, 10.0), ("service", "gate_rinv", 10.0, 13.0)]
-    marks += [("service", "gate_cross", 13.0, 15.0), ("play", "native_generation", 10.0, 90.0)]
+    marks = [("play", "generation", 0.0, 10.0), ("service", "gate_rinv", 10.0, 13.0)]
+    marks += [("service", "gate_cross", 13.0, 15.0), ("play", "generation", 10.0, 90.0)]
     watch.spans = [st.Span(*mark) for mark in marks]
     found = tu.read_unit(unit, watch, tu.PlayThread(unit.stage.ctx.config), 0)
     assert found["full_check_seconds"] == found["full_check_of_the_run_seconds"] == 3
     assert found["settings"] == "colab-l4-v3"
     assert found["all_phases"] == {
-        "cold": {"play/native_generation": 10.0},
+        "cold": {"play/generation": 10.0},
         "warm": {
-            "play/native_generation": 80.0,
+            "play/generation": 80.0,
             "service/gate_cross": 2.0,
             "service/gate_rinv": 3.0,
         },
