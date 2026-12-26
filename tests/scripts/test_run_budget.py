@@ -20,6 +20,8 @@ DECLARED: dict[str, Any] = {
     "generations": 40,
     "run_config_hashes": {FIRST: "a", OTHER: "b"},
     "max_hours": {FIRST: 30, OTHER: 30},
+    "limits": {FIRST: {"max_hours": 30, "kl_ppm": 5}, OTHER: {"max_hours": 30, "kl_ppm": 5}},
+    "start_settings": {"--native-play": "a-card"},
     "order": {"first": FIRST, "alone_up_to": 12},
     "budget": {
         "usd": 100,
@@ -42,7 +44,7 @@ def root(tmp_path: Path) -> Path:
     """A machine that was set up ten hours ago, after a trial on another one."""
     set_up(tmp_path, 10)
     write(tmp_path / rb.DECLARATION, DECLARED)
-    write(tmp_path / "limits.json", {"max_hours": 30})
+    write(tmp_path / "limits.json", {"kl_ppm": 5, "max_hours": 30})
     return tmp_path
 
 
@@ -184,7 +186,33 @@ def test_no_other_run_starts_beside_an_open_stop_of_the_first(root: Path) -> Non
     started(root, OTHER)
 
 
-@pytest.mark.parametrize("value", [{"max_hours": 31}, {}])
+@pytest.mark.parametrize("going", [False, True])
+@pytest.mark.parametrize(("stopped", "key"), [(FIRST, OTHER), (OTHER, FIRST)])
+def test_an_open_stop_of_any_run_holds_every_other_one_back(
+    root: Path, stopped: str, key: str, going: bool
+) -> None:
+    played(root, stopped, 12)
+    if going:  # also one that has begun long ago
+        played(root, key, 13)
+    stop = write(root / run_status.RUNS / f"{stopped}.watch/stop.json", {"cause": "disk"})
+    with pytest.raises(rb.OverBudget, match=f"{stopped} has an open stop"):
+        started(root, key)
+    started(root, stopped)  # its own stop is for the watchdog and --accept-stop
+    stop.rename(stop.with_name("accepted-stop-1.json"))
+    started(root, key)
+
+
+def test_the_trials_hours_are_paid_at_the_trials_price(root: Path) -> None:
+    declared = json.loads(json.dumps(DECLARED))
+    declared["budget"] |= {"price": 1.0, "trial_machine": {"id": 1, "hours": 4.0, "price": 6.0}}
+    write(root / rb.DECLARATION, declared)
+    # 24 of the 100 USD went to the trial: 76 h at 1 USD are left, and the trial's own 4.
+    assert "14.0 of 80.0 h used" in started(root)[0]
+
+
+@pytest.mark.parametrize(
+    "value", [{"max_hours": 31, "kl_ppm": 5}, {"max_hours": 30, "kl_ppm": 6}, {"max_hours": 30}, {}]
+)
 def test_only_the_limits_that_were_declared_count(root: Path, value: object) -> None:
     write(root / "limits.json", value)
     with pytest.raises(rb.OverBudget, match="not the limits file that was written with"):
@@ -207,8 +235,11 @@ def test_the_starter_refuses_before_it_accepts_a_stop_and_hands_the_budget_on(
     monkeypatch.setattr("time.time", lambda: NOW)
     monkeypatch.setattr(run_status, "boot_time", lambda: None)
     monkeypatch.chdir(ROOT)
-    write(root / ".tmp/run-host/installed.json", {"node_bin": "/n", "native": None})
-    config = write(root / "run.json", {"format_id": "f", "seeds": {"run_key": FIRST}})
+    write(root / ".tmp/run-host/installed.json", {"node_bin": "/n", "native": {}})
+    write(root / "config/native-play/a-card.json", {})
+    native = {"backends": [{"kind": "battle-native"}]}
+    run = {"format_id": "f", "seeds": {"run_key": FIRST}, "generation": native}
+    config = write(root / "run.json", run)
     seen: list[Mapping[str, str]] = []
 
     def start(argv: Sequence[str], env: Mapping[str, str]) -> int:

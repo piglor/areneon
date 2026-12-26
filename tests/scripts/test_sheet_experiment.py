@@ -23,6 +23,7 @@ from scripts import (
     run_budget,
     run_host,
     start_run,
+    start_settings,
     trial,
 )
 from scripts import sheet_experiment as se
@@ -41,7 +42,8 @@ TIMED: dict[str, Any] = {
     "learning_rate": "rising",
     "price": 0.5,
     "hours_on_top": 12,
-    "machine": {"id": 7, "hours": 3.5},
+    "machine": {"id": 7, "hours": 3.5, "price": 0.5},
+    "start_settings": start_settings.on_record(ROOT, start_settings.L4),
     "runs": {
         "trial-sheet": {"seconds": 780, "games": 2304},
         "trial-control": {"seconds": 520, "games": 2304},
@@ -166,6 +168,25 @@ def test_the_collapse_rule_is_the_pilots_and_stands_in_the_declaration(root: Pat
         assert (found["clip_ppm"], found["kl_ppm"]) == (pilot["clip_ppm"], pilot["kl_ppm"])
 
 
+def test_the_settings_of_the_trial_are_declared_for_every_run(root: Path) -> None:
+    _, declaration = written(root)
+    assert declaration["start_settings"] == TIMED["start_settings"]
+    for key in declaration["run_config_hashes"]:
+        file = root / se.FILES / f"limits-{key}.json"
+        assert declaration["limits"][key] == json.loads(file.read_text())
+        assert start_settings.of_run(root, key, experiment=True) == TIMED["start_settings"]
+
+
+@pytest.mark.parametrize("settings", [None, {}, {"--native-play": "x", "--generations": "9"}])
+def test_a_trial_result_without_sound_start_settings_is_refused(
+    root: Path, settings: object
+) -> None:
+    (root / "result.json").write_text(json.dumps(TIMED | {"start_settings": settings}))
+    with pytest.raises(se.Refused, match="--trial-result"):
+        written(root)
+    assert not (root / se.FILES).exists()
+
+
 def test_a_run_starts_only_as_declared_and_under_a_decided_rule(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -205,7 +226,10 @@ def test_the_start_check_accepts_every_run(root: Path) -> None:
         (dataset / "manifest.json").write_text('{"data_class": "synthetic"}')
         path = root / se.FILES / f"{key}.json"
         limits = root / se.FILES / f"limits-{key}.json"
-        started = start_run.command(root, path, trial.NATIVE_PLAY, [])
+        settings = start_settings.of_run(root, key, experiment=True)
+        assert settings is not None
+        play, rest = start_settings.fill(settings, None, [])
+        started = start_run.command(root, path, play, rest)
         run_limits.preflight(
             run_limits.Start(
                 limits=run_limits.read_limits(limits),
@@ -532,14 +556,15 @@ def priced(root: Path, price: float, **more: Any) -> None:
     (root / "result.json").write_text(json.dumps(TIMED | {"price": price} | more))
 
 
-# Two seeds of 40 x 500 s are 11.1 hours, with 12 on top 23.1.
+# Two seeds of 40 x 500 s are 11.1 hours, with 12 on top 23.1. The trial's 3.5 hours cost 1.75 USD.
 @pytest.mark.parametrize(
     ("price", "agreed", "rule"),
     [
-        (2.6, None, "60.09 USD.*above 60 USD.*--owner-agreed"),
+        (2.55, None, "60.68 USD.*above 60 USD.*--owner-agreed"),  # 58.93 without the trial
+        (2.6, None, "61.84 USD.*above 60 USD.*--owner-agreed"),
         (2.6, (60.0, "note 12"), "agreed to 60 USD"),
-        (4.4, (200.0, "note 12"), "101.69 USD.*budget of 100 USD"),
-        (2.6, (61.0, " "), "where the owner's yes is written down"),
+        (4.4, (200.0, "note 12"), "103.44 USD.*budget of 100 USD"),
+        (2.6, (62.0, " "), "where the owner's yes is written down"),
     ],
 )
 def test_a_result_above_the_owners_mark_needs_the_owners_recorded_yes(
@@ -556,15 +581,16 @@ def test_the_owners_yes_stands_in_the_declaration(root: Path) -> None:
     priced(root, 2.6)
     budget = written(root, agreed=(65.0, "note 12"))[1]["budget"]
     assert budget["owner_agreed"] == {"usd": 65.0, "where": "note 12"}
-    assert (budget["expected_usd"], budget["price"], budget["hours"]) == (60.09, 2.6, 150)
+    assert (budget["expected_usd"], budget["price"], budget["hours"]) == (61.84, 2.6, 150)
     assert budget["trial_machine"] == TIMED["machine"]
 
 
 @pytest.mark.parametrize(
     ("change", "rule"),
     [
-        ({"hours_on_top": 200}, "211.1 h.*budget of 150 h"),
+        ({"hours_on_top": 200}, "214.6 h.*budget of 150 h"),
         ({"machine": None}, "does not say how long the trial's machine"),
+        ({"machine": {"id": 7, "hours": 3.5}}, "is not what"),
         ({"price": None}, "is not what"),
         ({"hours_on_top": "x"}, "is not what"),
     ],

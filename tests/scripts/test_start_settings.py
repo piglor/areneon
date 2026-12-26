@@ -1,0 +1,191 @@
+"""scripts/start_settings.py: every start of a declared run has the settings that were declared."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from areneon_ml.loop.learner_profile import read_profile
+
+from scripts import start_run
+from scripts import start_settings as ss
+
+ROOT = Path(__file__).resolve().parents[2]
+EXPERIMENT, PRODUCTION = "sheet-experiment-sheet-a", "a-production-1"
+SETTINGS: dict[str, Any] = {
+    "--native-play": "a-card",
+    "--learner-profile": "config/learner/a-card.json",
+    "--parallel-checks": True,
+    "--check-processes": "3",
+}
+
+
+def write(path: Path, value: object) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+    return path
+
+
+def test_the_settings_on_record_name_files_of_this_checkout() -> None:
+    found = ss.on_record(ROOT, ss.L4)
+    assert (ROOT / f"config/native-play/{found['--native-play']}.json").is_file()
+    # A minibatch in one part fits beside the inference service of an L4 only with shared parts.
+    profile = read_profile(ROOT / found["--learner-profile"])
+    assert (profile.micro_batch, profile.shared_parts) == (256, True)
+    assert "--learner-micro-batch" not in found
+
+
+def test_the_words_of_the_settings_have_one_order() -> None:
+    turned = dict(reversed(SETTINGS.items()))
+    assert ss.words(turned) == ss.words(SETTINGS)
+    assert ss.words(SETTINGS) == [
+        *("--native-play", "a-card", "--learner-profile", "config/learner/a-card.json"),
+        *("--check-processes", "3", "--parallel-checks"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("value", "rule"),
+    [
+        (None, "names no start settings"),
+        ([], "names no start settings"),
+        ({}, "--native-play"),
+        ({"--native-play": ""}, "--native-play is a text"),
+        (SETTINGS | {"--check-processes": 3}, "--check-processes is a text"),
+        (SETTINGS | {"--parallel-checks": "yes"}, "--parallel-checks is true"),
+        (SETTINGS | {"--parallel-checks": False}, "--parallel-checks is true"),
+        (SETTINGS | {"--switch-learner-path": True}, "--switch-learner-path is no start setting"),
+        (SETTINGS | {"--generations": "40"}, "--generations is no start setting"),
+    ],
+)
+def test_what_is_not_a_set_of_start_settings_is_refused(value: object, rule: str) -> None:
+    with pytest.raises(ss.Wrong, match=rule):
+        ss.check(value, "the declaration")
+
+
+def test_a_file_of_another_format_is_refused(tmp_path: Path) -> None:
+    write(tmp_path / "x.json", {"format": "other/1", ss.FIELD: SETTINGS})
+    with pytest.raises(ss.Wrong, match=ss.FORMAT):
+        ss.on_record(tmp_path, "x.json")
+
+
+@pytest.mark.parametrize("text", ["{", "[]"])
+def test_a_file_that_cannot_be_read_is_refused(tmp_path: Path, text: str) -> None:
+    (tmp_path / "x.json").write_text(text)
+    with pytest.raises(ss.Wrong, match=r"^x\.json "):
+        ss.on_record(tmp_path, "x.json")
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    """A machine with a declared run of the experiment and one of production."""
+    write(
+        tmp_path / ".tmp/run-host/installed.json",
+        {"node_bin": "/n", "native": {}, "gpu_torch": "x"},
+    )
+    write(tmp_path / "config/native-play/a-card.json", {})
+    write(tmp_path / "config/native-play/b-card.json", {})
+    write(tmp_path / start_run.EXPERIMENT, {ss.FIELD: SETTINGS})
+    write(tmp_path / "config/production/other.json", {"run_key": "other", ss.FIELD: None})
+    write(
+        tmp_path / "config/production/this.json",
+        {"run_key": PRODUCTION, ss.FIELD: SETTINGS | {"--check-processes": "2"}},
+    )
+    return tmp_path
+
+
+@pytest.fixture
+def started(root: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Starts a run by its name: the exit code, and the watchdog's command and environment."""
+    monkeypatch.setattr(start_run, "check_experiment", lambda *_: None)
+    monkeypatch.setattr(start_run, "check_budget", lambda *_: None)
+    monkeypatch.chdir(root)
+
+    def begin(key: str, *words: str) -> tuple[int, Sequence[str], Mapping[str, str]]:
+        config = {
+            "format_id": "f",
+            "seeds": {"run_key": key},
+            "generation": {"backends": [{"kind": "battle-native"}]},
+        }
+        write(root / "run.json", config)
+        seen: list[Any] = [[], {}]
+
+        def become(argv: Sequence[str], env: Mapping[str, str]) -> int:
+            seen[:] = [argv, env]
+            return 0
+
+        given = ["--config", "run.json", "--run-dir", "run", *words]
+        return start_run.main(given, root=root, start=become), *seen
+
+    return begin
+
+
+@pytest.mark.parametrize(("key", "parts"), [(EXPERIMENT, "3"), (PRODUCTION, "2")])
+@pytest.mark.parametrize(
+    "words",
+    [
+        [],
+        ["--native-play", "a-card", "--parallel-checks"],
+        ["--learner-profile=config/learner/a-card.json", "--native-play", "a-card"],
+    ],
+)
+def test_a_declared_run_gets_the_declared_settings_whether_they_are_typed_or_not(
+    started: Any, key: str, parts: str, words: list[str]
+) -> None:
+    code, argv, env = started(key, "--generations", "40", *words, "--check-only")
+    assert code == 0
+    assert argv[argv.index("--native-profile") + 1] == "config/native-play/a-card.json"
+    end = ["--learner-profile", "config/learner/a-card.json", "--check-processes", parts]
+    assert list(argv[-8:]) == [*end, "--parallel-checks", "--generations", "40", "--check-only"]
+    assert all(argv.count(word) == 1 for word in ("--learner-profile", "--parallel-checks"))
+    # The command that goes on after a stop is refused or filled in by the same rule.
+    assert "--generations 40" in env[start_run.GO_ON]
+
+
+@pytest.mark.parametrize("key", [EXPERIMENT, PRODUCTION])
+@pytest.mark.parametrize(
+    ("words", "rule"),
+    [
+        (["--native-play", "b-card"], "--native-play is a-card there"),
+        (["--check-processes", "4"], "--check-processes is .* there"),
+        (["--check-processes=4"], "--check-processes is .* there"),
+        (["--check-processes"], "--check-processes needs a value"),
+        (["--learner-micro-batch", "64"], "--learner-micro-batch is not among"),
+        (["--learner-shared-parts"], "--learner-shared-parts is not among"),
+        (["--switch-learner-path"], "--switch-learner-path is not among"),
+        (["--no-teacher-prefetch"], "--no-teacher-prefetch is not among"),
+        (["--parallel-checks=no"], "--parallel-checks takes no value"),
+        (["40"], "40 is not among"),
+    ],
+)
+def test_a_start_with_other_settings_is_refused(
+    started: Any, capsys: pytest.CaptureFixture[str], key: str, words: list[str], rule: str
+) -> None:
+    code, argv, _ = started(key, *words)
+    assert (code, argv) == (2, [])
+    said = capsys.readouterr().err
+    assert "refused" in said
+    assert re.search(rule, said), said
+
+
+def test_a_declaration_without_settings_starts_nothing(
+    started: Any, root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(root / start_run.EXPERIMENT, {})
+    assert started(EXPERIMENT, "--native-play", "a-card")[0] == 2
+    assert started("other", "--native-play", "a-card")[0] == 2
+    assert capsys.readouterr().err.count("names no start settings") == 2
+
+
+def test_any_other_run_is_started_as_it_was(started: Any) -> None:
+    code, argv, _ = started("mine", "--native-play", "b-card", "--learner-micro-batch", "64")
+    assert code == 0
+    assert list(argv[-2:]) == ["--learner-micro-batch", "64"]
+    assert "config/native-play/b-card.json" in argv
+    assert "--parallel-checks" not in argv
+    assert os.fspath(argv[0]).endswith("python")
