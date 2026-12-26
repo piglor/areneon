@@ -54,7 +54,7 @@ SHEET_THREAD_BYTES = GIB // 2
 AUDIT_PROCESS_BYTES = GIB // 4
 #: A thread that replays the shadow check's games (``--check-processes``), with its own copy of the
 #: pinned engine and a native battle server. An estimate: such threads took 0.2 to 0.35 GiB each on
-#: a laptop, without the server.
+#: a laptop, and the server 0.04 GiB.
 REPLAY_THREAD_BYTES = GIB // 2
 MEMINFO = Path("/proc/meminfo")
 
