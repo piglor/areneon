@@ -377,13 +377,15 @@ class NativeDriver:
         committed: Path | None = None,
         accept_change: bool = False,
         cached: Mapping[str, Any] | None = None,
+        graph_queries: Sequence[EncodedQuery] = (),
     ) -> dict[str, Any]:
         """Check the environment and write ``inference-env.json`` into ``generation_dir``.
 
-        R-inv runs on the first call and again whenever this process's fingerprint changes; a
-        failed R-inv raises ``RinvFailed`` and writes nothing. A fingerprint that differs from the
-        committed generations' (``committed``, an earlier ``inference-env.json``) raises
-        ``EnvironmentChanged`` unless ``accept_change`` (``--accept-environment-change``).
+        R-inv (``run_rinv`` on ``pool`` and ``graph_queries``) runs on the first call and again
+        whenever this process's fingerprint changes; a failed R-inv raises ``RinvFailed`` and
+        writes nothing. A fingerprint that differs from the committed generations' (``committed``,
+        an earlier ``inference-env.json``) raises ``EnvironmentChanged`` unless ``accept_change``
+        (``--accept-environment-change``).
 
         ``cached`` is a *passed* R-inv entry that an earlier process measured under the very same
         inputs (``startup_cache.rinv_key``: the caller holds the proof); it stands in for the
@@ -402,7 +404,7 @@ class NativeDriver:
                 self.report = None
                 entry = dict(cached)
             else:
-                report = rinv.run_rinv(self.inference, pool, checks, seed)
+                report = rinv.run_rinv(self.inference, pool, checks, seed, graph_queries)
                 self.report = report
                 if not report.passed:
                     raise RinvFailed("the row-invariance check did not pass")

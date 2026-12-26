@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Any
+
 import pytest
 import torch
+from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.native_play import rinv
 from areneon_ml.native_play.inference import BucketedInference
 
@@ -100,6 +104,56 @@ def test_the_neighbour_control_works_when_every_query_has_the_same_candidate_cou
     inf = inference(rows=4)
     _neighbour_leaky(inf)
     assert not rinv.run_rinv(inf, same, checks=200, seed=2).passed
+
+
+def test_graph_queries_add_the_graphs_the_pool_misses_and_change_no_draw_of_the_pool() -> None:
+    battle = [q for q in pool() if q.kind == "battle"]
+    few = [q for q in battle if q.pending.shape[0] <= 16]
+    wide = [q for q in battle if 64 < q.pending.shape[0] <= 128]
+    assert few
+    assert wide
+
+    def served(more: Sequence[EncodedQuery]) -> tuple[rinv.RinvReport, list[tuple[Any, ...]]]:
+        inf = inference(rows=1)
+        real = inf.forward_rows
+        calls: list[tuple[Any, ...]] = []
+
+        def recorded(role: str, index: int, queries: Any) -> Any:
+            calls.append((role, index, [rinv.query_key(q) for q in queries]))
+            return real(role, index, queries)
+
+        inf.forward_rows = recorded  # type: ignore[method-assign]
+        return rinv.run_rinv(inf, few, checks=300, seed=4, graph_queries=more), calls
+
+    plain, before = served([])
+    # ``few`` again among the graph queries: a graph the pool reaches is not taken from them.
+    more, after = served([*few[:1], *wide])
+    assert after[: len(before)] == before
+    assert plain.graphs == {"battle:16": {"checks": plain.queries, "mismatches": 0}}
+    assert more.graphs["battle:16"] == plain.graphs["battle:16"]
+    assert more.graphs.keys() == {"battle:16", "battle:128"}
+    assert more.graphs["battle:128"]["checks"] >= rinv.GRAPH_CHECKS
+    assert more.passed
+
+
+def test_a_leak_in_a_graph_that_only_the_graph_queries_reach_is_caught() -> None:
+    few = [q for q in pool() if q.kind == "battle" and q.pending.shape[0] <= 16]
+    wide = [q for q in pool() if q.kind == "battle" and 64 < q.pending.shape[0] <= 128]
+    inf = inference(rows=4)
+    real = inf.forward_rows
+
+    def leaky(role: str, index: int, queries: Any) -> Any:
+        # Each row alone, so that only the leak can differ.
+        parts = [real(role, index, [q]) for q in queries]
+        logits, value, probabilities = (torch.cat([p[n] for p in parts]) for n in range(3))
+        wrong = rinv.graph_name(inf, role, index) == "battle:128"
+        return logits + (len(queries) if wrong else 0), value, probabilities
+
+    inf.forward_rows = leaky  # type: ignore[method-assign]
+    assert rinv.run_rinv(inf, few, checks=60, seed=4).passed
+    report = rinv.run_rinv(inf, few, checks=60, seed=4, graph_queries=wide)
+    assert not report.passed
+    assert {m["graph"] for m in report.mismatches} == {"battle:128"}
 
 
 def test_no_queries_is_refused() -> None:
