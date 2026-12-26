@@ -149,7 +149,7 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--learner-shared-parts` | in the learner, score a Battle minibatch's real candidates alone and compute each different slot action of a decision once. The function is the same, but the weights round differently, as with another micro-batch, and after a few hundred steps they are clearly different weights: compare two such runs by their playing strength. Not together with `--learner-cuda-graphs`. On an L4 an update took a third of the time (see "The learner's settings in one file" below). To measure it on your card, on a played generation, with nothing else using the card: `python scripts/learner_path_check.py --run-dir RUN --engine-data FILE --micro-batches 64,128,256`. Recorded as `learner_shared_parts` in `metrics/g*.json` | off |
 | `--switch-learner-path` | a run that goes on refuses to change `--learner-shared-parts`; this allows it. Do not use it in the middle of a run that you compare with another one | off |
 | `--early-load-workers N` | for a run with natively played games: `N` worker processes (start with 4) check and encode each finished game while others are still played, so the load phase finds it ready. The trajectories and every hash are the same. `metrics/g*.json` counts in `early_load` how many Episodes were ready and why the others were read as before, and the run prints one line a generation | off |
-| `--load-beside-checks` | with `--early-load-workers`: read the generation's stream while its games are still checked against Showdown and a sample of its decisions is scored again, instead of afterwards. Nothing is trained before both checks have passed: when one fails, what was read is dropped. If the generation is played again, or anything goes wrong with the early read, the load phase reads the whole stream itself: the early workers have ended by then, so that generation loads slower than without the option, with the same result. The trajectories and every hash are the same. The run's `early load` line says `loaded beside the checks` when it was used, and the phase `load_beside` in the file `ARENEON_PHASE_LOG` names is the time it took. Nobody has measured yet what it saves | off |
+| `--load-beside-checks` | with `--early-load-workers`: read the generation's stream while its games are still checked against Showdown and a sample of its decisions is scored again, instead of afterwards. Nothing is trained before both checks have passed: when one fails, what was read is dropped. If the generation is played again, or anything goes wrong with the early read, the load phase reads the whole stream itself: the early workers have ended by then, so that generation loads slower than without the option, with the same result. The trajectories and every hash are the same. The run's `early load` line says `loaded beside the checks` when it was used, and the phase `load_beside` in the file `ARENEON_PHASE_LOG` names is the time it took. On an L4 with 2,304 games a generation the load phase fell from about 19.4 to 0.3 s, and the two checks beside it took about 3 s longer | off |
 | `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to 400 MB for each worker beside it | 4096 |
 | `--no-teacher-prefetch` | with `ppo.imitation`, fetch the teacher draw in the train phase instead of while the generation plays. By default the draw's first indices (a quarter more than the previous generation's K, from the learner's own seed) are read and encoded in forked workers during the play and found in memory by the update, which reads only a shortfall; every file is the same bytes either way. The prefetch holds that draw, for every member of a population, in memory from the play on and runs its workers beside the play | off |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
@@ -1582,8 +1582,8 @@ a resume included, is the full one.
 - **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
   a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
   anything of the generation is kept or trained on, and the result is the same. It is refused together with
-  `--native-units` above 1, where each unit checks its own games. It is off by default, because nobody has measured yet
-  how much the two slow each other down. To measure it, name a file in `ARENEON_PHASE_LOG` and compare the
+  `--native-units` above 1, where each unit checks its own games. It is off by default. On an L4, together with
+  `--check-processes 3`, it saved 37 s of a generation of 1,536 games (about 355 to 318 s). To measure it elsewhere, name a file in `ARENEON_PHASE_LOG` and compare the
   phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
   and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
 - **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
@@ -1591,16 +1591,17 @@ a resume included, is the full one.
   decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
   fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
   `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
-  It is 1 by default, because nobody has measured yet what it saves on a rented machine: compare the phases `rescore` and
-  `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
+  It is 1 by default. On an L4, 3 parts and `--parallel-checks` were measured together (see there); for another machine compare
+  the phases `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
   process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
   The memory guard counts it.
 - **The start check of the next pair, early (`--early-start-check`).** Before each generation the inference service loads the
   new pair and checks it. With this flag it does so while the generation that made the pair is still written and committed.
   The next games still wait for that commit and for a passed check. When the check fails, the finished generation is
   committed first and the run then stops, as without the flag. It needs `--native-workers`, and is refused with
-  `--per-generation-process` or `--native-units` above 1. It is off by default, because nobody has measured yet what it
-  saves: in the file `ARENEON_PHASE_LOG` names, `reload_ahead` is the whole check and `reload` what the next generation still waited for it.
+  `--per-generation-process` or `--native-units` above 1. It is off by default. On an L4 with
+  2,304 games a generation the wait for the check fell from about 20.5 to 6.9 s. In the file `ARENEON_PHASE_LOG` names,
+  `reload_ahead` is the whole check and `reload` what the next generation still waited for it.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
