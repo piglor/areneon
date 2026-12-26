@@ -172,7 +172,9 @@ ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
 
 It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
 Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 0.53 USD an hour (`--price 0.69`, or the name of a
-machine in `config/run-host/prices.json`, for another price).
+machine in `config/run-host/prices.json`, for another price). On a machine of the sheet experiment a line says how much of the
+experiment's budget is used, with `WARNING` from 90% on. The watchdog says the same in its log at 90% and again when the budget is
+used up. It does not stop the run for it, and nothing here ends the rental.
 Exit code 1 means that nothing plays, so the machine costs money for nothing.
 
 ### Run it under a supervisor

@@ -6,7 +6,7 @@ From home: `ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_
 
 For each run under `.tmp/runs/` that a watchdog has started: whether it plays, why it does not, its last generation, its
 hours and the last fault. Below them the hours since the machine started (in a container: since this checkout was made),
-and the least they cost: the machine may have been rented earlier. Exit code 0: a run plays; 1: none does, so the machine costs money for nothing.
+and the least they cost: the machine may have been rented earlier. A machine with the sheet experiment also shows how much of its budget is used. Exit code 0: a run plays; 1: none does, so the machine costs money for nothing.
 """
 
 # ruff: noqa: E501  (the lines are read by a person)
@@ -17,6 +17,7 @@ import json
 import sys
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +82,27 @@ def boot_time(host: Path = Path("/")) -> float | None:
     return next((float(line.split()[1]) for line in lines if line.startswith("btime ")), None)
 
 
+@dataclass(frozen=True)
+class Machine:
+    """Since when this machine costs money, as far as it can tell."""
+
+    #: The time the checkout was made: the same after a reboot, another on another machine.
+    id: int
+    since: float
+    what: str
+
+
+def machine(root: Path, booted: float | None) -> Machine | None:
+    # git writes this file when it makes the checkout, and never again.
+    made = root / ".git/description"
+    if not made.exists():
+        return None
+    setup = made.stat().st_mtime
+    if booted is not None and booted < setup:
+        return Machine(int(setup), booted, "the machine started")
+    return Machine(int(setup), setup, "the setup began")
+
+
 def report(
     root: Path,
     price: float,
@@ -116,16 +138,15 @@ def report(
             lines.append(f"  no push takes its results away: {why}")
     if not lines:
         lines.append("no run was started here")
-    # git writes this file when it makes the checkout, and never again.
-    made = root / ".git/description"
-    if made.exists():
-        since, what = made.stat().st_mtime, "the setup began"
-        if booted is not None and booted < since:
-            since, what = booted, "the machine started"
-        hours = (now - since) / 3600
+    if (here := machine(root, booted)) is not None:
+        hours = (now - here.since) / 3600
         lines.append(
-            f"machine: {hours:.1f} h since {what}, so at least {hours * price:.2f} USD at {price:g} an hour"
+            f"machine: {hours:.1f} h since {here.what}, so at least {hours * price:.2f} USD at {price:g} an hour"
         )
+    # Here, and not above: that module reads the runs with this one.
+    from scripts import run_budget  # noqa: PLC0415
+
+    lines += run_budget.lines(root, now, booted)
     if not plays:
         lines.append("NOTHING PLAYS HERE. The machine costs money until you destroy it.")
     return lines, plays

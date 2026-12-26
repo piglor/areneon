@@ -1,0 +1,11 @@
+{
+  "format": "experiment-budget/1",
+  "note": "What the sheet experiment may use in all: every hour of every rented machine from its setup on, the trial, idle hours, final matches and campaign included. Set by the owner. Above ask_above_usd the owner is asked again. No program can end a rental.",
+  "games": 2304,
+  "generations": 40,
+  "seeds": 2,
+  "usd": 100,
+  "hours": 150,
+  "ask_above_usd": 60,
+  "warn_permille": 900
+}

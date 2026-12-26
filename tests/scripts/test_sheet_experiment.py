@@ -17,7 +17,14 @@ from areneon_ml.loop import layout, run_limits
 from areneon_ml.model.encoder import ENCODER_FORMAT
 from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
-from scripts import learning_rate_pilot, native_profile, run_host, start_run, trial
+from scripts import (
+    learning_rate_pilot,
+    native_profile,
+    run_budget,
+    run_host,
+    start_run,
+    trial,
+)
 from scripts import sheet_experiment as se
 from tests.ml.inspector.test_collapse_check import committed, output
 from tests.scripts.test_trial import ledger_form
@@ -32,6 +39,9 @@ CHOICE: dict[str, Any] = {
 WORDS = ["--games", "768", "--generations", "40", "--seeds", "1", "11", "--learning-rate", "rising"]
 TIMED: dict[str, Any] = {
     "learning_rate": "rising",
+    "price": 0.5,
+    "hours_on_top": 12,
+    "machine": {"id": 7, "hours": 3.5},
     "runs": {
         "trial-sheet": {"seconds": 780, "games": 2304},
         "trial-control": {"seconds": 520, "games": 2304},
@@ -223,6 +233,7 @@ def test_the_start_check_accepts_every_run(root: Path) -> None:
         ({"seeds": (1, 3)}, "3 apart"),
         ({"seeds": (4, 4)}, "3 apart"),
         ({"seeds": (1, 11, 21)}, "one seed or two"),
+        ({"agreed": (70.0, "note")}, "is only for a cost above 60 USD"),
         ({"learning_rate": "steady"}, "a trial at the learning rate rising"),
     ],
 )
@@ -515,6 +526,66 @@ def test_one_run_goes_first_until_the_rate_is_at_its_height(
     (root / f".tmp/runs/{first}/generations/g000012").mkdir()
     assert se.main(["report"], root=root) == 1
     assert "holds so far" in capsys.readouterr().out.splitlines()[-1]
+
+
+def priced(root: Path, price: float, **more: Any) -> None:
+    (root / "result.json").write_text(json.dumps(TIMED | {"price": price} | more))
+
+
+# Two seeds of 40 x 500 s are 11.1 hours, with 12 on top 23.1.
+@pytest.mark.parametrize(
+    ("price", "agreed", "rule"),
+    [
+        (2.6, None, "60.09 USD.*above 60 USD.*--owner-agreed"),
+        (2.6, (60.0, "note 12"), "agreed to 60 USD"),
+        (4.4, (200.0, "note 12"), "101.69 USD.*budget of 100 USD"),
+        (2.6, (61.0, " "), "where the owner's yes is written down"),
+    ],
+)
+def test_a_result_above_the_owners_mark_needs_the_owners_recorded_yes(
+    root: Path, price: float, agreed: tuple[float, str] | None, rule: str
+) -> None:
+    priced(root, price)
+    with pytest.raises(se.Refused, match=rule):
+        written(root, agreed=agreed)
+
+
+def test_the_owners_yes_stands_in_the_declaration(root: Path) -> None:
+    assert written(root)[1]["budget"]["owner_agreed"] is None
+    (root / se.FILES).rename(root / "before")
+    priced(root, 2.6)
+    budget = written(root, agreed=(65.0, "note 12"))[1]["budget"]
+    assert budget["owner_agreed"] == {"usd": 65.0, "where": "note 12"}
+    assert (budget["expected_usd"], budget["price"], budget["hours"]) == (60.09, 2.6, 150)
+    assert budget["trial_machine"] == TIMED["machine"]
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ({"hours_on_top": 200}, "211.1 h.*budget of 150 h"),
+        ({"machine": None}, "does not say how long the trial's machine"),
+        ({"price": None}, "is not what"),
+        ({"hours_on_top": "x"}, "is not what"),
+    ],
+)
+def test_a_result_over_the_hours_or_without_its_machine_is_refused(
+    root: Path, change: dict[str, Any], rule: str
+) -> None:
+    (root / "result.json").write_text(json.dumps(TIMED | change))
+    with pytest.raises(se.Refused, match=rule):
+        written(root)
+
+
+def test_the_hours_of_other_machines_are_written_down(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    written(root)
+    assert se.main(["elsewhere", "--hours", "41.5"], root=root) == 0
+    assert json.loads((root / run_budget.ELSEWHERE).read_text()) == {"hours": 41.5}
+    assert "41.5 h" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        se.main(["elsewhere", "--hours", "-1"], root=root)
 
 
 def test_every_generation_is_checked_also_in_a_shorter_run() -> None:
