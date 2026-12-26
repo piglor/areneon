@@ -7,12 +7,15 @@ import json
 import multiprocessing
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -677,7 +680,8 @@ def test_a_worker_serves_until_it_is_asked_and_then_hands_over(
     path.write_text(text)
     ours, theirs = multiprocessing.Pipe()
     ours.send_bytes(b"null")
-    ours.send_bytes(json.dumps({"path": str(path), "episodes": [[episode, 0, len(body)]]}).encode())
+    ask = {"path": str(path), "episodes": [[episode, 0, len(body)]], "finish_s": 0.0}
+    ours.send_bytes(json.dumps(ask).encode())
     with ThreadPoolExecutor(1) as pool:  # a result is larger than the pipe holds
         answers = pool.submit(lambda: [ours.recv_bytes() for _ in range(3)])
         early._serve(keeper(SpoolDirectory(tmp_path)), theirs, os.getppid())
@@ -733,3 +737,199 @@ def test_a_start_that_fails_leaves_no_worker(
     with pytest.raises(OSError, match="no more processes"):
         EarlyLoad.start(SpoolDirectory(tmp_path), encoders(), workers=2, limit_mb=64)
     assert not begun[0].is_alive()
+
+
+def played(out: Path, attempt: int, text: str, manifest: dict[str, Any], marker: Path) -> Path:
+    """What the play side leaves before its checks: an attempt's stream, and word of it."""
+    path = out / "attempts" / str(attempt) / "stream.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    part = marker.with_suffix(".tmp")
+    part.write_bytes(jcs({"attempt": attempt, "stream_path": str(path), "training_set": manifest}))
+    part.rename(marker)
+    return path
+
+
+def adopt(out: Path, attempt: int) -> Path:
+    """The attempt passed its checks: its stream is the generation's."""
+    path = out / "stream.jsonl"
+    (out / "attempts" / str(attempt) / "stream.jsonl").rename(path)
+    shutil.rmtree(out / "attempts")
+    return path
+
+
+@dataclass
+class Beside:
+    """A set played with early workers that are to read it while its checks run."""
+
+    out: Path
+    load: EarlyLoad
+    text: str
+    manifest: dict[str, Any]
+    coded: Any
+    marker: Path
+    link: Path
+
+    def ready(self) -> bool:
+        ahead = self.load._ahead
+        return ahead is not None and not ahead._thread.is_alive()
+
+    def found(self, path: Path, processes: int = 2) -> Any:
+        return trajectories(path, self.manifest, self.coded, POLICY, processes, early=self.load)
+
+    def plain(self) -> Any:
+        return trajectories(self.text, self.manifest, self.coded, POLICY)
+
+
+@pytest.fixture
+def beside(tmp_path: Path, started: list[EarlyLoad]) -> Beside:
+    text, manifest = stream_of(examples_of())
+    coded = encoders()
+    out = tmp_path / "out"
+    out.mkdir()
+    marker, link = tmp_path / ".played.json", tmp_path / ".stream.jsonl"
+    marker.write_text("left by a killed run")
+    link.write_text("left by a killed run")
+    load = begin(started, SpoolDirectory(out), coded)
+    load.follow(marker, link)
+    return Beside(out, load, text, manifest, coded, marker, link)
+
+
+def forbid_processes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a process was started to read the stream")
+
+    monkeypatch.setattr(parallel, "run_pieces", fail)
+
+
+def test_a_stream_read_beside_the_checks_gives_the_serial_trajectories(
+    beside: Beside, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log = tmp_path / "phases.jsonl"
+    monkeypatch.setenv("ARENEON_PHASE_LOG", str(log))
+    forbid_processes(monkeypatch)
+    for episode, body in bodies(beside.text).items():
+        spool(beside.out, 1, episode, body)  # not awaited: the workers finish them first
+    played(beside.out, 1, beside.text, beside.manifest, beside.marker)
+    until(beside.ready)
+    path = adopt(beside.out, 1)
+    # Nothing is read twice: the workers have ended, and the stream is not opened again.
+    monkeypatch.setattr(early, "stream_episodes", None)
+    same(beside.found(path), beside.plain())
+    report = beside.load.report
+    assert report is not None
+    assert (report.episodes, report.used, report.loaded) == (12, 12, {})
+    assert "12 of 12 Episodes were ready, loaded beside the checks" in report.words()
+    assert "beside" not in report.record()
+    assert not beside.marker.exists()
+    assert not beside.link.exists()
+    assert [json.loads(line)["phase"] for line in log.read_text().splitlines()] == ["load_beside"]
+
+
+def test_what_the_workers_did_not_have_is_read_in_the_load_phase(beside: Beside) -> None:
+    for episode, body in list(bodies(beside.text).items())[:7]:
+        spool(beside.out, 1, episode, body)
+    played(beside.out, 1, beside.text, beside.manifest, beside.marker)
+    until(beside.ready)
+    same(beside.found(adopt(beside.out, 1)), beside.plain())
+    report = beside.load.report
+    assert report is not None
+    assert (report.used, report.loaded) == (7, {"missing": 5})
+
+
+def test_the_load_phase_waits_for_a_read_under_way(
+    beside: Beside, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, entered, go = stream_episodes, threading.Event(), threading.Event()
+
+    def slow(*args: Any) -> Any:
+        entered.set()
+        assert go.wait(WAIT)
+        return real(*args)
+
+    monkeypatch.setattr(early, "stream_episodes", slow)
+    for episode, body in bodies(beside.text).items():
+        spool(beside.out, 1, episode, body)
+    played(beside.out, 1, beside.text, beside.manifest, beside.marker)
+    assert entered.wait(WAIT)
+    path = adopt(beside.out, 1)  # moved while it is read
+    threading.Timer(0.2, go.set).start()
+    same(beside.found(path), beside.plain())
+    assert beside.load.report is not None
+    assert beside.load.report.beside
+
+
+def test_the_stream_of_a_voided_attempt_is_never_used(beside: Beside) -> None:
+    for episode, body in bodies(beside.text).items():
+        spool(beside.out, 1, episode, body)
+    played(beside.out, 1, beside.text, beside.manifest, beside.marker)
+    until(beside.ready)
+    shutil.rmtree(beside.out / "attempts" / "1")
+    # The second attempt has the same bytes, but it is another file: it is read itself.
+    played(beside.out, 2, beside.text, beside.manifest, beside.marker)
+    same(beside.found(adopt(beside.out, 2)), beside.plain())
+    report = beside.load.report
+    assert report is not None
+    assert not report.beside
+    assert (report.used, report.loaded) == (0, {"worker": 12})
+
+
+def test_another_training_set_than_the_one_read_is_not_answered_from_it(beside: Beside) -> None:
+    for episode, body in bodies(beside.text).items():
+        spool(beside.out, 1, episode, body)
+    played(beside.out, 1, beside.text, beside.manifest, beside.marker)
+    until(beside.ready)
+    path = adopt(beside.out, 1)
+    beside.manifest = {**beside.manifest, "stream_sha256": "0" * 64}
+    with pytest.raises(LearnerDataError):
+        beside.found(path)
+
+
+def test_word_that_cannot_be_read_costs_time_and_nothing_else(
+    beside: Beside, capfd: pytest.CaptureFixture[str]
+) -> None:
+    beside.marker.write_text("{")
+    until(beside.ready)
+    for episode, body in bodies(beside.text).items():
+        spool(beside.out, 1, episode, body)
+    holds(beside.load, 12)
+    same(beside.found(commit(beside.out, beside.text)), beside.plain())
+    assert beside.load.report is not None
+    assert (beside.load.report.used, beside.load.report.beside) == (12, False)
+    assert "loading beside the checks ended: JSONDecodeError\n" in capfd.readouterr().err
+
+
+def test_a_stream_that_is_refused_is_refused_in_the_load_phase_in_the_plain_words(
+    beside: Beside, capfd: pytest.CaptureFixture[str]
+) -> None:
+    played(beside.out, 1, beside.text[:-1], beside.manifest, beside.marker)
+    until(beside.ready)
+    path = adopt(beside.out, 1)
+    said = refusal(path, beside.manifest, beside.coded, POLICY, 2, early=beside.load)
+    assert said == refusal(path, beside.manifest, beside.coded, POLICY)
+    assert "loading beside the checks ended: LearnerDataError\n" in capfd.readouterr().err
+
+
+def test_a_play_without_word_of_a_stream_is_read_as_before(beside: Beside) -> None:
+    for episode, body in bodies(beside.text).items():
+        spool(beside.out, 1, episode, body)
+    holds(beside.load, 12)
+    same(beside.found(commit(beside.out, beside.text)), beside.plain())
+    assert beside.load.report is not None
+    assert (beside.load.report.used, beside.load.report.beside) == (12, False)
+
+
+def test_closing_ends_a_read_under_way_and_leaves_no_file(beside: Beside) -> None:
+    for episode, body in bodies(beside.text).items():
+        spool(beside.out, 1, episode, body)
+    for process in beside.load.processes:
+        assert process.pid is not None
+        os.kill(process.pid, signal.SIGSTOP)  # they never answer
+    played(beside.out, 1, beside.text, beside.manifest, beside.marker)
+    until(beside.link.exists)
+    began = time.monotonic()
+    beside.load.close()
+    assert time.monotonic() - began < early.ANSWER_SECONDS / 2
+    assert beside.ready()
+    assert not beside.marker.exists()
+    assert not beside.link.exists()
