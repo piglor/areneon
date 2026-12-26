@@ -1,6 +1,6 @@
 //! The native `damage-aware@v3` seat with the REAL native probe against the TypeScript actor (ADR-032 L4b-2b-ii, #1588).
 //!
-//! The games record (`fixtures/loop/<format>/damage-aware-v3/games.json`, or the files named by `ARENEON_NATIVE_SEAT_GAMES`, a comma-separated
+//! The games records (`games.json` and `replaced-terrain.json` of `fixtures/loop/<format>/damage-aware-v3/`, or the files named by `ARENEON_NATIVE_SEAT_GAMES`, a comma-separated
 //! list of fresh records from `packages/team-dataset/scripts/differential-native-seat.ts record`) holds seeded battles played by the
 //! TypeScript actor with the pinned probe. Here the same decisions are made by the native seat whose probe is `Routed`: the fork's
 //! `ninjask-probe` process where the ledger admits a query and it models it, the recorded answers of the pinned probe for the rest.
@@ -57,7 +57,11 @@ fn on_a_worker(body: impl FnOnce() + Send + 'static) {
 fn records() -> Vec<Value> {
     let files = std::env::var("ARENEON_NATIVE_SEAT_GAMES").unwrap_or_default();
     let paths: Vec<PathBuf> = if files.is_empty() {
-        vec![loop_fixture("games.json")]
+        // the second is one game whose first terrain another one replaced: both readers keep it
+        vec![
+            loop_fixture("games.json"),
+            loop_fixture("replaced-terrain.json"),
+        ]
     } else {
         files.split(',').map(PathBuf::from).collect()
     };
