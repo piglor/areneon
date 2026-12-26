@@ -4,8 +4,8 @@ The writers ask for the digest of every decision of a game in turn, each query h
 channel up to its request. Re-reducing that channel from its first line at every decision is
 quadratic in the game's length; the service keeps one reduction per channel and feeds it only
 the lines it has not seen. The digests are the reference encoder's, byte for byte
-(``fixtures/native-loop/audit-stream-digests.json`` holds the digests the per-query path gave
-before the change)."""
+(``fixtures/native-loop/audit-stream-digests.json`` holds the digests the per-query path
+gives: a new service, and so a whole reduction, for each query)."""
 
 from __future__ import annotations
 
