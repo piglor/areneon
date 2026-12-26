@@ -372,10 +372,11 @@ def read_unit(
 ) -> dict[str, Any]:
     """What a unit's run left: its warm generation's figures, or `void` with the reason."""
     path, void = unit.out / "generation-run.json", unit.out / "generation-void.json"
+    attempts = [st.attempts_seen(summary) for summary in st.native_summaries(unit.work)]
     if code != 0 or not path.is_file():
         reason = st.read_json(void)["reason"] if void.is_file() else "the launcher left no record"
         tail = (unit.out / "launcher.log").read_text(errors="replace")[-1500:]
-        return {"name": unit.name, "void": str(reason)[:600], "tail": tail}
+        return {"name": unit.name, "void": str(reason)[:600], "attempts": attempts, "tail": tail}
     record = st.read_json(path)
     problems = st.run_problems(unit.stage.plan, record)
     if st.routed_share(record):
@@ -390,7 +391,7 @@ def read_unit(
     if unit.stage.held and (not used.is_file() or st.read_json(used)["name"] != asked):
         problems.append(f"it was not recorded that it played with the settings {asked}")
     if problems:
-        return {"name": unit.name, "void": "; ".join(problems)[:600]}
+        return {"name": unit.name, "void": "; ".join(problems)[:600], "attempts": attempts}
     cold, warm = record["generations"]
     start, end = ends[0], ends[-1]
     checked = [s for s in watch.spans if s.process == "service" and s.phase in FULL_CHECK]
@@ -415,6 +416,7 @@ def read_unit(
         "play_thread_busy_percent": thread.busy_percent(start, end),
         "role_cpu_ms": {row["role"]: row["warm_cpu_ms"] for row in roles},
         "check": environment_facts(generations[-1].parent),
+        "rescore": [st.rescore_figures(path) for path in st.native_summaries(unit.work)],
         "episodes": {p.parent.name: episode_hashes(p.parent) for p in generations},
     }
 

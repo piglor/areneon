@@ -8,6 +8,7 @@ import { loadMechanicsConfig } from "../../src/mechanics-config.ts";
 import { loadRandomCorpus, RANDOM_DIR, UNAVAILABLE_DIR } from "../../src/random-corpus.ts";
 import type { Player } from "../../src/runner.ts";
 import { type GamesRecord, newRecordedInto, playRecorded, type RecordedGame, type RecorderContext, recordedTables } from "../../src/damage-aware-games.ts";
+import { importPaste } from "../../src/teams.ts";
 import { engine, snapshot, vocabulary } from "../damage-aware-support.ts";
 import { mutated, withGenders } from "../damage-aware-invariance-support.ts";
 
@@ -51,4 +52,20 @@ export async function recordGames(options: GamesOptions): Promise<GamesRecord> {
   }
   const { legality, probe } = recordedTables(ctx, into);
   return { schema_version: 1, kind: "damage-aware-games", data_class: "synthetic", policy_id: "damage-aware@v3", format_id: GOLDEN_FORMAT, engine_commit: engine.commit, max_turns: options.maxTurns, games, legality, probe };
+}
+
+const set = (species: string, ability: string, moves: readonly string[]): string => `${species}\nAbility: ${ability}\nLevel: 50\nEVs: 32 HP / 32 SpA\nModest Nature\n${moves.map((move) => `- ${move}\n`).join("")}\n`;
+const BENCH = [set("Milotic", "Marvel Scale", ["Protect", "Scald"]), set("Snorlax", "Thick Fat", ["Protect", "Body Slam"]), set("Corviknight", "Pressure", ["Protect", "Iron Head"]), set("Sylveon", "Pixilate", ["Protect", "Hyper Voice"])];
+
+/** One game in which a terrain replaces another as the leads enter: the actor's reader keeps the first one, also when none is in play any more. */
+export async function recordReplacedTerrain(): Promise<GamesRecord> {
+  const ctx: RecorderContext = { engine, vocabulary, snapshot, config: loadDamageAwareConfig("v3", vocabulary), mechanics: loadMechanicsConfig(GOLDEN_FORMAT) };
+  const into = newRecordedInto();
+  const teams = {
+    p1: importPaste(engine, [set("Pincurchin", "Electric Surge", ["Rising Voltage", "Scald", "Protect"]), set("Espeon", "Magic Bounce", ["Psychic", "Shadow Ball", "Protect"]), ...BENCH].join("")),
+    p2: importPaste(engine, [set("Rillaboom", "Grassy Surge", ["Protect", "Swords Dance"]), set("Umbreon", "Inner Focus", ["Protect", "Calm Mind"]), ...BENCH].join("")),
+  };
+  const game = await playRecorded(ctx, into, { corpus: "terrain", battle: "a-replaced-terrain", pair: null, seat: "p1", opponent: "first-legal", seed: "sodium,00000000000000000000000000000001", teams, actor_seeds: { p1: 1, p2: 2 } }, 12);
+  const { legality, probe } = recordedTables(ctx, into);
+  return { schema_version: 1, kind: "damage-aware-games", data_class: "synthetic", policy_id: "damage-aware@v3", format_id: GOLDEN_FORMAT, engine_commit: engine.commit, max_turns: 12, games: [game], legality, probe };
 }
