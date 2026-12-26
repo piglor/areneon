@@ -190,6 +190,7 @@ fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_
                     rows.sync(&lines[..=at]).unwrap();
                     if rows
                         .trap_input()
+                        .unwrap()
                         .is_some_and(|input| input.own.iter().take(2).any(|mon| mon.fainted))
                     {
                         fainted_active += 1;
