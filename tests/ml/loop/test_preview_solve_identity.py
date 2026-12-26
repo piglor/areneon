@@ -18,14 +18,14 @@ from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = json.loads(
-    (ROOT / f"config/preview/{ACTIVE_FORMAT}/preview-solve-1.v2.a2eddd7d.json").read_text()
+    (ROOT / f"config/preview/{ACTIVE_FORMAT}/preview-solve-1.v3.a2eddd7d.json").read_text()
 )
 EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
 # Vectors shared with packages/showdown-bridge/test/preview-solve-config.test.ts, computed with
 # hashlib over the sorted-key compact JSON of these inputs.
-CONFIG_HASH = "a06e693fba57b6c65af405083cb6a40c47fdde1d542bcc807dec1ddd3f283a83"
-IDENTITY_HASH = "14daef8a95a0861c13aa9caf9c149feb767fc48f436aa7af0375284d763c81c3"
+CONFIG_HASH = "c1e3aa77aed00f02a0c4bcac2ed792b53abea4db55fac690f65fa3df0bd8ba4a"
+IDENTITY_HASH = "c7992def712bac388b8126223fcb470fa9ebd45e5536aa13c7938a5e77d73875"
 # The policy-id vectors take a solver identity as an opaque string and keep the one
 # they were computed with.
 ID_VECTOR_SOLVE = "89ae2b2359f6d1d272b03efc8d7959f9c0a2135d87ae4eefb48270b519caf932"

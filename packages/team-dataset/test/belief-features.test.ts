@@ -24,10 +24,11 @@ const scratch = mkdtempSync(join(tmpdir(), "belief-features-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
-// Re-pinned for hidden formes: a slot shown as Greninja may be the hidden Greninja-Bond (the engine's shown-species table); the belief identity moved
+// Re-pinned for the held facts: a set keeps its item once it is used up, and what a Pokemon copied or was handed is none of it (belief/7; the builder is
+// unchanged). Before that for hidden formes: a slot shown as Greninja may be the hidden Greninja-Bond (the engine's shown-species table); the belief identity moved
 // with it, so OPPONENT_SHEET_FORMAT does not. Before that, re-pinned for the mixture-r-v1 closed-sheet prior (the values follow the prior; the builder is unchanged). Earlier for M-D: the reader now takes the active regulation's volatile-copy table, so a Baton Pass or Shed Tail switch is read, not flagged.
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */
-const GOLDEN_BLOCKS = "1d2f3f818c201ea3c42ca4eb4b7b0003fad7b89025371786ff03d7895f072cf0";
+const GOLDEN_BLOCKS = "8104238d213d050bf3a0c139239fe883971356bfee96c3e1a7b4d8f3c958847e";
 const scenario_id = checkScenario(engine, loadMechanicsConfig(FORMAT));
 // Every fourth committed move request of both seats (the same sample the search worlds use).
 const decisions = cases().filter((_, i) => i % 4 === 0);
@@ -63,7 +64,7 @@ describe("the port", () => {
 describe("the builder over the committed random-play channels", () => {
   const port = portOf();
   const builder = createSheetBuilder({ engine, vocabulary, port, scenario_id });
-  const blocks = decisions.map((c) => builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, flags: c.input.flags }));
+  const blocks = decisions.map((c) => builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, believed: c.input.believed, flags: c.input.flags }));
 
   it("every block is a valid OpponentSheet of the committed feature set, one slot per previewed Pokemon", () => {
     expect(blocks.length).toBeGreaterThan(100);
@@ -80,7 +81,7 @@ describe("the builder over the committed random-play channels", () => {
     const all = [...cases(), ...casesOf(extraBattles()).filter((_, i) => i % 5 === 0)];
     expect(all.length).toBeGreaterThan(1000);
     for (const c of all) {
-      const b = sweepBuilder.build({ request: c.input.request, team: c.input.team, state: c.input.state, flags: c.input.flags });
+      const b = sweepBuilder.build({ request: c.input.request, team: c.input.team, state: c.input.state, believed: c.input.believed, flags: c.input.flags });
       expect(() => readOpponentSheet(b), c.id).not.toThrow();
     }
   }, 600_000);
@@ -106,7 +107,7 @@ describe("the builder over the committed random-play channels", () => {
 
   it("is deterministic: a second builder over the same requests gives the same bytes", () => {
     const again = createSheetBuilder({ engine, vocabulary, port: portOf(), scenario_id });
-    const second = decisions.map((c) => again.build({ request: c.input.request, team: c.input.team, state: c.input.state, flags: c.input.flags }));
+    const second = decisions.map((c) => again.build({ request: c.input.request, team: c.input.team, state: c.input.state, believed: c.input.believed, flags: c.input.flags }));
     expect(JSON.stringify(second)).toBe(JSON.stringify(blocks));
   });
 });
@@ -116,7 +117,7 @@ describe("the memo", () => {
     const memoed = portOf();
     const fresh = () => portOf();
     const c = decisions.find((d) => d.input.flags.length === 0 && d.input.state.turn > 0) as (typeof decisions)[number];
-    const args = { opponent: c.input.state.opponent, flags: c.input.flags };
+    const args = { opponent: c.input.believed, flags: c.input.flags };
     const first = memoed.sheet(args);
     const second = memoed.sheet(args);
     expect(JSON.stringify(second)).toBe(JSON.stringify(first));
@@ -129,9 +130,9 @@ describe("the memo", () => {
   it("counts how often a Pokemon's work was asked for and made: a change of one Pokemon is one new work", () => {
     const counted = portOf();
     const c = decisions.find((d) => d.input.flags.length === 0 && d.input.state.turn > 0) as (typeof decisions)[number];
-    counted.sheet({ opponent: c.input.state.opponent, flags: [] });
+    counted.sheet({ opponent: c.input.believed, flags: [] });
     expect(counted.memo()).toEqual({ asked: 6, made: 6, held: 6 });
-    const moved = structuredClone(c.input.state.opponent);
+    const moved = structuredClone(c.input.believed);
     (moved.roster[0] as (typeof moved.roster)[number]).level = 49;
     counted.sheet({ opponent: moved, flags: [] });
     expect(counted.memo()).toEqual({ asked: 12, made: 7, held: 7 });
@@ -139,7 +140,7 @@ describe("the memo", () => {
 
   it("the key is the evidence projection: equal for equal evidence, different when evidence changes or a line was flagged", () => {
     const c = decisions.find((d) => d.input.flags.length === 0 && d.input.state.turn > 0) as (typeof decisions)[number];
-    const o = c.input.state.opponent;
+    const o = c.input.believed;
     expect(evidenceKey(o, [])).toBe(evidenceKey(structuredClone(o), []));
     const changed = structuredClone(o);
     const lead = changed.roster[0] as (typeof changed.roster)[number];
@@ -155,7 +156,7 @@ describe("the memo", () => {
 
 describe("the memo and the engine-sent sheet", () => {
   const c = decisions.find((d) => d.input.flags.length === 0 && d.input.state.turn > 0) as (typeof decisions)[number];
-  const blank = uninformativeOpponent(c.input.state.opponent);
+  const blank = uninformativeOpponent(c.input.believed);
   const entry = (id: string) => vocabulary.roster.find((r) => r.id === id) as (typeof vocabulary.roster)[number];
   /** An open-sheet opponent: the same preview, every Pokemon built with its own plain item and four moves of its pool from `shift` on (the first four where the pool is short). */
   const stones = new Set(vocabulary.roster.flatMap((r) => (r.required_item === undefined ? [] : [r.required_item])));
@@ -206,7 +207,7 @@ describe("the memo and the engine-sent sheet", () => {
 
 describe("the memo and the trapping check", () => {
   const c = decisions.find((d) => d.input.flags.length === 0 && d.input.state.turn > 0) as (typeof decisions)[number];
-  const args = { opponent: c.input.state.opponent, flags: c.input.flags };
+  const args = { opponent: c.input.believed, flags: c.input.flags };
 
   it("a check that observes nothing is ignored by the belief, so it is memoised like no check", () => {
     const port = portOf();
@@ -225,7 +226,7 @@ describe("the memo and the trapping check", () => {
     const lead = c.input.state.opponent.roster.findIndex((m) => m.active_slot !== null);
     expect(lead).toBeGreaterThanOrEqual(0);
     for (const slot of ["a", "b", null, "a"]) {
-      const opponent = structuredClone(c.input.state.opponent);
+      const opponent = structuredClone(c.input.believed);
       (opponent.roster[lead] as (typeof opponent.roster)[number]).active_slot = slot;
       const fresh = JSON.stringify(portOf().sheet({ opponent, flags: c.input.flags, trapping: silent }));
       expect(JSON.stringify(memoed.sheet({ opponent, flags: c.input.flags, trapping: silent }))).toBe(fresh);
@@ -250,7 +251,7 @@ describe("the memo's edges and the errors", () => {
   it("keeps at most 256 blocks, oldest first out, and every answer still equals a recomputation", () => {
     const port = createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest, arm: "generator-matched" }, files);
     const variant = (n: number) => {
-      const o = structuredClone(c.input.state.opponent);
+      const o = structuredClone(c.input.believed);
       (o.roster[0] as (typeof o.roster)[number]).moves_revealed = [`move${n}`];
       return o;
     };

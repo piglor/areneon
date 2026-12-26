@@ -59,7 +59,7 @@ for (const game of games()) {
       if ((k - 1) % every !== offset) continue;
       const frame = frames[point.request];
       if (frame === undefined) continue;
-      const input = { prior, vocabulary: realVocabulary, config, opponent: point.state.opponent, flags: point.flags };
+      const input = { prior, vocabulary: realVocabulary, config, opponent: point.believed, flags: point.flags };
       try {
         console.error(`request ${k} ${game.id} ${seat} ${point.request}: plain`);
         let t = process.hrtime.bigint();

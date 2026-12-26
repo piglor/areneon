@@ -3,7 +3,7 @@
 // `beta` (a Mega forme `betamega` with the stone `betite`), and three inert species that always
 // hold no item and carry their whole move pool.
 
-import { interpretChannel } from "@areneon/public-state";
+import { interpretChannel, setFactsSide } from "@areneon/public-state";
 import type { PublicDex, PublicFlag, PublicSide } from "@areneon/public-state";
 import type { BeliefConfig } from "@areneon/schema/types/v1/belief-config.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
@@ -130,7 +130,7 @@ export function seen(more: readonly string[] = [], dex?: PublicDex, hidden: read
   const run = interpretChannel("p1", channel(more, PREVIEW, hidden), dex);
   const last = run.frames[run.frames.length - 1];
   if (last === undefined) throw new Error("empty channel");
-  return { opponent: last.state.opponent, flags: run.flags };
+  return { opponent: setFactsSide("p1", channel(more, PREVIEW, hidden), last.state.opponent), flags: run.flags };
 }
 
 export function input(more: readonly string[] = [], change: Partial<BeliefInput> = {}): BeliefInput {
