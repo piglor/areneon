@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -314,10 +314,13 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean };
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
   const task = unitTaskOf(state);
+  const standingEnded = startPhase("play", "standing");
   const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
   const ledger = task !== undefined || state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
   const standing = task === undefined ? resumeStanding({ ...state, ledger }) : { ...task.standing, ledger };
+  standingEnded();
+  const hostsEnded = startPhase("play", "start_helpers");
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
   const command = (format: string = config.format_id): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format, threads: state.threads });
@@ -390,6 +393,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       // As many threads build sheet blocks as writers wait for them; a session keeps them for its later generations.
       ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(config, writers, generation) }),
     };
+    hostsEnded();
     const audited = auditedSeat(context.policy_id, context.routed_policy_id);
     // The two checkpoints this process plays with are those of the generation before.
     const pair = { of_generation: generation - 1, preview: context.pair.preview, battle: context.pair.battle };
@@ -416,11 +420,13 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
     shares?.finish();
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters), ...(shares === undefined ? {} : { units: shares.reports }) } };
   } finally {
-    try {
-      await (host ?? waveHost)?.close();
-    } finally {
-      await auditPort?.close();
-    }
+    await phasedAsync("play", "close_helpers", async () => {
+      try {
+        await (host ?? waveHost)?.close();
+      } finally {
+        await auditPort?.close();
+      }
+    });
   }
 };
 
