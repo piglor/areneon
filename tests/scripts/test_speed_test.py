@@ -1246,6 +1246,14 @@ def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
     }
     assert st.native_phases([{"record": native()}]) is None
 
+    def busy(percent: int) -> dict[str, Any]:
+        warm = {name: {**cost, "cpu_percent": percent} for name, cost in phases(50, 9).items()}
+        return {"record": native(), "phases": [phases(999, 1), warm]}
+
+    loads = st.native_phases([one, busy(40), busy(61)])
+    assert loads is not None and loads["wave"]["cpu_percent"] == 50  # of those that have one
+    assert "cpu_percent" not in loads["outside"]
+
 
 def test_two_thread_settings_that_are_the_same_for_a_worker_are_refused(tmp_path: Path) -> None:
     def profile(threads: int) -> dict[str, int]:
