@@ -97,10 +97,24 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
         "USE_DRIVE",
         "MAX_HOURS",
         "PARALLEL_CHECKS",
+        "CHECK_PROCESSES",
         "DISCONNECT_AT_END",
     }
     assert values["REPO"] == "piglor/areneon" and values["SMOKE_ONLY"] is False
-    assert values["PARALLEL_CHECKS"] is False
+    assert values["PARALLEL_CHECKS"] is False and values["CHECK_PROCESSES"] == 1
+
+
+def test_both_switches_of_the_checks_reach_the_smoke_and_the_training_loop() -> None:
+    calls = [
+        {word.arg: ast.unparse(word.value) for word in node.keywords}
+        for source in _code()
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "st.make_stage"
+    ]
+    assert len(calls) == 2
+    for call in calls:
+        assert call["parallel_checks"] == "PARALLEL_CHECKS"
+        assert call["check_processes"] == "CHECK_PROCESSES"
 
 
 def test_the_helpers_are_the_only_project_imports_and_come_after_the_fetch() -> None:
@@ -371,6 +385,7 @@ def test_the_block_says_why_the_training_loop_failed_and_the_logs_outlive_the_cl
         "to_play": True,
         "SMOKE_ONLY": False,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "COMMIT": "c",
         "DEADLINE": float("inf"),
@@ -475,6 +490,7 @@ def _run_last_cell(tmp: Path, colab: Colab, **changed: Any) -> None:
         "result": {},
         "SMOKE_ONLY": False,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "failures": [],
         "plan": json.loads((ROOT / st.PLAN).read_text()),
@@ -666,6 +682,7 @@ def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
         "machine": {"vcpus": 12, "ram_gib": 50, "ram_available_gib": 48, "disk_free_gib": 90},
         "SMOKE_ONLY": False,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "HERE": tmp,
         "runtime": colab,
@@ -836,6 +853,7 @@ def test_a_wrong_commit_is_a_plain_sentence_and_nothing_runs_from_it(
         "HERE": tmp_path,
         "runtime": colab,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "end": colab.unassign,
         "threading": types.SimpleNamespace(Timer=colab.timer),
