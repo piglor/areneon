@@ -20,8 +20,10 @@ interface Line {
   of: string;
   /** The line names this foe (first, by `[of]` or as another argument). */
   named: boolean;
-  /** The foe is off the field after this line, and was on it before or has fainted (its successor takes the position). */
-  left: boolean;
+  /** The `[of]` Pokemon is this foe. */
+  ofIt: boolean;
+  /** The ability a foe returns to with this line: it had a borrowed one until now and is off the field. */
+  returnsTo: string | null;
   /** The ability of the foe's Mega form. */
   form: string | undefined;
 }
@@ -49,7 +51,7 @@ const KINDS: { name: string; example: string; explains: (line: Line, d: Differen
   {
     name: "an item of the Pokemon [of] names",
     example: "rocky-helmet",
-    explains: (line, d) => line.named && line.of !== "" && line.from.startsWith("item: ") && d.field === "item" && same(d.held, [id(line.from.slice(6)), true, false]),
+    explains: (line, d) => line.ofIt && line.from.startsWith("item: ") && d.field === "item" && same(d.held, [id(line.from.slice(6)), true, false]),
   },
   {
     name: "an item another line names",
@@ -69,24 +71,24 @@ const KINDS: { name: string; example: string; explains: (line: Line, d: Differen
   {
     name: "Skill Swap",
     example: "skill-swap-by-the-foe",
-    explains: (line, d) => line.kind === "-activate" && line.named && id(line.args[1]!).endsWith("skillswap") && d.field === "ability" && d.reader === null && d.held !== null,
+    explains: (line, d) => line.kind === "-activate" && line.named && id(line.args[1]!).endsWith("skillswap") && d.field === "ability" && d.reader === null && d.held !== null && (line.args[2] === "" || line.args.slice(2).some((one) => id(one) === d.held)),
   },
   {
     name: "a borrowed ability ends on the bench",
     example: "borrowed-ends-on-the-bench",
-    explains: (line, d) => (line.kind === "switch" || line.kind === "drag") && line.left && d.field === "ability" && d.held !== null,
+    explains: (line, d) => (line.kind === "switch" || line.kind === "drag") && d.field === "ability" && d.held !== null && d.held === line.returnsTo,
   },
 ];
 
 const rows = readJson(ENGINE_DATA).species as { id: string; name: string; abilities: string[] }[];
 const mega_abilities = Object.fromEntries(rows.filter((one) => /-Mega(-|$)/.test(one.name)).map((one) => [one.id, one.abilities[0]!]));
 
-function read(raw: string, name: string, foe: string): Omit<Line, "left" | "form"> {
+function read(raw: string, name: string, foe: string): Omit<Line, "returnsTo" | "form"> {
   const [, kind = "", ...parts] = raw.split("|");
   const tag = (key: string): string => parts.find((part) => part.startsWith(`[${key}] `))?.slice(key.length + 3) ?? "";
   const names = (text: string): boolean => new RegExp(`^${foe}[a-c]?: `).test(text) && text.slice(text.indexOf(": ") + 2) === name;
   const args = parts.filter((part) => !part.startsWith("["));
-  return { kind, args, from: tag("from"), of: tag("of"), named: [...args, tag("of")].some(names) };
+  return { kind, args, from: tag("from"), of: tag("of"), named: [...args, tag("of")].some(names), ofIt: names(tag("of")) };
 }
 
 interface Channel {
@@ -104,7 +106,7 @@ function compare(channels: readonly Channel[], change: (fact: HeldFacts) => Held
     const { frames } = api.interpretChannel(player, [...lines], dex);
     const tracker = createHeldFacts(player, { mega_abilities });
     const before = new Map<string, string>();
-    const on = new Set<string>();
+    const borrowed = new Set<number>();
     for (const [k, raw] of lines.entries()) {
       tracker.feed(raw);
       const { roster, slots } = frames[k + 1]!.state.opponent as { roster: any[]; slots: Record<string, number | null> };
@@ -123,13 +125,13 @@ function compare(channels: readonly Channel[], change: (fact: HeldFacts) => Held
           const known = before.get(key) ?? "";
           before.set(key, now);
           if (now === "" || now === known) continue;
-          const line: Line = { ...read(raw, mon.name, player === "p1" ? "p2" : "p1"), left: letter === undefined && (on.has(String(index)) || mon.fainted === true), form: mega_abilities[mon.species] };
+          const line: Line = { ...read(raw, mon.name, player === "p1" ? "p2" : "p1"), returnsTo: letter === undefined && borrowed.has(index) ? (mega_abilities[mon.species] ?? fact?.own_ability ?? null) : null, form: mega_abilities[mon.species] };
           const kind = KINDS.find((one) => one.explains(line, difference));
           if (kind === undefined) unexplained.push(`${channel} line ${k + 1} ${mon.name}: ${raw}: ${now}`);
           else counts[kind.name] = (counts[kind.name] ?? 0) + 1;
         }
-        if (letter === undefined) on.delete(String(index));
-        else on.add(String(index));
+        if (fact?.ability_borrowed === true) borrowed.add(index);
+        else borrowed.delete(index);
       }
     }
   }

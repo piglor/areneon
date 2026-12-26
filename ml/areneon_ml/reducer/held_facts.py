@@ -530,14 +530,11 @@ class HeldFacts:
     def snapshot(self) -> list[HeldFact]:
         """The opposing Pokemon named so far, in the order they were first named, then the phantoms
         by position."""
-        on = sorted(self._field.items())
-        where = {id(one.entry): letter for letter, one in on}
+        named = (self.named(name) for name in self._named)
+        shown = (self.at(position) for position in sorted(self._field))
         return [
-            *(
-                _fact(name, entry, where.get(id(entry)), False)
-                for name, entry in self._named.items()
-            ),
-            *(_fact(one.name, one.entry, letter, True) for letter, one in on if one.phantom),
+            *(one for one in named if one is not None),
+            *(one for one in shown if one is not None and one.phantom),
         ]
 
 
