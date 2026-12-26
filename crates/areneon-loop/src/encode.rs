@@ -40,6 +40,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use areneon_observe::encoder_driver::EncoderData;
 use areneon_observe::history_driver::Record;
 use areneon_observe::player_view::Regime;
+use areneon_observe::public_driver::with_request;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe::reducer_driver::{feed_line, make_reducer};
 use areneon_observe_core::encoder::options::FeatureSetId;
@@ -50,6 +51,7 @@ use areneon_observe_core::encoder::{
     Request as EncRequest, SLOTS,
 };
 use areneon_observe_core::history::{HistoryData, SlotCondition};
+use areneon_observe_core::public::{PublicData, PublicReader, VolatileCopy};
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
 use serde_json::Value;
@@ -57,6 +59,7 @@ use sha2::{Digest, Sha256};
 
 use crate::engine::Request;
 use crate::features::{FeatureError, FeatureServing, SeatFeatures};
+use crate::observed::on_big_stack;
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
@@ -71,6 +74,7 @@ use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon
 use crate::routing::RoutingLedger;
 
 const REQUEST: &str = "|request|";
+const SHOWTEAM: &str = "|showteam|";
 
 /// Why a seat's request could not become a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -360,6 +364,7 @@ fn leak_slice<T>(list: Vec<T>) -> &'static [T] {
 struct Statics {
     encoder: &'static Encoder<'static>,
     vocab: &'static Vocab<'static>,
+    public: &'static PublicData<'static>,
 }
 
 /// One build: its engine-data root, its configuration and what it leaked.
@@ -428,7 +433,22 @@ fn build_statics(root: &Path, config: Config) -> Result<Statics, EncodeError> {
     )
     .map_err(|why| EncodeError::Options(why.0.to_owned()))?;
     let encoder: &'static Encoder<'static> = Box::leak(Box::new(encoder));
-    Ok(Statics { encoder, vocab })
+    // As the bridge's trapping check has its reader: no species table and no terrain ids.
+    let public: &'static PublicData<'static> = Box::leak(Box::new(PublicData {
+        species: &[],
+        terrains: &[],
+        volatile_copy: vocab.not_copied.zip(vocab.shed_tail_copies).map(
+            |(not_copied, shed_tail_copies)| VolatileCopy {
+                not_copied,
+                shed_tail_copies,
+            },
+        ),
+    }));
+    Ok(Statics {
+        encoder,
+        vocab,
+        public,
+    })
 }
 
 /// The encoder, the teams of the pool and the regime of the format: what every game of a run shares. Built once;
@@ -436,6 +456,7 @@ fn build_statics(root: &Path, config: Config) -> Result<Statics, EncodeError> {
 pub struct RowEncoder {
     encoder: &'static Encoder<'static>,
     vocab: &'static Vocab<'static>,
+    public: &'static PublicData<'static>,
     teams: Vec<Vec<Value>>,
     regime: Regime,
     candidate_budget: usize,
@@ -652,6 +673,7 @@ impl RowEncoder {
         Ok(Self {
             encoder: shared.encoder,
             vocab: shared.vocab,
+            public: shared.public,
             teams,
             regime,
             candidate_budget,
@@ -1330,6 +1352,50 @@ pub struct SeatRows {
     shown: Vec<String>,
     /// The seat's feature rows, for an encoder with a feature set.
     features: Option<SeatFeatures>,
+    /// What the trapping check reads the channel with, over `public`; none before the first question.
+    shared: Mutex<Option<SharedReader>>,
+    public: &'static PublicData<'static>,
+}
+
+/// The bridge's shared reader over a seat's own channel, in its native port, and how many lines it has taken. The trapping check
+/// decides from this reader's state which requests and which own Pokemon it judges, so what that reader keeps longer than the
+/// battle does (a terrain another one replaced, a volatile that ends under another name than it started) decides here as well.
+struct SharedReader {
+    reader: Box<PublicReader<'static>>,
+    fed: usize,
+}
+
+impl SharedReader {
+    fn new(seat: usize, data: &'static PublicData<'static>) -> Result<Self, BlockError> {
+        // a large value before it is boxed, and a worker of the loop has a small stack
+        on_big_stack(|| PublicReader::new(seat, data).map(Box::new))
+            .ok()
+            .and_then(Result::ok)
+            .map(|reader| Self { reader, fed: 0 })
+            .ok_or(BlockError::Unserved("the shared reader could not be built"))
+    }
+
+    /// Take the lines of `lines` past those already fed.
+    fn sync(&mut self, player: &str, lines: &[String]) -> Result<(), BlockError> {
+        for line in lines.iter().skip(self.fed) {
+            // A team sheet is the sheet layer's, not the reader's: the bridge gives its reader an inert line in its place.
+            if line.starts_with(SHOWTEAM) {
+                self.fed += 1;
+                continue;
+            }
+            let reader = &mut self.reader;
+            let fed = match line.strip_prefix(REQUEST) {
+                Some(body) => with_request(player, body, |input| reader.feed(line, Some(&input)))
+                    .map_err(|_| {
+                    BlockError::Unserved("a request the shared reader cannot take")
+                })?,
+                None => reader.feed(line, None),
+            };
+            fed.map_err(|_| BlockError::Unserved("a capacity of the shared reader was exceeded"))?;
+            self.fed += 1;
+        }
+        Ok(())
+    }
 }
 
 fn feature_error(error: &FeatureError) -> EncodeError {
@@ -1430,6 +1496,8 @@ impl SeatRows {
                 .map(|serving| SeatFeatures::open(serving, player))
                 .transpose()
                 .map_err(|e| feature_error(&e))?,
+            shared: Mutex::new(None),
+            public: encoder.public,
         })
     }
 
@@ -1657,7 +1725,7 @@ impl SeatRows {
         probe: Option<&dyn TrapProbe>,
         opponent: &areneon_observe_core::reducer::state::Side,
     ) -> Result<Believed, BlockError> {
-        let input = self.trap_input();
+        let input = self.trap_input()?;
         let check = match (&input, probe) {
             (None, _) => None,
             (Some(input), Some(probe)) => Some(ProbedCheck::new(input, probe)),
@@ -1783,18 +1851,31 @@ impl SeatRows {
     /// `None` exactly where the TypeScript check declines (no information): a request that is not a move request, a field
     /// condition in play (Gravity, Magic Room and the like change who is grounded), an own team that cannot be matched to the
     /// request, or no informative own active. An own active is informative only when the request says no `trapped: true` (a lock
-    /// or a trap of its own raises it) and the reader shows it with no volatile and not fainted.
-    #[must_use]
-    pub fn trap_input(&self) -> Option<TrapInput> {
+    /// or a trap of its own raises it) and the reader shows it with no volatile and not fainted. The reader is the native port of
+    /// the one the TypeScript check is given, not this seat's reducer: the two keep some conditions differently.
+    ///
+    /// # Errors
+    /// [`BlockError::Unserved`]: that reader cannot take the channel.
+    pub fn trap_input(&self) -> Result<Option<TrapInput>, BlockError> {
         if !self.is_move_request() {
-            return None;
+            return Ok(None);
         }
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = match shared.take() {
+            Some(held) => held,
+            None => SharedReader::new(usize::from(self.player == "p2"), self.public)?,
+        };
+        let held = shared.insert(held);
+        held.sync(&self.player, self.channel.lines())?;
+        Ok(self.trap_input_of(&held.reader))
+    }
+
+    /// [`SeatRows::trap_input`] of a move request, from the state of the shared reader.
+    fn trap_input_of(&self, shown: &PublicReader<'_>) -> Option<TrapInput> {
         let request: Value =
             serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
-        let (state, sides) = self.reducer.view();
-        // The bridge's check reads a terrain as a field condition (its reader is not given the terrain ids), so it declines under
-        // either: the reducer keeps a terrain apart from the field conditions.
-        if !state.field_conditions.is_empty() || state.terrain.is_some() {
+        // A terrain is a field condition here (the reader is not given the terrain ids).
+        if shown.field_shown() {
             return None;
         }
         let side = request.get("side")?;
@@ -1855,7 +1936,6 @@ impl SeatRows {
             return None;
         }
         let truthy = |value: &Value, key: &str| value.get(key) == Some(&Value::Bool(true));
-        let own_side = sides.first()?;
         let (mut indices, mut observed) = (Vec::new(), Vec::new());
         for (index, slot) in request.get("active")?.as_array()?.iter().enumerate() {
             let (Some(entry), Some(mon)) = (pokemon.get(index), own.get(index)) else {
@@ -1864,16 +1944,7 @@ impl SeatRows {
             if !truthy(entry, "active") || mon.fainted || truthy(slot, "trapped") {
                 continue;
             }
-            let name = shown_name(entry)?;
-            let Some(shown) = own_side
-                .roster
-                .as_slice()
-                .iter()
-                .find(|m| m.name.as_ref().is_some_and(|n| n.as_str() == name))
-            else {
-                continue;
-            };
-            if !shown.volatiles.is_empty() || shown.fainted {
+            if !shown.own_is_plain(&shown_name(entry)?) {
                 continue;
             }
             indices.push(index);

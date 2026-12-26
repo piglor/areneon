@@ -19,6 +19,8 @@
 //! * so does a living own Pokemon in another forme than it was brought in whose ability after the start is not the one the
 //!   request shows. The TypeScript check changes the forme in its scenario, which gives the forme's own ability back, so the
 //!   forme is started with that one here too: a Mega that traced a foe's ability is judged only where it traces the same again.
+//!   An ability that cannot be suppressed stays through a change that is no Mega Evolution (the engine's own rule);
+//! * and a living own Pokemon that the start puts in another forme than the request shows (a weather the candidate brings).
 //!
 //! Where the TypeScript check answers and this cannot, the block is not served ([`TrapProbe::unmodelled`]): an own Pokemon this
 //! probe cannot build (a set lacking Stat Points, nature, moves or level, or a name the dex lacks).
@@ -178,14 +180,19 @@ impl<'a> NinjaskTrap<'a> {
     }
 
     /// The ability a living own Pokemon starts the scenario with: the request's, or, in another forme than it was brought in,
-    /// the forme's first, which is what Showdown's `formeChange` sets in the TypeScript scenario.
+    /// the forme's first, which is what Showdown's `formeChange` sets in the TypeScript scenario. It leaves an ability that
+    /// cannot be suppressed alone unless the forme is a Mega's.
     fn started_with(&self, mon: &OwnMon, set: &MonSet) -> AbilityId {
         let brought = mon.set.get("species").and_then(Value::as_str);
         if mon.fainted || brought.and_then(|name| self.dex.species_id(name)) == Some(set.species) {
             return set.ability;
         }
-        let formes = &self.dex.species(set.species).abilities;
-        formes
+        let forme = self.dex.species(set.species);
+        if !forme.is_mega && self.dex.ability(set.ability).cant_suppress {
+            return set.ability;
+        }
+        forme
+            .abilities
             .iter()
             .find(|(slot, _)| slot == "0")
             .and_then(|(_, name)| self.dex.ability_id(name))
@@ -236,7 +243,8 @@ impl TrapProbe for NinjaskTrap<'_> {
         }
         // A switch-in effect of the start (Trace, Neutralizing Gas, an item that swaps) may have changed an ability or an item that
         // the request or the candidate declares: the scenario is then not the real state. Of an own Pokemon that is the ability
-        // the request shows, which a changed forme did not start with.
+        // the request shows, which a changed forme did not start with. Its forme may have changed too: the check sets the forme the
+        // request shows again, and the same effect changes it once more.
         for (side, sets) in teams.iter().enumerate() {
             let present = &battle.sides[side].mons;
             let changed = present
@@ -244,8 +252,10 @@ impl TrapProbe for NinjaskTrap<'_> {
                 .zip(*sets)
                 .enumerate()
                 .any(|(at, (mon, set))| {
-                    let ability = if side == seat { held[at] } else { set.ability };
-                    mon.ability != ability || mon.item != set.item
+                    let own = side == seat;
+                    let ability = if own { held[at] } else { set.ability };
+                    let moved = own && !down.contains(&at) && mon.species != set.species;
+                    mon.ability != ability || mon.item != set.item || moved
                 });
             if present.len() != sets.len() || changed {
                 return None;
