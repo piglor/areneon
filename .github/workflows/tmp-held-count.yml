@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [closed, open]
+        include: [{ part: closed, seed: reader-gap-1 }, { part: open, seed: held-facts-2 }]
     env:
       DATASET_TAG: dataset-train-md-v1-4424e6a854a5
       DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
@@ -52,10 +52,11 @@ jobs:
         env:
           DATASET: ${{ steps.data.outputs.dir }}
           FORMAT: ${{ matrix.part }}
+          SEED: ${{ matrix.seed }}
         run: |
           set -euo pipefail
           mkdir -p out && pids=()
           for k in 0 1 2 3; do node --max-old-space-size=3000 packages/team-dataset/scripts/spike-held-count.ts "$k" 4 4200 > "out/$k.log" 2>&1 & pids+=($!); done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
-          grep -h "^RESULT\|^EX\|rror" out/*.log | cut -c1-6000
+          grep -h "^RESULT\|^EX\|rror" out/*.log | cut -c1-9000 || true
           test "$bad" = 0

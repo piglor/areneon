@@ -16,13 +16,14 @@ let stream: any = null; class Spy extends (engine.sim.BattleStream as any) { con
 const spied = { ...engine, sim: { ...engine.sim, BattleStream: Spy } } as any;
 const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GAME).mod) as any;
 const pool = armPoolDetail(engine, process.env.DATASET as string).pool; const id = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
-const st: Record<string, number> = {}, games: Record<string, Set<number>> = {}, ex: string[] = []; let game = 0;
+const st: Record<string, number> = {}, games: Record<string, Set<number>> = {}, ex: string[] = []; let game = 0; 
+const EVENTS: [string, RegExp][] = [["stealeat", /\[from\] stealeat/], ["symbiosis", /ability: Symbiosis/], ["fling", /\[from\] move: Fling/], ["trick", /-activate\|.*move: (Trick|Switcheroo)/], ["theft", /-item\|.*\[from\] (move: (Thief|Covet)|ability: (Magician|Pickpocket))/], ["eaten", /-enditem\|.*\[eat\]/], ["cud chew", /ability: Cud Chew/], ["harvest or recycle", /-item\|.*(Harvest|Recycle)/], ["mummy, spirit", /\[ability\]/], ["skill swap", /-activate\|.*Skill Swap/], ["set by a move", /-ability\|.*\[from\] move:/], ["trace", /-ability\|.*\[from\] ability: Trace/], ["mega", /^\|-mega\|/], ["transform", /^\|-transform\|/], ["illusion ends", /^\|replace\|/]];
 const add = (k: string, note = "") => { st[k] = (st[k] ?? 0) + 1; (games[k] ??= new Set()).add(game); if (note && games[k]!.size <= 6 && !ex.some((x) => x.startsWith(`${k} @${game} `))) ex.push(`${k} @${game} ${note}`); };
 for (let i = SHARD; i < COUNT; i += OF) {
-  game = i; const spec = freshSpec("reader-gap-1", pool, i, GAME, 100, FRESH_MIXES) as any; const planted = i % 100 === 0;
-  const wrap = (player: "p1" | "p2") => { const t = createHeldFacts(player, data); let fed = 0; let last: string[] = [];
+  game = i; const spec = freshSpec(process.env.SEED ?? "reader-gap-1", pool, i, GAME, 100, FRESH_MIXES) as any; const planted = i % 100 === 0;
+  const wrap = (player: "p1" | "p2") => { const t = createHeldFacts(player, data); let fed = 0, seenAt = 0; let last: string[] = [];
     return Object.assign((request: any, ctx: any) => {
-      const lines = ctx.channel as string[]; for (; fed < lines.length; fed++) { try { t.feed(lines[fed]!); } catch (e) { add("refused", String(e)); } } last = lines;
+      const lines = ctx.channel as string[]; for (; fed < lines.length; fed++) { try { t.feed(lines[fed]!); } catch (e) { add("refused", String(e)); } } for (const l of lines.slice(seenAt, lines.length)) { for (const [k, at] of EVENTS) if (at.test(l)) add(`line ${k}`); } seenAt = lines.length; last = lines;
       const side = stream.battle.sides[player === "p1" ? 1 : 0]; add("requests");
       if (side.pokemon.some((p: any) => p.illusion)) { add("disguised, skipped"); return spec.actors[player](request, ctx); }
       const said = t.snapshot();
@@ -42,4 +43,4 @@ for (let i = SHARD; i < COUNT; i += OF) {
   await runBattle({ engine: spied, formatId: GAME, seed: spec.seed, teams: spec.teams, actors: { p1: wrap("p1"), p2: wrap("p2") }, maxTurns: 100, snapshot } as any);
 }
 console.log("RESULT " + JSON.stringify({ format: GAME, counts: st, games: Object.fromEntries(Object.entries(games).map(([k, v]) => [k, v.size])) }));
-for (const x of ex.filter((x) => !x.startsWith("PLANTED"))) console.log("EX " + x.slice(0, 700)); process.exit(0);
+for (const x of ex.filter((x) => !x.startsWith("PLANTED"))) console.log("EX " + x.slice(0, 700)); process.exit(Object.keys(st).some((k) => k.startsWith("WRONG") || k === "refused" || k === "no such foe" || k === "an active foe without facts") || st["PLANTED tried"] !== st["PLANTED seen"] ? 1 : 0);
