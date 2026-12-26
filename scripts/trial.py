@@ -436,6 +436,8 @@ def result(
         "seeds": seeds,
         # By which limits it was judged. They are private, and this result is not.
         "limits_hash": limits.hash,
+        # Whether another sum was given in place of the one in the limits.
+        "own_money": money != limits.ask_above_usd,
         # Its hours count towards the experiment's, and are in the figures below.
         "machine": machine,
         "sizes": found,

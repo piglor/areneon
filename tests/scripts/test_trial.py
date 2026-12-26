@@ -221,6 +221,8 @@ def test_the_result_is_the_cost_of_every_size(
     # Which limits it was judged by, and none of their amounts: the result is sent around.
     assert found["limits_hash"] == run_budget.read_budget(root).hash
     assert not {"money", "most_hours"} & set(found)
+    assert found["own_money"] is True  # not the sum of those limits
+    assert answer(root, capsys)[1]["own_money"] is False
     assert [[one[name] for name in names] for one in found["sizes"]] == [
         ["768x40", False, 26.3, 13.14],
         ["2304x40", False, 50.0, 25.0],

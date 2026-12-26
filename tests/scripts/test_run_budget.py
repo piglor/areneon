@@ -19,7 +19,7 @@ NOW = 2_000_000_000.0
 #: Made up, as every amount here: the real ones are in a file that git never sees.
 LIMITS: dict[str, Any] = {
     "format": "experiment-budget/1",
-    "note": "made up",
+    "note": "made up, and long enough to be a random text",
     "usd": 77,
     "hours": 130,
     "ask_above_usd": 44,
@@ -99,6 +99,8 @@ def test_the_limits_are_in_a_file_that_git_never_sees() -> None:
         {"seeds": 1.5},
         {"games": -1},
         {"more": 1},
+        {"note": None},
+        {"note": "short: the amounts could be guessed"[:31]},
     ],
 )
 def test_limits_that_are_missing_or_malformed_are_refused_without_a_value(
@@ -108,12 +110,20 @@ def test_limits_that_are_missing_or_malformed_are_refused_without_a_value(
     with pytest.raises(rb.OverBudget, match="is not an experiment-budget/1 file") as refused:
         started(root)
     assert not any(str(value) in str(refused.value) for value in (77, 78, 130, 44))
-    for text in ("{", "[]"):
+    for text in ("{", "[]", "[" * 100_000):
         (root / rb.BUDGET).write_text(text)
         with pytest.raises(rb.OverBudget, match="is not an experiment-budget/1 file"):
             started(root)
     (root / rb.BUDGET).unlink()
     with pytest.raises(rb.OverBudget, match=r"is not here.*private.*copy it"):
+        started(root)
+
+
+def test_a_declaration_without_the_hash_of_its_limits_is_refused(root: Path) -> None:
+    declared = json.loads(json.dumps(DECLARED))
+    del declared["budget"]["limits_hash"]
+    write(root / rb.DECLARATION, declared)
+    with pytest.raises(rb.OverBudget, match="not the ones the declaration was written with"):
         started(root)
 
 
@@ -128,7 +138,7 @@ def test_a_start_that_fits_says_so_without_an_amount_and_tells_the_watchdog(root
     # Ten hours here since the setup, four on the trial's machine; the run may take thirty.
     assert "budget: 10% used" in said
     assert "at most 30.0 h more" in said
-    assert "66% are then left" in said
+    assert said.count("%") == 1  # two shares beside hours would tell the whole
     assert not any(amount in said for amount in ("77", "130", "44", "USD"))
     assert json.loads(words) == {
         "before_hours": 4.0,
@@ -144,7 +154,7 @@ def test_idle_hours_count_and_a_run_that_does_not_fit_is_refused(
 ) -> None:
     set_up(root, hours)
     if fits:
-        assert "0% are then left" in started(root)[0]
+        assert "at most 30.0 h more" in started(root)[0]
         return
     with pytest.raises(rb.OverBudget, match=r"30\.0 h more, which is more than is left"):
         started(root)

@@ -3,9 +3,10 @@
 What the owner set is private and stands in no file of the repository. It is read from `.tmp/ops/e1-budget.json`, which git
 ignores and which is copied to a rented machine by hand. Without a sound one nothing is judged and no run of the experiment
 starts. Its fields: `format` (`experiment-budget/1`), `usd` and `hours` (the most for everything), `ask_above_usd` (above it the owner is asked
-again), `warn_permille`, `games`, `generations` and `seeds` (the declared size), and a free `note`.
-Records and messages name the file's hash and shares of it, never its amounts. Give the note a random text: without it the
-amounts could be guessed from the hash.
+again), `warn_permille`, `games`, `generations` and `seeds` (the declared size), and a `note` with a random text of 32
+characters or more: without it the amounts could be guessed from the file's hash.
+Records hold that hash, and messages say which share is used, never an amount. Hours beside shares still allow an estimate:
+do not publish the watchdog's log or what a start and `scripts/run_status.py` print.
 
 `scripts.sheet_experiment write` puts the hash into the experiment's declaration, and `scripts/start_run.py` asks here before
 it starts one of the runs:
@@ -84,6 +85,8 @@ class Budget:
 
 
 AMOUNTS = ("usd", "hours", "ask_above_usd")
+#: The least characters of the note.
+NOTE = 32
 COUNTS = ("warn_permille", "games", "generations", "seeds")
 
 
@@ -98,11 +101,13 @@ def read_budget(root: Path) -> Budget:
     data = path.read_bytes()
     try:
         value = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise wrong from None
     if not isinstance(value, dict) or value.get("format") != FORMAT:
         raise wrong
-    if set(value) - {"note"} != {"format", *AMOUNTS, *COUNTS}:
+    if set(value) != {"format", "note", *AMOUNTS, *COUNTS}:
+        raise wrong
+    if not isinstance(value["note"], str) or len(value["note"]) < NOTE:
         raise wrong
     kinds = {name: (int, float) for name in AMOUNTS} | {name: (int,) for name in COUNTS}
     for name, kind in kinds.items():
@@ -138,7 +143,7 @@ def standing(root: Path, declared: Mapping[str, Any], booted: float | None) -> S
     if not isinstance(budget, dict):
         raise OverBudget("the declaration names no budget: write the experiment's files again")
     limits = read_budget(root)
-    if limits.hash != budget["limits_hash"]:
+    if limits.hash != budget.get("limits_hash"):
         raise OverBudget(
             f"{BUDGET} holds other limits, not the ones the declaration was written with"
         )
@@ -219,8 +224,7 @@ def check_start(
         "since_unix": int(stand.since),
         "warn_permille": stand.warn_permille,
     }
-    rest = int(max(0.0, left - needs) * 100 / stand.allowed)
-    said = f"{stand.text(now)}. This run may take at most {needs:.1f} h more; {rest}% are then left for everything else"
+    said = f"{stand.text(now)}. This run may take at most {needs:.1f} h more, and that fits"
     return said, json.dumps(words, sort_keys=True)
 
 

@@ -133,7 +133,7 @@ a GPU with 24 GB or more.
 - [ ] Ask what the whole experiment would cost here, in the size and with the number of seeds that are declared for it
   in the owner's private limits file. **That file is not in the repository**: copy it to the machine by hand, to
   `.tmp/ops/e1-budget.json` in the checkout. Without it, or with a malformed one, no trial is judged and no run of the experiment starts.
-  `scripts/run_budget.py` describes its fields. 12 hours for setup, final matches and the campaign are added, which is a guess, and the hours this machine has run:
+  `scripts/run_budget.py` describes its fields. Do not publish the logs of these runs: hours beside shares allow an estimate of the limits. 12 hours for setup, final matches and the campaign are added, which is a guess, and the hours this machine has run:
 
   ```bash
   .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
