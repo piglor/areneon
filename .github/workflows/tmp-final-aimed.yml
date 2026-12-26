@@ -1,0 +1,125 @@
+name: the aimed cases once on the final fork head, a throwaway check that is never merged
+on:
+  push:
+    branches: [spike/1598-final-head]
+permissions:
+  contents: read
+  actions: read
+env:
+  DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+  DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+jobs:
+  mixed:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.9"
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only (CI on main saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only (CI on main saves it)
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - id: run
+        run: |
+          echo "id=$(jq -er '.module_run | tostring | select(test("^[0-9]+$"))' spike-aim/run.json)" >> "$GITHUB_OUTPUT"
+          echo "name=native-module-$(git ls-tree HEAD vendor/ninjask | cut -d' ' -f3 | cut -c1-8)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.run.outputs.name }}
+          path: ${{ runner.temp }}/native
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: the native module of the fork commit this branch names
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/native" && sha256sum -c SHA256SUMS --quiet)
+          mkdir -p .tmp && mv "$RUNNER_TEMP/native/ninjask" .tmp/ninjask
+          chmod +x .tmp/ninjask/target/release/ninjask-probe
+          test "$(jq -r .fork_commit .tmp/ninjask/SOURCE.json)" = "$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)"
+      - name: the dataset train-md-v1, from the release, checked before it is read
+        id: data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/dataset-download"
+          mkdir -p "$dl"
+          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-md-v1.tar.gz --pattern SHA256SUMS
+          echo "$DATASET_TARBALL_SHA256  train-md-v1.tar.gz" > "$dl/pinned.sha256"
+          (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
+          tar -tzf "$dl/train-md-v1.tar.gz" | grep -Ev '^train-md-v1/?$|^train-md-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
+          tar -tvzf "$dl/train-md-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
+          out="$RUNNER_TEMP/dataset"
+          mkdir -p "$out"
+          tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
+          [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
+          echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-module-4159555f
+          path: .tmp/old
+          run-id: 51851683052
+          github-token: ${{ github.token }}
+      - name: aimed battles, four processes side by side; the last one plays on the module before both fixes and must find each of them
+        env:
+          DATASET_DIR: ${{ steps.data.outputs.dir }}
+          PART: ${{ matrix.part }}
+          MAX_SECONDS: "5400"
+          SEED: aimed-2
+        run: |
+          set +e -uo pipefail
+          (cd .tmp/old && sha256sum -c SHA256SUMS --quiet) || exit 1
+          mkdir -p out; export PY=$(command -v python3); pids=()
+          for k in 0 1 2 3; do
+            export MOD="$PWD/.tmp/ninjask"; name=new-$k
+            if [ "$PART$k" = 03 ]; then export MOD="$PWD/.tmp/old/ninjask"; name=old-$k; fi
+            export FORK=$(jq -r .fork_commit "$MOD/SOURCE.json"); at=$(( (PART * 4 + k) * 1000000 ))
+            node --max-old-space-size=3000 spike-aim/aimed.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1 & pids+=($!)
+          done
+          bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
+          for f in out/*.log; do echo "== $f"; { grep -v '^\[' "$f" || true; } | cut -c1-300; { grep '^\[' "$f" || true; } | head -n 12 | cut -c1-520; done
+          for want in 'Teatime.*Psychic Terrain' 'Teatime.*Motor Drive' 'Teatime.*Volt Absorb' 'Teatime.*Lightning Rod' 'mega-sol-snow.*Blizzard'; do n=$(jq -r '.diffs[]|.[2:]|join(" ")' out/old-3.json | grep -c "$want" || true); echo "old module finds $want: $n"; test "$n" -gt 0 || bad=1; done
+          test "$bad" = 0 && test "$(grep -h "^END" out/new-*.log | grep -c "differences 0 ")" = "$(ls out/new-*.log | wc -l)"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: final-aimed
+          path: out
+          retention-days: 14
