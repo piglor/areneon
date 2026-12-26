@@ -59,6 +59,7 @@ import { loadTrainingSet, type Spooled, type StoredEpisode, type TrainSetup, typ
 import { type ChunkLimits } from "./chunked-file.ts";
 import { readFeatureRows, writeFeatureRows, writePlayRows } from "./feature-recompute.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
+import type { SheetClock } from "./sheet-clock.ts";
 import { readSheetBlocks, writePlaySheets } from "./sheet-recompute.ts";
 import type { AnyCandidateFeatures } from "./feature-build.ts";
 import type { TrainingRunConfig } from "./training-run-config.ts";
@@ -547,6 +548,8 @@ export interface GenerationOptions {
   seam?: WaveSeam;
   /** Called after each game with the counts of each of the pair's seats' sheet builders (blocks built, refusals by code). */
   on_sheet_counts?: (game: number, counts: readonly SheetCounts[]) => void;
+  /** Times the sheet blocks of the games played on Showdown and those of the training stream (a diagnostic; never changes a byte). */
+  sheet_clock?: SheetClock;
   /** The belief port factory of the composition root (`packages/team-dataset`); without it a plan that names `damage-aware@v2` is refused. */
   belief_worlds?: BeliefWorldsFactory | undefined;
   /**
@@ -813,10 +816,11 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
     const builder = createSheetBuilder(options.sheet, sheetRegime);
     builders.push(builder);
     builderSeats.push(player);
-    if (!keepSheets) return { sheet: { builder } };
+    const clock = options.sheet_clock === undefined ? {} : { clock: options.sheet_clock };
+    if (!keepSheets) return { sheet: { builder, ...clock } };
     const kept = new Map<number, OpponentSheet>();
     sheets[player] = kept;
-    return { sheet: { builder, record: (seq: number, block: OpponentSheet) => void kept.set(seq, block) } };
+    return { sheet: { builder, record: (seq: number, block: OpponentSheet) => void kept.set(seq, block), ...clock } };
   };
   const observed = { ...(options.on_answer === undefined ? {} : { on_answer: options.on_answer }), ...(options.seam === undefined ? {} : { seam: options.seam }) };
   const seatFor = (player: Player): PolicySeat => {
@@ -940,6 +944,10 @@ function trainSetupParts(options: GenerationOptions, config: TrainingRunConfig, 
     ...formatsOf(config),
   };
 }
+
+/** The stream pass's setup with the run's sheet clock: only this pass loads blocks, the native writers build theirs and are timed apart. */
+const clockedSetup = (setup: ReturnType<typeof trainSetupParts>, clock: SheetClock | undefined): ReturnType<typeof trainSetupParts> =>
+  setup.sheet === undefined || clock === undefined ? setup : { ...setup, sheet: { ...setup.sheet, clock } };
 
 /** The loader's `formats` for a run with `sheet_regimes`: its two formats (nothing for any other run). */
 const formatsOf = (config: TrainingRunConfig): { formats?: string[] } => (config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] });
@@ -1533,7 +1541,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
     const ownRefs = refs.filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
-    set = await phasedAsync("play", "stream", () => writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, engine) }, { ...limits, path: streamPath }));
+    set = await phasedAsync("play", "stream", () => writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...clockedSetup(trainSetupParts(options, config, engine), options.sheet_clock) }, { ...limits, path: streamPath }));
     episodeHashes = refs.map((ref) => ref.hash);
     if (labelsActive(options)) {
       if (options.labels_path === undefined) throw new GenerationError("labels need labels_path");

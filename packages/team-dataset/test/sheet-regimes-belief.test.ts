@@ -335,6 +335,8 @@ describe("a tiny mixed-regime generation with the belief as the closed source", 
     // the loader reads the saved blocks: building them again takes longer by far
     expect(report.load.saved.ms).toBeGreaterThan(0);
     expect(report.load.rebuilt.ms).toBeGreaterThan(report.load.saved.ms);
+    expect(report.load.saved.rebuilt_episodes).toBe(0);
+    expect(report.load.rebuilt.rebuilt_episodes).toBe(report.episodes);
     expect(report.load.examples).toBeGreaterThan(0);
     expect(report.caps).toEqual(SHEET_COST_CAPS);
     expect(report.within_caps).toEqual({ p99: report.requests.all.p99_ms <= 200, load_saved: report.load.saved.extra_pct <= 25, load_rebuilt: report.load.rebuilt.extra_pct <= 25 });

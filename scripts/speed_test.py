@@ -1064,6 +1064,7 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 | {key: round(seconds, 1) for key, seconds in wall.items()},
                 "audit": metrics.get("tensor_audit"),
                 "sheet_blocks": metrics.get("sheet_blocks"),
+                "sheet_cost": metrics.get("sheet_cost"),
                 "passes": metrics.get("learner_passes"),
                 "early_load": metrics.get("early_load"),
                 "shared_parts": metrics.get("learner_shared_parts", False),

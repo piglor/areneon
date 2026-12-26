@@ -27,6 +27,7 @@ import type { TrainingPool } from "../../showdown-bridge/src/league-generation.t
 import { loadMechanicsConfig } from "../../showdown-bridge/src/mechanics-config.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
 import { nodeSha256 } from "../../showdown-bridge/src/player-channel.ts";
+import { SheetClock } from "../../showdown-bridge/src/sheet-clock.ts";
 import { readSheetBlocks, writePlaySheets } from "../../showdown-bridge/src/sheet-recompute.ts";
 import type { SheetRegime } from "../../showdown-bridge/src/sheet-regimes.ts";
 import { sheetRegimeOf } from "../../showdown-bridge/src/team-sheet-binding.ts";
@@ -69,6 +70,8 @@ export interface SheetCostInput {
 export interface LoadCost {
   readonly ms: number;
   readonly extra_pct: number;
+  /** The Episodes whose blocks the loader built again: of `saved`, those whose saved file it could not use. */
+  readonly rebuilt_episodes: number;
 }
 
 export interface SheetCostReport {
@@ -121,12 +124,13 @@ export async function measureSheetCost(input: SheetCostInput): Promise<SheetCost
 
     // The load phase, the same Episodes three ways, in turn.
     const arms = { without: [] as number[], saved: [] as number[], rebuilt: [] as number[] };
+    const clocks = { saved: new SheetClock(), rebuilt: new SheetClock() };
     let examples = 0;
     const names = ["without", "saved", "rebuilt"] as const;
     // Untimed first: the process's first load is slower than the later ones. Then the order moves on by one in every repeat.
     await loadTrainingSet(loadInput);
     for (let repeat = 0; repeat < repeats; repeat++) {
-      const sheets = { without: undefined, saved: { ...input.makeSetup(), precomputed: readSheetBlocks(source, saved) }, rebuilt: input.makeSetup() };
+      const sheets = { without: undefined, saved: { ...input.makeSetup(), precomputed: readSheetBlocks(source, saved), clock: clocks.saved }, rebuilt: { ...input.makeSetup(), clock: clocks.rebuilt } };
       for (const arm of names.map((_, i) => names[(i + repeat) % names.length] as (typeof names)[number])) {
         const sheet = sheets[arm];
         const t0 = now();
@@ -135,8 +139,12 @@ export async function measureSheetCost(input: SheetCostInput): Promise<SheetCost
       }
     }
     const without_ms = median(arms.without);
-    const cost = (list: readonly number[]): LoadCost => ({ ms: median(list), extra_pct: Math.round(10_000 * (median(list) / without_ms - 1)) / 100 });
-    const load = { repeats, examples, without_ms, saved: cost(arms.saved), rebuilt: cost(arms.rebuilt) };
+    const cost = (arm: "saved" | "rebuilt"): LoadCost => ({
+      ms: median(arms[arm]),
+      extra_pct: Math.round(10_000 * (median(arms[arm]) / without_ms - 1)) / 100,
+      rebuilt_episodes: clocks[arm].figures().rebuilt_episodes / repeats, // the same ones in every repeat
+    });
+    const load = { repeats, examples, without_ms, saved: cost("saved"), rebuilt: cost("rebuilt") };
     const all = percentiles([...timed.open, ...timed.closed]);
     return {
       machine: start,

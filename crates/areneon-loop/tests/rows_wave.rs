@@ -1320,6 +1320,8 @@ fn a_game_the_ledger_does_not_guarantee_fails_the_attempt_and_the_others_are_ser
             "slots {slots}"
         );
         assert!(h.skipped().is_empty(), "slots {slots}");
+        // The run says what the blocks of its rows cost; no part of a record does.
+        assert!(h.stats().sheet_build_ns > 0, "slots {slots}");
         // A plan with a game the ledger does not guarantee fails the attempt loudly, with or without the skip opt-in: the
         // game is never started natively and never dropped (a biased sample).
         for skipping in [false, true] {

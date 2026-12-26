@@ -84,8 +84,8 @@ def test_stats_come_back_as_the_documented_integer_fields() -> None:
     pairs = [(name, i) for i, name in enumerate(STATS_FIELDS)]
     got = RustHostPort(Stub(pairs)).stats()
     assert list(got) == list(STATS_FIELDS)
-    assert {"engine_ns", "reducer_encoder_ns", "sampler_ns"} <= set(STATS_FIELDS)
-    assert len(STATS_FIELDS) == 12
+    assert {"engine_ns", "reducer_encoder_ns", "sampler_ns", "sheet_build_ns"} <= set(STATS_FIELDS)
+    assert len(STATS_FIELDS) == 13
 
 
 def test_stats_of_another_shape_are_refused() -> None:

@@ -20,6 +20,7 @@ import {
   sheetSetup,
 } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { SheetClock } from "../../showdown-bridge/src/sheet-clock.ts";
 import { readSheetBlocks } from "../../showdown-bridge/src/sheet-recompute.ts";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
@@ -164,6 +165,12 @@ describe("the play-time sheet sidecar", () => {
     expect(read(hash, real.request_seqs)).toBeUndefined();
     writeFileSync(first, "{not json");
     expect(read(hash, real.request_seqs)).toBeUndefined();
+    // The clock of the stream pass says so: the one Episode whose file is damaged was built again, the others were read, and no byte differs.
+    const clock = new SheetClock();
+    await writeStoredTrainingStream({ ...base, sheet: { ...setup.setup, precomputed: read, clock } }, { path: join(dir, "timed.jsonl") });
+    expect(readFileSync(join(dir, "timed.jsonl"), "utf8")).toBe(recomputed.text);
+    expect(clock.figures()).toMatchObject({ blocks: 0, episodes: own.length, rebuilt_episodes: 1 });
+    expect(clock.figures().load_ms).toBeGreaterThan(0);
   }, 900_000);
 
   it("a failing sidecar write is skipped and logged without content, and the generation still completes", async () => {

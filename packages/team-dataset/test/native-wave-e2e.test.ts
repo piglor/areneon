@@ -141,7 +141,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     mkdirSync(work);
     await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...hostArgs]);
 
-    const summary = json<{ attempts: unknown[]; committed_attempt: number; native: { native_games: number; routed_games: number; shadow_games: number; divergences: number }; tensor_audit: { mode: string; checked: number; mismatched: number }; routing: { games: number; native: number; showdown: number; details: { reason: string; detail: string; count: number }[] } | null; wave: { stages: Record<string, number> } }>(work, "work", "native-summary.json");
+    const summary = json<{ attempts: unknown[]; committed_attempt: number; native: { native_games: number; routed_games: number; shadow_games: number; divergences: number }; tensor_audit: { mode: string; checked: number; mismatched: number }; routing: { games: number; native: number; showdown: number; details: { reason: string; detail: string; count: number }[] } | null; wave: { stages: Record<string, number>; host_stats: Record<string, number> } }>(work, "work", "native-summary.json");
     expect(summary.attempts).toHaveLength(1);
     expect(summary.tensor_audit.mode).toBe("full");
     // A wave game's decisions all go through the audit: a full audit that checked nothing voids the attempt, and a mismatch (the TS and the Rust candidate enumeration disagreeing, say) voids it too.
@@ -155,6 +155,9 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     expect(summary.routing?.showdown).toBe(summary.native.routed_games);
     expect(summary.routing?.details.reduce((sum, row) => sum + row.count, 0)).toBe(summary.native.routed_games);
     for (const stage of ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"]) expect(summary.wave.stages[stage], stage).toBeGreaterThan(0);
+    // The blocks built in play are timed where there are any.
+    if (variant.sheet) expect(summary.wave.host_stats.sheet_build_ns).toBeGreaterThan(0);
+    else expect(summary.wave.host_stats.sheet_build_ns).toBe(0);
 
     const report = readArmReport(json(work, "report.json"));
     expect(report.stages.map((s) => s.name)).toEqual(["engine", "policy", "probes", "reducer_encoder", "sampler"]);

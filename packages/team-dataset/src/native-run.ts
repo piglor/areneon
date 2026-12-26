@@ -374,6 +374,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
         ...(context.features === undefined ? {} : { features: context.features }),
         ...(context.sheet === undefined ? {} : { sheet: context.sheet }),
         ...(context.on_sheet_counts === undefined ? {} : { on_sheet_counts: context.on_sheet_counts }),
+        ...(context.sheet_clock === undefined ? {} : { sheet_clock: context.sheet_clock }),
         ...(probe_batch === undefined ? {} : { probe_batch }),
         ...(context.seam?.on_seam_stats === undefined ? {} : { on_seam_stats: context.seam.on_seam_stats }),
       },

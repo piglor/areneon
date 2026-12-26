@@ -170,6 +170,8 @@ pub fn split_stats(
         ),
         ("policy_rows".to_owned(), int(policy_rows)?),
         ("replays".to_owned(), int(replays)?),
+        // Not a stage: the time of the sheet blocks is inside the reducer and encoder step.
+        ("sheet_build_ns".to_owned(), int(stats.sheet_build_ns)?),
     ];
     let by_name: BTreeMap<&str, u64> = BTreeMap::from([
         ("engine_ns", stats.engine_ns),
@@ -590,12 +592,13 @@ mod tests {
             games_started: 2,
             engine_ns: 5,
             sampler_ns: 7,
+            sheet_build_ns: 13,
             ..Stats::default()
         };
         let (counters, stages) = split_stats(&stats, 9, 3, 11).unwrap();
         assert_eq!(
             counters.jcs(),
-            r#"{"advances":0,"advances_under_quarter":0,"games_finished":0,"games_started":2,"live_slots":0,"policy_decisions":0,"policy_rows":9,"refusals":0,"replays":3,"scripted_decisions":0,"total_slots":0}"#
+            r#"{"advances":0,"advances_under_quarter":0,"games_finished":0,"games_started":2,"live_slots":0,"policy_decisions":0,"policy_rows":9,"refusals":0,"replays":3,"scripted_decisions":0,"sheet_build_ns":13,"total_slots":0}"#
         );
         assert_eq!(
             stages.jcs(),

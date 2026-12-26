@@ -953,6 +953,7 @@ fn phase_timers_are_positive_after_a_run_on_the_fake_engine() {
     assert!(stats.engine_ns > 0, "engine");
     assert!(stats.reducer_encoder_ns > 0, "reducer_encoder");
     assert!(stats.sampler_ns > 0, "sampler");
+    assert_eq!(stats.sheet_build_ns, 0, "no row reads a sheet");
 }
 
 #[test]
@@ -962,18 +963,25 @@ fn phase_timers_merge_across_both_halves() {
         engine_ns: 5,
         reducer_encoder_ns: 7,
         sampler_ns: 11,
+        sheet_build_ns: 13,
         ..Stats::default()
     };
     let b = Stats {
         engine_ns: 1,
         reducer_encoder_ns: 2,
         sampler_ns: 3,
+        sheet_build_ns: 4,
         ..Stats::default()
     };
     a.merge(&b);
     assert_eq!(
-        (a.engine_ns, a.reducer_encoder_ns, a.sampler_ns),
-        (6, 9, 14)
+        (
+            a.engine_ns,
+            a.reducer_encoder_ns,
+            a.sampler_ns,
+            a.sheet_build_ns
+        ),
+        (6, 9, 14, 17)
     );
     let max = Stats {
         engine_ns: u64::MAX,
