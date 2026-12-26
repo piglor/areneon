@@ -113,12 +113,12 @@ def test_a_cross_pass_is_found_only_under_its_key(tmp_path: Path) -> None:
     [
         "not json",
         "[]",
-        '{"format": "cross-cache/2"}',
+        '{"format": "cross-cache/3"}',
         '{"format": "x", "key": "K", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/2", "key": "other", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/2", "key": "K", "checks": 200, "passed": false}',
-        '{"format": "cross-cache/2", "key": "K", "checks": 0, "passed": true}',
-        '{"format": "cross-cache/2", "key": "K", "checks": true, "passed": true}',
+        '{"format": "cross-cache/3", "key": "other", "checks": 200, "passed": true}',
+        '{"format": "cross-cache/3", "key": "K", "checks": 200, "passed": false}',
+        '{"format": "cross-cache/3", "key": "K", "checks": 0, "passed": true}',
+        '{"format": "cross-cache/3", "key": "K", "checks": true, "passed": true}',
     ],
 )
 def test_a_damaged_or_failed_cross_entry_is_a_miss(tmp_path: Path, body: str) -> None:
