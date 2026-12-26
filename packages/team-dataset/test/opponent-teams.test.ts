@@ -46,7 +46,7 @@ describe("createOpponentTeams on generator teams", () => {
       for (const [n, point] of all.entries()) {
         const preview = point.request === 0;
         if (!preview && n % 6 !== 0) continue;
-        const opened = teams.open({ opponent: point.state.opponent, flags: point.flags });
+        const opened = teams.open({ opponent: point.believed, flags: point.flags });
         if (opened.kind === "refused") throw new Error(`${game.id} ${point.seat} request ${point.request}: ${opened.code}`);
         // A preview belief carries no evidence: 13 teams from each of the twelve gives 156 teams.
         for (let i = 0; i < (preview ? 13 : 1); i++) {
