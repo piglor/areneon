@@ -895,6 +895,8 @@ class Stage:
     #: The training loop runs a generation's check against Showdown and its re-score at the same time (`checks` in
     #: `play_phases`), not one after the other. The arms of the pairs are played by the launcher and do not know it.
     parallel_checks: bool = False
+    #: How many parts each of the two checks is divided into in the training loop.
+    check_processes: int = 1
 
 
 def make_stage(
@@ -906,6 +908,7 @@ def make_stage(
     *,
     cpu: bool = False,
     parallel_checks: bool = False,
+    check_processes: int = 1,
     run: Callable[..., str] = base.shell,
 ) -> Stage:
     """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
@@ -943,7 +946,13 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan, held=not cpu, parallel_checks=parallel_checks)
+    return Stage(
+        ctx,
+        plan,
+        held=not cpu,
+        parallel_checks=parallel_checks,
+        check_processes=check_processes,
+    )
 
 
 def checkpoint_step(stage: Stage) -> base.Step:
@@ -961,6 +970,8 @@ def checkpoint_step(stage: Stage) -> base.Step:
     if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
     extra += ["--parallel-checks"] if stage.parallel_checks else []
+    if stage.check_processes > 1:
+        extra += ["--check-processes", str(stage.check_processes)]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
     # both flags together.
     argv = [argument for argument in step.argv if argument != "--unaudited-experiment"]
@@ -1032,6 +1043,7 @@ def train(
             "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
             "play_phases": watch.generations(PLAY_PHASES),
             "parallel_checks": stage.parallel_checks,
+            "check_processes": stage.check_processes,
             "load_seconds": [
                 {part: cost["seconds"] for part, cost in parts.items()}
                 for parts in watch.generations(LOAD_PARTS)

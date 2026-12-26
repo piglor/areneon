@@ -180,6 +180,7 @@ meanwhile, and check afterwards that it is disconnected.
   `parallel_checks` says whether the training loop ran its two checks at once. To see what that saves, compare the second
   generation's `checks` in `play_phases` of a run with `PARALLEL_CHECKS = True` with `rescore` plus `shadow` of a run
   without it, on the same kind of GPU and processor. The runs of the pairs are played without it in both cases.
+  `check_processes` says into how many parts each of the two checks was divided (1: not divided).
 - `learner_micro_batch`: the decisions in a part of a minibatch. A result without this field was made with whole minibatches:
   its training seconds are not directly comparable, and its arms played with other weights.
 - `memory_check`: for each size of the parts, `allocated_mib` and `reserved_mib` at the largest minibatch, `others_mib` (what

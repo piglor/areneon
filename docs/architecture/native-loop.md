@@ -447,6 +447,9 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
   choices again on the native engine in natural mode, with the plan entry's seed, the pool's two teams and the same guarded loop (`playBackendGame`) that the
   non-wave native host uses. Its start output and merged step outputs are the game's steps. An unsampled game is never replayed; asking for the steps of a game that was
   not replayed is a `WaveHostError`.
+- With `check_processes` above 1 the replays of the sampled games run in that many worker threads (`native-wave-pool.ts`), each with its own copy of the pinned Showdown and its own native
+  server; `playNativeGeneration` names the games ahead (`NativeBackend.ahead`), and the shadow awaits and compares them in the sample's order in the play process, as without threads. A thread
+  that fails or ends fails every game that waits, so the attempt fails. The re-score's sample is dealt out to as many batch-1 workers, and the number of decisions they scored must be the sample's.
 - The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
   `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).
