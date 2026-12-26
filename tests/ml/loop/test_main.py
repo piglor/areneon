@@ -101,7 +101,7 @@ def test_run_prints_one_canonical_line_and_builds_the_node_player_from_its_flags
     assert kwargs["run_dir"] == (tmp_path / "r").resolve()
     assert kwargs["config_path"] == (tmp_path / "r").resolve() / "run-config.json"
     assert kwargs["engine_data"] == DATA.resolve()
-    assert kwargs["encoder_version"].startswith("enc3:")
+    assert kwargs["encoder_version"].startswith("enc5:")
     assert kwargs["play_script"] == "packages/showdown-bridge/scripts/play-generation.ts"
     assert (kwargs["policy_workers"], kwargs["game_processes"]) == (1, 1)
 
@@ -553,7 +553,9 @@ def test_early_loading_is_for_natively_played_games_and_off_by_default(
     native = ("--backend-ledger", str(ledger), UNAUDITED)
     main(run(config, tmp_path / "s", 1, *native))
     main(run(config, tmp_path / "t", 1, *native, "--early-load-workers", "4"))
-    assert seen == [(0, 4096), (4, 4096)]
+    file = str(ROOT / "config/learner/colab-l4-shared-v1.json")
+    main(run(config, tmp_path / "u", 1, *native, "--learner-profile", file))
+    assert seen == [(0, 4096), (4, 4096), (4, 4096)]
     assert (built[1]["early_load_workers"], built[1]["early_load_mb"]) == (4, 4096)
 
 
@@ -635,6 +637,94 @@ def test_a_native_wave_needs_the_backend_and_a_routed_count_in_range(
     assert built == []
 
 
+def test_parallel_checks_are_asked_for_and_only_with_the_native_wave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    with_ledger = ("--backend-ledger", str(ledger))
+    assert main(run(config, tmp_path / "r", 1, *with_ledger, "--parallel-checks")) != 0
+    assert "--parallel-checks is for a --native-wave run" in capsys.readouterr().err
+    assert built == []
+    made: list[NativeRun] = []
+    real = NativeRun
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(real(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    main(run(config, tmp_path / "r1", 1, *with_ledger, "--native-wave"))
+    main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--parallel-checks"))
+    assert [native.parallel_checks for native in made] == [False, True]
+
+
+def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    with_ledger = ("--backend-ledger", str(ledger))
+    for number, (flags, said) in enumerate(
+        [
+            (("--check-processes", "2"), "--check-processes is for a --native-wave run"),
+            (("--native-wave", "--check-processes", "0"), "a whole number from 1 to 8"),
+            (("--native-wave", "--check-processes", "9"), "a whole number from 1 to 8"),
+        ]
+    ):
+        assert main(run(config, tmp_path / f"no{number}", 1, *with_ledger, *flags)) != 0
+        assert said in capsys.readouterr().err
+    assert built == []
+    made: list[NativeRun] = []
+    real = NativeRun
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(real(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    main(run(config, tmp_path / "r1", 1, *with_ledger, "--native-wave"))
+    main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--check-processes", "3"))
+    assert [native.check_processes for native in made] == [1, 3]
+
+
+def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    wave = ("--backend-ledger", str(ledger), "--native-wave")
+    assert main(run(config, tmp_path / "no", 1, *wave, "--load-beside-checks")) != 0
+    assert "--load-beside-checks needs --early-load-workers" in capsys.readouterr().err
+    assert built == []
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.load_beside_checks)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    early = ("--early-load-workers", "2")
+    for number, more in enumerate([(), ("--load-beside-checks",)]):
+        assert main(run(config, tmp_path / f"r{number}", 1, *wave, *early, *more)) != 0
+    assert asked == [False, True]
+
+
+def test_the_early_start_check_is_for_a_service_that_lives_for_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    wave = ("--backend-ledger", str(ledger), "--native-wave", "--early-start-check")
+    workers = ("--native-workers", "2")
+    for number, more in enumerate(
+        [(), (*workers, "--per-generation-process"), (*workers, "--native-units", "2")]
+    ):
+        assert main(run(config, tmp_path / f"no{number}", 1, *wave, *more)) != 0
+        assert "--early-start-check is for a run with one play unit" in capsys.readouterr().err
+    assert built == []
+
+
 def test_a_native_wave_run_refused_by_the_predicate_never_builds_a_player(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -656,9 +746,9 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     made: list[Any] = []
     real = NativeRun
 
-    def record(*args: Any) -> Any:
+    def record(*args: Any, **named: Any) -> Any:
         made.append(args)
-        return real(*args)
+        return real(*args, **named)
 
     monkeypatch.setattr(module, "NativeRun", record)
     main(run(config, tmp_path / "r", 1, *wave))
@@ -677,20 +767,56 @@ ON_CPU = json.dumps([*json.loads(SERVICE), "--device", "cpu"])
 def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     built = fake_node(monkeypatch)
     config, ledger = backend_config(tmp_path)
-    made: list[Any] = []
+    made: list[NativeRun] = []
 
-    def record(*args: Any) -> NativeRun:
-        made.append(args)
-        return NativeRun(*args)
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(NativeRun(*args, **named))
+        return made[-1]
 
     monkeypatch.setattr(module, "NativeRun", record)
     monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", ON_CPU)
     flags = ("--backend-ledger", str(ledger), "--native-wave", "--native-workers", "3")
-    main(run(config, tmp_path / "r", 1, *flags, "--native-threads", "2"))
+    main(run(config, tmp_path / "r", 1, *flags, "--native-threads", "2", "--native-units", "2"))
     main(run(config, tmp_path / "s", 1, *flags, "--per-generation-process"))
-    assert [args[6:9] for args in made] == [(3, 2, False), (3, None, True)]
-    assert {args[9] for args in made} == {ProgramFiles(DATA, ROOT)}
+    assert [native.units for native in made] == [2, 1]
+    assert [(native.workers, native.threads, native.per_generation) for native in made] == [
+        (3, 2, False),
+        (3, None, True),
+    ]
+    assert {native.programs for native in made} == {ProgramFiles(DATA, ROOT)}
     assert len(built) == 2
+
+
+@pytest.mark.parametrize(
+    ("flags", "units", "parallel"),
+    [
+        ((), 1, False),
+        (("--native-units", "2"), 2, False),
+        (("--parallel-checks",), 1, True),
+    ],
+)
+def test_the_units_and_the_parallel_checks_are_not_taken_for_each_other(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: tuple[str, ...],
+    units: int,
+    parallel: bool,
+) -> None:
+    fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    made: list[NativeRun] = []
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(NativeRun(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", ON_CPU)
+    service = ("--backend-ledger", str(ledger), "--native-wave", "--native-workers", "3")
+    main(run(config, tmp_path / "r", 1, *service, *flags))
+    # Identity, because True == 1 and False == 0 would hide a swap.
+    assert [(type(native.units), native.units) for native in made] == [(int, units)]
+    assert [native.parallel_checks is parallel for native in made] == [True]
 
 
 @pytest.mark.parametrize(
@@ -700,6 +826,24 @@ def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.Mon
         (("--native-threads", "3"), ON_CPU, "--native-threads is for a --native-wave run"),
         (("--native-wave", "--native-workers", "0"), ON_CPU, "from 1 to 999"),
         (("--native-wave", "--native-threads", "1025"), ON_CPU, "from 1 to 1024"),
+        (("--native-units", "0"), ON_CPU, "--native-units is a whole number from 1 to 16"),
+        (("--native-units", "17"), ON_CPU, "--native-units is a whole number from 1 to 16"),
+        (("--native-wave", "--native-units", "2"), ON_CPU, "--native-units is for a run on"),
+        (
+            ("--native-wave", "--native-workers=3", "--native-units=2", "--per-generation-process"),
+            ON_CPU,
+            "--native-units is for a run on",
+        ),
+        (
+            ("--native-wave", "--native-workers=3", "--native-units=2", "--parallel-checks"),
+            ON_CPU,
+            "--parallel-checks is for a run with one play unit",
+        ),
+        (
+            ("--native-wave", "--native-workers=3", "--native-units=2", "--check-processes=2"),
+            ON_CPU,
+            "--check-processes is for a run with one play unit",
+        ),
         (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
     ],
 )
@@ -741,9 +885,9 @@ def test_a_profile_takes_the_place_of_the_typed_settings(
     config, ledger = backend_config(tmp_path)
     made: list[Any] = []
 
-    def record(*args: Any) -> NativeRun:
+    def record(*args: Any, **named: Any) -> NativeRun:
         made.append(args)
-        return NativeRun(*args)
+        return NativeRun(*args, **named)
 
     monkeypatch.setattr(module, "NativeRun", record)
     monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
@@ -951,3 +1095,19 @@ def test_only_the_battle_engine_is_held_to_the_game_workers_build(
     given = argparse.Namespace(switch_native_profile=False, native_workers=3)
     module._check_service(given, raw, None)
     assert install == [("a" * 40, False)]
+
+
+def test_several_units_on_gpus_are_held_to_a_gpu_each(
+    monkeypatch: pytest.MonkeyPatch, install: list[tuple[str, Any]]
+) -> None:
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", ON_CPU.replace('"cpu"', '"cuda"'))
+    asked: list[int] = []
+    monkeypatch.setattr(module, "check_unit_gpus", lambda _command, units: asked.append(units))
+    raw = tiny_config().raw
+    raw["generation"]["backends"] = [{"kind": "battle-native", "backend_commit": "a" * 40}]
+    for units in (1, 4):
+        given = argparse.Namespace(
+            switch_native_profile=False, native_workers=3, native_units=units
+        )
+        module._check_service(given, raw, None)
+    assert asked == [4]

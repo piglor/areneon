@@ -218,6 +218,9 @@ function memberOf(dex: RawDex, set: PokemonSet): Member {
   };
 }
 
+/** What `equalParts` found for a pair, by engine: it reads the engine and the committed roster only, and takes most of the time a pool takes. */
+const EQUAL = new WeakMap<object, Map<string, EqualParts | undefined>>();
+
 export function targetedPool(engine: Engine, list: TargetedList, pool: GenerationTeamPool): TargetedPool {
   const dex = dexOf(engine);
   const roster: Roster[] = buildable(dex, loadRoster(engine));
@@ -237,9 +240,13 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
   const impossible: string[] = [];
   const not_shown = Object.keys(list.equal_handlers.apart);
   const entries = entriesOf(dex, loadRoster(engine), loadItems(engine));
+  const found = EQUAL.get(engine.sim) ?? new Map<string, EqualParts | undefined>();
+  EQUAL.set(engine.sim, found);
   for (const combination of combinations(list)) {
     if (combination.equal !== undefined) {
-      const equal = equalParts(dex, entries, combination.equal);
+      const key = JSON.stringify(combination.equal);
+      const equal = found.has(key) ? found.get(key) : equalParts(dex, entries, combination.equal);
+      found.set(key, equal);
       if (equal === undefined) impossible.push(combinationName(combination));
       else possible.push({ combination, equal });
       continue;

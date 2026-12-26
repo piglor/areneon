@@ -19,6 +19,7 @@ Synthetic data only.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -34,6 +35,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from scripts import native_profile as base
@@ -42,8 +44,28 @@ from scripts import start_run
 
 Refused = base.Refused
 
-FORMAT = "learning-rate-pilot/2"
+
+def _load_collapse_rule() -> ModuleType:
+    """`collapse_rule.py` of the training loop, by its path: its package is not installed yet when this is imported."""
+    path = Path(__file__).resolve().parents[1] / "ml/areneon_ml/loop/collapse_rule.py"
+    spec = importlib.util.spec_from_file_location("areneon_collapse_rule", path)
+    if spec is None or spec.loader is None:
+        raise Refused("the collapse rule cannot be loaded")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+COLLAPSE_RULE = _load_collapse_rule()
+
+FORMAT = "learning-rate-pilot/3"
 DECLARATION = "config/experiments/learning-rate-pilot.json"
+#: The GPUs the pilot may be told to run on, each with the settings of its native play. Runs that are compared need the same,
+#: so the L4 keeps the file the pilot was played with, whatever a new run takes.
+PROFILES = {
+    "L4": "config/native-play/colab-l4-v3.json",
+    "A100": "config/native-play/colab-a100-v1.json",
+}
 FILES = ".tmp/learning-rate-pilot"
 RUN_KEY = "rate-pilot"
 SEEDED = ("init_preview", "init_battle", "learner")
@@ -51,8 +73,6 @@ SEEDED = ("init_preview", "init_battle", "learner")
 STARTS = 3
 #: The health check's exit codes that come with a report: no alarm, or an alarm.
 CHECKED = (0, 1)
-#: The check whose alarm ends a run at once.
-NOT_FINITE = ": non_finite"
 #: Games of one pair of teams, one from each seat; a pair's score is 0 to 4 half-games.
 SEATS, HALVES = 2, 4
 #: How a game can end for the network that is evaluated. A forfeit is in no other number.
@@ -72,6 +92,8 @@ GPU_SAMPLER = (
 )
 #: What is kept of a run beside its records, to find out why something failed: no network and no game.
 TEAMS_LOG, LOOP_LOG, PHASES, GPU = "teams.log", "loop.log", "phases.jsonl", "gpu.csv"
+#: What the smoke's check of the learner's memory writes.
+MEMORY = "memory.json"
 
 
 # ---- what is played ----
@@ -134,11 +156,14 @@ class Stage:
     #: The learner takes a minibatch in parts of so many decisions. It changes the rounding of the weights, so runs that
     #: are compared need the same number.
     micro_batch: int = st.LEARNER_MICRO_BATCH
+    #: The settings of the native play, made for this machine's GPU.
+    profile: str = PROFILES["L4"]
 
     def folder(self, run: Run) -> Path:
         """Where a run plays. Its name depends on everything that changes the networks, so that networks made with other
         settings are never gone on with. The code is another matter: another commit begins with an empty checkout."""
         made_with = [loop_config(self, run), self.declaration, self.micro_batch, self.cpu]
+        made_with.append(self.profile)
         name = hashlib.sha256(json.dumps(made_with, sort_keys=True).encode()).hexdigest()[:8]
         return self.root / FILES / ("smoke" if self.smoke else "pilot") / f"{run.key}-{name}"
 
@@ -188,15 +213,17 @@ def loop_step(stage: Stage, run: Run) -> base.Step:
     python = root / ".tmp/gpu-venv/bin/python"
     service = start_run.service_command(root, python, base.format_id(root), base.engine_data(root))
     if stage.cpu:
-        profile = st.read_json(root / st.NATIVE_PROFILE)
+        profile = st.read_json(root / stage.profile)
         argv += ["--native-workers", str(profile["native_workers"])]
         argv += ["--native-threads", str(profile["native_threads"])]
         service += st.CPU_SERVICE
     else:
-        argv += ["--native-profile", str(root / st.NATIVE_PROFILE)]
+        argv += ["--native-profile", str(root / stage.profile)]
         argv += ["--learner-micro-batch", str(stage.micro_batch)]
     env = base.session_env(root, node, service, {})
-    return base.Step(run.key, tuple(argv), str(root), env)
+    step = base.Step(run.key, tuple(argv), str(root), env)
+    # the networks of a smoke are thrown away, so it can also measure what the learner needs on this GPU
+    return st.checked_step(step, folder / MEMORY) if stage.smoke else step
 
 
 def python_env(root: Path, node_bin: Path) -> dict[str, str]:
@@ -326,6 +353,7 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
         "alarms": [
             f"{role}: {a['check']}" for role in sorted(roles) for a in roles[role]["alarms"]
         ],
+        "rescore": st.rescore_figures(run_dir / "native" / f"g{generation:06d}.json"),
     } | {
         f"{role}_{name}": value
         for role in ("preview", "battle")
@@ -340,20 +368,11 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
 
 
 def collapsed(declaration: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
-    """Why a run is out for its networks. One alarm alone does not end it: the same network has to have one again in the
-    next generation, or to have it at the last one. A network with numbers that are not finite is out at once."""
-    streak: dict[str, int] = {}
-    for row in rows:
-        alarmed = {alarm.split(":")[0] for alarm in row["alarms"]}
-        streak = {role: streak.get(role, 0) + 1 for role in alarmed}
-        at = f"generation {row['generation']} ({', '.join(row['alarms'])})"
-        if any(alarm.endswith(NOT_FINITE) for alarm in row["alarms"]):
-            return f"not finite at {at}"
-        if any(n >= declaration["stops"]["alarms_in_a_row"] for n in streak.values()):
-            return f"collapse, in a row up to {at}"
-        if alarmed and row["generation"] == declaration["generations"]:
-            return f"collapse at the last {at}"
-    return None
+    """Why a run is out for its networks: the rule is the watchdog's own, with the declared numbers."""
+    found: str | None = COLLAPSE_RULE.collapsed(
+        rows, declaration["stops"]["alarms_in_a_row"], declaration["generations"]
+    )
+    return found
 
 
 def ruled_out(declaration: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
@@ -589,6 +608,18 @@ class Session:
                 # the loop, whose memory guard then refuses to start.
                 self.wait()
             why = self._train(run, run_dir)
+            self._keep_memory(run, run_dir.with_name(MEMORY))
+
+    def _keep_memory(self, run: Run, measured: Path) -> None:
+        """Stores what a smoke's learner needed for each size of its parts."""
+        if measured.is_file():
+            found = [st.memory_verdict(facts) for facts in json.loads(measured.read_text())]
+            self.store.save(f"memory-{run.key}", {"sizes": found})
+
+    def memory(self, variant: str) -> list[dict[str, Any]]:
+        """What the smoke of a variant found, if it has measured the learner's memory."""
+        stored = [self.store.load(f"memory-{r.key}") for r in self.runs() if r.variant == variant]
+        return [found for one in stored if one is not None for found in one["sizes"]]
 
     def _drop_unknown(self, run: Run, run_dir: Path) -> None:
         """Forgets what is stored of generations this copy of the run does not have."""
@@ -898,12 +929,18 @@ def failed_smoke_starts(smoke: Session, variant: str) -> list[dict[str, Any]]:
 
 def require_clean(smoke: Session, variant: str) -> None:
     """Refuses to go on after a smoke with a failed start, also when a later start made it good: the hours after it are paid
-    for, and the long run would meet the same."""
+    for, and the long run would meet the same. It is also refused when the learner's largest minibatch, in the parts it is
+    taken in, would leave too little of the GPU's memory."""
     if failed := failed_smoke_starts(smoke, variant):
         raise Refused(
             f"{len(failed)} of the smoke's starts failed, so the training does not begin. The last one: "
             f"{failed[-1]['reason']}"
         )
+    if not (measured := smoke.memory(variant)):
+        raise Refused(
+            "the smoke did not measure the learner's memory, so the training does not begin"
+        )
+    st.require_memory(measured, smoke.stage.micro_batch)
 
 
 def block(
@@ -935,7 +972,11 @@ def block(
         "generations": [[row[name] for name in COLUMNS] for row in rows],
         # Those that did not end the run too: the experiment's own rule is set from these numbers.
         "alarms": {str(row["generation"]): row["alarms"] for row in rows if row["alarms"]},
+        # Nothing for a row that an earlier commit stored.
+        "rescore": {str(row["generation"]): row.get("rescore") for row in rows},
         "micro_batch": None if stage.cpu else stage.micro_batch,
+        "native_profile": Path(stage.profile).stem,
+        "memory_check": [] if smoke is None else smoke.memory(run.variant),
         "failed_starts": session.failed(run),
         "failed_smoke_starts": [] if smoke is None else failed_smoke_starts(smoke, run.variant),
         "notes": list(LIMITS),
@@ -943,7 +984,7 @@ def block(
 
 
 #: What has to be the same in all blocks: otherwise they are not one experiment.
-SAME = ("pins", "declaration", "teams", "micro_batch")
+SAME = ("pins", "declaration", "teams", "micro_batch", "native_profile")
 
 
 def compare(root: Path, blocks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
+import { startWhole } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WaveEvent, WaveHostError, type WaveRequest } from "../src/native-wave-host.ts";
 import { ringWaveHost } from "../src/native-wave-ring.ts";
@@ -157,6 +158,24 @@ describe("runRingHost", () => {
     expect(phases[1]?.wall_ms as number).toBeGreaterThanOrEqual(phases[0]?.wall_ms as number);
   });
 
+  it("ends its phases when the wave fails, so that what comes after it counts as unnamed", async () => {
+    const path = join(scratch(), "phases.jsonl");
+    vi.stubEnv("ARENEON_PHASE_LOG", path);
+    try {
+      const m = made("die-at-1");
+      await m.host.begin({ generation: 1, ...pair(1) });
+      const generationEnded = startWhole("play", "generation");
+      await expect(events(m.host, request(4))).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      generationEnded();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const phases = lines(path).map((line) => JSON.parse(line) as { phase: string; wall_ms: number });
+    expect(phases.map((p) => p.phase).sort()).toEqual(["generation", "generation_unnamed", "wave", "wave_first_worker"]);
+    expect(phases.find((p) => p.phase === "generation_unnamed")?.wall_ms).toBeGreaterThanOrEqual(390);
+  });
+
   it("hands on a record while its worker still plays, and says done last", async () => {
     const m = made("slow-tail");
     await m.host.begin({ generation: 1, ...pair(1) });
@@ -259,7 +278,10 @@ describe("runRingHost", () => {
   it("fails closed when the service says it failed without being asked, and when it dies between generations or in a wave", async () => {
     const failed = made("unasked-failed-at-1");
     await failed.host.begin({ generation: 1, ...pair(1) });
+    expect(failed.host.lost_in_play).toBe(false); // nobody was playing on it
+    expect(failed.host.wave.started?.()).toBe(false); // one reload says nothing of the workers
     await vi.waitFor(async () => expect((await codeOf(events(failed.host, request(2)))).code).toBe("service_failed"));
+    expect(failed.host.lost_in_play).toBe(true); // but this wave was
     expect((await codeOf(events(failed.host, request(2)))).message).toContain("a forward failed");
     await gone(failed);
 
@@ -270,7 +292,21 @@ describe("runRingHost", () => {
     const error = await codeOf((async () => { for await (const event of died.host.wave.play(request(4, 2))) got.push(event); })());
     expect(error.code).toBe("service_died");
     expect(got).toEqual([]);
+    expect(died.host.lost_in_play).toBe(true);
+    expect(died.host.wave.started?.()).toBe(true); // it had answered two reloads
     await gone(died);
+  });
+
+  it("says that its service ended after a reload it had passed, before a wave is asked for: nothing was in play", async () => {
+    const m = made("");
+    expect(() => m.host.check()).not.toThrow(); // it has not started one yet
+    await m.host.begin({ generation: 1, ...pair(1) });
+    expect(() => m.host.check()).not.toThrow();
+    process.kill(m.pids[0] as number, "SIGKILL");
+    await vi.waitFor(() => expect(() => m.host.check()).toThrow(RunHostError));
+    expect(m.host.lost_in_play).toBe(false);
+    expect((await codeOf(Promise.resolve().then(() => m.host.check()))).code).toMatch(/service_died|worker_died/);
+    await gone(m);
   });
 
   it("carries the service's stderr tail in the error when the service writes a traceback and exits 1", async () => {

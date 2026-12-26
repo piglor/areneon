@@ -44,6 +44,8 @@ DECLARATION = "config/experiments/two-units-one-gpu.json"
 BEGIN, END = "=== RESULT JSON BEGIN ===", "=== RESULT JSON END ==="
 #: Every directory made here is named `.tmp/speed-test-<PREFIX>...` (the speed test's stages are used).
 PREFIX = "two-units-"
+#: The settings of a unit that names none. The series began with them: a new file would not compare with its figures.
+PROFILE = "config/native-play/colab-l4-v3.json"
 WEIGHTS = f"{PREFIX}weights"
 #: In every copy of the networks: what it is for, and the run config its records name.
 MARKER = "ONLY-FOR-THIS-MEASUREMENT.json"
@@ -66,6 +68,9 @@ SHADOW_SHARE, RESCORE_SHARE = (50, 64), (10, 256)
 Z95, CHI95 = 1.96, 3.84
 POLL_SECONDS = 0.5
 CUT = "cut off at the time limit"
+#: The name under which the check of the service's memory is saved, and what makes the service use the smaller order.
+SERVICE = "service-memory"
+LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
 
 
 # ---- configs and plans ----
@@ -207,6 +212,8 @@ class Unit:
     config: Mapping[str, Any]
     #: The processors it may use; None for all of them.
     cpus: tuple[int, ...] | None = None
+    #: The settings file it plays with.
+    profile: str = PROFILE
 
     @property
     def out(self) -> Path:
@@ -219,7 +226,7 @@ class Unit:
 
 def unit_command(unit: Unit) -> list[str]:
     ctx = unit.stage.ctx
-    profile = str(ctx.root / st.NATIVE_PROFILE)
+    profile = str(ctx.root / unit.profile)
     threads = st.read_json(Path(profile))["native_threads"]
     spec = base.RunSpec(unit.name, st.NATIVE, threads, "A", 1, False)
     pinned = ["taskset", "-c", ",".join(map(str, unit.cpus))] if unit.cpus else []
@@ -337,15 +344,39 @@ def environment_facts(generation: Path) -> dict[str, Any]:
     }
 
 
+def writing_after_the_games(spans: Sequence[st.Span]) -> list[float]:
+    """For each generation, the seconds from the end of its last game until every finished game was written. Nothing when a
+    line of the log was lost, because the ends could then belong to different generations."""
+    ends = {
+        phase: [s.end for s in spans if (s.process, s.phase) == ("play", phase)]
+        for phase in ("wave", "writing")
+    }
+    if len(ends["wave"]) != len(ends["writing"]):
+        return []
+    pairs = zip(ends["wave"], ends["writing"], strict=True)
+    return [round(max(0.0, written - played), 1) for played, written in pairs]
+
+
+def seconds_by_phase(spans: Sequence[st.Span], after: float, until: float) -> dict[str, float]:
+    """The seconds of every phase of every process that ended in this time. Phases may overlap, so they do not add up."""
+    found: dict[str, float] = {}
+    for span in spans:
+        if after < span.end <= until:
+            name = f"{span.process}/{span.phase}"
+            found[name] = found.get(name, 0.0) + span.end - span.start
+    return {name: round(seconds, 1) for name, seconds in sorted(found.items())}
+
+
 def read_unit(
     unit: Unit, watch: st.PhaseWatch, thread: PlayThread, code: int | None
 ) -> dict[str, Any]:
     """What a unit's run left: its warm generation's figures, or `void` with the reason."""
     path, void = unit.out / "generation-run.json", unit.out / "generation-void.json"
+    attempts = [st.attempts_seen(summary) for summary in st.native_summaries(unit.work)]
     if code != 0 or not path.is_file():
         reason = st.read_json(void)["reason"] if void.is_file() else "the launcher left no record"
         tail = (unit.out / "launcher.log").read_text(errors="replace")[-1500:]
-        return {"name": unit.name, "void": str(reason)[:600], "tail": tail}
+        return {"name": unit.name, "void": str(reason)[:600], "attempts": attempts, "tail": tail}
     record = st.read_json(path)
     problems = st.run_problems(unit.stage.plan, record)
     if st.routed_share(record):
@@ -355,8 +386,12 @@ def read_unit(
     ends = [s.end for s in watch.spans if (s.process, s.phase) == st.PLAY_PHASES]
     if not len(generations) == len(phases) == len(record["generations"]):
         problems.append("the phase log or the games' files do not cover every generation")
+    asked = st.read_json(unit.stage.ctx.root / unit.profile)["name"]
+    used = unit.out / "native-profile.json"
+    if unit.stage.held and (not used.is_file() or st.read_json(used)["name"] != asked):
+        problems.append(f"it was not recorded that it played with the settings {asked}")
     if problems:
-        return {"name": unit.name, "void": "; ".join(problems)[:600]}
+        return {"name": unit.name, "void": "; ".join(problems)[:600], "attempts": attempts}
     cold, warm = record["generations"]
     start, end = ends[0], ends[-1]
     checked = [s for s in watch.spans if s.process == "service" and s.phase in FULL_CHECK]
@@ -364,17 +399,24 @@ def read_unit(
     roles = record.get("startup", {}).get("roles", [])
     return {
         "name": unit.name,
+        "settings": asked,
         "cpus": len(unit.cpus) if unit.cpus else None,
         "cold_wall_ms": cold["wall_ms"],
         **{key: warm[key] for key in ("games", "decisions", "wall_ms", "cpu_ms")},
         **{key: warm[key] for key in ("shadow_games", "audit_checked", "audit_eligible")},
         "window": [round(start, 1), round(end, 1)],
         "phases": phases[-1],
+        "all_phases": {
+            "cold": seconds_by_phase(watch.spans, -math.inf, start),
+            "warm": seconds_by_phase(watch.spans, start, end),
+        },
+        "writing_after_the_games": writing_after_the_games(watch.spans),
         "full_check_seconds": round(in_warm, 1),
         "full_check_of_the_run_seconds": round(sum(s.end - s.start for s in checked), 1),
         "play_thread_busy_percent": thread.busy_percent(start, end),
         "role_cpu_ms": {row["role"]: row["warm_cpu_ms"] for row in roles},
         "check": environment_facts(generations[-1].parent),
+        "rescore": [st.rescore_figures(path) for path in st.native_summaries(unit.work)],
         "episodes": {p.parent.name: episode_hashes(p.parent) for p in generations},
     }
 
@@ -475,6 +517,34 @@ def play_units(
     return result
 
 
+# ---- the memory of the inference service ----
+
+
+def measure_service(root: Path, config: Path, out: Path, *, largest_first: bool, cpu: bool) -> Any:
+    """What the service's batches need on this GPU when they are set up in one of the two orders."""
+    argv = [str(root / ".tmp/gpu-venv/bin/python"), "-m", "scripts.service_memory", str(out)]
+    argv += ["--config", str(config), "--engine-data", str(base.engine_data(root))]
+    argv += ["--largest-first"] if largest_first else []
+    argv += ["--device", "cpu", "--rows", "1"] if cpu else []
+    paths = (root, root / "ml", root / "packages/schema/python", root / ".tmp/loop-py/python")
+    env = {"PYTHONPATH": ":".join(map(str, paths))}
+    step = base.Step(f"the service's memory: {out.stem} order", tuple(argv), str(root), env)
+    st.logged(out.with_name(st.SERVICE_LOG))(step)
+    return st.read_json(out)
+
+
+def service_reading(usual: Mapping[str, Any], largest: Mapping[str, Any]) -> dict[str, Any]:
+    """Whether the largest batches go first here, and whether two services fit on the card even when both start at once."""
+    same = usual["answers"] == largest["answers"] and usual["repeats"] and largest["repeats"]
+    measured = "peak_mib" in usual and "peak_mib" in largest
+    taken = same and (not measured or largest["peak_mib"] < usual["peak_mib"])
+    out: dict[str, Any] = {"same_answers": same, "largest_first": taken, "two_fit": None}
+    if measured:
+        peak, total = (largest if taken else usual)["peak_mib"], usual["total_mib"]
+        out |= {"peak_mib": peak, "total_mib": total, "two_fit": 2 * peak <= total}
+    return out
+
+
 # ---- the steps of a session ----
 
 
@@ -491,6 +561,7 @@ class Session:
     small: bool = False
     clock: Callable[[], float] = time.monotonic
     play: Callable[..., dict[str, Any]] = play_units
+    measure: Callable[..., Any] = measure_service
 
     def _stage(self, name: str, config: Mapping[str, Any]) -> st.Stage:
         if self.installed is None:
@@ -498,7 +569,37 @@ class Session:
         plan = launcher_plan(st.read_json(self.root / st.PLAN), config, small=self.small)
         stage = st.make_stage(self.root, name, config, plan, self.installed, cpu=self.cpu)
         stage.ctx.env = {**stage.ctx.env, st.REGIMES_ENV: self.regimes}
+        if self.service().get("largest_first"):
+            stage.ctx.env[LARGEST_FIRST_ENV] = "1"
         return stage
+
+    def service(self) -> dict[str, Any]:
+        """What the check of the service's memory found; empty when there is none."""
+        found: dict[str, Any] = (self.store.load(SERVICE) or {}).get("reading", {})
+        return found
+
+    def check_service(self) -> None:
+        """Measures the service in both orders, before the first step: all steps then play in the same one. Without an
+        answer they play in the usual order."""
+        if self.installed is None or self.store.load(SERVICE) is not None:
+            return
+        directory = self.root / f".tmp/speed-test-{PREFIX}{SERVICE}"
+        directory.mkdir(parents=True, exist_ok=True)
+        config = directory / "config.json"
+        config.write_text(json.dumps(self._config()))
+        done: dict[str, Any]
+        try:
+            usual, largest = (
+                self.measure(
+                    self.root, config, directory / f"{name}.json", largest_first=first, cpu=self.cpu
+                )
+                for name, first in (("usual", False), ("largest", True))
+            )
+            done = {"usual": usual, "largest": largest, "reading": service_reading(usual, largest)}
+        except (OSError, LookupError, TypeError, ValueError, RuntimeError) as error:
+            done = {"void": f"{type(error).__name__}: {st.shortened(str(error))}", "reading": {}}
+        self.store.save(SERVICE, done)
+        print("the service's memory:", done.get("void") or json.dumps(done["reading"]), flush=True)
 
     def _config(self) -> Mapping[str, Any]:
         if self.config is None:
@@ -527,7 +628,8 @@ class Session:
             config = with_games(self._config(), unit, cpu=self.cpu)
             stage = self._stage(f"{PREFIX}{name}", config)
             copy_weights(source, stage.ctx.run_dir, config)
-            out.append(Unit(name, stage, config, cpus))
+            profile = unit.get("profile", PROFILE)
+            out.append(Unit(name, stage, config, cpus, profile))
         return out
 
     def expected_seconds(self, step: str) -> float:
@@ -550,6 +652,12 @@ class Session:
                 self.store.save(f"void-{name}", {"void": "left out: it would pass the time limit"})
             print(f"{name}: left out, it would pass the time limit")
             return
+        found = self.service()
+        if len(self.declared["steps"][step]["units"]) > 1 and found.get("two_fit") is False:
+            why = f"left out: two services may need 2 x {found['peak_mib']} MiB, and the card has {found['total_mib']}"
+            self.store.save(f"void-{name}", {"void": why})
+            print(f"{name}: {why}", flush=True)
+            return
         print(f"{name}: about {math.ceil(needed / 60)} minutes", flush=True)
         started = self.clock()
         done = self.play(self.units(step), self.deadline, self.clock)
@@ -557,6 +665,8 @@ class Session:
         if "void" in done:
             self.store.save(f"void-{name}", done)
             print(f"{name}: NO RESULT, {done['void']}", flush=True)
+            with suppress(OSError):  # the logs come back with the results
+                st.keep_evidence(self.root, self.store.directory / f"void-{name}-logs")
             return
         (self.store.directory / f"void-{name}.json").unlink(missing_ok=True)
         self.store.save(name, done)
@@ -565,6 +675,7 @@ class Session:
     def run_all(self) -> None:
         """Every step in its order; one without a result does not stop the others. The pair is played once more when its
         gain lies too close to a limit to be read and there is time."""
+        self.check_service()
         for step in self.declared["order"]:
             self.run(step)
         found = gain(self)
@@ -812,8 +923,8 @@ def _compact(step: Mapping[str, Any]) -> dict[str, Any]:
     return {**step, "units": units} if units else dict(step)
 
 
-def block(session: Session) -> dict[str, Any]:
-    """Everything the notebook prints, from what the results directory holds."""
+def kept_steps(session: Session) -> dict[str, Any]:
+    """The part of the block that is the same for every declared question: the steps, and those without a result."""
     names = [*session.declared["order"], "pair-again"]
     steps = {name: done for name in names if (done := session.store.load(name)) is not None}
     without = {
@@ -822,17 +933,24 @@ def block(session: Session) -> dict[str, Any]:
         if name not in steps and (done := session.store.load(f"void-{name}")) is not None
     }
     return {
-        "format": FORMAT,
         "smoke": session.small,
         "finished": session.finished,
         "regimes": session.regimes,
-        "second_unit": gain(session),
-        "fixed_part": fixed_part(session),
-        "same_games": same_games(session),
         "steps": {name: _compact(done) for name, done in steps.items()},
         "without_result": without,
         "networks": "Made in two small generations of this session. Each size plays with a copy whose records were changed "
         "to name that size's config; the copies serve this measurement only and are deleted with it.",
+    }
+
+
+def block(session: Session) -> dict[str, Any]:
+    """Everything the notebook prints, from what the results directory holds."""
+    return kept_steps(session) | {
+        "format": FORMAT,
+        "service_memory": session.store.load(SERVICE),
+        "second_unit": gain(session),
+        "fixed_part": fixed_part(session),
+        "same_games": same_games(session),
     }
 
 

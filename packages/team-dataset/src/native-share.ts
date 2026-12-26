@@ -45,7 +45,7 @@ import {
 import type { ShareManifest } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { type AuditDigest, nativeRouting, nativeSeam, type RoutingInput } from "./native-seam.ts";
-import { WaveHostError, WaveSkipCapError } from "./native-wave-host.ts";
+import { isHostFailure } from "./native-wave-host.ts";
 import { checkOrder, type OwnOrder } from "./share-checks.ts";
 
 /** The files of a share beside its Episodes. */
@@ -204,7 +204,7 @@ async function playGames(input: NativeShareInput, native: NonNullable<Generation
     },
     { index: share, of: order.shares },
   ).catch((error: unknown) => {
-    throw error instanceof WaveHostError && !(error instanceof WaveSkipCapError) ? new NativeHostFailure(error.message, { cause: error }) : error;
+    throw isHostFailure(error) ? new NativeHostFailure(error.message, { cause: error }) : error;
   });
   writeShardFile(join(dir, ROWS), entries);
   return entries;

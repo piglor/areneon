@@ -51,6 +51,13 @@ def test_the_limits_are_read_and_named_by_their_content(tmp_path: Path) -> None:
     assert limits(tmp_path, max_hours=11).hash != found.hash
 
 
+def test_one_alarm_stops_a_run_whose_limits_say_nothing_else(tmp_path: Path) -> None:
+    found = limits(tmp_path)
+    assert found.collapse_alarms_in_a_row == 1
+    twice = limits(tmp_path, collapse_generations=[1, 2, 3], collapse_alarms_in_a_row=2)
+    assert twice.collapse_alarms_in_a_row == 2
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -64,6 +71,9 @@ def test_the_limits_are_read_and_named_by_their_content(tmp_path: Path) -> None:
         {"collapse_generations": [0]},
         {"collapse_generations": 1},
         {"plateau_games": 201},
+        {"collapse_alarms_in_a_row": 0},
+        {"collapse_alarms_in_a_row": 2, "collapse_generations": [1, 3]},
+        {"collapse_alarms_in_a_row": 2, "collapse_generations": [2, 1]},
     ],
 )
 def test_a_limits_file_that_is_not_complete_whole_numbers_is_refused(

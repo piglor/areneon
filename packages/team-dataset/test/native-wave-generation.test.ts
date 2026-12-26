@@ -2,7 +2,7 @@
 // with the pinned Showdown standing in for the wave host's engine (no native module needed). The host answers in the reverse of the plan order, so the
 // backend's ordering is in the path; a corrupted attempt is voided and rerun, and a crashed host commits nothing.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +13,11 @@ import { actorRule, GOLDEN_FORMAT, loadEngine, type GamePlan, type NativeTools, 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { auditFloor, type AuditFloorSeen } from "../src/native-audit-floor.ts";
-import { playNativeGeneration } from "../src/native-generation.ts";
+import { type NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
 import type { NativeBackend } from "../src/native-host.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
-import { type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { type WaveEvent, type WaveHost, WaveHostError, WaveSkipCapError, waveBackend } from "../src/native-wave-host.ts";
+import { processWaveHost } from "../src/native-wave-process.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
@@ -61,7 +62,7 @@ function resimulated(corrupt: () => boolean): BattleBackend {
 }
 
 /** The wave host's engine, played by the pinned Showdown: the games of a request answered last game first, the steps of attempts `corrupt` names with their draws dropped. */
-function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replayed = false, digests?: (player: string, seq: number, game: number) => string): { backend: NativeBackend; counters: WaveCounters } {
+function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replayed = false, digests?: (player: string, seq: number, game: number) => string, environment = "inference-env.json", other?: WaveHost): { backend: NativeBackend; counters: WaveCounters } {
   let tools: NativeTools | undefined;
   let planned: readonly GamePlan[] = [];
   let attemptNow = 0;
@@ -106,7 +107,7 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replay
     close: () => Promise.resolve(),
   };
   const counters = new WaveCounters();
-  const inner = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters, ...(replayed ? { natural: () => resimulated(() => corrupt(attemptNow)) } : {}) });
+  const inner = waveBackend({ host: other ?? host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: environment, max_turns: config.generation.max_turns, backend_commit: BACKEND.backend_commit, policy_id: POLICY, threads: 1, forced: () => showdownBattleBackend(engine) as unknown as BattleBackend, counters, ...(replayed ? { natural: () => resimulated(() => corrupt(attemptNow)) } : {}) });
   return {
     counters,
     backend: {
@@ -179,14 +180,62 @@ describe("a generation whose native games are played by a wave host", () => {
     await backend.close();
   }, 300_000);
 
-  it("commits nothing when the host dies before its games are all in: no Episode of an unfinished game", async () => {
-    const out = join(dir, "crash");
-    mkdirSync(out, { recursive: true });
-    const { backend } = wave(() => false, 0);
-    await expect(playNativeGeneration(input(out, newStanding(ledger), backend))).rejects.toThrow(/exited with code 9/);
-    expect(existsSync(join(out, "generation.json"))).toBe(false);
-    expect(existsSync(join(out, "training-set.json"))).toBe(false);
-    await backend.close();
+  it("plays the generation again on Showdown when the host dies, before its first game or among them, and says so", async () => {
+    const plain = join(dir, "crash-plain");
+    mkdirSync(plain, { recursive: true });
+    const never = wave(() => false);
+    const showdown = await playNativeGeneration(input(plain, { ...newStanding(ledger), mode: "showdown" }, never.backend));
+    await never.backend.close();
+    for (const after of [0, 1]) {
+      const out = join(dir, `crash-${after}`);
+      mkdirSync(out, { recursive: true });
+      // Before its first game a host has only written down what it runs on: it had started.
+      const environment = join(dir, `environment-${after}.json`);
+      if (after === 0) writeFileSync(environment, "{}");
+      const { backend } = wave(() => false, after, false, undefined, environment);
+      const run = await playNativeGeneration(input(out, newStanding(ledger), backend));
+      expect(run.summary.events).toMatchObject([{ kind: "mode", cause: "host_failure", backend_mode: "showdown", attempt: 1 }]);
+      expect(run.summary.host_failures).toEqual([{ attempt: 1, message: "the wave host exited with code 9" }]);
+      expect(run.standing.mode).toBe("showdown");
+      expect(run.summary).toMatchObject({ committed_attempt: 2, history: null, native: { native_games: 0 } });
+      // Nothing of the failed attempt is left: the files are those of a generation that was on Showdown from the start.
+      expect(existsSync(join(out, "attempts"))).toBe(false);
+      expect(readdirSync(join(out, "episodes")).sort()).toEqual(readdirSync(join(plain, "episodes")).sort());
+      expect(readFileSync(join(out, "stream.jsonl"), "utf8")).toBe(readFileSync(join(plain, "stream.jsonl"), "utf8"));
+      await backend.close();
+    }
+    expect(showdown.summary).not.toHaveProperty("host_failures");
+  }, 300_000);
+
+  it("ends the generation, with the reason, when the host of an attempt never started: no such program, or one that ends in its start", async () => {
+    const programs = [
+      ["/nonexistent/program", [], "the native host did not start: the wave host process could not be started"],
+      [process.execPath, ["-e", "process.exit(3)"], "the native host did not start: the wave host exited with code 3"],
+      [process.execPath, ["-e", "console.log('no module named x')"], "the native host did not start: a wave host line is not JSON"],
+      [process.execPath, ["-e", ""], "the native host did not start: it ended without a word"],
+    ] as const;
+    for (const [index, [command, args, message]] of programs.entries()) {
+      const out = join(dir, `unstarted-${index}`);
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false, undefined, false, undefined, join(out, "inference-env.json"), processWaveHost({ command, args: [...args] }));
+      const error = await playNativeGeneration(input(out, newStanding(ledger), backend)).then(() => expect.unreachable("nothing can be played"), (found: NativeGenerationAborted) => found);
+      expect(error.message).toBe(message);
+      expect(error.summary.events).toEqual([]);
+      expect(existsSync(join(out, "generation.json"))).toBe(false);
+      await backend.close();
+    }
+  }, 300_000);
+
+  it("still ends the generation when the host skipped more games than the cap allows, or when something else broke", async () => {
+    for (const [name, error] of [["skips", new WaveSkipCapError("too many skips")], ["other", new Error("no space left")]] as const) {
+      const out = join(dir, `ends-${name}`);
+      mkdirSync(out, { recursive: true });
+      const { backend } = wave(() => false);
+      const failing: NativeBackend = { ...backend, play: () => { throw error; } };
+      await expect(playNativeGeneration(input(out, newStanding(ledger), failing))).rejects.toThrow(error.message);
+      expect(existsSync(join(out, "generation.json"))).toBe(false);
+      await backend.close();
+    }
   }, 300_000);
 
   it("commits a generation whose every game goes to Showdown, audited in full, without asking the host for anything", async () => {

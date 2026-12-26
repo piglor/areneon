@@ -101,10 +101,25 @@ def _device(command: Sequence[str]) -> str:
     return "cuda"
 
 
-def check_service_python(command: Sequence[str], env: Mapping[str, str] = os.environ) -> None:
+def check_unit_gpus(command: Sequence[str], units: int) -> None:
+    """Each of several play units sees one GPU of its own, as its first: the service's command must
+    leave the choice to the unit, and there must be as many GPUs as units."""
+    if _device(command) not in ("cuda", "cuda:0") or any(
+        item.startswith("CUDA_VISIBLE_DEVICES=") for item in command
+    ):
+        raise NativeInstallError(
+            "the service command names a GPU: with several play units each has its own, so leave "
+            "--device and CUDA_VISIBLE_DEVICES out of the command"
+        )
+    check_service_python(command, device=f"cuda:{units - 1}")
+
+
+def check_service_python(
+    command: Sequence[str], env: Mapping[str, str] = os.environ, device: str | None = None
+) -> None:
     """Ask the service's own interpreter, as its command starts it, whether its torch has CUDA and
-    finds the GPU the service is to use."""
-    device = _device(command)
+    finds the GPU the service is to use (``device``; None: the one the command names)."""
+    device = device or _device(command)
     asked = [*command[: command.index(SERVICE_MODULE) - 1], "-c", _CUDA, device]
     try:
         done = subprocess.run(

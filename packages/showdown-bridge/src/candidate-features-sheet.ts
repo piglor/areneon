@@ -9,7 +9,7 @@
 // sheet does not list, no legal set holds what is known, or its shown status is one its ability blocks (the ability it was built with is then not
 // the one in force). The request is never refused for it and no assumed set takes its place. A sheet the reader could not take at all refuses
 // every request of the game.
-import type { PublicMon, PublicSheetMon, PublicState } from "@areneon/public-state";
+import type { PublicSheetMon, PublicState } from "@areneon/public-state";
 import { type CandidateFeatures, createFeatureMemo, FEATURE_SET_SHEET, FeatureBuildError, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, inlineProbe, requestRowsG } from "./candidate-features.ts";
 import { assumedFoesG, foesNowG, ownNow } from "./candidate-features-4.ts";
 import type { Candidate } from "./choices.ts";
@@ -20,7 +20,7 @@ import type { PlayerChannel } from "./observation.ts";
 import { driveSync, type Gen } from "./probe-batch.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import { sheetSetOf } from "./sheet-assumed-set.ts";
-import { abilityToDeclare, givenAbility, type ShownAbility, type UnpricedCause } from "./shown-state.ts";
+import { abilityToDeclare, givenAbility, type ShownFoe, type UnpricedCause } from "./shown-state.ts";
 
 export type CandidateFeaturesSheet = Omit<CandidateFeatures, "feature_set"> & { feature_set: typeof FEATURE_SET_SHEET };
 
@@ -36,6 +36,7 @@ export function* candidateFeaturesSheetG(engine: Engine, configs: FeatureConfigs
   const formatId = configs.config.format_id;
   const rows = yield* requestRowsG(engine, { ...configs, snapshot }, channel, candidates, memo, {
     hit_steps: true,
+    terrain_in_play: true,
     own: (view, state, body) => {
       // A sheet line that the reader could not take leaves no sheet: the assumed sets must not stand in for it unseen.
       const line = `|showteam|${channel.player === "p1" ? "p2" : "p1"}|`;
@@ -45,7 +46,7 @@ export function* candidateFeaturesSheetG(engine: Engine, configs: FeatureConfigs
     foes: (view, state) => {
       const sheet = state.opponent.sheet;
       // The sheet lists the team in the order of the preview, which is the roster's; an Illusion twin the reader added comes after it.
-      return sheet === undefined ? assumedFoesG(engine, formatId, view, state, channel) : foesNowG(engine, formatId, view, state, channel, (mon, index, shown) => sheetSetG(engine, configs, view, state, mon, sheet[index], shown));
+      return sheet === undefined ? assumedFoesG(engine, formatId, view, state, channel) : foesNowG(engine, formatId, view, state, channel, (shown, index) => sheetSetG(engine, configs, view, state, shown, sheet[index]));
     },
   });
   memo.state_rows = (memo.state_rows ?? 0) + rows.length;
@@ -53,10 +54,10 @@ export function* candidateFeaturesSheetG(engine: Engine, configs: FeatureConfigs
 }
 
 /** The Pokemon's set from the sheet, or why it has none; whether its ability blocks the shown status is the engine's to say. */
-function* sheetSetG(engine: Engine, configs: FeatureConfigs, view: DamageView, state: PublicState, mon: PublicMon, entry: PublicSheetMon | undefined, shown: ShownAbility): Gen<AssumedSet | UnpricedCause> {
+function* sheetSetG(engine: Engine, configs: FeatureConfigs, view: DamageView, state: PublicState, { mon, inForce }: ShownFoe, entry: PublicSheetMon | undefined): Gen<AssumedSet | UnpricedCause> {
   const found = sheetSetOf({ engine, vocabulary: configs.vocabulary, config: configs.config }, mon, entry, configs.assume);
   if (typeof found === "string" || mon.status === null) return found;
   // With another ability in force the set's own blocks nothing; the probe judges the declared one.
-  if (abilityToDeclare(givenAbility(engine, configs.config.format_id, mon, found.set.ability), shown.inForce, mon.ability_suppressed) !== undefined) return found;
+  if (abilityToDeclare(givenAbility(engine, configs.config.format_id, mon, found.set.ability), inForce, mon.ability_suppressed) !== undefined) return found;
   return (yield* view.statusBlockedG(found, mon, state)) ? "status_blocked" : found;
 }

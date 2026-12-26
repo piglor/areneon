@@ -30,8 +30,8 @@ const hostOf = (record: NativeGameRecord, steps?: BattleStepOutput[]): WaveHost 
   },
   close: () => Promise.resolve(),
 });
-const backendOf = (host: WaveHost, natural?: () => BattleBackend) =>
-  waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: 300, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 1, forced: showdown, ...(natural === undefined ? {} : { natural }) });
+const backendOf = (host: WaveHost, natural?: () => BattleBackend, yields?: boolean) =>
+  waveBackend({ ...(yields === undefined ? {} : { yields }), host, engine, format_id: GOLDEN_FORMAT, teams: pool.teams, team_hashes: pool.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: 300, backend_commit: "c".repeat(40), policy_id: "policy:x", threads: 1, forced: showdown, ...(natural === undefined ? {} : { natural }) });
 const drain = async (backend: ReturnType<typeof backendOf>): Promise<void> => {
   for await (const _ of backend.play([entry], null as never, CTX)) void _;
 };
@@ -50,6 +50,32 @@ describe("a wave record without steps", () => {
     expect(opened).toBe(1);
     expect(backend.steps("game-4")).toEqual(played.steps);
     await backend.close();
+  }, 120_000);
+
+  it("gives the event loop a turn before each choice when it is asked to, and replays the same game", async () => {
+    const replayed = async (yields: boolean): Promise<{ turns: number; trace: string; steps: BattleStepOutput[] }> => {
+      const backend = backendOf(hostOf(played.record as NativeGameRecord), showdown, yields);
+      await drain(backend);
+      let turns = 0;
+      let open = true;
+      const count = (): void => {
+        turns += 1;
+        if (open) setImmediate(count);
+      };
+      setImmediate(count);
+      const trace = JSON.stringify(await backend.replay("game-4"));
+      open = false;
+      const steps = [...backend.steps("game-4")];
+      await backend.close();
+      return { turns, trace, steps };
+    };
+    const [held, giving] = [await replayed(false), await replayed(true)];
+    expect(giving.trace).toBe(held.trace);
+    expect(giving.steps).toEqual(held.steps);
+    const requests = Math.max(...(played.record as NativeGameRecord).choices.map((c) => c.request_seq));
+    // Both replays of the game (on Showdown and on the native engine) give a turn at each request.
+    expect(giving.turns).toBeGreaterThanOrEqual(2 * requests);
+    expect(held.turns).toBeLessThan(requests);
   }, 120_000);
 
   it("fails closed when a replayed channel differs from the record's", async () => {

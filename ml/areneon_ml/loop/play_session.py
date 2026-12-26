@@ -197,7 +197,7 @@ class PlaySession:
         """
         child = self._child
         if child is None or child.poll() is not None:
-            raise PlayError("the play session is not running")
+            raise self._fail("the play session is not running")
         self._stderr.truncate(0)  # the tail of an error is this generation's own
         self._note_tree()
         try:
@@ -232,6 +232,21 @@ class PlaySession:
             raise self._fail(f"generation {request.generation} failed (exit {code})")
         self.generations_played += 1
         return "\n".join(collected)
+
+    def reload(self, generation: int, preview: str, battle: str) -> None:
+        """Let the run's inference service load and check the pair of the next generation now.
+
+        Returns at once and raises nothing: the service's answer, or the end of the session, is
+        the next generation's, which plays only once the check has passed.
+        """
+        child = self._child
+        if child is None or child.poll() is not None:
+            return
+        request = {"kind": "reload", "generation": generation, "preview": preview, "battle": battle}
+        assert child.stdin is not None
+        with contextlib.suppress(OSError):
+            child.stdin.write(json.dumps(request, sort_keys=True, separators=(",", ":")) + "\n")
+            child.stdin.flush()
 
     # -- internals -------------------------------------------------------------
 

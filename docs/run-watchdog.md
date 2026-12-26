@@ -42,8 +42,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `clip_fraction`, `approx_kl` | The Battle network's value is above the limit in three generations in a row |
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
-| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
-| `collapse_unchecked` | That check could not be made |
+| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
+| `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
 | `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
 | `plateau_unchecked` | Two of those matches in a row gave no score |
@@ -51,6 +51,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+
+The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
+Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of
+`collapse_generations`. Any other alarm is only reported: it stands in `watchdog.log` as "an alarm, no stop". Numbers that are not
+finite still stop the run at once. With this entry `collapse_generations` lists every generation from its first to its last.
 
 `clip_ppm` and `kl_ppm` are in parts per million: 600000 is a clip fraction of 60%, 200000 an approximate KL of 0.2. They are there
 to stop a run whose updates have got out of hand, not to judge a learning rate. A run that learned well for hundreds of
@@ -71,6 +76,11 @@ the interpreters and Node, the engine-data table of the run's format, and for a 
 native module, the inference service's command and `--native-profile config/native-play/<name>.json`. It needs no
 variable from your shell. `--config`, `--limits` and `--run-dir` are read from the directory you call it in. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
 is refused: its seat record is not part of the setup.
+
+**A declared run needs no settings on this line.** For a run of the sheet experiment, and for one of a declaration in `config/production/`,
+`start_run` takes the native engine's settings file, the learner's settings and the way the checks run from the field `start_settings` of
+the declaration. What you type all the same has to say the same. Any other option than `--generations`, `--prune-keep`, `--check-only` and `--profile` is
+refused, so runs that are compared, and one run before and after a stop, cannot differ in them.
 
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
 
@@ -166,8 +176,10 @@ ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
 ```
 
 It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
-Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 0.53 USD an hour (`--price 0.69`, or the name of a
-machine in `config/run-host/prices.json`, for another price).
+Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 1.03 USD an hour, one L4 on demand (`--price 0.69`, or the name of a
+machine in `config/run-host/prices.json`, for another price). On a machine of the sheet experiment a line says which share of the
+experiment's budget is used, with `WARNING` from 90% on. The watchdog says the same in its log at 90% and again when the budget is
+used up. It does not stop the run for it, and nothing here ends the rental.
 Exit code 1 means that nothing plays, so the machine costs money for nothing.
 
 ### Run it under a supervisor

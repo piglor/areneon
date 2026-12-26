@@ -28,6 +28,8 @@ AUDIT_COMMAND = "ARENEON_AUDIT_COMMAND"
 SERVICE_MODULE = "areneon_ml.native_play.service"
 MAX_WORKERS = 999
 MAX_THREADS = 1024
+#: The play units of one machine, as the play script limits them.
+MAX_UNITS = 16
 #: What a generation decides, so a service command that fixes it is refused.
 _PER_GENERATION = ("--preview", "--battle", "--seeded-config")
 
@@ -174,6 +176,7 @@ def native_flags(native: NativeRequest | None) -> tuple[str, ...]:
         ("--native-threads", native.threads),
         ("--native-workers", native.workers),
         ("--native-routed", native.routed),
+        ("--native-units", native.units if native.units > 1 else None),
     )
     given = [part for name, value in values if value is not None for part in (name, str(value))]
     return ("--native-wave", *given)

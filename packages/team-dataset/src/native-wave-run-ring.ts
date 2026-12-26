@@ -63,8 +63,12 @@ export interface RunRingHost {
   warm(first: { preview: string; battle: string }): void;
   /** Between generations: reloads the service to the pair and returns the digests it now serves. */
   begin(next: { generation: number; preview: string; battle: string }): Promise<ServedDigests>;
+  /** Throws the run's failure when the service has ended or failed, also with nothing in play. */
+  check(): void;
   /** The wave host of the run: every `play` is one wave on the run's workers; its `close` ends nothing. */
   readonly wave: WaveHost;
+  /** Whether the service was lost while it played: that attempt failed and said so, and the run goes on without the service. */
+  readonly lost_in_play: boolean;
   /** Ends the service and its workers and removes what they made; safe to call again. */
   close(): Promise<void>;
 }
@@ -132,6 +136,9 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   const grace = options.stop_grace_ms ?? 8000;
   let live: Live | undefined;
   let broken: RunHostError | undefined;
+  let lostInPlay = false;
+  let reloads = 0;
+  let waves = 0;
   let closed = false;
   let playing = false;
   let reloading = false;
@@ -174,6 +181,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   const fail = (error: RunHostError): RunHostError => {
     if (broken === undefined && !closed) {
       broken = error;
+      lostInPlay = playing;
       for (const watcher of [...watchers]) watcher(error);
       failWave?.(error);
       void dispose();
@@ -289,7 +297,12 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
 
   const wave: WaveHost = {
     async *play(request: WaveRequest): AsyncGenerator<WaveEvent> {
-      usable();
+      try {
+        usable();
+      } catch (error) {
+        lostInPlay = true; // it went between its reload and this wave: the attempt that asked for it fails
+        throw error;
+      }
       const running = live;
       if (running === undefined || reloading || playing) throw new RunHostError("busy", "a wave is played on the run's workers only after a reload and one at a time");
       const arrived: WaveEvent[] = [];
@@ -323,9 +336,13 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
             firstEnded();
             return answer;
           });
-          const answered = await Promise.race([unlessFailed(Promise.all(readers)), aborted]);
-          ended();
-          return answered;
+          try {
+            return await Promise.race([unlessFailed(Promise.all(readers)), aborted]);
+          } finally {
+            // Also when the wave fails: a phase left open would count what comes after it as covered.
+            firstEnded();
+            ended();
+          }
         } catch (error) {
           const typed = error instanceof RunHostError ? error : new RunHostError("protocol", (error as Error).message);
           // A worker's stderr is the service's: what it said before dying is in the tail, once the service has had a moment to end.
@@ -351,6 +368,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
             });
           }
         }
+        waves++;
         yield mergedDone(await dones);
       } finally {
         leaving = true;
@@ -358,12 +376,17 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         await dones.catch(() => undefined);
       }
     },
-    environment: () => (live === undefined ? undefined : JSON.parse(readFileSync(join(live.directory, "inference-env.json"), "utf8"))),
+    environment: () => (live === undefined || broken !== undefined || live.isEnded() ? undefined : JSON.parse(readFileSync(join(live.directory, "inference-env.json"), "utf8"))),
+    // Its workers do not answer the reload, and one that cannot run is gone long before a second one.
+    started: () => waves > 0 || reloads > 1,
     close: () => Promise.resolve(), // the run's host ends with the run
   };
 
   return {
     wave,
+    get lost_in_play() {
+      return lostInPlay;
+    },
     warm(first): void {
       if (live !== undefined || broken !== undefined || closed) return;
       try {
@@ -387,7 +410,9 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         }
         for (const lines of service.workers) if (lines.ended) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));
         (service.child.stdin as Writable).write(`${JSON.stringify({ kind: "reload", generation: next.generation, preview: next.preview, battle: next.battle })}\n`);
-        return await reloadReply(service, next.generation);
+        const served = await reloadReply(service, next.generation);
+        reloads++;
+        return served;
       } catch (error) {
         if (closed) throw new RunHostError("closed", "the run's ring host was closed during the reload");
         throw fail(error instanceof RunHostError ? error : new RunHostError("protocol", (error as Error).message));
@@ -395,6 +420,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         reloading = false;
       }
     },
+    check: usable,
     async close(): Promise<void> {
       if (closed) return;
       closed = true;

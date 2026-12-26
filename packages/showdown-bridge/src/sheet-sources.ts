@@ -30,14 +30,14 @@ export function createRevealedOnlyBuilder(): SheetBuilder {
   // The ability each opponent Pokemon showed as its own, last seen before it Mega Evolved (a builder is made per game and sees its requests in order).
   const before_mega = new Map<number, string>();
   return {
-    build({ state, flags }: SheetInput): OpponentSheet {
+    build({ believed, flags }: SheetInput): OpponentSheet {
       requests += 1;
-      state.opponent.roster.forEach((mon, index) => {
+      believed.roster.forEach((mon, index) => {
         if (mon.mega) return;
-        if (mon.ability !== null && !mon.ability_received) before_mega.set(index, mon.ability);
+        if (mon.ability !== null) before_mega.set(index, mon.ability);
         else before_mega.delete(index);
       });
-      return revealedOnlySheet(state.opponent, flags, before_mega);
+      return revealedOnlySheet(believed, flags, before_mega);
     },
     counts: () => ({ requests, refused: 0, refusals: [] }),
   };

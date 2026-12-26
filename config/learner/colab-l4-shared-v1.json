@@ -1,0 +1,15 @@
+{
+  "format": "learner-profile/1",
+  "name": "colab-l4-shared-v1",
+  "status": "provisional",
+  "basis": "From one session on one L4 with 384 games a generation and minibatches of 256 (docs/training-run.md has the figures). Shared parts with the whole minibatch at once were the fastest of nine settings: an update took 14.6 s, against 45.2 s for the fastest setting without them and 43.7 to 44.2 s for the training loop's own learner in parts of 64. Early loading with 4 workers cut the load phase from 13.2 to 3.4 s while the play took 0.9% longer. Provisional, because the learner was measured alone on the card: that it fits beside the running inference service is a sum of figures measured apart, not a measurement. Before a long run, scripts/learner_memory_check.py measures it with the service on the card. A result goes into a new file.",
+  "machine": {
+    "logical_cpus": 12,
+    "gpu_name": "L4",
+    "gpu_memory_mib": 22528
+  },
+  "micro_batch": 256,
+  "resident_mb": 4096,
+  "shared_parts": true,
+  "early_load_workers": 4
+}

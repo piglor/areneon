@@ -44,7 +44,7 @@ three for the engine commits of this checkout. Under it stands the first block o
 
 ```bash
 COMMIT=<full commit hash>
-curl -fsSLO "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
+curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
 bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon \
   --generations 200 --games 2304 --ledger <first 12 digits of the ledger's hash>
 ```
@@ -59,7 +59,7 @@ bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon \
 | `--check-only` | Check the machine and the Release, install nothing |
 | `--ready` | Check the commit alone, on any computer (above) |
 
-Running it again on the same directory and commit is safe, also after an interruption. Another commit needs another
+Downloads that fail are tried again, and so is each install command. Running it again on the same directory and commit is safe, also after an interruption. Another commit needs another
 directory. A directory with changed files or Python files the commit does not have is refused.
 
 The free disk it asks for is 30 GiB for the install plus 1.1 MB for each game of the plan, times 1.5.
@@ -75,6 +75,7 @@ All rules about the machine are checked before anything is installed, and every 
 | `gpu_missing`, `driver_old`, `gpu_memory_low` | There is a CUDA GPU, its driver runs the CUDA version of the locked torch, and it has enough memory |
 | `cuda_in_root_lock`, `cuda_in_shipped` | No CUDA package is in the shipped environment |
 | `module_release_missing`, `ledger_release_missing` | The commit has a native module Release, and the battle ledger one (`--ready` only) |
+| `release_unreachable`, `fetch_failed`, `download_failed`, `install_failed` | A site did not answer or a command failed, also after several tries. This says nothing about the machine: run it again |
 | `probe_ledger_missing`, `probe_ledger_other` | The commit holds the probe ledger of the battle ledger's engine commits |
 | `ledger_other_engine`, `showdown_mismatch` | The ledger, the native module and the checkout are for the same engine commits |
 | `gpu_torch_mismatch`, `cuda_unavailable` | `ml/gpu-env` holds the locked CUDA torch and it can use the GPU |

@@ -32,7 +32,8 @@ import { concurrentStarts } from "./start-slots.ts";
 import { largest, ownPeakRss } from "./process-usage.ts";
 import { combineUsage, featuresDirOf, optionalFlag, ownShard, parallelCount, POOL_FILE, readShardFile, type ResourceUsage, SHARD_FILE, type ShardProcess, startShard, USAGE_FILE, usageOf, writeShardFile } from "./shard-process.ts";
 import { readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
-import { runSession } from "./generation-session.ts";
+import { type ReloadRequest, runSession } from "./generation-session.ts";
+import { phased, phasedAsync, startPhase, startWhole } from "./phase-log.ts";
 import { servedWeights, writeServedWeights } from "./served-weights.ts";
 
 // The further-game-process helpers live in `shard-process.ts` (the population generation uses them too); re-exported for the existing importers.
@@ -72,7 +73,7 @@ export interface NativeGenerationContext {
   /** The native probe router's opt-in (`--native-probe-ledger`, `--native-probe-admission-hash`): the probe admission ledger file and the hash it must have. Operational: no hashed record carries it. */
   native_probe?: { ledger: string; admission_hash?: string };
   /** `--native-wave` (ADR-032 section 7): the natively routed games are played by the batched wave loop; `routed` is `--native-routed`, the routed Showdown processes budgeted beside it. Operational. */
-  native_wave?: { routed?: number; threads?: number; unit_threads?: number; workers?: number };
+  native_wave?: { routed?: number; threads?: number; unit_threads?: number; workers?: number; units?: number };
   /** The checkpoints this generation is played with: a host started for the generation serves this pair and no other. */
   pair: ServedPair;
   /** What the runner started before the pool was read (see `NativeGenerationRunner.start`); the runner ends it with the generation. */
@@ -100,12 +101,21 @@ export interface NativeEarlyStart {
 export type NativeGenerationRunner = ((context: NativeGenerationContext) => Promise<{ training_set_hash: string; examples: number; summary: unknown }>) & {
   start?: (wave: NonNullable<NativeGenerationContext["native_wave"]>, pair: ServedPair) => NativeEarlyStart | undefined;
   /** The host that lives for a whole `--session` (`--service-lifetime run`): made once, from the run's wave settings and run directory. */
-  run_host?: (wave: NonNullable<NativeGenerationContext["native_wave"]>, run: { run_dir: string }) => NativeRunHost;
+  run_host?: (wave: NonNullable<NativeGenerationContext["native_wave"]>, run: NativeRunSetup) => NativeRunHost;
 };
+/** What a run-lifetime host is made from. */
+export interface NativeRunSetup {
+  run_dir: string;
+  /** For `--native-units`: the interpreter of the policy workers, and the command that starts this run's play process again as a unit, with its inference service or (for Showdown) without. */
+  worker_python?: string;
+  unit_command?: (kind: "native" | "showdown", unit_threads: number) => string[];
+}
 /** A native host that outlives a generation: `begin` reloads it to the generation's pair between generations and returns the digests it serves and the handle the runner plays on. */
 export interface NativeRunHost {
   warm?(first: { preview: string; battle: string }): void;
-  begin(next: { generation: number; preview: string; battle: string }): Promise<{ handle: unknown; served: { preview: string; battle: string } }>;
+  begin(next: { generation: number; preview: string; battle: string }): Promise<{ handle: unknown; /** Absent for a host that loads no weights itself. */ served?: { preview: string; battle: string } }>;
+  /** Throws what ended the host since its last reload. A host without it is not reloaded ahead of a generation: nobody would know that it had ended before the first game. */
+  check?(): void;
   close(): Promise<void>;
 }
 
@@ -196,9 +206,11 @@ const FLAGS = {
   "native-unit-threads": { type: "string" },
   // Operational, only with --native-wave: play the wave with the per-GPU inference service and this many Rust game workers (ADR-034) instead of one Python host process. The records, Episodes and hashes are the same while R-inv holds (tested: argmax, row-invariant batches); no hashed record or identity carries it.
   "native-workers": { type: "string" },
+  // Operational, only for a --session with --native-workers: play each native generation in this many shares, each by a further play process with its own inference service, device and workers. 1 (the default) plays it in this process.
+  "native-units": { type: "string" },
 } as const;
 
-const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["session", "service-lifetime", "native-state", "native-wave", "native-routed", "native-threads", "native-unit-threads", "native-workers", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["session", "service-lifetime", "native-state", "native-wave", "native-routed", "native-threads", "native-unit-threads", "native-workers", "native-units", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
 /** The flags a session takes in each generation's request instead (a session refuses them on the command line). */
 const PER_REQUEST: readonly (keyof typeof FLAGS)[] = ["generation", "preview", "battle", "policy-id", "out", "native-state", "native-summary", "routed-policy-id", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "calibrate", "member"];
 /** The flags a population run gives per member instead. */
@@ -242,6 +254,18 @@ export function forwardedFlags(values: Record<string, string | string[] | boolea
     if (Array.isArray(value)) return value.flatMap((each) => [`--${name}`, each]); // --member, once per member
     return typeof value === "string" ? [`--${name}`, value] : [];
   });
+}
+
+/** The most play units a run starts on one machine. */
+export const MAX_NATIVE_UNITS = 16;
+/** The flags of a play process with an inference service. */
+const SERVICE_FLAGS: readonly string[] = ["native-wave", "native-routed", "native-threads", "native-unit-threads", "native-workers"];
+
+/** The command that starts this run's session once more, as one of its play units: the run's own flags with the unit's part of the processor, and for Showdown without the inference service. */
+export function unitCommand(script: string, values: Record<string, string | string[] | boolean | undefined>, kind: "native" | "showdown", unit_threads: number): string[] {
+  const own = ["native-units", "native-unit-threads", "service-lifetime", "profile", ...(kind === "showdown" ? SERVICE_FLAGS : [])];
+  const flags = Object.entries(values).flatMap(([name, value]) => (own.includes(name) || value === undefined || value === false ? [] : value === true ? [`--${name}`] : [`--${name}`, String(value)]));
+  return [process.execPath, ...process.execArgv, script, ...flags, ...(kind === "native" ? ["--native-unit-threads", String(unit_threads)] : [])];
 }
 
 /** `{[key]: value}` when the flag was given, else nothing (so an absent flag leaves no key). */
@@ -302,7 +326,7 @@ interface SingleSetup {
   own: Shard | undefined;
   features: ReturnType<typeof featureSetup>;
   sheet: ReturnType<typeof sheetSetup>;
-  nativeWave: { routed?: number; threads?: number; workers?: number } | undefined;
+  nativeWave: NativeGenerationContext["native_wave"] | undefined;
   nativeProbe: { ledger: string; admission_hash?: string } | undefined;
   /** Whether the native service lives for the whole session (`--service-lifetime run`, the default where it can) and not for each generation. */
   runLifetime: boolean;
@@ -336,6 +360,8 @@ export class GenerationRun {
   #early: NativeEarlyStart | undefined;
   #earlyStarted = false;
   #runHost: NativeRunHost | undefined;
+  /** The reload that was asked for before its generation (`reloadAhead`), until that generation takes it. */
+  #ahead: { request: ReloadRequest; answer: ReturnType<NativeRunHost["begin"]>; check: () => void } | undefined;
   #setupHandedOut = false;
 
   constructor(parts: { values: FlagValues; config: TrainingRunConfig; engine: Engine; dataFile: string; dataHash: string; ports: GenerationRunPorts; generation: number; calibrating: boolean; session: boolean; single: SingleSetup | undefined }) {
@@ -405,10 +431,39 @@ export class GenerationRun {
   runHost(wave: NonNullable<NativeGenerationContext["native_wave"]>, first: { preview: string; battle: string }): NativeRunHost {
     this.assertOpen();
     if (this.#runHost === undefined) {
-      this.#runHost = (this.ports.nativeRunner?.run_host as NonNullable<NativeGenerationRunner["run_host"]>)(wave, { run_dir: this.need("run-dir") });
+      this.#runHost = (this.ports.nativeRunner?.run_host as NonNullable<NativeGenerationRunner["run_host"]>)(wave, { run_dir: this.need("run-dir"), worker_python: this.need("worker-python"), unit_command: (kind, threads) => unitCommand(this.ports.shardScript as string, this.values, kind, threads) });
       this.#runHost.warm?.(first); // its start-up runs beside the pool read and the policy workers' start
     }
     return this.#runHost;
+  }
+
+  /** Reloads the run's host to the next generation's pair before that generation is asked for. A failure is kept and is that generation's. */
+  reloadAhead(request: ReloadRequest): void {
+    this.assertOpen();
+    const { nativeWave, runLifetime = false } = this.single ?? {};
+    if (nativeWave === undefined || !runLifetime) throw new UsageError("a reload request is for a run whose inference service lives for the run");
+    if (this.#ahead !== undefined) throw new UsageError("a reload is asked for once before its generation");
+    const host = this.runHost(nativeWave, request);
+    const check = host.check?.bind(host);
+    if (check === undefined) throw new UsageError("a reload ahead of its generation needs a host that says whether it still serves");
+    const answer = phasedAsync("play", "reload_ahead", () => host.begin(request));
+    answer.catch(() => undefined); // the generation that takes it fails with it
+    this.#ahead = { request, answer, check };
+  }
+
+  /**
+   * The run's host with this generation's pair, reloaded now or ahead of it. A reload made for another generation or pair is never played with, nor is a host that
+   * has ended since: that is a failed reload of this generation, as without the reload ahead, and not a service lost in play.
+   */
+  async reloaded(host: NativeRunHost, next: ReloadRequest): ReturnType<NativeRunHost["begin"]> {
+    const ahead = this.#ahead;
+    this.#ahead = undefined;
+    if (ahead === undefined) return host.begin(next);
+    const { generation, preview, battle } = ahead.request;
+    if (generation !== next.generation || preview !== next.preview || battle !== next.battle) throw new UsageError("the host was reloaded ahead for another generation or pair");
+    const answer = await ahead.answer;
+    ahead.check();
+    return answer;
   }
 
   /** End what the native runner started early, once; safe to call again and when nothing was started. */
@@ -486,10 +541,14 @@ export function openGenerationRun(argv: readonly string[], ports: GenerationRunP
   const workersText = values["native-workers"];
   if (workersText !== undefined && !wave) throw new UsageError("--native-workers is for a --native-wave generation");
   if (workersText !== undefined && !/^[1-9][0-9]{0,2}$/.test(workersText)) throw new UsageError("--native-workers is a whole number from 1 to 999");
-  const nativeWave = wave ? { ...(routedText === undefined ? {} : { routed: Number(routedText) }), ...(threadsText === undefined ? {} : { threads: Number(threadsText) }), ...(unitText === undefined ? {} : { unit_threads: Number(unitText) }), ...(workersText === undefined ? {} : { workers: Number(workersText) }) } : undefined;
+  const unitsText = values["native-units"];
+  if (unitsText !== undefined && (!/^[1-9][0-9]?$/.test(unitsText) || Number(unitsText) > MAX_NATIVE_UNITS)) throw new UsageError(`--native-units is a whole number from 1 to ${MAX_NATIVE_UNITS}`);
+  const units = Number(unitsText ?? 1);
+  const nativeWave = wave ? { ...(routedText === undefined ? {} : { routed: Number(routedText) }), ...(threadsText === undefined ? {} : { threads: Number(threadsText) }), ...(unitText === undefined ? {} : { unit_threads: Number(unitText) }), ...(workersText === undefined ? {} : { workers: Number(workersText) }), ...(units === 1 ? {} : { units }) } : undefined;
   const runHostPossible = session && nativeWave?.workers !== undefined && ports.nativeRunner?.run_host !== undefined;
   if (lifetime === "run" && !runHostPossible) throw new ServiceLifetimeError("--service-lifetime run needs a --session with --native-wave and --native-workers, and a native runner with a run-lifetime host: otherwise the service starts for each generation (play)");
   const runLifetime = lifetime === "play" ? false : runHostPossible;
+  if (units > 1 && (!runLifetime || ports.shardScript === undefined)) throw new UsageError("--native-units is for a --session with --native-wave and --native-workers, whose service lives for the run");
   const nativeProbe = probeLedger === undefined ? undefined : { ledger: probeLedger, ...(probeHash === undefined ? {} : { admission_hash: probeHash }) };
   const config = readTrainingRunConfig(JSON.parse(readFileSync(need("config"), "utf8")));
   if (config.seeds.run_key.startsWith("CHANGE-ME")) throw new UsageError("seeds.run_key is still the CHANGE-ME placeholder: give the run its own name");
@@ -577,6 +636,7 @@ function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<
   return runSession({
     input,
     print: run.ports.print,
+    reload: (request) => run.reloadAhead(request),
     play: async (request) => {
       try {
         // Fail closed: the native flags are the run's, so a request that is not native must not play with them silently ignored.
@@ -696,6 +756,11 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   const { print, nativeRunner, beliefWorlds, shardScript } = run.ports;
   const { max_line_bytes, n_parallel, handshake_timeout_ms } = config.generation;
   const { inferenceFlags, workerCount, processes, own, nativeWave, nativeProbe, runLifetime } = single;
+  // The whole of a native generation in this process, from its request to its last file; the phases inside divide it.
+  const generationEnded = request.native_state === undefined ? undefined : startWhole("play", "generation");
+  // It is written once the standing file has said that this is a whole generation, not a play unit's share: one that fails before that writes none.
+  let wholeEnded: (() => void) | undefined;
+  const setupEnded = startPhase("play", "setup");
   let setup: ReturnType<GenerationRun["setupForGeneration"]>;
   try {
     setup = run.setupForGeneration();
@@ -792,6 +857,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
         children.push(startShard(shardScript as string, [...rest, "--out", out, "--shard", `${index}/${processes}`, "--episodes-dir", episodesDir, ...optionalFlag("--pool-file", poolFile), ...optionalFlag("--features-dir", featuresDir), ...optionalFlag("--labels-dir", labelsDir), ...optionalFlag("--profile-dir", profileDir)], out, index));
       }
     }
+    setupEnded();
     // A further game process reads the pool its starter loaded, once the starter has sent the digest of the file, while its own workers start;
     // the starter sends it as soon as the file is written. A worker that fails to start ends the wait.
     const [pool] = await Promise.all([
@@ -818,14 +884,18 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     mkdirSync(request.out, { recursive: true });
     // The weights this generation is played with, read from the checkpoints it names (both arms; the generation's hashed tree carries it).
     // The run's host is reloaded to this generation's pair now (nothing is in play), and what it says it serves is what the record names.
-    const began = runHost === undefined ? undefined : await runHost.begin({ generation, preview, battle });
+    const began = runHost === undefined ? undefined : await phasedAsync("play", "reload", async () => run.reloaded(runHost, { generation, preview, battle }));
     if (began !== undefined) early = { handle: began.handle, cancel: () => Promise.resolve() };
-    writeServedWeights(request.out, servedWeights(need("run-dir"), preview, battle, began?.served));
+    phased("play", "served_weights", () => writeServedWeights(request.out, servedWeights(need("run-dir"), preview, battle, began?.served)));
     if (request.native_state !== undefined) {
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       const summaryPath = request.native_summary;
-      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const statePath = request.native_state;
+      const state = phased("play", "read_standing", () => JSON.parse(readFileSync(statePath, "utf8")) as unknown);
+      // A play unit is asked for one share: the generation is the asking process's.
+      if ((state as { unit?: unknown }).unit === undefined) wholeEnded = generationEnded;
+      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {
@@ -837,7 +907,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
         }
         throw error;
       });
-      writeFileSync(request.native_summary, `${jcs(ran.summary as Json)}\n`);
+      phased("play", "write_summary", () => writeFileSync(summaryPath, `${jcs(ran.summary as Json)}\n`));
       sheetArgs.report();
       seam.report();
       print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
@@ -870,10 +940,11 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   } finally {
     await run.endEarly();
     for (const child of children) child.stop();
-    if (!closed) await Promise.all(clients.map((client) => client.close()));
+    if (!closed) await phasedAsync("play", "close_workers", () => Promise.all(clients.map((client) => client.close())));
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
     if (ownLabels !== undefined) rmSync(ownLabels, { recursive: true, force: true });
     stopProfile(profile);
+    wholeEnded?.();
   }
 }
 

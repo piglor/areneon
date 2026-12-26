@@ -13,7 +13,8 @@ first of these:
 * ``calibration``: the declared generation took too long against the prediction, or
   ``calibration_unchecked``: that one and the next have no metrics to tell by;
 * ``collapse``: a fresh run's network has collapsed (:mod:`..inspector.checkpoint_health`; a
-  warm-started run is only noted), or ``collapse_unchecked``: the check could not be made;
+  warm-started run is only noted), by the rule of :mod:`areneon_ml.loop.collapse_rule` for its
+  alarms, or ``collapse_unchecked``: the check could not be made;
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
   several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU), or
   ``plateau_unchecked``: two of those matches in a row gave no score;
@@ -81,9 +82,11 @@ from typing import Any
 import torch
 
 from areneon_ml.checkpoint.rebind import REPO
+from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
 from areneon_ml.loop import layout, tether
 from areneon_ml.loop.backend_events import OnShowdown, known_events, on_showdown
+from areneon_ml.loop.collapse_rule import collapsed
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.left_behind import Started, match_mark, named
 from areneon_ml.loop.metrics import metrics_path
@@ -96,6 +99,10 @@ from areneon_ml.loop.prune import (
 )
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
+#: What ``scripts/start_run.py`` gives a run whose experiment has a budget: the hours it may use in
+#: all, those used on other machines, since when this one counts and when to warn. They are private:
+#: the log names shares only.
+BUDGET = "ARENEON_BUDGET"
 #: Apart from the run command's own codes, so that a supervisor can tell when not to start again.
 EXIT_STOPPED = 20
 EXIT_REFUSED = 21
@@ -169,6 +176,8 @@ class Judge:
     calibrated: bool = False
     missed: int = 0
     notes: list[str] = field(default_factory=list)
+    #: The alarms of the generations checked in this start.
+    alarms: dict[int, list[str]] = field(default_factory=dict)
 
     def newest(self) -> int:
         """The newest committed generation, 0 before there is one."""
@@ -233,6 +242,25 @@ class Judge:
         return "calibration" if slow else None
 
     def _collapse(self, generation: int) -> str | None:
+        """What the alarms say (:mod:`areneon_ml.loop.collapse_rule`). After a new start the alarms
+        of the generations before are not known any more: those that matter are checked again."""
+        checked, in_a_row = self.limits.collapse_generations, self.limits.collapse_alarms_in_a_row
+        first, last = min(checked), max(checked)
+        rows: list[dict[str, Any]] = []
+        for g in range(generation, max(first, generation - in_a_row + 1) - 1, -1):
+            if g not in self.alarms and (unchecked := self._check(g)) is not None:
+                return unchecked
+            rows.insert(0, {"generation": g, "alarms": self.alarms[g]})
+            if not self.alarms[g]:
+                break
+        why = collapsed(rows, in_a_row, last)
+        if self.alarms[generation]:
+            said = why or f"an alarm, no stop ({', '.join(self.alarms[generation])})"
+            self.notes.append(f"generation {generation}: {said}")
+        return None if why is None else "collapse"
+
+    def _check(self, generation: int) -> str | None:
+        """Note the alarms of a generation; the cause of a stop if the check cannot be made."""
         try:
             report = self.check(self.run_dir, generation)
         except (HealthError, RuntimeError, *UNREADABLE) as exc:
@@ -240,7 +268,10 @@ class Judge:
             self.notes.append(f"generation {generation}: {why}")
             return "collapse_unchecked"
         self.notes.extend(report.text().splitlines())
-        return "collapse" if report.exit_code else None
+        # A warm-started run is only noted.
+        found = report.alarms if report.exit_code else ()
+        self.alarms[generation] = [f"{alarm.role}: {alarm.check}" for alarm in found]
+        return None
 
 
 def unpushed_generations(run_dir: Path, newest: int) -> int:
@@ -340,6 +371,9 @@ class Watch:
     tries: Tries = field(default_factory=Tries)
     last_fault: dict[str, Any] | None = None
     go_on: str = ""
+    #: The budget of the whole experiment (``BUDGET``); its warnings said so far.
+    budget: Mapping[str, Any] | None = None
+    told: int = 0
 
     def __post_init__(self) -> None:
         self.started = self.clock()
@@ -371,8 +405,24 @@ class Watch:
             watch_dir(self.judge.run_dir) / WATCH, json.dumps(state, sort_keys=True).encode()
         )
 
+    def tell_budget(self, now: float) -> None:
+        """Say once that the experiment's budget is nearly used, and once that it is."""
+        if self.budget is None:
+            return
+        whole = float(self.budget["hours"])
+        used = self.budget["before_hours"] + (now - self.budget["since_unix"]) / 3600
+        level = 2 if used >= whole else int(used * 1000 >= whole * self.budget["warn_permille"])
+        if level > self.told:
+            words = "THE BUDGET IS USED UP" if level == 2 else "WARNING: BUDGET"  # noqa: PLR2004
+            self.say(
+                f"watchdog: {words}: {int(used * 100 / whole)}% used. The run goes on, and "
+                "nothing here ends the rental"
+            )
+            self.told = level
+
     def _find(self) -> Stop | None:
         limits, judge = self.judge.limits, self.judge
+        self.tell_budget(time.time())
         if superseded(judge.run_dir):
             return Stop("superseded", judge.newest())
         if self.seconds() >= limits.max_hours * 3600:
@@ -414,9 +464,11 @@ class Watch:
         for then nobody has looked whether the bucket still holds what the push state says."""
         if self.pruner is None or push_silence(self.judge.run_dir, time.time()) is not None:
             return
-        # A generation not judged yet, or that a plateau match reads, stays whole.
+        # A generation not judged yet, one the collapse check may look back at, or one that a
+        # plateau match reads, stays whole.
+        judged = self.judge.done + 2 - self.judge.limits.collapse_alarms_in_a_row
         try:
-            freed = self.pruner.step(newest, min(self.judge.done + 1, self.plateau.needed))
+            freed = self.pruner.step(newest, min(judged, self.plateau.needed))
         except (PruneError, OSError) as exc:
             why = exc if isinstance(exc, PruneError) else f"a file could not be deleted ({exc})"
             self.say(f"watchdog: pruning is over: {why}")
@@ -491,6 +543,9 @@ def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None
     if stop.cause in FINAL:
         say(f"watchdog: {FINAL[stop.cause]}")
     else:
+        if stop.cause == "collapse_unchecked":
+            words = collapse_check.command(run_dir, stop.generation)
+            say(f"watchdog: make the check by hand first: {words}")
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
     # A run that is with another machine has nothing here to be taken off.
     if stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
@@ -753,6 +808,8 @@ def _watched(  # noqa: PLR0913, PLR0917
     watch = Watch(judge, child, plateau, last, saved.used, saved.stops, pruner=pruner, say=say)
     watch.tries, watch.last_fault = saved.tries, saved.last_fault
     watch.go_on = go_on_words(env, run_dir, saved.stops)
+    if (words := env.get(BUDGET)) is not None:
+        watch.budget = json.loads(words)
     return watch.run(), watch
 
 

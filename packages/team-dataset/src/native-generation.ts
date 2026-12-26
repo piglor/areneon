@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { admissionHash, type BackendAdmission, type BackendEvent } from "@areneon/differential";
+import { admissionHash, type BackendAdmission, type BackendEvent, LEVEL_2_RULE } from "@areneon/differential";
 import { type LedgerDelta, ledgerDelta } from "./native-ledger-delta.ts";
 import type { FormTable, InteractionClasses } from "@areneon/differential/battle";
 import {
@@ -19,17 +19,20 @@ import {
   joinEvidence,
   runGeneration,
   runShadow,
+  shadowInputOf,
   type ShadowInput,
   type RouteCounts,
   type SheetRouteData,
   type ShadowReport,
   type Standing,
+  weightedShadowSample,
 } from "@areneon/native-engine-bridge";
 import {
   compareSidecarRows,
   type GenerationOptions,
   type GenerationResult,
   type NativeAttemptResult,
+  type AuditDifference,
   NativeAuditError,
   type NativeWriterOptions,
   planGeneration,
@@ -38,14 +41,15 @@ import {
   writeGeneration,
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
-import { jcs, type Json, phasedAsync, type SheetBuild, startPhase } from "@areneon/showdown-bridge";
+import { jcs, type Json, phased, phasedAsync, type SheetBuild, startPhase, startWhole } from "@areneon/showdown-bridge";
 import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
+import { isHostFailure } from "./native-wave-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
 import { nativeRouting, nativeSeam } from "./native-seam.ts";
-import { type Gathered, gatherAttempt, gatheredShadow, nextFollowUp, type ShareSource, storedFailures } from "./share-gather.ts";
+import { type Gathered, gatherAttempt, gatheredShadow, nextFollowUp, replayMissing, type ShareSource, storedFailures } from "./share-gather.ts";
 import { ShareStopError } from "./share-issues.ts";
 
 /** A full tensor audit of a generation with native games checked no decision. */
@@ -109,7 +113,30 @@ export interface NativeGenerationInput {
    * play used, and fails the attempt when an action differs. Absent: no re-score.
    */
   rescore?: { worker: () => RescoreWorker; /** Test seams: the reviewed bound (default the record under config/native) and where the played priors come from (default the host's sidecar of the attempt). */ bound_ppm?: number; played?: RescoreInput["played"] };
+  /**
+   * Run the shadow check beside the re-score, not after it (default: after). The outcomes are the same: the attempt waits for both, a failed re-score voids it
+   * whatever the shadow says (which is then only in the abort's summary), and nothing is handed back before both have passed. Without a re-score it does nothing.
+   */
+  parallel_checks?: boolean;
+  /**
+   * How many of each check's parts run beside each other (default 1): the batch-1 workers that share the re-score's sample, and, above 1, whether the backend is told the
+   * shadow's games ahead so that its threads replay them. Every sampled decision and game is still compared, here, and one that differs or cannot be checked voids the attempt.
+   */
+  check_processes?: number;
+  /** Called once an attempt's stream is written, before its two checks after the games: the checks may still void it. The driver can read the stream ahead. */
+  on_played?: (played: PlayedStream) => void;
 }
+
+/** The stream of an attempt that nothing has checked against Showdown or scored again yet. */
+export interface PlayedStream {
+  attempt: number;
+  stream_path: string;
+  training_set: GenerationResult["set"];
+}
+
+/** How awaited work ended, as a value: it can be waited for later without an unhandled rejection. */
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+const settled = <T>(work: Promise<T>): Promise<Settled<T>> => work.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
 
 /** The summary's `sheet_blocks` of what an attempt's writers wrote: null when they wrote nothing or its seats read no opponent sheet. */
 function sheetBlocksOf(written: NativeAttemptResult | undefined, floorMs: number): NativeSummary["sheet_blocks"] {
@@ -117,6 +144,14 @@ function sheetBlocksOf(written: NativeAttemptResult | undefined, floorMs: number
   const decisions = written.games.flatMap((game) => game.seats ?? []).reduce((sum, seat) => sum + (seat.sheet?.requests ?? 0), 0);
   return { decisions, recomputed: written.sheets.recomputed, ms: written.sheets.ms + Math.round(floorMs) };
 }
+
+/** An attempt that its native host did not survive. The message is the host's, with the end of its stderr. */
+export interface HostFailureSeen {
+  attempt: number;
+  message: string;
+}
+/** An attempt that a recomputed input ended: which comparison, game, seat and decisions. */
+export type AuditFailureSeen = { attempt: number } & AuditDifference;
 
 export interface NativeSummary {
   committed_attempt: number;
@@ -143,6 +178,10 @@ export interface NativeSummary {
   probe_rows: ProbeRowsSeen[];
   /** What the committed attempt's batch-1 re-score saw (decisions, sampled, differing, tolerated, mismatches, ms); null when it ran none. Outside every hash. */
   rescore: RescoreSeen | null;
+  /** The attempts whose native host crashed, hung or answered something invalid, with its own words; absent when none did. */
+  host_failures?: HostFailureSeen[];
+  /** The attempts that ended because a decision's recomputed input differs from the played one: the first seat found, by its place in the plan; absent when none did. */
+  audit_failures?: AuditFailureSeen[];
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   shadow: { attempt: number; battles: number; steps: number; reference_limit: number; count_mismatches: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
@@ -169,7 +208,13 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const audit = input.audit ?? { mode: "off" as const };
   if (audit.mode !== "off" && audit.digest === undefined) throw new Error("a tensor audit needs its digest");
   if (audit.mode === "sampled" && (!Number.isInteger(audit.stride) || (audit.stride as number) < 1)) throw new Error("a sampled audit needs a stride of at least 1");
+  if (input.shares !== undefined && input.parallel_checks === true) throw new Error("parallel_checks is for a generation played here: the parts of one played in shares replay their own games");
+  const checkProcesses = input.check_processes ?? 1;
+  if (!Number.isSafeInteger(checkProcesses) || checkProcesses < 1) throw new Error("check_processes is a whole number of at least 1");
+  if (input.shares !== undefined && checkProcesses > 1) throw new Error("check_processes is for a generation played here: the parts of one played in shares check their own games");
   if (input.shares !== undefined && audit.mode === "off") throw new Error("a generation played in shares needs a tensor audit");
+  const generationEnded = startWhole("play", "native_generation");
+  const planEnded = startPhase("play", "plan");
   const plan = planGeneration(config, generation, poolShape(pool));
   const attemptDir = (attempt: number): string => join(out, "attempts", String(attempt));
   const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { mode: AuditMode; checked: number; ms: number; floor: AuditFloorSeen | null }; rescore: RescoreSeen | null; sheets: NativeSummary["sheet_blocks"] }>();
@@ -185,6 +230,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const startEvents = input.standing.events.length;
 
   const routing = nativeRouting(input);
+  planEnded();
 
   /** The probe-rows shadow of an attempt, in this process: the sampled native games' Episodes against the pinned probe's rows. */
   const rowsShadow = async (attempt: number, dir: string, playedIds: readonly string[], written: NativeAttemptResult): Promise<ProbeRowsSeen> => {
@@ -205,18 +251,30 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     return { ...attemptPlay([]), ...(asked === "host" ? { host_failed: true } : { canary_failed: true, rows_differ: asked === "rows" }) };
   };
   const attemptPlay = (games: AttemptPlay["games"]): AttemptPlay => ({ plan_hash: sha(plan), games, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit });
-  const shadowOf = (shadowInput: ShadowInput): Promise<ShadowReport | null> => {
-    if (joined.differs !== undefined) return Promise.resolve(joinEvidence(shadowInput, shadowInput.games.map(({ id }) => id), joined.differs));
-    return input.shares === undefined || joined.shares === undefined ? runShadow(shadowInput) : gatheredShadow(shadowInput, joined.shares, input.shares, plan, backend);
+  const shadowOf = async (shadowInput: ShadowInput): Promise<ShadowReport | null> => {
+    if (joined.differs !== undefined) return joinEvidence(shadowInput, shadowInput.games.map(({ id }) => id), joined.differs);
+    // The sample is drawn by `runShadow` itself; a game that was not named here is replayed when it asks for it.
+    if (joined.shares === undefined && checkProcesses > 1 && shadowInput.games.length > 0) backend.ahead?.(weightedShadowSample(shadowInput.games, shadowInput.ledger, shadowInput.rule ?? LEVEL_2_RULE, shadowInput.routing_format ?? 1));
+    return joined.shares === undefined ? runShadow(shadowInput) : gatheredShadow(shadowInput, joined.shares);
   };
+  const shadowPort = input.shadow === undefined
+    ? async (shadowInput: ShadowInput): Promise<ShadowReport | null> => (seen.report = noted(await phasedAsync("play", "shadow", () => shadowOf(shadowInput))))
+    : async (shadowInput: ShadowInput): Promise<ShadowReport | null> => (seen.report = noted(await (input.shadow as NonNullable<typeof input.shadow>)(shadowInput)));
+  /** The shadow check of the running attempt, when it was started beside the re-score (`parallel_checks`). */
+  let early: { attempt: number; answer: Promise<Settled<ShadowReport | null>> } | undefined;
+  let settleEnded = (): void => undefined;
+  const hostFailures: HostFailureSeen[] = [];
+  const auditFailures: AuditFailureSeen[] = [];
   const ports: GenerationPorts = {
     now: input.now,
     async play({ attempt, standing }): Promise<AttemptPlay> {
       const dir = attemptDir(attempt);
       mkdirSync(join(dir, "episodes"), { recursive: true });
+      const routeEnded = startPhase("play", "route");
       const ledger_hash = admissionHash(standing.ledger);
       const routed = routing.route(plan, standing);
       const natives = plan.filter((e) => routed.has(e.game)).map((e) => ({ id: backend.id(e), entities: routing.entities(e) }));
+      routeEnded();
       // Each Episode's persisted bytes are verified once, by its writer, which leaves its training examples here: the training pass and the re-score read these, not the Episode again. Scratch: removed below, whatever happens.
       const spool = join(dir, "spool");
       // Nothing an earlier run of this attempt left (a killed one) is read: the spool is made by this attempt's writers or not at all.
@@ -225,6 +283,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       let shared: Gathered | undefined;
       delete joined.shares;
       delete joined.differs;
+      early = undefined;
       if (input.shares !== undefined) {
         rmSync(priorsDir(out, attempt), { recursive: true, force: true });
         const gathered = await gatherAttempt({ ...input, source: input.shares, attempt, standing, plan, dir, priors_dir: priorsDir(out, attempt), entities_of: routing.entities, audit: audit.mode === "sampled" ? { kind: "sampled", stride: audit.stride as number } : { kind: "full" } });
@@ -273,7 +332,15 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
-        if (error instanceof NativeAuditError) return { ...attemptPlay([]), canary_failed: true };
+        if (error instanceof NativeAuditError) {
+          auditFailures.push({ attempt, ...error.seen });
+          return { ...attemptPlay([]), canary_failed: true };
+        }
+        // The host crashed, hung or answered something invalid: nothing of the attempt is kept, and it is played again on Showdown (a `mode` event says so).
+        if (isHostFailure(error)) {
+          hostFailures.push({ attempt, message: error.message });
+          return { ...attemptPlay([]), host_failed: true };
+        }
         throw error;
       }
       try {
@@ -285,18 +352,19 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           throw new NativeAuditEmptyError();
         }
         if (options.features !== undefined && kept.written !== undefined) {
-          const seen = await rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written);
+          const seen = await phasedAsync("play", "rows_shadow", () => rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written as NativeAttemptResult));
           // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
           if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true, rows_differ: true };
         }
+        input.on_played?.({ attempt, stream_path: join(dir, "stream.jsonl"), training_set: result.set });
         // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
-        let rescored: RescoreSeen | null = null;
         const truncation = truncationOf(config);
-        if (input.rescore !== undefined && kept.written !== undefined) {
+        const rescoring = async ({ worker, played, bound_ppm }: NonNullable<typeof input.rescore>, written: NativeAttemptResult): Promise<RescoreSeen> => {
           try {
             const rescoreEnded = startPhase("play", "rescore");
-            rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker: input.rescore.worker });
+            const seen = await rescoreAttempt({ attempt, bound_ppm: bound_ppm ?? loadRescoreBound().bound_ppm, played: played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker, processes: checkProcesses });
             rescoreEnded();
+            return seen;
           } catch (error) {
             rmSync(dir, { recursive: true, force: true });
             throw error;
@@ -304,8 +372,23 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
             // The played priors are scratch beside the attempt, read once: they never stay in a directory that is hashed into the generation.
             rmSync(priorsDir(out, attempt), { recursive: true, force: true });
           }
+        };
+        let rescored: RescoreSeen | null = null;
+        if (input.rescore !== undefined && kept.written !== undefined) {
+          const checksEnded = input.parallel_checks === true ? startPhase("play", "checks") : undefined;
+          const scoring = rescoring(input.rescore, kept.written);
+          // The shadow check starts beside it; the attempt machine takes its answer when this play has ended.
+          if (input.parallel_checks === true) early = { attempt, answer: settled(shadowPort(shadowInputOf(attemptPlay(shadowed), { generation, attempt, standing }))) };
+          try {
+            rescored = await scoring;
+          } finally {
+            // Whatever the re-score says, the attempt is not settled while its other check still runs.
+            await early?.answer;
+            checksEnded?.();
+          }
         }
         if (input.shares !== undefined) {
+          if (shared !== undefined) await phasedAsync("play", "shadow", () => replayMissing(shared as Gathered, shadowed, standing, input.shares as ShareSource, plan, backend));
           // A failure that was stored while this ran counts as well: nothing it speaks against may commit.
           const { run_key } = config.seeds;
           const late = nextFollowUp(standing, generation, attempt, await storedFailures(input.shares, { run_key, generation, attempt }));
@@ -314,25 +397,31 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
         return attemptPlay(shadowed);
       } finally {
-        rmSync(spool, { recursive: true, force: true });
+        phased("play", "drop_spool", () => rmSync(spool, { recursive: true, force: true }));
       }
     },
     forced: (game) => (input.shares === undefined ? backend.forced(game) : Promise.resolve((joined.differs ?? joined.shares?.native?.evidence)?.get(game)?.forced as ForcedOutcome)),
     async discard(_generation, attempt) {
+      settleEnded();
       state.delete(attempt);
       backend.forget();
       rmSync(attemptDir(attempt), { recursive: true, force: true });
       rmSync(join(out, "rescore-priors"), { recursive: true, force: true });
       dropAttemptsDir(out);
     },
-    shadow: input.shadow ?? (async (shadowInput: ShadowInput) => (seen.report = noted(await phasedAsync("play", "shadow", () => shadowOf(shadowInput))))),
+    async shadow(shadowInput) {
+      let report: ShadowReport | null;
+      if (early?.attempt === shadowInput.attempt) {
+        const answer = await early.answer;
+        if (!answer.ok) throw answer.error;
+        report = answer.value;
+      } else report = await shadowPort(shadowInput);
+      // What the attempt machine does with the answer: the ledger takes the shadow's corpus and the standing decides.
+      settleEnded = startPhase("play", "settle");
+      return report;
+    },
   };
-  if (input.shadow !== undefined) {
-    const inner = input.shadow;
-    ports.shadow = async (shadowInput) => (seen.report = noted(await inner(shadowInput)));
-  }
 
-  const generationEnded = startPhase("play", "native_generation");
   const ran = await (async () => {
     try {
       return await runGeneration(input.standing, generation, ports, { ...(input.max_attempts === undefined ? {} : { max_attempts: input.max_attempts }), ...(input.last_committed === undefined ? {} : { last_committed: input.last_committed }) });
@@ -340,6 +429,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       throw error instanceof GenerationAbort ? new NativeGenerationAborted(error, startEvents, input.root_ledger ?? input.standing.ledger, shadowSeen, rowsSeen) : error;
     }
   })();
+  settleEnded();
+  const filesEnded = startPhase("play", "files");
   // Every attempt that can commit has played (the canary return is never a committed attempt), so its result is there.
   const kept = state.get(ran.committed_attempt) as NonNullable<ReturnType<typeof state.get>>;
   const dir = attemptDir(ran.committed_attempt);
@@ -366,6 +457,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const run_record = readLeagueRunRecord({ ...kept.result.run_record, native: counts });
   const result: GenerationResult = { ...kept.result, episodes_dir: join(out, "episodes"), stream_path: join(out, "stream.jsonl"), run_record };
   writeGeneration(out, result);
+  filesEnded();
   generationEnded();
   const entities = [...new Set(kept.natives.flatMap((g) => g.entities))].sort();
   return {
@@ -385,6 +477,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       shadow: shadowSeen,
       probe_rows: rowsSeen,
       rescore: kept.rescore,
+      ...(hostFailures.length === 0 ? {} : { host_failures: hostFailures }),
+      ...(auditFailures.length === 0 ? {} : { audit_failures: auditFailures }),
     },
   };
 }

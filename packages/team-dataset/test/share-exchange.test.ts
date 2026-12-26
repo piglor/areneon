@@ -77,17 +77,19 @@ describe("the exchange directory", () => {
     expect(() => exchange.finished(order)).toThrow("two copies of a share differ");
   });
 
-  it("keeps the first failure of a share for good and lists those of every attempt", () => {
+  it("keeps the first failure of a share by each rule for good and lists those of every attempt", () => {
     const first = failure({ generation: 2, attempt: 1, share: 1 });
     const second = failure({ generation: 2, attempt: 2, share: 0, rule: "other" });
     expect(exchange.failures(2)).toEqual([]);
     exchange.fail(second);
     exchange.fail(first);
-    exchange.fail({ ...first, rule: "other" });
+    exchange.fail({ ...first, order_hash: "b".repeat(64) });
+    const beside = { ...first, rule: "tensor_difference" } as const; // found when the share was replayed
+    exchange.fail(beside);
     exchange.fail(failure({ generation: 3, attempt: 1, share: 0 }));
-    expect(exchange.failures(2)).toEqual([first, second]);
+    expect(exchange.failures(2)).toEqual([first, beside, second]);
     expect(exchange.settled(first, 1)).toBe(true);
-    expect(readdirSync(join(root, "failed", "2", "1"))).toEqual(["1.json"]); // no partial file stays
+    expect(readdirSync(join(root, "failed", "2", "1"))).toEqual(["1"]); // no partial file stays
   });
 
   it("hands on the games replayed after their share was finished", () => {

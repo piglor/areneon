@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { EVIDENCE_FIELDS, IGNORED_FIELDS, belief, slotEvidence } from "../src/index.ts";
+import { HELD_FACTS_FORMAT } from "@areneon/public-state";
+import { EVIDENCE_FIELDS, IGNORED_FIELDS, SET_FACTS, belief, slotEvidence } from "../src/index.ts";
 import { input, seen, text } from "./support.ts";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
@@ -36,9 +37,10 @@ describe("the evidence allowlist is pinned to the reader's line grammar", () => 
     expect(first(["|move|p2a: Alp|Ma", "|move|p2a: Alp|Mb"]).moves).toEqual(["ma", "mb"]);
   });
 
-  it("a move called by another effect, a consumed item and a transformed Pokemon add no move or item evidence", () => {
-    expect(first(["|move|p2a: Alp|Mb|[from]Copycat"]).moves).toEqual([]);
-    expect(first(["|-item|p2a: Alp|Ix", "|-enditem|p2a: Alp|Ix"]).item).toBeNull();
+  it("a move called by another effect and one copied add none; an item stays its set's once it is used up", () => {
+    expect(first(["|move|p2a: Alp|Mb|[from] move: Copycat"]).moves).toEqual([]);
+    expect(first(["|-item|p2a: Alp|Ix", "|-enditem|p2a: Alp|Ix"]).item).toBe("ix");
+    expect(first(["|-enditem|p2a: Alp|Ix|[from] move: Knock Off|[of] p1a: Foe"]).item).toBe("ix");
     expect(first(["|-transform|p2a: Alp|p2a: Alp", "|move|p2a: Alp|Mb"])).toMatchObject({ moves: [], transformed: true });
   });
 
@@ -47,6 +49,27 @@ describe("the evidence allowlist is pinned to the reader's line grammar", () => 
     for (const line of ["|-damage|p2a: Alp|40/100", "|-status|p2a: Alp|par", "|-boost|p2a: Alp|atk|1", "|-start|p2a: Alp|confusion", "|-weather|RainDance", "|-sidestart|p2: Bob|Reflect", "|-fieldstart|move: Trick Room", "|turn|2"]) {
       expect(text(belief(input([SWITCH, line]))), line).toBe(base);
     }
+  });
+
+  it("moves used after Transform stay out when the Pokemon has fainted or left the field, and its own from before stay in", () => {
+    const copied = ["|move|p2a: Alp|Ma", "|-transform|p2a: Alp|p1a: Foe", "|move|p2a: Alp|Mb"];
+    expect(first([...copied, "|faint|p2a: Alp"]).moves).toEqual(["ma"]);
+    expect(first([...copied, "|switch|p2a: Bet|Beta, L50, M|100/100"]).moves).toEqual(["ma"]);
+  });
+
+  it("an ability that was handed over is none of the set's, and the one it replaced is", () => {
+    expect(first(["|-activate|p2a: Alp|Skill Swap|A2|A1|[of] p1a: Foe"]).ability).toBe("a1");
+    expect(first(["|-activate|p1a: Foe|ability: Mummy|p2a: Alp|[ability] A1"]).ability).toBe("a1");
+  });
+
+  it("a half that does not say what the sets hold is refused as a defect once a Pokemon has been in play", () => {
+    const read = input([SWITCH]);
+    const { set_facts, ...raw } = read.opponent;
+    expect(set_facts).toBe(SET_FACTS);
+    expect(SET_FACTS).toBe(HELD_FACTS_FORMAT);
+    expect(() => belief({ ...read, opponent: raw })).toThrow(TypeError);
+    const { set_facts: _none, ...preview } = input([]).opponent;
+    expect(() => belief({ ...read, opponent: preview })).not.toThrow();
   });
 
   it("a faint keeps the Pokemon in the brought set", () => {

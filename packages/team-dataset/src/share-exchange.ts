@@ -62,7 +62,8 @@ export function localExchange(root: string): ShareExchange {
   const at = (kind: string, { generation, attempt }: Attempt, ...rest: (string | number)[]): string => join(root, kind, String(generation), String(attempt), ...rest.map(String));
   const manifestOf = (copy: Copy): string => at("shares", copy, copy.share, copy.n, "manifest.json");
   const files = (copy: Copy): string => at("shares", copy, copy.share, copy.n, "files");
-  const failedOf = (of: Attempt, share: number): string => at("failed", of, `${share}.json`);
+  // One for each rule: a share that differed in the shadow can also fail at a tensor when it is replayed, and that asks for more.
+  const failedDir = (of: Attempt, share: number): string => at("failed", of, share);
   const issueDir = (of: Attempt & { share: number }): string => at("issues", of, of.share);
   /** The copies of a share that are finished, in the order they were given out. */
   const copies = (of: Attempt, share: number): Copy[] =>
@@ -85,10 +86,13 @@ export function localExchange(root: string): ShareExchange {
     finish(copy, manifest) {
       if (!store(manifestOf(copy), manifest)) throw new ShareStopError("a copy of a share was finished twice");
     },
-    fail: (failure) => void store(failedOf(failure, failure.share), failure),
+    fail: (failure) => void store(join(failedDir(failure, failure.share), `${failure.rule}.json`), failure),
     failures: (generation) =>
-      numbersIn(join(root, "failed", String(generation))).flatMap((attempt) => numbersIn(at("failed", { generation, attempt })).map((share) => readShareFailure(read(failedOf({ generation, attempt }, share))))),
-    settled: (of, share) => existsSync(failedOf(of, share)) || copies(of, share).length > 0,
+      numbersIn(join(root, "failed", String(generation))).flatMap((attempt) => numbersIn(at("failed", { generation, attempt })).flatMap((share) => {
+        const dir = failedDir({ generation, attempt }, share);
+        return namesIn(dir).sort().map((name) => readShareFailure(read(join(dir, name))));
+      })),
+    settled: (of, share) => namesIn(failedDir(of, share)).length > 0 || copies(of, share).length > 0,
     finished(order) {
       const found = new Map<number, { manifest: unknown; dir: string }>();
       for (let share = 0; share < order.shares; share++) {

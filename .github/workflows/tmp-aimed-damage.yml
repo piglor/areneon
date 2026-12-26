@@ -1,7 +1,7 @@
 name: aimed damage queries, a throwaway check that is never merged
 on:
   push:
-    branches: [spike/1598-aimed-damage]
+    branches: [spike/1598-aimed-third-2]
     paths: [spike-aim/run.json]
 permissions:
   contents: read
@@ -76,7 +76,7 @@ jobs:
           mkdir -p out
           export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=18000
           pids=()
-          for k in ranked universe-0; do
+          for k in ranked universe-1; do
             node --max-old-space-size=3500 spike-aim/aim.mjs spike-aim/pairs-$k.json out/$k.json > out/$k.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
@@ -160,7 +160,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p out
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=4700 COUNT=$([ "$SCRIPT" = wide ] && echo 170000 || echo 2000000) SEED=even-search-5
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=4700 COUNT=$([ "$SCRIPT" = wide ] && echo 170000 || echo 2000000) SEED=even-search-6
           pids=()
           for k in 0 1 2 3; do
             n=$((PART * 4 + k))
@@ -244,7 +244,7 @@ jobs:
           set -uo pipefail
           mkdir -p out
           chmod +x "$RUNNER_TEMP/old/ninjask/target/release/ninjask-probe"
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=5000 COUNT=40000000 SEED=self-check-4
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=5000 COUNT=40000000 SEED=self-check-5
           OLD="$RUNNER_TEMP/old/ninjask" node --max-old-space-size=3000 spike-aim/aimtime.mjs | tee out/time.log
           pids=()
           for n in 0 1 2 3; do

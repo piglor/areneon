@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from areneon_contracts.contracts import jcs
+
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 
@@ -77,6 +79,17 @@ class NativeRun:
     switch_profile: bool = False
     #: The machine and the environment of this start, for the profile's record.
     start: Start | None = None
+    #: The shadow check and the re-score of a generation run at the same time
+    #: (``--parallel-checks``) and not one after the other. Both must still pass before anything of
+    #: the generation is kept, so it enters no hash.
+    parallel_checks: bool = False
+    #: How many processes score the re-score's sample and how many threads replay the shadow
+    #: check's games beside each other (``--check-processes``). What is checked and what fails are
+    #: the same for any number, so it enters no hash.
+    check_processes: int = 1
+    #: The play units a generation's native games are divided over (``--native-units``), each a
+    #: play process with its own service, workers and GPU. Operational: any number at any start.
+    units: int = 1
 
 
 #: The writers of finished games when nothing names another number, as in the play script.
@@ -101,6 +114,9 @@ class NativeRequest:
     #: only for the memory they take, the play reads both from its own inputs.
     writers: int = DEFAULT_WRITERS
     sheet: bool = False
+    units: int = 1
+    #: Only for the memory they take, as the writers.
+    check_processes: int = 1
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:
@@ -164,8 +180,10 @@ def recover_aborted(run_dir: Path) -> int:
                     directory / ABORTED_DELTA,
                     {"after_seq": events[-1]["seq"] + 1, "delta": summary["ledger_delta"]},
                 )
-    for scratch in directory.glob(".*-g*.json"):
-        scratch.unlink()
+    # The second is the whole stream of a generation that was read beside its checks.
+    for pattern in (".*-g*.json", ".stream-g*.jsonl"):
+        for scratch in directory.glob(pattern):
+            scratch.unlink()
     return added
 
 
@@ -206,6 +224,35 @@ def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dic
         "journaled": journaled_heads(native, events),
         "last_committed": max(committed_generations, default=0),
     }
+
+
+class StandingEncoder:
+    """The bytes of a run's standing files: ``jcs(standing)`` and one newline, always.
+
+    The root ledger is by far the largest part (about 100 MB) and one object for the whole run: a
+    revision travels beside it, as ``ledger_delta``. The canonical form of an object is that of its
+    members in key order, so the ledger's own bytes are made once and kept, and only the other
+    members are encoded for each generation. The bytes belong to the ledger object they were made
+    from (which is read once and never changed in place): another object is encoded in full. They
+    are held in memory only, so a new process, on any machine, makes them again from the ledger.
+    """
+
+    def __init__(self) -> None:
+        self._ledger: dict[str, Any] | None = None
+        self._bytes = b""
+
+    def _ledger_bytes(self, ledger: dict[str, Any]) -> bytes:
+        if self._ledger is not ledger:
+            self._bytes = jcs(ledger)
+            self._ledger = ledger
+        return self._bytes
+
+    def encode(self, standing: dict[str, Any]) -> bytes:
+        members = [
+            jcs(key) + b":" + (self._ledger_bytes(value) if key == "ledger" else jcs(value))
+            for key, value in sorted(standing.items(), key=lambda m: m[0].encode("utf-16-be"))
+        ]
+        return b"{" + b",".join(members) + b"}\n"
 
 
 def summary_dir(run_dir: Path) -> Path:
