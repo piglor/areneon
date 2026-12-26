@@ -48,6 +48,21 @@ def test_a_native_part_nobody_timed_leaves_no_total(missing: dict[str, Any]) -> 
     assert sheet_cost(PRINTED, summary(**missing)) is None
 
 
+def test_a_voided_native_attempt_still_counts_when_showdown_played_the_committed_one() -> None:
+    routed = summary(native={"native_games": 0}, sheet_blocks=None)
+    assert sheet_cost(PRINTED, routed) == PRINTED | {
+        "play_ms": 1201,
+        "writer_ms": 0,
+        "total_ms": 1271,
+    }
+
+
+@pytest.mark.parametrize("native_games", [0, 3])
+def test_shares_of_several_units_leave_no_total(native_games: int) -> None:
+    shared = summary(native={"native_games": native_games}, units=[])
+    assert sheet_cost(PRINTED, shared) is None
+
+
 def test_a_pair_that_reads_no_sheet_has_no_cost() -> None:
     assert sheet_cost({}, None) is None
     assert sheet_cost({}, summary()) is None

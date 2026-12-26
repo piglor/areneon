@@ -20,20 +20,24 @@ def sheet_cost(
 ) -> dict[str, int] | None:
     """The generation's cost, or None for a pair that reads no sheet.
 
-    None as well when native games were played and a part of their cost was not timed (a generation
-    put together from shares, a host without the timer): a total that leaves a part out would read
-    as a smaller cost.
+    None as well when a part of a native run's cost was not timed (a generation put together from
+    the shares of several play units, a host without the timer): a total that leaves a part out
+    would read as a smaller cost. A voided native attempt's blocks count in ``play_ms`` even when
+    the committed attempt played every game on Showdown.
     """
     if not printed:
         return None
     native_blocks = native_play_ms = writer_ms = 0
-    if summary is not None and (summary.get("native") or {}).get("native_games", 0) > 0:
+    if summary is not None:
+        if "units" in summary:
+            return None
         blocks = summary.get("sheet_blocks")
         build_ns = ((summary.get("wave") or {}).get("host_stats") or {}).get("sheet_build_ns")
-        if blocks is None or build_ns is None:
-            return None
-        native_blocks, writer_ms = blocks["decisions"], blocks["ms"]
-        native_play_ms = round(build_ns / _NS_PER_MS)
+        if (summary.get("native") or {}).get("native_games", 0) > 0:
+            if blocks is None or build_ns is None:
+                return None
+            native_blocks, writer_ms = blocks["decisions"], blocks["ms"]
+        native_play_ms = round((build_ns or 0) / _NS_PER_MS)
     play_ms = printed["play_ms"] + native_play_ms
     return {
         "blocks": printed["blocks"] + native_blocks,
