@@ -1,0 +1,72 @@
+name: both trapping answers side by side on states of played battles, a throwaway check that is never merged
+on:
+  push:
+    branches: [spike/1598-trap-cost]
+permissions:
+  contents: read
+env:
+  # Shard counts. The matrices below list the same shards, and the merge jobs fail if one is missing.
+  PYTHON_SHARDS: "8"
+  TS_SHARDS: "12"
+  # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-4159555f
+  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-4159555f
+jobs:
+  trap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0]
+    env:
+      DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+      DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
+        with:
+          toolchain: 1.97.1
+          components: rustfmt, clippy
+      - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tmp/ninjask/target
+          key: cargo-${{ runner.os }}-1.97.1-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-1.97.1-
+      - name: build Showdown at the pin (the formats are exported from it)
+        run: make showdown
+      - run: make ninjask
+      - name: the built module names the pinned Showdown
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          built=$(PYTHONPATH=.tmp/ninjask/python python3 -c 'import ninjask; print(ninjask.SHOWDOWN_COMMIT)')
+          pinned=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
+          echo "built $built, pinned $pinned"
+          test "$built" = "$pinned"
+      - name: what the block costs before and now (one machine, interleaved)
+        run: |
+          set -euo pipefail
+          make native-loop-py-teams
+          export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
+          mkdir -p out && cp crates/areneon-loop/src/encode.rs /tmp/now.rs && cp packages/team-dataset/scripts/spike-before-encode.rs.txt /tmp/before.rs
+          for v in before now; do
+            cp "/tmp/$v.rs" crates/areneon-loop/src/encode.rs && touch crates/areneon-loop/src/encode.rs
+            cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example sheet_block_profile
+            cp "$CARGO_TARGET_DIR/release/examples/sheet_block_profile" "/tmp/profile-$v"
+          done
+          f="$(node -p "require('./config/regulation/active.json').format_id")"; o="$(node -p "require('./config/regulation/active.json').open_format_id")"
+          for round in 1 2 3 4; do for v in before now; do echo "== $v, round $round"; "/tmp/profile-$v" ".tmp/ninjask/data/format/$f.json" ".tmp/ninjask/data/format/$o.json" 5 | grep ", move:"; done; done
