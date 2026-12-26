@@ -42,11 +42,19 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `clip_fraction`, `approx_kl` | The Battle network's value is above the limit in three generations in a row |
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
+| `wrong_lists` | The native engine offered a wrong list of switches in at least 3 games of the run, and in more than 1 in 10,000 of the games it was given (below) |
 | `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
 | `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
 | `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
 | `plateau_unchecked` | Two of those matches in a row gave no score |
+
+**Wrong lists.** A game in which the native engine offers a wrong list is played on Showdown instead, so its fault does not reach the training
+("A game with a wrong list of switches" in `docs/architecture/native-loop.md`). One such game is only reported: a line with `ALERT` in `watchdog.log`, and the count of the whole run
+in `watch.json` and in the output of `scripts.run_status`. The numbers of the stop are the same for every run and stand in
+`config/run-host/refused-games-limit.json`, not in the limits file. The stop comes after the commit of the generation that goes over them. Before you accept it, play a kept record
+again with `packages/team-dataset/scripts/replay-refused-game.ts` to see where the engine is wrong. After you accept it, the count starts again from that generation. A run that plays on
+Showdown is not stopped for this.
 
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match

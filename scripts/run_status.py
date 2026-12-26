@@ -134,6 +134,10 @@ def report(
             lines.append(
                 f"  last fault {when} ago, in generation {fault['generation']}: exit code {fault['code']}: {fault['said']}"
             )
+        if refused := state.get("refused_games"):
+            lines.append(
+                f"  ALERT: games with a wrong list from the native engine: {refused['wrong_list']} (Showdown played them), with a refused choice from its own list: {refused['refused_choice']} (left out); their records are in refused-games/ of the generations"
+            )
         if why := state.get("push_silent"):
             lines.append(f"  no push takes its results away: {why}")
     if not lines:

@@ -21,7 +21,7 @@ import pytest
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
-from areneon_ml.loop import layout, prune, watchdog
+from areneon_ml.loop import layout, prune, refused_games, watchdog
 from areneon_ml.loop.left_behind import Started
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Plateau
@@ -1369,3 +1369,76 @@ def test_an_end_from_outside_says_that_the_rent_goes_on(
         start(host)
     assert ended.value.code == 143
     assert (host / "run.watch" / watchdog.LOG).read_text().strip().endswith(watchdog.RENT)
+
+
+def refused(run: Path, generation: int, native: int, games: dict[int, str]) -> None:
+    """Commit a generation with records of refused games, the first of them from two tries."""
+    commit(run, generation)
+    folder = run / f"generations/g{generation:06d}"
+    write(folder / "league-run.json", {"native": {"native_games": native}})
+    for at, (game, cause) in enumerate([*games.items(), *list(games.items())[:1]]):
+        write(folder / f"refused-games/game-{game}-{at}.json", {"cause": cause, "game": game})
+
+
+LIST, CHOICE = "candidate_list", "refused_choice"
+
+
+def test_wrong_lists_stop_a_run_from_three_games_and_one_in_ten_thousand_on(tmp_path: Path) -> None:
+    found, run = judge(tmp_path), tmp_path / "run"
+    refused(run, 1, 1_000, {3: LIST, 5: CHOICE, 6: CHOICE, 7: CHOICE})
+    assert found.judge() is None
+    assert found.notes[:1] == [
+        "ALERT: generation 1: games with a wrong list from the native engine: 1, with a refused "
+        "choice from its own list: 3. Their records are in refused-games/"
+    ]
+    refused(run, 2, 1_000, {3: LIST})
+    assert found.judge() is None
+    refused(run, 3, 27_997, {8: LIST})  # three in 30,000: not more than the limit
+    assert found.judge() is None
+    refused(run, 4, 9_998, {1: LIST, 2: LIST})
+    assert found.judge() == watchdog.Stop("wrong_lists", 4)
+    # A new start knows none of the counts and comes to the same.
+    again = judge(tmp_path)
+    again.done, again.calibrated = 3, True
+    assert again.judge() == watchdog.Stop("wrong_lists", 4)
+    assert again.count_refused(4) == refused_games.Counted(5, 3)
+    # Accepted, the count starts again.
+    write(tmp_path / "run.watch/accepted-stop-1.json", {"cause": "backlog", "generation": 1})
+    write(tmp_path / "run.watch/accepted-stop-2.json", {"cause": "wrong_lists", "generation": 4})
+    refused(run, 5, 10, {1: LIST, 2: LIST})
+    assert again.judge() is None
+    refused(run, 6, 10, {1: LIST})
+    assert again.judge() == watchdog.Stop("wrong_lists", 6)
+
+
+def test_a_run_on_showdown_is_not_stopped_for_wrong_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watchdog, "on_showdown", lambda events: object())
+    refused(tmp_path / "run", 1, 10, {1: LIST, 2: LIST, 3: LIST})
+    assert judge(tmp_path).judge() is None
+
+
+def test_a_record_that_cannot_be_read_stops_its_generation_and_is_noted_later(
+    tmp_path: Path,
+) -> None:
+    refused(tmp_path / "run", 1, 10, {})
+    write(tmp_path / "run/generations/g000001/refused-games/x.json", [])
+    assert judge(tmp_path).judge() == watchdog.Stop("unreadable_generation", 1)
+    later = judge(tmp_path)
+    assert later.count_refused(1) == refused_games.Counted()
+    assert later.notes == ["generation 1: its refused games: ValueError"]
+
+
+def test_the_state_counts_the_refused_games_only_when_there_are_any(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1)
+    found, _ = watch(tmp_path, FakeChild(0))
+    found.run()
+    state = tmp_path / "run.watch/watch.json"
+    assert "refused_games" not in json.loads(state.read_text())
+    refused(tmp_path / "run", 2, 10, {1: LIST})
+    found, said = watch(tmp_path, FakeChild(0))
+    found.run()
+    counted = {"wrong_list": 1, "refused_choice": 0}
+    assert json.loads(state.read_text())["refused_games"] == counted
+    assert any("ALERT: generation 2" in line for line in said)

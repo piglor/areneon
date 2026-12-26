@@ -10,6 +10,9 @@ first of these:
 * ``non_finite_loss``, ``clip_fraction``, ``approx_kl``: the rules of
   :func:`areneon_ml.loop.health.stop_cause` (the last two for three generations in a row);
 * ``forfeits``: too many forfeits in one generation;
+* ``wrong_lists``: the native engine offered a wrong list in too many games of the run
+  (:mod:`areneon_ml.loop.refused_games`). Counted from the last accepted stop of this cause on, and
+  no more once the run plays on Showdown;
 * ``calibration``: the declared generation took too long against the prediction, or
   ``calibration_unchecked``: that one and the next have no metrics to tell by;
 * ``collapse``: a fresh run's network has collapsed (:mod:`..inspector.checkpoint_health`; a
@@ -48,7 +51,8 @@ But for pruning the run directory is only read. What the watchdog writes is besi
 * ``watch.json``, every few seconds: the time (``heartbeat_unix``), the watchdog's process, what
   this start of the run is known by, the time used, the last generation judged and whether the
   calibration was checked, the tries of the next generation, the last fault, and the exit code
-  of a run that has ended (null while it plays);
+  of a run that has ended (null while it plays); and, when there are any, ``refused_games``: in how
+  many games the native engine offered a wrong list or refused a choice from its own;
 * ``watchdog.log`` and ``run.log``: what the watchdog says, and all output of the run;
 * ``stop.json``, after a stop: counts and the cause only. A run with a stop record is not started
   again until its owner has renamed it to ``accepted-stop-<n>.json``. ``watch.json`` counts the
@@ -75,7 +79,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -84,7 +88,7 @@ import torch
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
-from areneon_ml.loop import layout, tether
+from areneon_ml.loop import layout, refused_games, tether
 from areneon_ml.loop.backend_events import OnShowdown, known_events, on_showdown
 from areneon_ml.loop.collapse_rule import collapsed
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
@@ -178,6 +182,8 @@ class Judge:
     notes: list[str] = field(default_factory=list)
     #: The alarms of the generations checked in this start.
     alarms: dict[int, list[str]] = field(default_factory=dict)
+    #: The games with a record in ``refused-games/``, of the generations counted in this start.
+    refused: dict[int, refused_games.Counted] = field(default_factory=dict)
 
     def newest(self) -> int:
         """The newest committed generation, 0 before there is one."""
@@ -223,11 +229,52 @@ class Judge:
         summary = _finite_json(folder / "generation.json")
         if summary["forfeits"] * MICRO > limits.forfeit_ppm * len(summary["games"]):
             return "forfeits"
+        if self._wrong_lists(generation):
+            return "wrong_lists"
         if not self.calibrated and generation >= limits.calibration_generation:
             slow = self._calibrate(generation)
             if slow is not None:
                 return slow
         return self._collapse(generation) if generation in limits.collapse_generations else None
+
+    def _wrong_lists(self, generation: int) -> bool:
+        """Whether the native engine offered too many wrong lists since the last accepted stop."""
+        self.refused[generation] = now = refused_games.count(self._folder(generation))
+        if now:
+            self.notes.append(
+                f"ALERT: generation {generation}: games with a wrong list from the native engine: "
+                f"{now.wrong_list}, with a refused choice from its own list: {now.refused_choice}. "
+                f"Their records are in {layout.REFUSED_GAMES}/"
+            )
+        counted = range(self._accepted_wrong_lists() + 1, generation + 1)
+        self.count_refused(generation)
+        found = refused_games.total(self.refused[g] for g in counted).wrong_list
+        if not found or not refused_games.over_limit(found, map(self._folder, counted)):
+            return False
+        return on_showdown(known_events(self.run_dir).events) is None
+
+    def _folder(self, generation: int) -> Path:
+        return layout.generation_dir(self.run_dir, generation)
+
+    def _accepted_wrong_lists(self) -> int:
+        """The generation of the last stop for wrong lists that the owner accepted, or 0."""
+        stops = [_finite_json(p) for p in watch_dir(self.run_dir).glob("accepted-stop-*.json")]
+        return max(
+            (int(s["generation"]) for s in stops if s.get("cause") == "wrong_lists"), default=0
+        )
+
+    def count_refused(self, last: int) -> refused_games.Counted:
+        """The run's games with a record, to this generation. After a new start the earlier
+        generations are counted again; one that cannot be read is noted and counts none."""
+        for g in range(1, last + 1):
+            if g in self.refused:
+                continue
+            try:
+                self.refused[g] = refused_games.count(self._folder(g))
+            except UNREADABLE as exc:
+                self.notes.append(f"generation {g}: its refused games: {type(exc).__name__}")
+                self.refused[g] = refused_games.Counted()
+        return refused_games.total(self.refused[g] for g in range(1, last + 1))
 
     def _calibrate(self, generation: int) -> str | None:
         """The time of the calibration generation, or of the next one when its metrics are lost."""
@@ -401,6 +448,8 @@ class Watch:
             "tries": self.tries.as_dict(),
             "used_seconds": int(self.seconds()),
         }
+        if refused := self.judge.count_refused(self.judge.done):
+            state["refused_games"] = asdict(refused)
         layout.write_atomic(
             watch_dir(self.judge.run_dir) / WATCH, json.dumps(state, sort_keys=True).encode()
         )

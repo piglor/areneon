@@ -36,7 +36,13 @@ def text(root: Path, *, alive: bool) -> tuple[str, bool]:
 
 
 def test_a_run_that_plays(tmp_path: Path) -> None:
-    run(tmp_path, tries={"count": 2}, last_fault=FAULT, push_silent="it is not running")
+    run(
+        tmp_path,
+        tries={"count": 2},
+        last_fault=FAULT,
+        push_silent="it is not running",
+        refused_games={"wrong_list": 2, "refused_choice": 1},
+    )
     found, plays = text(tmp_path, alive=True)
     assert plays
     assert found.splitlines() == [
@@ -44,6 +50,9 @@ def test_a_run_that_plays(tmp_path: Path) -> None:
         "  generation 7, 1.5 h used",
         "  try 2 of the next generation",
         "  last fault 10 min ago, in generation 8: exit code 4: a helper hangs",
+        "  ALERT: games with a wrong list from the native engine: 2 (Showdown played them), "
+        "with a refused choice from its own list: 1 (left out); "
+        "their records are in refused-games/ of the generations",
         "  no push takes its results away: it is not running",
     ]
 
