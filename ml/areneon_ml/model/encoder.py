@@ -71,7 +71,7 @@ from areneon_ml.reducer.state import STAT_KEYS
 from areneon_ml.reducer.vocab import PROTOCOL_VOLATILES
 
 # Bump when the meaning of a feature changes without its name or width changing.
-ENCODER_FORMAT = 3
+ENCODER_FORMAT = 4
 
 REQUEST_KINDS = ("preview", "move", "forceSwitch")
 GENDERS = (None, "M", "F", "N")

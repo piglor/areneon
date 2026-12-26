@@ -233,9 +233,9 @@ def test_runs_as_a_module_and_writes_nothing(tmp_path: Path) -> None:
 
 def test_a_pair_of_an_older_encoder_format_is_refused_with_its_reason() -> None:
     """The Regulation M-C lineage was written under encoder format 1: this checkout, which has
-    format 3, names the format and the code that reads it instead of a generic mismatch."""
+    format 4, names the format and the code that reads it instead of a generic mismatch."""
     with pytest.raises(
-        PairIdentityError, match=r"written under encoder format 1, this checkout's is 3"
+        PairIdentityError, match=r"written under encoder format 1, this checkout's is 4"
     ):
         pair_identity(OLD_FIXTURE, 2, "m0", OLD_ENGINE_DATA)
 

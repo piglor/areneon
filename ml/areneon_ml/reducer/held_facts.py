@@ -26,6 +26,8 @@ _ABILITY = "ability: "
 _SWAPS = frozenset({"movetrick", "moveswitcheroo"})
 # The sources of an `-ability` line whose `[of]` Pokemon has the same ability in force.
 _COPIES = frozenset({"abilitytrace", "moveroleplay", "moveentrainment"})
+# The lines that begin something new: an item handed over names one that acted since the last one.
+_ACTIONS = frozenset({"move", "switch", "drag", "cant", "upkeep", "turn"})
 _ILLUSION = "illusion"
 _POSITIONS = {"0": "a", "1": "b", "2": "c"}
 
@@ -53,6 +55,17 @@ class HeldFact:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class _Early:
+    """What was said of an item in the running action, before a line that hands it over."""
+
+    action: int
+    item: str | None
+    ended: bool
+    nothing: bool  # it was known to hold nothing before
+    own_item: str | None  # what was known of the set's item before
+
+
 @dataclass(eq=False, slots=True)
 class _Entry:
     item: str | None = None
@@ -61,6 +74,11 @@ class _Entry:
     received: bool = (
         False  # it got an item from elsewhere: the one it holds says nothing of its set
     )
+    # In an item swap, before the line that says what it got: what is said of its item in between is
+    # said of the received one.
+    swapping: bool = False
+    early: _Early | None = None
+    chewing: bool = False  # the next item that ends is a berry eaten again
     # The last item that ended, and the last one it ate that was not in its hands (another's, or one
     # eaten again): their effect lines come after.
     ended: str | None = None
@@ -81,6 +99,9 @@ class _Change:
     value: str | None = None
     effect: bool = False
     replaced: str | None = None
+    # How an item came: "swap", "theft", "symbiosis" or "return".
+    by: str | None = None
+    action: int = 0  # the number of the action (move, entry, end of turn) it was said in
 
 
 @dataclass(eq=False, slots=True)
@@ -139,6 +160,8 @@ class HeldFacts:
         self._field: dict[str, _Occupant] = {}
         # The two Pokemon of the last item swap: who, and whether each had got an item before it.
         self._swap: list[tuple[str, bool]] = []
+        self._action = 0
+        self._flying = False  # a Fling whose item has not ended yet
         # Set by a line that may have changed a fact; a reader that keeps copies clears it.
         self.changed = False
 
@@ -185,10 +208,14 @@ class HeldFacts:
             case "holds":
                 self._holds(entry, change)
             case "ends":
-                self._ends(entry, change.value)
+                self._ends(entry, change)
             case "gets":
-                entry.item, entry.known, entry.lost = change.value, True, False
-                entry.received, entry.ended = True, None
+                self._gets(entry, change)
+            case "swaps":
+                entry.item, entry.known, entry.lost = None, False, False
+                entry.received, entry.swapping, entry.ended = True, True, None
+            case "chews":
+                entry.chewing = True
             case "had":
                 self._built_with(entry, change.value)
             case _:  # "ate"
@@ -204,6 +231,8 @@ class HeldFacts:
         used_up = entry.known and entry.item is None and entry.ended == item
         if change.effect and (entry.ate == item or used_up):
             return
+        nothing = entry.known and entry.item is None
+        entry.early = _Early(change.action, item, False, nothing, entry.own_item)
         if entry.known and entry.item != item:
             # It holds something no line gave it: where it came from is not known.
             entry.received = True
@@ -211,15 +240,47 @@ class HeldFacts:
         if not entry.received:
             self._built_with(entry, item)
 
-    def _ends(self, entry: _Entry, item: str | None) -> None:
+    def _ends(self, entry: _Entry, change: _Change) -> None:
+        item = change.value
+        if entry.chewing:
+            entry.chewing, entry.ate = False, item
+            return
         if entry.item is not None and item and entry.item != item:
             entry.ate = item
             return
+        entry.early = (
+            _Early(change.action, item, True, entry.known, entry.own_item)
+            if entry.item is None
+            else None
+        )
         if not entry.known and not entry.received and item:
             self._built_with(entry, item)
         entry.item, entry.known, entry.lost = None, True, True
         if item:
             entry.ended = item
+
+    @staticmethod
+    def _gets(entry: _Entry, change: _Change) -> None:
+        """An item handed over by another Pokemon, which may have acted before the line says so."""
+        early = entry.early
+        if early is not None and (early.action != change.action or early.item != change.value):
+            early = None
+        entry.early, entry.received = None, True
+        if change.by == "swap" and entry.swapping:
+            entry.swapping = False
+            if entry.known:
+                return
+        if early is not None and change.by == "symbiosis" and early.ended and early.nothing:
+            return
+        if early is not None and change.by == "theft":
+            entry.own_item = early.own_item
+            if early.ended:
+                # It held nothing before, so the stolen one is used up; or its own was used up in
+                # the same move, and it holds the stolen one.
+                if not early.nothing:
+                    entry.item, entry.known, entry.lost = None, False, False
+                return
+        entry.item, entry.known, entry.lost, entry.ended = change.value, True, False, None
 
     # -- who a reference names -------------------------------------------------------------------
 
@@ -254,6 +315,7 @@ class HeldFacts:
         if found is None:
             return
         entry, occupant = found
+        change = replace(change, action=self._action)
         self._apply(entry, change)
         if occupant is not None:
             occupant.changes.append(change)
@@ -261,10 +323,9 @@ class HeldFacts:
     # -- the field -------------------------------------------------------------------------------
 
     def _enter(self, text: str, species: str) -> None:
-        who = self._ref(text)
-        if who is None or who[0] is None:
+        letter, name = self._ref(text) or (None, "")
+        if letter is None:
             return
-        letter, name = who
         previous = self._field.pop(letter, None)
         if previous is not None:
             self._apply(previous.entry, _Change("leave"))
@@ -279,10 +340,9 @@ class HeldFacts:
         self._say(text, _Change("species", species))
 
     def _unmask(self, text: str, species: str) -> None:
-        who = self._ref(text)
-        if who is None or who[0] is None or who[0] not in self._field:
+        letter, name = self._ref(text) or (None, "")
+        if letter is None or letter not in self._field:
             return
-        letter, name = who
         shown = self._field[letter]
         if shown.name != name:
             if not shown.phantom:
@@ -313,8 +373,12 @@ class HeldFacts:
     def _item_effect(self, line: _Line) -> None:
         """What a line says of who holds an item because of its effect."""
         what = line.arg(1)
+        if line.kind == "-activate" and _to_id(what) == "abilitycudchew":
+            self._say(line.who, _Change("chews"))
         if line.kind == "-activate" and _to_id(what) == "movepoltergeist" and line.arg(2):
             self._say(line.who, _Change("holds", _to_id(line.arg(2))))
+        if self._flying:  # the effect may be the thrown item's
+            return
         if line.kind in ("-activate", "-block") and what.startswith(_ITEM):
             self._say(line.who, _Change("holds", _to_id(what[len(_ITEM) :]), effect=True))
         # The `[of]` Pokemon of a healing is the one that was hit, not the holder.
@@ -332,9 +396,11 @@ class HeldFacts:
             other = next((one for one in self._swap if one[0] != line.who), None)
             if other is not None and not other[1]:
                 self._say(other[0], _Change("had", item))
-        else:
-            self._say(line.of, _Change("ends", item))
-        self._say(line.who, _Change("gets", item))
+            self._say(line.who, _Change("gets", item, by="swap"))
+            return
+        self._say(line.of, _Change("ends", item))
+        by = "return" if line.of is None else "theft"
+        self._say(line.who, _Change("gets", item, by=by))
 
     def _ability(self, line: _Line) -> None:
         """What a line says of abilities."""
@@ -386,8 +452,13 @@ class HeldFacts:
         kind = parts[1] if len(parts) > 1 else ""
         if kind == "split":
             raise HeldFactsError("held-facts: a |split| marker holds the other player's half")
-        if kind.startswith("-") or kind in _KINDS:
-            self._read(_Line(kind, parts[2:]))
+        if not (kind.startswith("-") or kind in _KINDS):
+            return
+        line = _Line(kind, parts[2:])
+        if kind in _ACTIONS:
+            self._action += 1
+            self._flying = kind == "move" and _to_id(line.arg(1)) == "fling"
+        self._read(line)
 
     def _read(self, line: _Line) -> None:
         match line.kind:
@@ -407,6 +478,8 @@ class HeldFacts:
                 self._ability(line)
                 self._item(line)
             case "-enditem":
+                if _to_id(line.source or "") == "movefling":
+                    self._flying = False
                 self._say(line.who, _Change("ends", _to_id(line.arg(1))))
                 if line.source == "stealeat":
                     self._say(line.of, _Change("ate", _to_id(line.arg(1))))
@@ -427,9 +500,11 @@ class HeldFacts:
             if cause in _SWAPS and line.of is not None:
                 pair = [(one, self._entry(one)) for one in (line.who, line.of)]
                 self._swap = [(one, held is None or held.received) for one, held in pair]
+                self._say(line.who, _Change("swaps"))
+                self._say(line.of, _Change("swaps"))
             if cause == "abilitysymbiosis" and line.arg(2):
                 self._say(line.who, _Change("ends", _to_id(line.arg(2))))
-                self._say(line.of, _Change("gets", _to_id(line.arg(2))))
+                self._say(line.of, _Change("gets", _to_id(line.arg(2)), by="symbiosis"))
         self._item_effect(line)
         self._ability(line)
 
@@ -463,7 +538,7 @@ class HeldFacts:
 
 
 # The lines without a leading `-` that are read.
-_KINDS = frozenset({"switch", "drag", "replace", "detailschange", "swap", "faint", "move", "cant"})
+_KINDS = _ACTIONS | {"replace", "detailschange", "swap", "faint"}
 
 
 def _fact(name: str, entry: _Entry, position: str | None, phantom: bool) -> HeldFact:
