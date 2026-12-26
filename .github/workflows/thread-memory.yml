@@ -1,0 +1,38 @@
+# Spike, never merged: the memory of a Node process that starts and ends the shadow's replay threads 1,000 times, with and without --no-wasm-code-gc,
+# and how often it crashes.
+name: thread-memory
+on:
+  push:
+    branches: [spike/1160-thread-memory]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/showdown
+      - name: 1,000 rounds with the flag and 1,000 without, beside each other
+        run: |
+          node --version; nproc
+          arm() { # name, flags: goes on from the last round it said after a crash
+            local name=$1; shift; local at=0 crashes=0 code
+            while [ "$at" -lt 1000 ] && [ "$crashes" -lt 50 ]; do
+              node "$@" packages/team-dataset/scripts/thread-memory.ts "$at" 1000 3 >> "$name.log" 2>> "$name.err" && code=0 || code=$?
+              at=$(grep -o '"round":[0-9]*' "$name.log" | tail -1 | cut -d: -f2)
+              [ "$code" = 0 ] || { crashes=$((crashes + 1)); echo "CRASH $crashes: exit $code after round $at" >> "$name.log"; }
+              [ "$code" = 0 ] && break
+            done
+            echo "END crashes=$crashes" >> "$name.log"
+          }
+          arm without & arm with --no-wasm-code-gc & wait
+          for name in without with; do echo "=== $name"; cat "$name.log"; echo "--- errors"; grep -hE "Fatal|Check failed|Error" "$name.err" | sort | uniq -c | head; done
