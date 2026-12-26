@@ -356,9 +356,7 @@ def test_the_environment_is_checked_once_and_written_into_each_generation(
     assert one["r_inv"]["result"] == "passed"
     assert one["graph_config_hash"] == drv.inference.config_hash
     assert fp.read_fingerprint(first / fp.FINGERPRINT_FILE) == one
-    two = drv.ensure_environment(
-        second, pool(), checks=40, seed=1, committed=first / fp.FINGERPRINT_FILE
-    )
+    two = drv.ensure_environment(second, pool(), checks=40, seed=1)
     assert two == one
     assert calls == [40]  # the same environment: R-inv is not run again
 
