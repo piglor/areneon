@@ -4,7 +4,7 @@
 // The engine is imported by path for this test only: the package itself is engine-free.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { interpretChannel } from "@areneon/public-state";
+import { interpretChannel, setFactsSide } from "@areneon/public-state";
 import { loadEngine } from "../../showdown-bridge/src/index.ts";
 import type { Engine, PokemonSet } from "../../showdown-bridge/src/engine.ts";
 import { OPEN_SHEET_FORMAT, loadOpenSheetCorpus } from "../../showdown-bridge/src/open-sheet-corpus.ts";
@@ -60,7 +60,7 @@ function equalPrefixes(a: BattleRecord, b: BattleRecord): [string[], string[]][]
 const view = (lines: string[]) => {
   const run = interpretChannel("p1", lines);
   const state = run.frames[run.frames.length - 1]!.state;
-  return { state, point: { state, flags: run.flags, game: "", seat: "p1" as const, request: 0, truth: null } };
+  return { state, point: { state, believed: setFactsSide("p1", lines, state.opponent), flags: run.flags, game: "", seat: "p1" as const, request: 0, truth: null } };
 };
 
 describe("an open sheet: the belief does not depend on the opponent's Stat Points", () => {

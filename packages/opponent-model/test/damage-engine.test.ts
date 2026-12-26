@@ -160,7 +160,7 @@ describe("the belief with the real check", () => {
     const port = createDamageCheck(context(), { player: seat, lines, team: game.teams[seat] as unknown as PokemonSet[], run });
     expect(port?.events.length).toBeGreaterThan(5);
     const prior = decoyPrior(point);
-    const base = { prior, vocabulary: realVocabulary, config: wide, opponent: point.state.opponent, flags: point.flags };
+    const base = { prior, vocabulary: realVocabulary, config: wide, opponent: point.believed, flags: point.flags };
     const without = belief(base);
     const withDamage = belief({ ...base, damage: port });
     expect(without.damage.enabled).toBe(false);
@@ -188,8 +188,8 @@ describe("the belief with the real check", () => {
           const port = createDamageCheck(context(), { player: seat, lines, team: game.teams[seat] as unknown as PokemonSet[], run });
           if (port === null) continue;
           const truthPoint = point as Point & { truth: NonNullable<Point["truth"]> };
-          const b = belief({ prior: decoyPrior(truthPoint), vocabulary: realVocabulary, config: beliefConfig, opponent: point.state.opponent, flags: point.flags, damage: port });
-          const plain = belief({ prior: decoyPrior(truthPoint), vocabulary: realVocabulary, config: beliefConfig, opponent: point.state.opponent, flags: point.flags });
+          const b = belief({ prior: decoyPrior(truthPoint), vocabulary: realVocabulary, config: beliefConfig, opponent: point.believed, flags: point.flags, damage: port });
+          const plain = belief({ prior: decoyPrior(truthPoint), vocabulary: realVocabulary, config: beliefConfig, opponent: point.believed, flags: point.flags });
           expect(sound(plain, truthPoint).length, `plain ${game.id}/${seat}/${point.request}`).toBeGreaterThan(0);
           beliefs += 1;
           expect(sound(b, truthPoint).length, `${game.id}/${seat}/${point.request}`).toBeGreaterThan(0);
@@ -214,7 +214,7 @@ describe("a game's ports share the probe's answers", () => {
     const later = upTo(game, seat, point.request);
     const team = game.teams[seat] as unknown as PokemonSet[];
     const cache = newDamageCheckCache();
-    const input = { prior: decoyPrior(point), vocabulary: realVocabulary, config: beliefConfig, opponent: point.state.opponent, flags: point.flags };
+    const input = { prior: decoyPrior(point), vocabulary: realVocabulary, config: beliefConfig, opponent: point.believed, flags: point.flags };
     belief({ ...input, damage: createDamageCheck({ ...context(), cache }, { player: seat, ...earlier, team }) });
     const warm = createDamageCheck({ ...context(), cache }, { player: seat, ...later, team }) as NonNullable<ReturnType<typeof createDamageCheck>>;
     const cold = createDamageCheck(context(), { player: seat, ...later, team }) as NonNullable<ReturnType<typeof createDamageCheck>>;
