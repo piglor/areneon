@@ -76,8 +76,9 @@ a GPU with 24 GB or more.
   .venv/bin/python -m scripts.trial memory 2>&1 | tee .tmp/trial/memory.log | tail -n 1
   ```
 
-  `enough room`: go on. `NOT ENOUGH ROOM`: do not start the trial with these settings; `prepare` it with others. After another
-  `prepare`, runs that have already played do not count: `start` and `result` refuse them and say what to move away.
+  `enough room`: go on. `NOT ENOUGH ROOM`: do not start the trial with these settings; `prepare` it with others. The check
+  has no time limit of its own: end it with Ctrl-C when it has run for an hour. After another
+  `prepare`, runs that have already begun do not count: `start` and `result` refuse them and say what to move away.
 
 - [ ] Start the first run, and look at the first lines. `refused` means that nothing runs. A run ends by itself after two hours, a
   small one after one:

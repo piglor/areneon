@@ -406,10 +406,15 @@ def test_times_of_other_settings_are_not_given_out_as_those_of_the_prepared_ones
         said = capsys.readouterr().err
         assert f"{tr.SHEET} was played with other settings" in said
         assert f"move .tmp/runs/{tr.SHEET}* away" in said
-    # A run that has played nothing yet starts with the new ones, and they are written down.
+    # Also in its first generation: the start after a stop must not give its times to the new ones.
     (root / ".tmp/runs" / tr.SHEET / "generations/g000001").rmdir()
+    assert tr.main(["start", tr.SHEET], root=root) == 1
+    assert json.loads(tr.started_file(root, tr.SHEET).read_text()) != other[start_settings.FIELD]
+    # Moved away, it starts with the new ones, and they are written down.
+    (root / ".tmp/runs" / tr.SHEET).rename(root / "away")
     assert tr.main(["start", tr.SHEET], root=root) == 0
     assert json.loads(tr.started_file(root, tr.SHEET).read_text()) == other[start_settings.FIELD]
+    (root / "away").rename(root / ".tmp/runs" / tr.SHEET)
     tr.started_file(root, tr.SHEET).unlink()
     assert tr.main(["result"], root=root) == 1
     assert "was played with other settings" in capsys.readouterr().err
@@ -494,6 +499,18 @@ def test_the_memory_check_reads_the_part_the_runs_train_in(
     settings: dict[str, Any], size: int
 ) -> None:
     assert tr.part_size(ROOT, settings) == size
+
+
+def test_a_part_size_the_memory_check_does_not_measure_is_refused_before_it_plays(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prepared(root)
+    monkeypatch.chdir(root)
+    other = {start_settings.FIELD: {"--native-play": "x", "--learner-micro-batch": "32"}}
+    (root / tr.FILES / tr.SETTINGS).write_text(json.dumps(other))
+    monkeypatch.setattr(start_run, "main", lambda *_, **__: pytest.fail("it played"))
+    assert tr.main(["memory"], root=root) == 1
+    assert "parts of 64, 128 or 256" in capsys.readouterr().err
 
 
 def test_the_trials_page_leaves_only_the_rate_and_the_address_open() -> None:

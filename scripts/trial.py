@@ -69,6 +69,8 @@ MAX_MOVES = 9
 SETTINGS = "start-settings.json"
 #: The memory rule of docs/training-run.md: what the inference service holds at its fullest, and what has to stay free, in MiB.
 SERVICE_MIB, LEAST_LEFT_MIB = 10_288, 2048
+#: `SIZES` of scripts/learner_memory_check.py, which cannot be read here: it needs torch.
+MEASURED_PARTS = (64, 128, 256)
 
 
 class Refused(Exception):
@@ -261,8 +263,8 @@ def same_settings(root: Path, key: str, settings: Mapping[str, Any]) -> None:
 
 
 def note_start(root: Path, key: str, settings: Mapping[str, Any]) -> None:
-    """Write down what a run starts with; one that has played goes on with the same."""
-    if run_status.newest(root / ".tmp/runs" / key) > 0:
+    """Write down what a run starts with; one that has begun goes on with the same."""
+    if (root / ".tmp/runs" / key).exists():
         same_settings(root, key, settings)
     else:
         started_file(root, key).write_text(json.dumps(settings) + "\n", encoding="utf-8")
@@ -278,6 +280,8 @@ def part_size(root: Path, settings: Mapping[str, Any]) -> int:
 
 def memory(root: Path, settings: Mapping[str, Any]) -> tuple[bool, str]:
     """Whether the learner has room beside the inference service, measured with the start of a small run; and why."""
+    if (size := part_size(root, settings)) not in MEASURED_PARTS:
+        raise Refused("the memory check measures parts of 64, 128 or 256 decisions only")
     away, out = f"{FILES}/memory-check", root / FILES / "memory.json"
     shutil.rmtree(
         root / away, ignore_errors=True
@@ -298,7 +302,6 @@ def memory(root: Path, settings: Mapping[str, Any]) -> tuple[bool, str]:
     shutil.rmtree(root / away, ignore_errors=True)
     if code != 0 or not out.is_file():
         raise Refused("the memory check did not end: its last lines say why")
-    size = part_size(root, settings)
     found = next(
         one for one in json.loads(out.read_text(encoding="utf-8")) if one["micro_batch"] == size
     )
