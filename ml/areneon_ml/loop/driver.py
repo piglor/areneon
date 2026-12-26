@@ -47,7 +47,7 @@ from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
-from areneon_ml.loop import layout, teacher_prefetch
+from areneon_ml.loop import layout, refused_games, teacher_prefetch
 from areneon_ml.loop.audit_schedule import Programs, audit_setting
 from areneon_ml.loop.backend_events import (
     append_committed,
@@ -129,6 +129,12 @@ StageHook = Callable[[int, str], None]
 Clock = Callable[[], float]
 #: The file of a generation that was trained with ``--learner-shared-parts``; others have none.
 LEARNER_PATH = "learner-path.json"
+#: What an audit of the native games compared, in words, by the name in the summary.
+COMPARISONS = {
+    "tensor_digest": "tensor digest",
+    "sheet_block_hash": "opponent sheet hash",
+    "offered_list": "native engine's list of choices",
+}
 #: What the run says when the check with its own model moves its play to Showdown.
 _CHECK_WORDS = {
     "check_overdue": "WARNING: the check with this run's own model is overdue. The next "
@@ -721,8 +727,7 @@ class Loop:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
         generation = previous.generation + 1
-        work = layout.partial_dir(self.run_dir, generation)
-        work.mkdir(parents=True)
+        work = layout.begin_generation(self.run_dir, generation)
         pair = previous.policy_id
         timing = Timing(self.clock)
         with timing.phase("play"):
@@ -1014,9 +1019,7 @@ class Loop:
             return
         words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
         for seen in summary.get("audit_failures", []):
-            what = (
-                "tensor digest" if seen["comparison"] == "tensor_digest" else "opponent sheet hash"
-            )
+            what = COMPARISONS.get(seen["comparison"], f"comparison {seen['comparison']}")
             requests = ", ".join(str(seq) for seq in seen["request_seqs"][:10])
             words += (
                 f"\ngeneration {found.generation}, attempt {seen['attempt']}: the {what} of game "
@@ -1325,6 +1328,9 @@ class Loop:
                     ),
                 ),
             )
+        folder = layout.generation_dir(self.run_dir, generation)
+        for line in refused_games.alerts(folder, generation):
+            print(line, file=sys.stderr, flush=True)
         return Frozen(
             generation,
             checkpoints,

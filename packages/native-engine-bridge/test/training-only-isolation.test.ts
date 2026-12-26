@@ -43,6 +43,8 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/native-campaign.ts",
   "packages/team-dataset/src/native-campaign-cli.ts",
   "packages/team-dataset/src/native-engine-arm-cli.ts",
+  // Compares the two engines over the kept record of a training game that the native engine played wrongly: a tool to find an engine fault, no evaluation. It writes nothing but its text.
+  "packages/team-dataset/scripts/compare-refused-game.ts",
   // The training generation host and runner of the native backend (ADR-032), reached from the play script only.
   "packages/team-dataset/src/native-generation.ts",
   "packages/team-dataset/src/native-host.ts",

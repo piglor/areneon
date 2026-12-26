@@ -10,14 +10,18 @@
 //   - `shadow-evidence.jsonl`       each replayed game's comparison (`shadow-evidence/1`), from which the generation's one report is joined;
 //   - `rescore-priors/`             the probabilities the host answered with for a sample of the decisions, when the host leaves them;
 //   - `tensor-digests.jsonl`        the digests the loop recorded for each native game, one game per line, in plan order;
+//   - `refused-games/`              the records of its games that may not count as the native engine played them (`refused-games.ts`), when there are any;
 //   - `features/`                   the play-time rows, for a run whose pair reads candidate features or an opponent sheet.
 // A share that fails leaves nothing. A tensor that differs is a `NativeAuditError`, which ends native play for the run; a native host that fails is a
 // `NativeHostFailure`, which moves the run to Showdown. `shareFailure` says it in the record that the machine stores.
 //
+// A game in which the native engine offered a wrong list is Showdown's: the share is played again without it, and the record in `refused-games/` is what
+// tells the gatherer that another engine than the routing's played it.
+//
 // An attempt on Showdown is shared the same way (`playShowdownShare`), without an audit or a shadow.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { admissionHash } from "@areneon/differential";
 import type { InteractionClasses } from "@areneon/differential/battle";
 import { type ForcedOutcome, type GameEvidence, gameEvidence, joinEvidence, readShadowEvidence, runShadow, shadowEvidenceText, type ShadowReport, type Standing } from "@areneon/native-engine-bridge";
@@ -40,12 +44,14 @@ import {
   type ShareFailure,
   shareOrderHash,
   type ShareOrder,
+  skipCap,
   writeShardFile,
 } from "@areneon/showdown-bridge";
 import type { ShareManifest } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { type AuditDigest, nativeRouting, nativeSeam, type RoutingInput } from "./native-seam.ts";
-import { isHostFailure } from "./native-wave-host.ts";
+import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
+import { OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { checkOrder, type OwnOrder } from "./share-checks.ts";
 
 /** The files of a share beside its Episodes. */
@@ -81,6 +87,8 @@ export interface NativeShareInput extends NativeOrderInput {
   sheet_build?: SheetBuild;
   /** Where the host leaves an attempt's played priors; they are moved into the share. Whatever is there before play is removed. */
   priors_dir?: string;
+  /** The files of the records the backend has kept of this share's refused games; they are copied into the share. */
+  refused_games?: () => readonly string[];
   /** The writers' recomputation of a tensor digest, the seats it covers (absent: every seat), and whether to compare every decision whatever the order asks for. */
   audit: { digest: AuditDigest; seat?: (side: string) => boolean; everything?: boolean };
 }
@@ -106,7 +114,7 @@ export class NativeHostFailure extends Error {
 
 /** What a machine stores about a share it could not finish well; null for a share that is finished and found no difference. */
 export async function shareFailure(order: ShareOrder, share: number, outcome: { played: Pick<NativeShare, "shadow"> } | { error: unknown }): Promise<ShareFailure | null> {
-  const ruleOf = (error: unknown): ShareFailure["rule"] => (error instanceof NativeAuditError ? "tensor_difference" : error instanceof NativeHostFailure ? "host_failure" : "other");
+  const ruleOf = (error: unknown): ShareFailure["rule"] => (error instanceof NativeAuditError || error instanceof OfferedListError ? "tensor_difference" : error instanceof NativeHostFailure ? "host_failure" : "other");
   if ("played" in outcome && outcome.played.shadow.differing.length === 0) return null;
   const { run_key, generation, attempt } = order;
   return { schema_version: 1, data_class: "synthetic", run_key, generation, attempt, share, order_hash: await shareOrderHash(order), rule: "played" in outcome ? "shadow_difference" : ruleOf(outcome.error) };
@@ -213,24 +221,30 @@ async function playGames(input: NativeShareInput, native: NonNullable<Generation
 async function play(input: NativeShareInput, asked: NativeOrder, own: Awaited<ReturnType<typeof ownNativeOrder>>): Promise<NativeShare> {
   const { options, order, share, dir, backend, audit } = input;
   const { generation, config, pool } = options;
-  if (input.priors_dir !== undefined) rmSync(input.priors_dir, { recursive: true, force: true });
   const mine = new Set(gamesOfShare(order, share));
   const native = own.play.native_games;
   const setting = asked.audit;
   const sampled = (game: number): boolean => setting.kind === "full" || game % setting.stride === 0;
   const seat = audit.seat ?? (() => true);
   const everything = audit.everything === true;
-  const seam = nativeSeam({
+  const seamWithout = (rerouted: ReadonlySet<number>): ReturnType<typeof nativeSeam> => nativeSeam({
     backend,
     ctx: { generation, attempt: order.attempt, ledger_hash: asked.admission_hash, skips_of: native.length },
-    routed: new Set(native.filter((game) => mine.has(game))),
+    routed: new Set(native.filter((game) => mine.has(game) && !rerouted.has(game))),
     spool: join(dir, "spool"),
     writers: input.writers,
     ...(input.sheet_build === undefined ? {} : { sheet_build: input.sheet_build }),
     audit: { digest: audit.digest, seat, ...(everything ? {} : { game: sampled }) },
     keep_digests: true,
   });
-  const entries = await playGames(input, seam.native, native.length);
+  const { seam, entries } = await withoutWrongLists(input, async (rerouted) => {
+    if (input.priors_dir !== undefined) rmSync(input.priors_dir, { recursive: true, force: true });
+    const made = seamWithout(rerouted);
+    return { seam: made, entries: await playGames(input, made.native, native.length) };
+  });
+  const records = input.refused_games?.() ?? [];
+  if (records.length > 0) mkdirSync(join(dir, REFUSED_GAMES));
+  for (const file of records) copyFileSync(file, join(dir, REFUSED_GAMES, basename(file)));
   writeShardFile(join(dir, SEATS), (seam.seen.written?.games ?? []).map(({ plan_index, seats }) => ({ game: plan_index, seats: seats ?? [] })));
   if (input.priors_dir !== undefined) takePriors(input.priors_dir, join(dir, PRIORS));
   writeShardFile(
@@ -242,6 +256,24 @@ async function play(input: NativeShareInput, asked: NativeOrder, own: Awaited<Re
   const plan = planGeneration(config, generation, poolShape(pool));
   const replay = await shadow(input, own, asked, plan.filter(({ game }) => mine.has(game)), entities);
   return { games: outcomes(entries), ...counts, ...replay };
+}
+
+/** Plays the share, again and again without the games in which the native engine offered a wrong list: those are Showdown's. */
+async function withoutWrongLists<T>({ dir, order, backend }: NativeShareInput, run: (rerouted: ReadonlySet<number>) => Promise<T>): Promise<T> {
+  const rerouted = new Set<number>();
+  for (;;) {
+    try {
+      return await run(rerouted);
+    } catch (error) {
+      if (!(error instanceof RerouteError)) throw error;
+      // A share alone may use up the generation's cap, not more; the gatherer counts all of them together.
+      if (rerouted.size + error.games.size + error.skipped > skipCap(order.games)) throw new WaveSkipCapError("the share skipped games and sent games with a wrong list to Showdown: together more than the generation's cap allows");
+      for (const game of error.games) rerouted.add(game);
+      backend.forget();
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(join(dir, "episodes"), { recursive: true });
+    }
+  }
 }
 
 function takePriors(from: string, to: string): void {

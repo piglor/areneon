@@ -86,10 +86,13 @@ A reader looks at one record alone.
 | `tensor-digests.jsonl` | `tensor-digests/1` | The recorded digests of the native games, so that more of them can be audited later. |
 | `written-seats.jsonl` | `written-seats/1` | The native games' seats as their writers kept them: each decision's request and policy, and the counts of the opponent sheet. |
 | `shadow-evidence.jsonl` | `shadow-evidence/1` | Each replayed game's comparison: counts by entity, the first difference, and the replay with forced draws. |
+| `refused-games/<name>.json` | `refused-game/1` | The record of each game with a wrong list or a refused choice, when there is one (see `native-loop.md`). |
 | `rescore-priors/` | `native-priors/1` (kind `report`) | The probabilities the host answered with for a sample of the decisions, when it leaves them. |
 | `features/` | `play-rows/1` (kind `report`) | The rows the seats played with, for a run that reads candidate features or an opponent sheet. |
 
 It returns the lists of games, the audit counts and the shadow comparison, with the forced replay of each differing game. It decides nothing about the generation. The cap on skipped games is counted over the whole plan, so a share stops only when its own skips already exceed the generation's cap.
+
+When the native engine offered a wrong list of switches in a game, the share is played again without it and Showdown plays the game. The record in `refused-games/` says so. Such a game is not audited and not replayed for the shadow, also when the order lists it as a shadow game.
 
 `nativeShareManifest` in `share-manifest-writer.ts` makes the manifest of a finished share, and `playEnvironment` reads its environment from `inference-env.json`. It refuses a machine whose processor or GPU libraries are not known or whose row-invariance check did not pass. The number of workers and of cards is left out: units that differ in them play for the same run.
 
@@ -135,6 +138,7 @@ Settled there, over all games of the generation:
 
 - the plan (each game once, with its seed) and the training stream in plan order;
 - the cap on skipped games, for all games and for the native ones;
+- the cap on skipped games and games sent to Showdown for a wrong list, counted together;
 - the least number of audited decisions: what the shares' samples lack is audited from the recorded digests;
 - the sample of damage rows compared with the pinned probe, and the sample scored again at batch 1;
 - the shadow: its sample is drawn after play, as in one process. When a sampled game was forfeited or skipped, another takes its place; if no share replayed that one, the source has it replayed (`replayShadowGames`). The report is joined from the shares' evidence, so a difference gives the same revised ledger for any number of shares.
@@ -165,5 +169,6 @@ Not written there: the generation's `inference-env.json`, and the time spent on 
 | `tensor-digests/1` | One native game per line: the digest recorded for each decision. |
 | `written-seats/1` | One native game per line: what its writers kept of each seat. |
 | `shadow-evidence/1` | A header line, then one replayed game per line. |
+| `refused-game/1` | The record of one refused game. It must be of this run, generation, attempt and engine and of a native game of the share, otherwise the share is refused (`refused-game-foreign`). |
 
 With `differing`, `checkShare` hands back a share whose shadow found a difference, for the gatherer to decide. What only the whole generation can show is not checked here.

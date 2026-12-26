@@ -213,8 +213,17 @@ def test_a_move_to_showdown_is_said_with_the_hosts_own_words(
     assert said[at + 1] == "the service ended"
 
 
+@pytest.mark.parametrize(
+    ("comparison", "words"),
+    [
+        ("tensor_digest", "tensor digest"),
+        ("sheet_block_hash", "opponent sheet hash"),
+        ("offered_list", "native engine's list of choices"),
+        ("another", "comparison another"),
+    ],
+)
 def test_a_move_to_showdown_names_the_decision_that_differed(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], comparison: str, words: str
 ) -> None:
     class Halted(NativePlayer):
         def play(self, request: PlayRequest) -> None:
@@ -227,7 +236,7 @@ def test_a_move_to_showdown_names_the_decision_that_differed(
             summary["audit_failures"] = [
                 {
                     "attempt": 1,
-                    "comparison": "sheet_block_hash",
+                    "comparison": comparison,
                     "plan_index": 7,
                     "player": "p2",
                     "request_seqs": [4, 6],
@@ -239,8 +248,30 @@ def test_a_move_to_showdown_names_the_decision_that_differed(
     said = [line for line in capsys.readouterr().err.splitlines() if line]
     at = next(i for i, line in enumerate(said) if "the run plays on Showdown" in line)
     assert said[at + 1] == (
-        "generation 1, attempt 1: the opponent sheet hash of game 7, p2, differs at requests 4, 6"
+        f"generation 1, attempt 1: the {words} of game 7, p2, differs at requests 4, 6"
     )
+
+
+def test_each_kept_record_of_a_refused_game_is_said_after_the_commit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Refusing(NativePlayer):
+        def play(self, request: PlayRequest) -> None:
+            super().play(request)
+            for game, attempt, cause in ((12, 1, "refused_choice"), (7, 2, "candidate_list")):
+                at = [{"player": "p2", "turn": 8, "request_seq": 10}]
+                record = {"cause": cause, "attempt": attempt, "game": game, "at": at}
+                folder = request.out_dir / layout.REFUSED_GAMES
+                folder.mkdir(exist_ok=True)
+                (folder / f"game-{game}-ab.json").write_text(json.dumps(record))
+
+    loop(tmp_path / "run", Refusing()).run(1)
+    said = [line for line in capsys.readouterr().err.splitlines() if "ALERT" in line]
+    where = "p2, turn 8, request 10: kept as refused-games/game-"
+    assert said == [
+        f"ALERT native play: refused_choice in generation 1, attempt 1, game 12, {where}12-ab.json",
+        f"ALERT native play: candidate_list in generation 1, attempt 2, game 7, {where}7-ab.json",
+    ]
 
 
 def test_the_routed_id_is_a_valid_policy_id_other_than_the_pairs() -> None:
