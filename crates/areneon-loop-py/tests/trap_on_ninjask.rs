@@ -311,6 +311,20 @@ fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declin
         benched.own[2] = mega("blaze");
         benched.own[2].fainted = true;
         assert!(probe.shows(&benched, &candidate).is_some());
+        // A Mega that traces the candidate's ability and shows that very ability is judged: Showdown's scenario traces it back.
+        let mut again = input(own("snorlax", "Snorlax", "", "thickfat"));
+        again.own[1] = mega("shadowtag");
+        again
+            .own
+            .push(own("clefable", "Clefable", "", "magicguard"));
+        (again.indices, again.observed) = (vec![0, 1], vec![TrapLevel::No; 2]);
+        assert_eq!(
+            probe.shows(&again, &candidate),
+            Some(vec![TrapLevel::Trapped, TrapLevel::No])
+        );
+        // The same Mega holding another ability than the candidate's is not.
+        again.own[1] = mega("thickfat");
+        assert_eq!(probe.shows(&again, &candidate), None);
         // The control: an ability the start leaves alone is judged.
         let plain = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
         assert!(probe.shows(&plain, &candidate).is_some());
