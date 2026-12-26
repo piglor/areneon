@@ -63,6 +63,7 @@ def read_budget(root: Path) -> dict[str, Any]:
 
 
 def write_elsewhere(root: Path, hours: float) -> None:
+    (root / ELSEWHERE).parent.mkdir(parents=True, exist_ok=True)
     (root / ELSEWHERE).write_text(json.dumps({"hours": hours}) + "\n", encoding="utf-8")
 
 
@@ -107,10 +108,13 @@ def _came_from_elsewhere(root: Path, declared: Mapping[str, Any]) -> str | None:
 
 def _alone(declared: Mapping[str, Any], key: str, runs: Path) -> None:
     first, alone = declared["order"]["first"], declared["order"]["alone_up_to"]
-    if key == first:
+    # A run with generations began when the first allowed it, perhaps on another machine.
+    if key == first or run_status.newest(runs / key) > 0:
         return
     if run_status.newest(runs / first) < alone:
-        raise OverBudget(f"{first} plays alone up to generation {alone}: start no other run before")
+        raise OverBudget(
+            f"{first} plays alone up to generation {alone}: start no other run before. If it was played on another machine, pull it here first"
+        )
     if (runs / f"{first}.watch/stop.json").exists():
         raise OverBudget(f"{first} has an open stop: deal with it before another run starts")
 

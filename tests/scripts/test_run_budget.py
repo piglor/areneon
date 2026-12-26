@@ -164,6 +164,17 @@ def test_the_first_run_is_alone_up_to_its_generation(root: Path, generation: int
         started(root, OTHER)
 
 
+def test_a_later_run_goes_on_on_a_machine_that_never_had_the_first(root: Path) -> None:
+    played(root, OTHER, 5, used_seconds=3600)
+    rb.write_elsewhere(root, 50.0)
+    assert "at most 29.0 h more" in started(root, OTHER)[0]
+
+
+def test_the_hours_can_be_written_down_before_the_inputs_are_there(tmp_path: Path) -> None:
+    rb.write_elsewhere(tmp_path, 50.0)
+    assert json.loads((tmp_path / rb.ELSEWHERE).read_text()) == {"hours": 50.0}
+
+
 def test_no_other_run_starts_beside_an_open_stop_of_the_first(root: Path) -> None:
     played(root, FIRST, 12)
     stop = write(root / run_status.RUNS / f"{FIRST}.watch/stop.json", {"cause": "collapse"})
