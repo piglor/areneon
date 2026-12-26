@@ -368,7 +368,7 @@ class _Reducer:
         gender = str(pokemon_set["gender"])
         return PokemonState(
             own=True,
-            name=str(pokemon_set["name"]) or str(pokemon_set["species"]),
+            name=str(pokemon_set["name"]) or self.vocab.ident_name(species),
             base_species=self.vocab.base_species(species),
             species=species,
             level=int(pokemon_set["level"]),

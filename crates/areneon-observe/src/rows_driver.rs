@@ -78,6 +78,14 @@ pub fn engine_data_file() -> Result<String, RowsError> {
 pub fn names_file() -> Result<String, RowsError> {
     crate::active::fixture_file("assumed-set-names.json").map_err(RowsError::Data)
 }
+
+/// The cosmetic formes of the active format that the engine data has no row for (forme id to its base species' row id).
+///
+/// # Errors
+/// The active regulation record is malformed.
+pub fn cosmetic_forms_file() -> Result<String, RowsError> {
+    crate::active::fixture_file("cosmetic-forms.json").map_err(RowsError::Data)
+}
 /// The terrain ids of the engine (the world facts' data).
 pub const TERRAINS_FILE: &str = "fixtures/native-observation/world-facts/data.json";
 /// The reviewed assumption record (its `hp_rounding`).
@@ -424,6 +432,25 @@ impl RowsEnv {
             let id = string_of(&entry["id"], "a species id")?;
             let base = string_of(&entry["base_species"], "a base species")?;
             bases.insert(id, names.get(&base).cloned().unwrap_or(base));
+        }
+        // A cosmetic forme is a row of its base species: the engine data has none for it.
+        let forms = read_json(root, &cosmetic_forms_file()?)?;
+        let forms = forms["forms"]
+            .as_object()
+            .ok_or_else(|| RowsError::Data("the cosmetic forms are not an object".to_owned()))?;
+        for (form, row) in forms {
+            let base = row
+                .as_str()
+                .and_then(|row| bases.get(row))
+                .cloned()
+                .ok_or_else(|| {
+                    RowsError::Data("a cosmetic forme has no base species row".to_owned())
+                })?;
+            if bases.insert(form.clone(), base).is_some() {
+                return Err(RowsError::Data(
+                    "a cosmetic forme is a species of the engine data".to_owned(),
+                ));
+            }
         }
         let mut items = HashMap::new();
         let item_names = read_json(root, &names_file()?)?;
@@ -2111,6 +2138,27 @@ mod tests {
     fn env() -> RowsEnv {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         RowsEnv::load(&root).unwrap()
+    }
+
+    #[test]
+    fn a_cosmetic_forme_has_the_base_species_name_the_engine_prints() {
+        let env = env();
+        assert_eq!(
+            env.bases.get("florgesblue").map(String::as_str),
+            Some("Florges")
+        );
+        assert_eq!(
+            env.bases.get("furfroulareine").map(String::as_str),
+            Some("Furfrou")
+        );
+        assert_eq!(
+            env.bases.get("alcremiesaltedcream").map(String::as_str),
+            Some("Alcremie")
+        );
+        assert_eq!(
+            env.bases.get("florges").map(String::as_str),
+            Some("Florges")
+        );
     }
 
     #[test]
