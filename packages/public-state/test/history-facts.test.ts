@@ -84,7 +84,7 @@ const code = (fn: () => unknown): string => {
 
 describe("identity and input", () => {
   it("has a format id and a file hash of its own, and leaves the reader's and the world facts' bytes alone", () => {
-    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/6");
+    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/7");
     expect(historyFactsSha256()).toBe(createHash("sha256").update(readFileSync(HISTORY_FACTS_PATH)).digest("hex"));
     expect(historyFactsSha256()).not.toBe(readerSha256());
     expect(historyFactsSha256()).not.toBe(worldFactsSha256());
@@ -101,7 +101,7 @@ describe("identity and input", () => {
     // facts come from `HistoryFactsData`. `stall` is the engine's condition id of the Baton Pass / Shed Tail copy table,
     // `recoil` and `confusion` are the `[from]` wire tokens of the engine's own damage sources, `slot` a wire word, `}` a fragment of the error-message template.
     const accepted = new Set([
-      "history-facts/6", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
+      "history-facts/7", "ability: ", "weaken", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
       "historyfactserror", "|", "|split", "|split|", "unsettled", "ok", "failed",
       "unknown", "none", "", "request", "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "replace", "swap", "win", "tie",
       "-damage", "-heal", "-boost", "-unboost", "-status", "-start", "-sidestart", "-fieldstart", "-weather", "-singleturn",
@@ -504,6 +504,26 @@ describe("stat changes this turn", () => {
   });
 });
 
+describe("a hit of 0 damage", () => {
+  const hit = (at: string, before: string[], after: string): string[] => [...HEAD, ...TURN(1), ...before, "|move|p1b: Beta|Tackle|" + at, `|-damage|${at}|${after}`];
+
+  it("a Pokemon at its last point of health that keeps it was hit, not hurt", () => {
+    const own = run(hit("p1a: Alpha", ["|-damage|p1a: Alpha|1/150|[from] psn"], "1/150").concat(TURN(2), "|move|p1b: Beta|Tackle|p1a: Alpha", "|-damage|p1a: Alpha|1/150 psn"));
+    expect(mon(own, "own", "a")).toMatchObject({ hurt_this_turn: false, times_attacked: 2, attackers_this_turn: ["own:b"] });
+    const other = run([...hit("p2a: Gamma", ["|-sethp|p2a: Gamma|1/100|[from] move: Pain Split"], "1/100")]);
+    expect(mon(other, "opponent", "a").hurt_this_turn).toBe(false);
+  });
+
+  it("any other damage line hurts, the first one that leaves one point too", () => {
+    expect(mon(run(hit("p2a: Gamma", [], "1/100")), "opponent", "a").hurt_this_turn).toBe(true);
+    expect(mon(run(hit("p2a: Gamma", ["|-damage|p2a: Gamma|1/100|[from] psn", "|-heal|p2a: Gamma|50/100"], "1/100")), "opponent", "a").hurt_this_turn).toBe(true);
+    expect(mon(run(hit("p2a: Gamma", ["|-heal|p2a: Gamma|11/100"], "11/100")), "opponent", "a").hurt_this_turn).toBe(true);
+    // it entered at one point, and one that was hurt earlier in the turn stays hurt
+    expect(mon(run(hit("p2a: Gamma", ["|switch|p2a: Gamma|Gamma, L50|1/100 brn"], "1/100 brn")), "opponent", "a").hurt_this_turn).toBe(false);
+    expect(mon(run(hit("p2a: Gamma", ["|-damage|p2a: Gamma|1/100|[from] psn"], "1/100")), "opponent", "a").hurt_this_turn).toBe(true);
+  });
+});
+
 describe("berries and the last item", () => {
   const roster = (lines: string[], side: "own" | "opponent" = "own", name = "Alpha") => run([...HEAD, ...TURN(1), ...lines])[side].roster[name];
 
@@ -520,26 +540,72 @@ describe("berries and the last item", () => {
     expect(roster(["|-enditem|p1a: Alpha|Leftovers|[from] move: Knock Off|[of] p2a: Gamma"])).toEqual({ ate_berry: false, last_item: null });
     expect(roster(["|-enditem|p1a: Alpha|Oran Berry|[from] stealeat|[move] Bug Bite|[of] p2a: Gamma"], "opponent", "Gamma")).toEqual({ ate_berry: true, last_item: null });
     expect(roster(["|-enditem|p1a: Alpha|Oran Berry|[from] stealeat|[move] Bug Bite|[of] p3a: Nobody"])).toEqual({ ate_berry: false, last_item: null });
-    const thrown = ["|move|p1a: Alpha|Fling|p2a: Gamma", "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"];
+    const thrown = ["|move|p1a: Alpha|Fling|p2a: Gamma", "|-damage|p2a: Gamma|90/100", "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"];
     expect(roster(thrown)).toEqual({ ate_berry: false, last_item: "oranberry" });
     expect(roster(thrown, "opponent", "Gamma")).toEqual({ ate_berry: true, last_item: null });
-    expect(roster(["|move|p1a: Alpha|Fling|p2a: Gamma", "|-enditem|p1a: Alpha|Leppa Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
+    expect(roster(["|move|p1a: Alpha|Fling|p2a: Gamma", "|-damage|p2a: Gamma|90/100", "|-enditem|p1a: Alpha|Leppa Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
     expect(roster(["|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
     expect(roster(["|move|p1a: Alpha|Fling|p2: Fainted", "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
   });
 
   it("a berry thrown at a Substitute or at a target that is missed is not eaten, whichever line comes first", () => {
     const fling = "|move|p1a: Alpha|Fling|p2a: Gamma";
+    const hit = "|-damage|p2a: Gamma|90/100";
     const berry = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling";
     const absorbed = "|-activate|p2a: Gamma|move: Substitute|[damage]";
     const protectedBy = "|-activate|p2a: Gamma|move: Protect";
-    for (const lines of [[fling, absorbed, berry], [fling, berry, absorbed], [fling, protectedBy, berry], [fling, berry, protectedBy], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, berry, "|-immune|p2a: Gamma"]]) {
+    for (const lines of [[fling, absorbed, berry], [fling, hit, berry, absorbed], [fling, "|-end|p2a: Gamma|Substitute", berry], [fling, protectedBy, berry], [fling, hit, berry, protectedBy], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, hit, berry, "|-immune|p2a: Gamma"]]) {
       expect(roster(lines, "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
       expect(roster(lines)).toEqual({ ate_berry: false, last_item: "oranberry" });
     }
     // a Pokemon that had eaten one before keeps that, and the next throw that lands is eaten
     expect(roster([`|-enditem|p2a: Gamma|Oran Berry|[eat]`, fling, absorbed, berry], "opponent", "Gamma")?.ate_berry).toBe(true);
-    expect(roster([fling, berry, "|", "|move|p1b: Beta|Tackle|p2a: Gamma", "|-miss|p1b: Beta|p2a: Gamma"], "opponent", "Gamma")?.ate_berry).toBe(true);
+    expect(roster([fling, hit, berry, "|", "|move|p1b: Beta|Tackle|p2a: Gamma", "|-miss|p1b: Beta|p2a: Gamma"], "opponent", "Gamma")?.ate_berry).toBe(true);
+  });
+
+  it("a berry thrown at an ally whose ability stops the throw is not eaten: the throw did no damage", () => {
+    const thrown = ["|move|p1a: Alpha|Fling|p1b: Beta", "|-activate|p1b: Beta|ability: Telepathy", "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"];
+    expect(roster(thrown, "own", "Beta")).toEqual({ ate_berry: false, last_item: null });
+    expect(roster(thrown)).toEqual({ ate_berry: false, last_item: "oranberry" });
+  });
+
+  it("a berry eaten again (Cud Chew) is eaten, but it is not the last item", () => {
+    const eat = "|-enditem|p1a: Alpha|Oran Berry|[eat]";
+    const again = ["|-activate|p1a: Alpha|ability: Cud Chew", eat];
+    const back = "|-item|p1a: Alpha|Oran Berry|[from] move: Recycle";
+    const knocked = [eat, back, "|-enditem|p1a: Alpha|Oran Berry|[from] move: Knock Off|[of] p2a: Gamma"];
+    const sitrus = "|-enditem|p1a: Alpha|Sitrus Berry|[eat]";
+    const last = (...lines: string[]) => roster(lines)?.last_item;
+    expect(roster([...knocked, ...again])).toEqual({ ate_berry: true, last_item: null });
+    expect(last(eat, "|-item|p2a: Gamma|Oran Berry|[from] ability: Pickup", ...again)).toBe(UNSETTLED);
+    // it holds another item, which stays: only that one's end is its end
+    const stolen = "|-item|p1a: Alpha|Sitrus Berry|[from] move: Thief|[of] p2a: Gamma";
+    expect(last(...knocked, stolen, ...again)).toBe(null);
+    expect(last(...knocked, stolen, ...again, sitrus)).toBe("sitrusberry");
+    // it holds the same berry: that one, or the one of before?
+    expect(last(eat, back, ...again)).toBe(UNSETTLED);
+    expect(last(eat, back, ...again, eat)).toBe("oranberry");
+    // an ability that only makes the berry stronger shows itself the same way
+    expect(last("|-activate|p1a: Alpha|ability: Ripen", eat)).toBe("oranberry");
+    expect(last(eat, "|-activate|p1b: Beta|ability: Ripen", sitrus)).toBe("sitrusberry");
+    // the berry before was another Pokemon's, and what it holds itself is not known
+    expect(last("|-enditem|p2a: Gamma|Oran Berry|[from] stealeat|[move] Bug Bite|[of] p1a: Alpha", ...again)).toBe(UNSETTLED);
+  });
+
+  it("an item that comes before the last line of the one it replaces is not taken for gone", () => {
+    const [ripen, weaken] = ["|-activate|p1a: Alpha|ability: Ripen", "|-enditem|p1a: Alpha|Kebia Berry|[weaken]"];
+    const eat = "|-enditem|p1a: Alpha|Kebia Berry|[eat]";
+    const given = (item: string, to = "p1a: Alpha"): string => `|-activate|p1b: Beta|ability: Symbiosis|${item}|[of] ${to}`;
+    const last = (...lines: string[]) => roster(lines)?.last_item;
+    expect(last(eat, given("Lum Berry"), weaken, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe("lumberry");
+    expect(last(eat, given("Lum Berry"), weaken, ripen, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe(UNSETTLED);
+    // given to another Pokemon: it still holds nothing; two abilities that change places hand over no item
+    expect(last(eat, "|-item|p1a: Alpha|Kebia Berry|[from] move: Recycle", "|-enditem|p1a: Alpha|Kebia Berry|[from] move: Knock Off", given("Lum Berry", "p2a: Gamma"), "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha", ripen, eat)).toBe(null);
+    // an item that is used before the line that hands it over, and replaced before it too
+    expect(last("|-enditem|p1a: Alpha|White Herb", given("Kebia Berry"), "|-item|p1a: Alpha|White Herb|[from] move: Trick", ripen, eat)).toBe("kebiaberry");
+    // an item taken and taken back; the line of an item stolen and used before says nothing of the one it was given
+    const back = ["|-enditem|p1a: Alpha|Lum Berry|[silent]|[from] move: Thief", "|-item|p2a: Gamma|Lum Berry|[from] move: Thief|[of] p1a: Alpha", "|-item|p1a: Alpha|Lum Berry|[from] ability: Pickpocket|[of] p2a: Gamma"];
+    expect(last(...back, "|-enditem|p1a: Alpha|White Herb", ripen, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe(UNSETTLED);
   });
 
   it("Recycle and Harvest give the item back (the last item is cleared); Pickup takes an unnamed Pokemon's", () => {
