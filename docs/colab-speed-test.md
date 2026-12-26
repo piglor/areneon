@@ -161,7 +161,7 @@ meanwhile, and check afterwards that it is disconnected.
   extra run has its own), and how this machine differs from the one it was made for. A difference is a warning.
 - `native_timers`: seconds per native generation of the audit's digests and of building the played sheet blocks again. That
   is only a part of what the opponent's sheet costs; this test does not measure the full cost.
-- `native_phases`: the mean seconds and GPU use of each phase of a warm native generation: `start`, `pool_load`, the games
+- `native_phases`: the mean seconds, GPU use and, where it was noted, processor use (`cpu_percent`) of each phase of a warm native generation: `start`, `pool_load`, the games
   (`wave`, and in it `waiting_for_slowest_worker`, the time after the first worker was done), `writing`, `stream`,
   `audit_floor`, `rescore` and `shadow` (the check against Showdown), and the shorter ones beside them: `setup`, `reload` (the
   service takes the new weights and checks them), `served_weights`, `read_standing`, `standing`, `start_helpers`, `plan`,
