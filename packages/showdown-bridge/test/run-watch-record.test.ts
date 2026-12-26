@@ -16,6 +16,7 @@ const MESSAGES: Record<string, string> = {
   "result-after-the-last-match": RESULTS,
   "first-with-previous": "record 0 names no record before it",
   "later-without-previous": "record 0 names no record before it",
+  "file-of-no-accepted-stop": "only a record that accepts a stop names its file",
   "stop-after-the-record": "a stop cannot have used more seconds",
 };
 
@@ -28,7 +29,7 @@ describe("the RunWatchRecord reader", () => {
       expect(record).not.toBe(raw);
       const text = new TextDecoder().decode(runWatchRecordBytes(record));
       expect(JSON.parse(text)).toEqual(raw);
-      expect(text.startsWith('{"calibrated":')).toBe(true);
+      expect(text).toMatch(/^\{"(accepted_stop_sha256|calibrated)":/);
     }
   });
 
@@ -51,9 +52,9 @@ describe("the whole set of a run's watch records", async () => {
   const refused = Object.entries(sets).filter(([, set]) => set.refused !== null);
 
   it("gives the newest record of a set that holds together", async () => {
-    expect(read.map(([name]) => name)).toEqual(["none", "goes-on-after-an-accepted-stop", "stopped", "accepted-and-another-stop"]);
+    expect(read.map(([name]) => name)).toEqual(["none", "goes-on-after-an-accepted-stop", "stopped", "accepted-and-another-stop", "accepted-with-its-file"]);
     const newest = await Promise.all(read.map(([, set]) => readRunWatchRecords(set.records, set.known)));
-    expect(newest.map((record) => [record?.sequence, record?.stop?.cause])).toEqual([[undefined, undefined], [3, undefined], [2, "plateau"], [2, "disk"]]);
+    expect(newest.map((record) => [record?.sequence, record?.stop?.cause])).toEqual([[undefined, undefined], [3, undefined], [2, "plateau"], [2, "disk"], [2, undefined]]);
   });
 
   it.each(refused)("refuses one with %s, so that no stop and no hours are forgotten", async (_, set) => {

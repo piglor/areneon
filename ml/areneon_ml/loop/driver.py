@@ -958,7 +958,7 @@ class Loop:
 
     def _say_on_showdown(self, summary: dict[str, Any]) -> None:
         """A generation that moved the run to Showdown says so, with the native host's own words
-        when it was the host that failed."""
+        when it was the host that failed, and the decision when an audited one differed."""
         moved = any(
             event["kind"] == "mode" and event["backend_mode"] == "showdown"
             for event in summary["events"]
@@ -967,6 +967,15 @@ class Loop:
         if found is None:
             return
         words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
+        for seen in summary.get("audit_failures", []):
+            what = (
+                "tensor digest" if seen["comparison"] == "tensor_digest" else "opponent sheet hash"
+            )
+            requests = ", ".join(str(seq) for seq in seen["request_seqs"][:10])
+            words += (
+                f"\ngeneration {found.generation}, attempt {seen['attempt']}: the {what} of game "
+                f"{seen['plan_index']}, {seen['player']}, differs at requests {requests}"
+            )
         sys.stderr.write(f"areneon loop: WARNING: {found.text()}{words}\n")
         sys.stderr.flush()
 

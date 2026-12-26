@@ -280,7 +280,9 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     expect(whole.ran.summary.sheet_blocks).toEqual({ decisions: floor?.eligible, recomputed: floor?.eligible, ms: expect.any(Number) });
     expect(Number.isInteger(whole.ran.summary.sheet_blocks?.ms)).toBe(true);
     // And there the wrong digest in game 3 is found.
-    expect((await play("floor-digest", "digest", { mode: "sampled", stride: 2 })).ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
+    const { summary } = (await play("floor-digest", "digest", { mode: "sampled", stride: 2 })).ran;
+    expect(summary.attempts[0]).toMatchObject({ canary_failed: true });
+    expect(summary.audit_failures).toEqual([{ attempt: 1, comparison: "tensor_digest", plan_index: 3, player: expect.any(String), request_seqs: [expect.any(Number)] }]);
   }, 1_200_000);
 
   it.each([["one decision's digest covers another block, full audit", "digest", undefined], ["one block is not the played one, sampled audit", "sheet", sampled], ["one decision names no block, sampled audit", "no-hash", sampled]] as const)(
@@ -289,6 +291,8 @@ describe("a native generation of a pair that reads the opponent sheet, half open
       const { ran } = await play(`tampered-${tamper}`, tamper, mode);
       expect(ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
       expect(ran.summary.native.native_games).toBe(0);
+      const comparison = tamper === "digest" ? "tensor_digest" : "sheet_block_hash";
+      expect(ran.summary.audit_failures).toEqual([{ attempt: 1, comparison, plan_index: 3, player: expect.any(String), request_seqs: [expect.any(Number)] }]);
     },
     1_200_000,
   );

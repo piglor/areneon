@@ -32,6 +32,7 @@ import {
   type GenerationOptions,
   type GenerationResult,
   type NativeAttemptResult,
+  type AuditDifference,
   NativeAuditError,
   type NativeWriterOptions,
   planGeneration,
@@ -140,6 +141,9 @@ export interface HostFailureSeen {
   attempt: number;
   message: string;
 }
+/** An attempt that a recomputed input ended: which comparison, game, seat and decisions. */
+export type AuditFailureSeen = { attempt: number } & AuditDifference;
+
 export interface NativeSummary {
   committed_attempt: number;
   attempts: AttemptRecord[];
@@ -167,6 +171,8 @@ export interface NativeSummary {
   rescore: RescoreSeen | null;
   /** The attempts whose native host crashed, hung or answered something invalid, with its own words; absent when none did. */
   host_failures?: HostFailureSeen[];
+  /** The attempts that ended because a decision's recomputed input differs from the played one: the first seat found, by its place in the plan; absent when none did. */
+  audit_failures?: AuditFailureSeen[];
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
   shadow: { attempt: number; battles: number; steps: number; reference_limit: number; count_mismatches: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
@@ -249,6 +255,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   let early: { attempt: number; answer: Promise<Settled<ShadowReport | null>> } | undefined;
   let settleEnded = (): void => undefined;
   const hostFailures: HostFailureSeen[] = [];
+  const auditFailures: AuditFailureSeen[] = [];
   const ports: GenerationPorts = {
     now: input.now,
     async play({ attempt, standing }): Promise<AttemptPlay> {
@@ -316,7 +323,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
-        if (error instanceof NativeAuditError) return { ...attemptPlay([]), canary_failed: true };
+        if (error instanceof NativeAuditError) {
+          auditFailures.push({ attempt, ...error.seen });
+          return { ...attemptPlay([]), canary_failed: true };
+        }
         // The host crashed, hung or answered something invalid: nothing of the attempt is kept, and it is played again on Showdown (a `mode` event says so).
         if (isHostFailure(error)) {
           hostFailures.push({ attempt, message: error.message });
@@ -458,6 +468,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       probe_rows: rowsSeen,
       rescore: kept.rescore,
       ...(hostFailures.length === 0 ? {} : { host_failures: hostFailures }),
+      ...(auditFailures.length === 0 ? {} : { audit_failures: auditFailures }),
     },
   };
 }
