@@ -89,6 +89,9 @@ class _Entry:
     ate: str | None = None
     ability: str | None = None
     borrowed: bool = False
+    # The ability it gave up last, and in which action: its effect may still be shown after the line
+    # that replaced it.
+    gave: tuple[int, str | None] | None = None
     evolved: bool = False
     form: str | None = None  # the Mega form's ability
     species: str | None = None
@@ -198,7 +201,11 @@ class HeldFacts:
         if change.do == "borrows":
             if not entry.borrowed and change.replaced is not None:
                 self._change_ability(entry, _Change("shows", change.replaced))
+            given_up = entry.ability if change.replaced is None else change.replaced
+            entry.gave = (change.action, given_up)
             entry.borrowed = True
+        elif entry.borrowed and entry.gave == (change.action, change.value):
+            return
         entry.ability = change.value
         if entry.borrowed:
             return
