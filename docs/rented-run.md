@@ -66,6 +66,20 @@ a GPU with 24 GB or more.
   { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
   ```
 
+  The runs start with the settings of `config/experiments/start-settings-l4-v1.json`, which is for one L4. For another card add
+  `--start-settings FILE`. The trial's result names them, and the experiment is then declared with the same ones.
+
+- [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
+  that is thrown away, with `scripts/learner_memory_check.py`:
+
+  ```bash
+  .venv/bin/python -m scripts.trial memory 2>&1 | tee .tmp/trial/memory.log | tail -n 1
+  ```
+
+  `enough room`: go on. `NOT ENOUGH ROOM`: do not start the trial with these settings; `prepare` it with others. The check
+  has no time limit of its own: end it with Ctrl-C when it has run for an hour. After another
+  `prepare`, runs that have already begun do not count: `start` and `result` refuse them and say what to move away.
+
 - [ ] Start the first run, and look at the first lines. `refused` means that nothing runs. A run ends by itself after two hours, a
   small one after one:
 
@@ -119,7 +133,7 @@ a GPU with 24 GB or more.
 - [ ] Ask what the whole experiment would cost here, in the size and with the number of seeds that are declared for it
   in the owner's private limits file. **That file is not in the repository**: copy it to the machine by hand, to
   `.tmp/ops/e1-budget.json` in the checkout. Without it, or with a malformed one, no trial is judged and no run of the experiment starts.
-  `scripts/run_budget.py` describes its fields. 12 hours for setup, final matches and the campaign are added, which is a guess:
+  `scripts/run_budget.py` describes its fields. Do not publish the logs of these runs: hours beside shares allow an estimate of the limits. 12 hours for setup, final matches and the campaign are added, which is a guess, and the hours this machine has run:
 
   ```bash
   .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
@@ -128,7 +142,8 @@ a GPU with 24 GB or more.
   `verdict` is `go` when the cost is no more than the sum above which the owner is asked again, and the hours no more than the
   experiment may take; the exit code is then 0. `hours` and `cost` count every run of every seed. The result names neither limit. For another number of
   seeds add `--seeds 1`. `"estimated": true` marks a size with another number of games than the trial played: its
-  time is calculated from the two it played. `machine` says how long this machine has run: those hours count too. The
+  time is calculated from the two it played. `machine` says how long this machine has run. If the experiment will use a
+  machine with another price, give that one with `--price` and this one's with `--trial-price`. The
   price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12` (the names are in
   `config/run-host/prices.json`, each with the day it was read). For another size add it, as in `--size 1536x40`.
 - [ ] **[owner]** After `stop` nothing goes on before you have decided again.
@@ -258,7 +273,9 @@ bucket until you decide.
   `.tmp/inputs/<run_key>/dataset`, and the hashes that move with the code (64 zeros by hand) filled in with
   `node packages/team-dataset/scripts/run-config-sources.ts --config <config> > <run_key>.json`; and one limits file per run
   (`docs/run-watchdog.md`).
-- [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
+- [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run. For the sheet
+  experiment they stand in `declaration.json` as `start_settings`: every start takes them from there, and one with other settings
+  is refused.
 - [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
 - [ ] The two sets of evaluation teams, one for each pair of runs, need nothing from you: the machine makes them itself in
   step 8, from `config/evaluation/sheet-policy-teams.json`. That file is at `COMMIT`, and the runs train on the dataset it
@@ -280,6 +297,8 @@ bucket until you decide.
     --generations <GENERATIONS> --limits limits-<run_key>.json --declaration declaration.json \
     -- --native-play <name> --learner-micro-batch 64
   ```
+
+  For a run of the sheet experiment leave out what comes after `--`, and the `--` too: the start takes it from the declaration.
 
 ## 3. Rent and set up
 
@@ -359,8 +378,9 @@ bucket until you decide.
   goes on from generation 12, and the other runs follow. If `watchdog.log` has an alarm of the collapse check at generation 12, start the
   others only when generation 13 is judged. **Look only at the safety stops then: play no match and compare no
   strength**, for the rule of the experiment allows one look, at the end. `start_run` refuses every other run before the first
-  has generation 12, and while the first has a stop that was not accepted.
-- [ ] For the sheet experiment: the private limits file is on the machine, the same one the declaration was written with. Each start prints which share of the budget is used and what the run may still take, and is
+  has generation 12, and holds every run back while another one has a stop that was not accepted.
+- [ ] For the sheet experiment: **play all its runs on one machine, or on one after the other, never on two at the same time.** Two
+  machines do not see each other's hours or stops. The private limits file is on the machine, the same one the declaration was written with. Each start prints which share of the budget is used and what the run may still take, and is
   refused when that does not fit. **Every hour counts from the setup of the machine on**, also when nothing plays. The hours of the
   trial's machine are in `declaration.json`. **On a further machine, for example after a Spot machine was taken away, write
   down first how long all machines before it ran**, from the provider's bill, the trial's too:
@@ -382,7 +402,8 @@ bucket until you decide.
   nohup setsid "${START[@]}" > ".tmp/start-$RUN.log" 2>&1 &
   ```
 
-  `--native-play` names a settings file of `config/native-play/`, which makes the native games fast. One made for another
+  **For a run of the sheet experiment leave out `--native-play <name>` and `--learner-micro-batch 64`**: `start_run` takes both kinds of
+  setting from the declaration and refuses others. For any other run, `--native-play` names a settings file of `config/native-play/`, which makes the native games fast. One made for another
   machine can be used; the run then warns that its speed was not measured here. `--learner-micro-batch` is 64 beside the
   inference service of a native run; 256 only where the memory check showed that it fits. On an L4 give `--learner-profile config/learner/colab-l4-shared-v1.json` in its place, after the
   memory check of `docs/training-run.md` ("The learner's settings in one file"). What you choose stays the same for the whole
