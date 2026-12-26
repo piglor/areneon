@@ -490,6 +490,12 @@ class NodePlayer:
             *self._starts(),
         ]
 
+    def reload(self, generation: int, preview: str, battle: str) -> None:
+        """Ask the run's play session, if one is up, to make its service ready for the next
+        generation (``PlaySession.reload``)."""
+        if self.slot.session is not None:
+            self.slot.session.reload(generation, preview, battle)
+
     def close(self) -> None:
         """End the run's play session, if one was started (the driver calls it when the run
         ends, by an error or by a signal). Safe to call again."""

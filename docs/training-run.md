@@ -1595,6 +1595,12 @@ a resume included, is the full one.
   `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
   process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
   The memory guard counts it.
+- **The start check of the next pair, early (`--early-start-check`).** Before each generation the inference service loads the
+  new pair and checks it. With this flag it does so while the generation that made the pair is still written and committed.
+  The next games still wait for that commit and for a passed check. When the check fails, the finished generation is
+  committed first and the run then stops, as without the flag. It needs `--native-workers`, and is refused with
+  `--per-generation-process` or `--native-units` above 1. It is off by default, because nobody has measured yet what it
+  saves: in the file `ARENEON_PHASE_LOG` names, `reload_ahead` is the whole check and `reload` what the next generation still waited for it.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
