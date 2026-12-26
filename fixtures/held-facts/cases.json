@@ -1677,6 +1677,108 @@
    ]
   },
   {
+   "id": "fling-that-fails",
+   "says": "A Fling with nothing to throw never ends an item: the end of the turn is read again.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|86/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2b: Slowbro|Fling||[still]",
+      "|-fail|p2b: Slowbro"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "own_moves": [
+        "fling"
+       ]
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|",
+      "|-heal|p2a: Snorlax|92/100|[from] item: Leftovers",
+      "|upkeep"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "own_moves": [
+        "fling"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fling-still-on-its-way",
+   "says": "A line of the thrown item before its end says nothing, and the end of the turn is read again.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|86/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Fling|p2a: Snorlax",
+      "|-damage|p2a: Snorlax|70/100",
+      "|-activate|p2a: Snorlax|item: Leppa Berry|Crunch|[consumed]"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-enditem|p1a: Persian|Leppa Berry|[from] move: Fling",
+      "|",
+      "|-heal|p2b: Slowbro|100/100|[from] item: Leftovers",
+      "|upkeep"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "thrown-berry-eaten-again",
    "says": "Cud Chew eats a thrown berry again: the own item is not touched.",
    "player": "p1",

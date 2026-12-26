@@ -19,6 +19,7 @@
 //   - An effect line (`[from] item: X`, `item: X`): the Pokemon holds X, unless X is the item it has just used up, or a berry it ate
 //     that it did not hold (another Pokemon's by Bug Bite or Pluck, or one eaten again): the engine prints the effect after the item is gone.
 //     An effect line while a thrown item is on its way (from the Fling until its `-enditem`) may be that item's, so it says nothing.
+//     A Fling that fails has no `-enditem`: the wait ends with the next action or with the blank line before the end of the turn.
 //   - Cud Chew's `-enditem` names a berry eaten before, not one that is held.
 //   - An item can act before the line that says it was handed over: `-enditem` (used up at once) or `-item` (it shows itself), then `-item`.
 //     It is then the one received, not the own one. Where the lines allow both, item and own item are unknown. This holds for each item that
@@ -441,6 +442,8 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
       action += 1;
       flying = kind === "move" && toId(args[1] ?? "") === "fling";
     }
+    // The blank line before the end of the turn: a Fling that failed has thrown nothing.
+    if (kind === "") flying = false;
     switch (kind) {
       case "switch":
       case "drag":

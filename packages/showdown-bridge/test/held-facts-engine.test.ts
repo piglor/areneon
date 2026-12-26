@@ -121,6 +121,15 @@ describe("held facts against the engine", () => {
     for (const [what, count] of Object.entries(known)) expect(count, what).toBeGreaterThan(20);
   });
 
+  it.each<[who: string, turn: [string, string]]>([
+    ["foe", ["move 1, move 1 2", "move 1 1, move 1"]],
+    ["player", ["move 1, move 2", "move 1 1, move 2 2"]],
+  ])("know an item that shows itself at the end of a turn in which a Fling of the %s failed", (_, turn) => {
+    const { faults, facts, refused } = play(["", [idle("Snorlax", "Thick Fat", "Leftovers"), set("Shuckle", "Sturdy", ["Fling", "Protect"])], [set("Persian", "Limber", ["Scratch"]), set("Shuckle", "Sturdy", ["Protect", "Fling"])], [turn]]);
+    expect([refused, faults]).toEqual([[], []]);
+    expect(facts.find((one) => one.name === "Snorlax")).toMatchObject({ item: "leftovers", item_known: true, own_item: "leftovers" });
+  });
+
   it("see a planted fault", () => {
     const { facts, side } = play(SCENES.find(([name]) => name.startsWith("Mummy: foe hits our holder")) as Scene);
     const planted = facts.map((one) => (one.name === "Snorlax" ? { ...one, ability: "thickfat", ability_borrowed: false, own_ability: "mummy", own_moves: ["protect"], item: "leftovers", item_known: true, position: "b" } : one));

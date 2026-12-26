@@ -486,6 +486,8 @@ class HeldFacts:
         kind = parts[1] if len(parts) > 1 else ""
         if kind == "split":
             raise HeldFactsError("held-facts: a |split| marker holds the other player's half")
+        if kind == "":  # before the end of the turn: a Fling that failed has thrown nothing
+            self._flying = False
         if not (kind.startswith("-") or kind in _KINDS):
             return
         line = _Line(kind, parts[2:])

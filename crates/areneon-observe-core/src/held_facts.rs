@@ -905,6 +905,10 @@ impl<'a> HeldFacts<'a> {
                 format_args!("held-facts: a |split| marker holds the other player's half"),
             );
         }
+        // The blank line before the end of the turn: a Fling that failed has thrown nothing.
+        if line.kind.is_empty() {
+            self.flying = false;
+        }
         let begins = ACTIONS.contains(&line.kind);
         if !(begins || line.kind.starts_with('-') || KINDS.contains(&line.kind)) {
             return Ok(());
