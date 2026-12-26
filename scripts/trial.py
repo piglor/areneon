@@ -27,13 +27,21 @@ import json
 import math
 import os
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from areneon_contracts.backend_admission import read_backend_admission_lines_hashed
 
-from scripts import learning_rate_pilot, native_profile, run_host, run_status, start_run
+from scripts import (
+    learning_rate_pilot,
+    native_profile,
+    run_budget,
+    run_host,
+    run_status,
+    start_run,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = "config/training/colab-speed-test-inputs.json"
@@ -52,8 +60,6 @@ TIMED = 2
 MAX_MOVES = 9
 #: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
 NATIVE_PLAY, MICRO_BATCH = "colab-l4-v4", 256
-#: The sizes that are open: games of a generation, generations of each run.
-SIZES = ((768, 40), (2304, 40), (768, 120))
 
 
 class Refused(Exception):
@@ -276,6 +282,21 @@ def size(text: str) -> tuple[int, int]:
     return games, generations
 
 
+def cost(
+    runs: Mapping[str, Any],
+    games: int,
+    generations: int,
+    *,
+    seeds: int,
+    on_top: float,
+    price: float,
+) -> tuple[float, float]:
+    """The hours and the USD of the whole experiment: a run of either kind for each seed, and the hours on top."""
+    each = sum(generation_seconds(runs, kind, games) for kind in KINDS)
+    hours = seeds * generations * each / 3600 + on_top
+    return hours, hours * price
+
+
 def result(
     root: Path,
     runs: Path,
@@ -283,41 +304,39 @@ def result(
     price: float,
     sizes: Sequence[tuple[int, int]],
     extra_hours: float,
-    money: float | None = None,
+    seeds: int,
+    money: float,
+    limits: run_budget.Budget,
 ) -> dict[str, Any]:
     """What the experiment would cost in each size, at the speed the trial had on this machine."""
     timed = {key: second_generation(runs / key) for key in RUNS}
     rate = learned_at(root, runs)
     found: list[dict[str, Any]] = []
     for games, generations in sizes:
-        seconds = sum(generation_seconds(timed, kind, games) for kind in KINDS)
-        hours = generations * seconds / 3600  # one seed: a run of either kind
-        cost = (hours + extra_hours) * price
+        hours, usd = cost(timed, games, generations, seeds=seeds, on_top=extra_hours, price=price)
         found.append(
             {
                 "size": f"{games}x{generations}",
                 # The trial did not play this number of games: calculated from the two it played.
                 "estimated": all(run["games"] != games for run in timed.values()),
-                "hours_of_the_runs": round(hours, 1),
-                "cost": round(cost, 2),
-                "second_seed_adds": round(hours * price, 2),
+                "hours": round(hours, 1),
+                "cost": round(usd, 2),
+                "verdict": "go" if usd <= money and hours <= limits.hours else "stop",
             }
-            | (
-                {}
-                if money is None
-                else {
-                    "verdict": "go" if cost <= money else "stop",
-                    "verdict_with_two_seeds": "go" if cost + hours * price <= money else "stop",
-                }
-            )
         )
-    limit = {} if money is None else {"money": money}
+    here = run_status.machine(root, run_status.boot_time())
     return {
         "learning_rate": rate,
         "runs": timed,
         "price": price,
         "hours_on_top": extra_hours,
-        **limit,
+        "seeds": seeds,
+        # By which limits it was judged. They are private, and this result is not.
+        "limits_hash": limits.hash,
+        # Its hours count towards the experiment's.
+        "machine": None
+        if here is None
+        else {"id": here.id, "hours": round((time.time() - here.since) / 3600, 2)},
         "sizes": found,
     }
 
@@ -363,9 +382,16 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     begin.add_argument("--learner-micro-batch", type=_count, default=MICRO_BATCH)
     last = commands.add_parser("result", help="what the experiment would cost")
     last.add_argument("--price", type=run_status.price, default="", help=run_status.PRICE_HELP)
-    last.add_argument("--money", type=_positive, help="the most it may cost; without it no verdict")
     last.add_argument(
-        "--size", type=size, action="append", help="GAMESxGENERATIONS in place of the three"
+        "--money",
+        type=_positive,
+        help="the most it may cost; without it the sum above which the owner is asked again",
+    )
+    last.add_argument(
+        "--seeds", type=_count, help="of the experiment; without it those of its budget"
+    )
+    last.add_argument(
+        "--size", type=size, action="append", help="GAMESxGENERATIONS in place of the declared size"
     )
     last.add_argument("--extra-hours", type=_positive, default=12, help="set-up, matches, campaign")
     last.add_argument("--runs", type=Path, default=Path(".tmp/runs"))
@@ -385,19 +411,22 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
             for path in paths:
                 print(path.relative_to(root))
             return 0
+        budget = run_budget.read_budget(root)
         found = result(
             root,
             root / args.runs,
             price=args.price,
-            money=args.money,
-            sizes=args.size or SIZES,
+            money=args.money or budget.ask_above_usd,
+            limits=budget,
+            seeds=args.seeds or budget.seeds,
+            sizes=args.size or [(budget.games, budget.generations)],
             extra_hours=args.extra_hours,
         )
-    except (Refused, run_host.Refused, native_profile.Refused) as exc:
+    except (Refused, run_budget.OverBudget, run_host.Refused, native_profile.Refused) as exc:
         print(f"trial: refused: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(found, indent=1))
-    verdicts = [one.get("verdict", "go") for one in found["sizes"]]
+    verdicts = [one["verdict"] for one in found["sizes"]]
     return 0 if "go" in verdicts else 1
 
 

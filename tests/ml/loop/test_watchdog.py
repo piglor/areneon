@@ -514,6 +514,26 @@ def test_a_stop_says_the_command_that_accepts_it(tmp_path: Path) -> None:
     assert "the command" in said[2]
 
 
+def test_the_watchdog_says_once_when_the_budget_is_nearly_used_and_once_when_it_is(
+    tmp_path: Path,
+) -> None:
+    words = {"since_unix": 0, "before_hours": 10, "hours": 20, "warn_permille": 900}
+    found, said = watch(tmp_path, FakeChild(), budget=words)
+    for hours, count in ((7.9, 0), (8.1, 1), (9, 1), (10.1, 2), (15, 2)):
+        found.tell_budget(hours * 3600)
+        assert len(said) == count
+    assert "WARNING: BUDGET: 90% used. " in said[0]
+    assert "THE BUDGET IS USED UP" in said[1]
+    assert all("nothing here ends the rental" in line for line in said)
+
+
+def test_a_run_with_a_budget_reports_it_in_the_log(host: Path) -> None:
+    budget = {"since_unix": 0, "before_hours": 0, "hours": 1, "warn_permille": 900}
+    environ = {"PATH": os.environ["PATH"], watchdog.BUDGET: json.dumps(budget)}
+    assert start(host, "--forfeit-at", "0", environ=environ) == 0
+    assert watched(host)[0].count("THE BUDGET IS USED UP") == 1
+
+
 def test_the_disk_share_is_read(tmp_path: Path) -> None:
     assert 0 <= watchdog.disk_used_permille(tmp_path) <= 1000
 
