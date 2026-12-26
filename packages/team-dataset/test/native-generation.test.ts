@@ -153,7 +153,7 @@ describe("a generation played with the native backend", () => {
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase)).toEqual(["writing", "stream", "shadow", "native_generation"]);
+    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase)).toEqual(["plan", "route", "writing", "stream", "drop_spool", "shadow", "settle", "files", "native_generation_unnamed", "native_generation"]);
     for (const name of ["generation.json", "stream.jsonl", "training-set.json"]) expect(readFileSync(join(timed, name), "utf8")).toBe(readFileSync(join(plain, name), "utf8"));
   }, 300_000);
 

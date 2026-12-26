@@ -20,6 +20,7 @@ import os
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 
 ENV = "ARENEON_PHASE_LOG"
 NS_PER_MS = 1_000_000
@@ -28,6 +29,28 @@ NS_PER_MS = 1_000_000
 def _path(env: Mapping[str, str] | None) -> str | None:
     value = (os.environ if env is None else env).get(ENV)
     return value or None
+
+
+def _clocks() -> tuple[int, int]:
+    return time.process_time_ns(), time.monotonic_ns()
+
+
+@dataclass
+class _Covered:
+    """What the phases of this process have covered so far, CPU and wall in ns: a time in which
+    one phase runs inside another counts once."""
+
+    open: set[object] = field(default_factory=set)
+    since: tuple[int, int] = (0, 0)
+    total: tuple[int, int] = (0, 0)
+
+    def until(self, now: tuple[int, int]) -> tuple[int, int]:
+        if not self.open:
+            return self.total
+        return tuple(t + n - s for t, n, s in zip(self.total, now, self.since, strict=True))  # type: ignore[return-value]
+
+
+_covered = _Covered()
 
 
 def enabled(env: Mapping[str, str] | None = None) -> bool:
@@ -62,17 +85,46 @@ def phase(process: str, name: str, env: Mapping[str, str] | None = None) -> Iter
     if _path(env) is None:
         yield
         return
-    cpu, wall = time.process_time_ns(), time.monotonic_ns()
+    began, mine = _clocks(), object()
+    if not _covered.open:
+        _covered.since = began
+    _covered.open.add(mine)
     try:
         yield
     finally:
-        record(
-            process,
-            name,
-            (time.process_time_ns() - cpu) // NS_PER_MS,
-            (time.monotonic_ns() - wall) // NS_PER_MS,
-            env,
-        )
+        now = _clocks()
+        _covered.total, _covered.since = _covered.until(now), now
+        _covered.open.discard(mine)
+        _record_ns(process, name, began, now, env)
+
+
+def _record_ns(
+    process: str,
+    name: str,
+    began: tuple[int, int],
+    now: tuple[int, int],
+    env: Mapping[str, str] | None,
+) -> None:
+    record(process, name, *((n - b) // NS_PER_MS for b, n in zip(began, now, strict=True)), env)
+
+
+@contextmanager
+def whole(process: str, name: str, env: Mapping[str, str] | None = None) -> Iterator[None]:
+    """A stretch of work that phases divide, not a phase itself. It writes two lines when it ends,
+    also when it raises: ``<name>_unnamed``, the part in which no phase ran, and ``name``, all."""
+    if _path(env) is None:
+        yield
+        return
+    began = _clocks()
+    before = _covered.until(began)
+    try:
+        yield
+    finally:
+        now = _clocks()
+        named = _covered.until(now)
+        rest = (began[0] + named[0] - before[0], began[1] + named[1] - before[1])
+        _record_ns(process, f"{name}_unnamed", rest, now, env)
+        _record_ns(process, name, began, now, env)
 
 
 def since_start_ms(stat_text: str, boot_ns: int, ticks_per_second: int) -> int:

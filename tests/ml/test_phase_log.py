@@ -74,6 +74,40 @@ def test_the_start_is_the_process_cpu_so_far_and_the_wall_time_since_it_started(
     assert lines(path)[1]["wall_ms"] == 0
 
 
+def test_a_whole_says_how_much_of_it_no_phase_covers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "phases.jsonl"
+    env = {phase_log.ENV: str(path)}
+    now = [0]
+    monkeypatch.setattr(phase_log, "_clocks", lambda: (now[0] * 500_000, now[0] * 1_000_000))
+    with phase_log.phase("loop", "before", env):  # what ran before it is not in it
+        now[0] += 5
+    with phase_log.whole("loop", "generation", env):
+        now[0] += 10
+        with phase_log.phase("loop", "play", env):
+            now[0] += 20
+            with phase_log.phase("loop", "play_session", env):  # inside another: counted once
+                now[0] += 40
+        now[0] += 6
+        with phase_log.phase("loop", "seal", env):
+            now[0] += 2
+    with pytest.raises(RuntimeError), phase_log.whole("loop", "generation", env):
+        raise RuntimeError("boom")
+    with phase_log.whole("loop", "generation", {}):  # off: nothing is written
+        pass
+    assert [(g["phase"], g["wall_ms"], g["cpu_ms"]) for g in lines(path)] == [
+        ("before", 5, 2),
+        ("play_session", 40, 20),
+        ("play", 60, 30),
+        ("seal", 2, 1),
+        ("generation_unnamed", 16, 8),
+        ("generation", 78, 39),
+        ("generation_unnamed", 0, 0),
+        ("generation", 0, 0),
+    ]
+
+
 def test_the_training_loops_phases_are_marked_and_timed_by_its_own_clock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

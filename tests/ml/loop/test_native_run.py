@@ -16,6 +16,7 @@ import pytest
 import torch
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_ml import phase_log
 from areneon_ml.loop import layout, native_run
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
 from areneon_ml.loop.driver import LearnerMemoryError
@@ -127,6 +128,21 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
         "g000001.json",
         "g000002.json",
         "host.json",
+    ]
+
+
+def test_the_phase_log_divides_each_generation_and_says_what_no_phase_covers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "phases.jsonl"
+    monkeypatch.setenv(phase_log.ENV, str(log))
+    loop(tmp_path / "run", NativePlayer()).run(1)
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [row["phase"] for row in rows if row["process"] == "loop"] == [
+        *("write", "seal", "metrics", "generation_unnamed", "generation"),
+        *("start_loaders", "play_standing", "play_session", "play_stage", "play", "load"),
+        *("train", "write", "write", "seal", "metrics", "record_native", "end_loaders"),
+        *("generation_unnamed", "generation"),
     ]
 
 

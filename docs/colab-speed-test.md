@@ -162,8 +162,12 @@ meanwhile, and check afterwards that it is disconnected.
   is only a part of what the opponent's sheet costs; this test does not measure the full cost.
 - `native_phases`: the mean seconds and GPU use of each phase of a warm native generation: `start`, `pool_load`, the games
   (`wave`, and in it `waiting_for_slowest_worker`, the time after the first worker was done), `writing`, `stream`,
-  `audit_floor`, `rescore` and `shadow` (the check against Showdown). `native_generation` is the whole play and `outside` what
-  the run took beyond it. Phases overlap, so they do not add up to the whole.
+  `audit_floor`, `rescore` and `shadow` (the check against Showdown), and the shorter ones beside them: `setup`, `reload` (the
+  service takes the new weights and checks them), `served_weights`, `read_standing`, `standing`, `start_helpers`, `plan`,
+  `route`, `rows_shadow`, `settle` (the ledger takes the shadow's answer), `drop_spool`, `files`, `close_helpers`,
+  `write_summary` and `close_workers`. `native_generation` is the play itself and `generation` everything the play process does
+  for a generation. The two with `_unnamed` are the part of each in which none of these phases ran, and `outside` is what the
+  run took beyond `generation`. Phases overlap, so they do not add up to the whole.
 - `bad_phase_lines`: lines of the phase log that could not be read. More than 0 means that a phase may be missing.
 - `learner`: the two training generations. `seconds` has each phase (`play`, `load`, `train`, `seal`, `write`) and, for the
   second one, the whole `wall` time and the `waiting` no phase covers. `audit` is the full audit of a run's first
