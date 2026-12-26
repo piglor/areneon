@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use areneon_loop::engine::Engine;
 use areneon_loop::host::{Host, HostError, RowInfo, Waited};
-use areneon_loop::record::{Forfeit, NativeGameRecord};
+use areneon_loop::record::{Forfeit, NativeGameRecord, RefusedGame};
 use areneon_loop::wave::Skip;
 
 use super::policy::{Batch, PolicyPort, PortError};
@@ -75,6 +75,8 @@ pub struct Played {
 pub struct HostPlayed {
     /// The games the host skipped, by plan index (none unless the host skips them).
     pub skipped: Vec<Skip>,
+    /// What is left of those skipped for a refused choice, by plan index.
+    pub refused_games: Vec<RefusedGame>,
     /// The games a seat forfeited to a refusal of the feature builder, in plan order.
     pub forfeits: Vec<Forfeit>,
     /// Policy rows answered.
@@ -255,6 +257,7 @@ pub fn play<E: Engine>(
         hand_over(place, host.take_records())?;
         each.push(HostPlayed {
             skipped: host.skipped(),
+            refused_games: host.refused_games(),
             forfeits: host.forfeits(),
             rows,
         });
