@@ -41,6 +41,8 @@ const HP_PERCENT: i64 = 100;
 const TYPELESS: &str = "???";
 /// The `[from]` tag of a Fling that ends no item.
 const FLING_SOURCE: &str = "move: Fling";
+/// What the engine has a Pokemon with no usable move do.
+const STRUGGLE: &str = "struggle";
 /// Roster indices a request may list.
 const LISTED: usize = 16;
 /// Move ids of one position a request may list (the history reader keeps 16 of them).
@@ -1527,6 +1529,7 @@ impl<'a> Reducer<'a> {
         mon.types = None;
         mon.temp_species = None;
         mon.ability_suppressed = false;
+        mon.called = None;
         if let Some(base) = mon.moves_base.take() {
             mon.moves_revealed = base;
         }
@@ -1842,6 +1845,7 @@ impl<'a> Reducer<'a> {
                 push(&mut mon.moves_revealed, Field::Moves, *id)?;
             }
         }
+        mon.called = shown.called;
         mon.recent = shown.recent;
         mon.active_slot = letter;
         mon.brought = Some(true);
@@ -2228,12 +2232,7 @@ impl<'a> Reducer<'a> {
         self.require_stall_outcome()?;
         self.actor = Some(Held::Live(r));
         let from = p.tag("from");
-        if from.is_none() {
-            let mon = self.mon_mut(r)?;
-            if !mon.moves_revealed.as_slice().contains(&move_id) {
-                push(&mut mon.moves_revealed, Field::Moves, move_id)?;
-            }
-        }
+        self.reveal_move(r, move_id, p)?;
         if from.is_some_and(|tag| tag != "lockedmove") {
             return Ok(());
         }
@@ -2253,6 +2252,28 @@ impl<'a> Reducer<'a> {
             self.stalling = Some(Held::Live(r));
             self.stalling_move = move_id;
             self.stalling_side = self.ref_of(p.arg(0))?.0;
+        }
+        Ok(())
+    }
+
+    /// `_reveal_move`: a move no other effect called is the Pokemon's own. A called move that goes on in the next turn (a
+    /// charge, a rampage) names its caller no more when a choice item forbids it. Such a line has no animation
+    /// (`[still]`), as the first turn of a chosen charge has: it says nothing while the last move called is the same one.
+    fn reveal_move(&mut self, r: MonRef, move_id: Id, p: &Parsed<'_>) -> Res {
+        let mon = self.mon_mut(r)?;
+        if p.tag("from").is_some() {
+            mon.called = (!mon.own).then_some(move_id);
+            return Ok(());
+        }
+        if p.tag("still").is_some() && mon.called == Some(move_id) {
+            return Ok(());
+        }
+        if move_id.as_str() != STRUGGLE {
+            // No set holds Struggle: it does not end what was called.
+            mon.called = None;
+        }
+        if !mon.moves_revealed.as_slice().contains(&move_id) {
+            push(&mut mon.moves_revealed, Field::Moves, move_id)?;
         }
         Ok(())
     }

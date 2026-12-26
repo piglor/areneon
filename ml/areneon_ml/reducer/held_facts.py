@@ -5,7 +5,7 @@ fact: read ONE player's own channel, follow items and abilities by whose the lin
 by how they came there, and say nothing of that player's own Pokemon (their request states them).
 `fixtures/held-facts/cases.json` holds the lines and the facts every implementation gives. One fact
 is not here: the moves of the set (`own_moves`) are the reducer's `moves_revealed`, which it puts
-back when a copy ends, without Struggle.
+back when a copy ends, without Struggle; it follows a called move by the same rule.
 
 The rule for doubt: a fact no line settles is unknown (``None``), never a guess. The module names no
 item, form or ability of the game beyond the protocol's own wire tokens; the abilities of the Mega
