@@ -1,0 +1,83 @@
+name: both trapping answers side by side on states of played battles, a throwaway check that is never merged
+on:
+  push:
+    branches: [spike/1598-terrain-v3]
+permissions:
+  contents: read
+env:
+  # Shard counts. The matrices below list the same shards, and the merge jobs fail if one is missing.
+  PYTHON_SHARDS: "8"
+  TS_SHARDS: "12"
+  # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-4159555f
+  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-4159555f
+jobs:
+  trap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0]
+    env:
+      DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+      DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
+        with:
+          toolchain: 1.97.1
+          components: rustfmt, clippy
+      - name: cargo registry and the engine's build directory (keyed by the fork's lock and toolchain)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tmp/ninjask/target
+          key: cargo-${{ runner.os }}-1.97.1-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-1.97.1-
+      - name: build Showdown at the pin (the formats are exported from it)
+        run: make showdown
+      - name: the dataset train-md-v1, from the release, checked before it is read
+        id: data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/dataset-download"
+          mkdir -p "$dl"
+          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-md-v1.tar.gz --pattern SHA256SUMS
+          echo "$DATASET_TARBALL_SHA256  train-md-v1.tar.gz" > "$dl/pinned.sha256"
+          (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
+          tar -tzf "$dl/train-md-v1.tar.gz" | grep -Ev '^train-md-v1/?$|^train-md-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
+          tar -tvzf "$dl/train-md-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
+          out="$RUNNER_TEMP/dataset"
+          mkdir -p "$out"
+          tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
+          [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
+          echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
+      - name: v3's decisions in the games with a wrong terrain, then the native seat's, then one planted wrong choice
+        env:
+          DATASET: ${{ steps.data.outputs.dir }}
+        run: |
+          set -euo pipefail
+          file=fixtures/loop/gen9championsvgc2026regmd/damage-aware-v3/replaced-terrain.json
+          node --max-old-space-size=6000 packages/team-dataset/scripts/zz-v3.ts "$file" 2>&1 | tee v3.txt
+          read -r d s < <(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(193+r.games.reduce((n,g)=>n+g.decisions.length,0),152+r.games.reduce((n,g)=>n+g.counts.scored_decisions,0))' "$file")
+          sed -i "s/decisions == 206 && scored == 164/decisions == $d \&\& scored == $s/" crates/areneon-loop/tests/damage_aware_observed.rs
+          grep -n "decisions == $d" crates/areneon-loop/tests/damage_aware_observed.rs
+          cargo test --release --locked -p areneon-loop --test damage_aware_observed native_seat_reproduces -- --nocapture
+          node -e 'const fs=require("fs"),r=JSON.parse(fs.readFileSync(process.argv[1]));const d=r.games[3].decisions.find(x=>x.phase==="move"&&x.choices.length>1);d.choice=d.choices.find(c=>c!==d.choice);fs.writeFileSync(process.argv[1],JSON.stringify(r))' "$file"
+          if cargo test --release --locked -p areneon-loop --test damage_aware_observed native_seat_reproduces > planted.txt 2>&1; then echo "the planted choice was not seen"; exit 1; else grep -m3 "panicked\|left:\|right:" planted.txt; fi
