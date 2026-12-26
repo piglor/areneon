@@ -1,7 +1,7 @@
-name: battles with abilities their holders cannot have, counted pair by pair, a throwaway check that is never merged
+name: battles for each weather or terrain rule under each changed view of it, a throwaway check that is never merged
 on:
   push:
-    branches: [spike/1598-mixed-again]
+    branches: [spike/1598-weather-view]
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
+        part: [0]
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -91,26 +91,35 @@ jobs:
           tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
           [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
           echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
-      - name: random battles, four processes side by side, all on the module with the fix
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-module-4159555f
+          path: .tmp/old
+          run-id: 51851683052
+          github-token: ${{ github.token }}
+      - name: the battles, four processes side by side; the last one plays on the module before the Blizzard fix and must find it
         env:
           DATASET_DIR: ${{ steps.data.outputs.dir }}
           PART: ${{ matrix.part }}
-          MAX_SECONDS: "8400"
-          SEED: mixed-2
+          MAX_SECONDS: "12600"
         run: |
           set +e -uo pipefail
+          (cd .tmp/old && sha256sum -c SHA256SUMS --quiet) || exit 1
           mkdir -p out; export PY=$(command -v python3); pids=()
           for k in 0 1 2 3; do
             export MOD="$PWD/.tmp/ninjask"; name=new-$k
-            export FORK=$(jq -r .fork_commit "$MOD/SOURCE.json"); at=$(( (PART * 4 + k) * 1000000 ))
-            node --max-old-space-size=3000 spike-aim/mixed.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1 & pids+=($!)
+            if [ "$k" = 3 ]; then export MOD="$PWD/.tmp/old/ninjask"; name=old-$k; fi
+            export FORK=$(jq -r .fork_commit "$MOD/SOURCE.json"); at=$(( (PART * 4 + k + 1) * 10000000 ))
+            node --max-old-space-size=3000 spike-aim/view.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1 & pids+=($!)
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
-          for f in out/*.log; do echo "== $f"; grep -v '^\[' "$f" | cut -c1-300; { grep '^\[' "$f" || true; } | head -n 12 | cut -c1-520; done
+          for f in out/*.log; do echo "== $f"; { grep -v '^\[' "$f" || true; } | cut -c1-300; { grep '^\[' "$f" || true; } | head -n 12 | cut -c1-520; done
+          n=$(jq -r '.diffs[]|.[2:4]|join(" ")' out/old-3.json | grep -c 'Blizzard'); echo "the old module differs with Blizzard: $n"; test "$n" -gt 0 || bad=1
+          test "$(jq -s 'all(.[]; .n > 0)' out/new-*.json)" = true || bad=1
           test "$bad" = 0 && test "$(grep -h "^END" out/new-*.log | grep -c "differences 0 ")" = "$(ls out/new-*.log | wc -l)"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mixed-${{ matrix.part }}
+          name: weather-view
           path: out
           retention-days: 14
