@@ -1,0 +1,26 @@
+// mixed.mjs FROM TO OUT: random battles in which every Pokémon holds a random swappable ability, four random moves and an item, under weather and terrain; every battle compared step by step.
+import fs from "node:fs";
+import {fileURLToPath} from "node:url";
+const R=process.env.ROOT_DIR??fileURLToPath(new URL("..",import.meta.url)),P=R+"packages/";
+const { armPoolDetail }=await import(P+"team-dataset/src/native-engine-arm-cli.ts"),DB=await import(P+"team-dataset/src/differential-battle.ts"),{nativeBattleBackend,nativeServerCommand}=await import(P+"native-engine-bridge/src/index.ts"),S=await import(P+"showdown-bridge/src/index.ts"),{compareStep}=await import(P+"differential/src/battle-compare.ts");
+const engine=S.loadEngine(),F=S.ACTIVE_FORMAT,[from,to,out]=[Number(process.argv[2]),Number(process.argv[3]),process.argv[4]],T0=Date.now(),LIM=Number(process.env.MAX_SECONDS??500)*1000;
+const pool=armPoolDetail(engine,process.env.DATASET_DIR).pool, dex=engine.sim.Dex.mod(engine.sim.Dex.formats.get(F).mod);
+const V=JSON.parse(fs.readFileSync(R+`fixtures/showdown/${F}/team-vocabulary.json`));
+const AB=[...new Set(V.roster.flatMap(r=>r.abilities))].filter(a=>a!=='imposter'&&!dex.abilities.get(a).flags.failskillswap).sort(), IT=dex.items.all().filter(x=>!x.isNonstandard&&!x.megaStone).map(x=>x.name).sort();
+const b=nativeBattleBackend(engine,{command:nativeServerCommand({repoRoot:R,python:process.env.PY,module:process.env.MOD+"/python",data:process.env.MOD+"/data",format:F,threads:1}),backend_commit:process.env.FORK,mode:"natural",judge:"all",start_ms:60000});
+engine.sim.TeamValidator.prototype.validateTeam=()=>null;
+const MV=[...new Set(V.roster.flatMap(r=>r.moves))].filter(m=>m!=="transform").sort(), SET=["raindance","sunnyday","sandstorm","snowscape","electricterrain","grassyterrain","mistyterrain","psychicterrain"], SETA=["drizzle","drought","sandstream","snowwarning","electricsurge","grassysurge","mistysurge","psychicsurge"].filter(a=>AB.includes(a));
+const FIXED=new Set(["protect","detect","spikyshield","kingsshield","banefulbunker","silktrap","burningbulwark"]); const usedPairs=new Set(), ctx=new Set();
+let n=0,steps=0,refused=0,bad=0; const diffs=[],pairs=new Set(),used=new Set(),why={};
+for(let i=from;i<to&&Date.now()-T0<LIM;i++){ const spec=structuredClone({...DB.freshSpec((process.env.SEED??"mixed-1"),pool,i,F,60),actors:undefined}); spec.actors=DB.freshSpec((process.env.SEED??"mixed-1"),pool,i,F,60).actors;
+ let s=(i*2654435761+7)>>>0; const draw=n=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return Math.floor(s/4294967296*n)};
+ for(const q of ["p1","p2"]) spec.teams[q].forEach((z,at)=>{ z.ability=dex.abilities.get(at%3===0&&draw(2)?SETA[draw(SETA.length)]:AB[draw(AB.length)]).name; used.add(z.ability); if(draw(2)===0&&!dex.items.get(z.item).megaStone) z.item=IT[draw(IT.length)];
+  const mv=new Set(); if(draw(3)===0) mv.add(SET[draw(8)]); while(mv.size<4){const m=MV[draw(MV.length)]; if(!FIXED.has(m)||draw(4)===0) mv.add(m)} z.moves=[...mv].map(m=>dex.moves.get(m).name); });
+ let tr; try{tr=await DB.traceOf(engine,spec,{})}catch(e){bad++;const k=String(e.message).slice(0,90);why[k]=(why[k]??0)+1;continue}
+ const st=b.start([{battle_id:tr.battle_id,format_id:F,seed:tr.seed,teams:tr.teams,draws:tr.steps[0].draws}])[0]; if(!st.ok){refused++;const k=JSON.stringify(st).slice(0,160);why[k]=(why[k]??0)+1;continue} n++;
+ { let W="",T=""; const at={}; const by={}; for(const q of ["p1","p2"]) for(const z of tr.teams[q]) by[q+z.species.split("-")[0]]=z.ability;
+  for(const w of tr.steps) for(const l of w.channels.p1){ const p=l.split("|"); if(p[1]==="-weather") W=p[2]==="none"?"":p[2]; else if(p[1]==="-fieldstart"&&/Terrain/.test(p[2])) T=p[2]; else if(p[1]==="-fieldend"&&/Terrain/.test(p[2])) T=""; else if(p[1]==="move"){ const id=p[2].slice(0,2)+p[2].slice(5).split("-")[0], a=by[id]; if(a){usedPairs.add(a+"|"+p[3]); if(W) ctx.add(a+"|"+p[3]+"|"+W); if(T) ctx.add(a+"|"+p[3]+"|"+T)} } } }
+ for(let k=0;k<tr.steps.length;k++){const w=tr.steps[k];let g=st.result.output;if(k){const y=b.step([{handle:st.result.handle,actions:w.actions,draws:w.draws}])[0];if(!y.ok){diffs.push([i,k,JSON.stringify(y).slice(0,200)]);break}g=y.result} steps++;
+  const d=compareStep(w,g,k,k===tr.steps.length-1,tr.outcome); if(d){const c=l=>l.filter(z=>!z.startsWith("|request|")&&!z.startsWith("|t:")),A=c(w.channels.p1),B=c(g.channels.p1),j=A.findIndex((z,x)=>z!==B[x]); diffs.push([i,k,d.kind,j<0?JSON.stringify(d).slice(0,300):A.slice(Math.max(0,j-3),j+2).join(" ~ ")+"  ## "+B.slice(j,j+2).join(" ~ ")]); if(diffs.length<=20)fs.writeFileSync(`${out}.${i}.trace.json`,JSON.stringify(tr)); break}}
+ b.release?.([st.result.handle]); if(n%2000===0)console.log(n,'battles',usedPairs.size,'pairs',diffs.length,'differences'); }
+fs.writeFileSync(out,JSON.stringify({commit:process.env.FORK,used:[...usedPairs],ctx:ctx.size,from,to,n,steps,refused,bad,why,diffs})); console.log("END battles",n,"steps",steps,"refused",refused,"unplayable",bad,"abilities",used.size,"of",AB.length,"moves",MV.length,"used pairs",usedPairs.size,"used with weather or terrain",ctx.size,"differences",diffs.length,Math.round((Date.now()-T0)/1000)+"s"); console.log(JSON.stringify(why).slice(0,600)); for(const d of diffs.slice(0,60))console.log(JSON.stringify(d).slice(0,520)); b.close(); process.exit(0)
