@@ -53,9 +53,10 @@ jobs:
           cat > "$RUNNER_TEMP/run.sh" <<EOF
           cd "$RUNNER_TEMP/runtime"
           exec sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" "\$NOTEBOOK" \
-            SMOKE_ONLY=true USE_DRIVE=false 'st.NATIVE_PROFILE="$RUNNER_TEMP/runner-profile.json"' \
-            'tu.PROFILE="$RUNNER_TEMP/runner-profile.json"' "\$@"
+            SMOKE_ONLY=true USE_DRIVE=false 'st.NATIVE_PROFILE="$RUNNER_TEMP/runner-profile.json"' "\$@"
           EOF
+          # for the steps of two units; those of the writer count name their own settings files
+          echo "UNITS=tu.PROFILE=\"$RUNNER_TEMP/runner-profile.json\"" >> "$GITHUB_ENV"
       - name: every step is played and the three questions are answered, with the regimes batched together
         run: |
           set -euo pipefail
@@ -66,7 +67,7 @@ jobs:
             "    if not {\"episodes\", \"work\"} & set(name.parts) and tu.WEIGHTS not in name.parts[0]:\n",
             "        (HERE / \"records\" / name).parent.mkdir(parents=True, exist_ok=True)\n",
             "        (HERE / \"records\" / name).write_bytes(kept.read_bytes())\n"]}] + .[7:])' "$NOTEBOOK" > "$RUNNER_TEMP/keeping.ipynb"
-          NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee first.log
+          NOTEBOOK="$RUNNER_TEMP/keeping.ipynb" bash "$RUNNER_TEMP/run.sh" "$UNITS" 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
           jq -e '.smoke and .finished and .regimes == "together" and .without_result == {} and (has("stopped_by") | not)' first.json
           jq -e '.second_unit.pairs >= 1 and .fixed_part.sizes == [24, 48, 96]' first.json
@@ -92,7 +93,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo rm -r "$RUNNER_TEMP/runtime/two-units-smoke"
-          bash "$RUNNER_TEMP/run.sh" 'REGIMES="apart"' > second.log 2>&1 &
+          bash "$RUNNER_TEMP/run.sh" "$UNITS" 'REGIMES="apart"' > second.log 2>&1 &
           run=$!
           while ! grep -q '^pair-2: started as process' second.log; do [ -e "/proc/$run" ] || { cat second.log; exit 1; }; sleep 1; done
           sleep 5
@@ -115,7 +116,7 @@ jobs:
             "for a_step in session.declared[\"steps\"].values():\n",
             "    a_step[\"expected_minutes\"] = 0.01\n"]}] + .[5:])' "$NOTEBOOK" > "$RUNNER_TEMP/cut-off.ipynb"
           jq -e '.cells[4].source | join("") | contains("session.make_weights()")' "$RUNNER_TEMP/cut-off.ipynb"
-          NOTEBOOK="$RUNNER_TEMP/cut-off.ipynb" bash "$RUNNER_TEMP/run.sh" 2>&1 | tee third.log
+          NOTEBOOK="$RUNNER_TEMP/cut-off.ipynb" bash "$RUNNER_TEMP/run.sh" "$UNITS" 2>&1 | tee third.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' third.log | tail -1 > third.json
           jq -e '.steps == {} and .without_result.single.void == "cut off at the time limit"' third.json
           jq -e '.without_result | del(.single) | length == 3 and all(.[]; .void == "left out: it would pass the time limit")' third.json
