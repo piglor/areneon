@@ -37,7 +37,7 @@ use crate::refusal::Refusal;
 use crate::view::View;
 
 /// The format of the derivation, as the reference states it.
-pub const FORMAT: &str = "history-facts/6";
+pub const FORMAT: &str = "history-facts/7";
 /// The longest Pokemon name (nickname) kept; 18 UTF-16 units are at most 54 bytes.
 pub const NAME_BYTES: usize = 64;
 /// The longest id (move, item, volatile) kept.
@@ -58,6 +58,8 @@ pub const TAGS: usize = 8;
 pub const GUARDS: usize = 8;
 /// How many volatile starts one run of lines between action boundaries keeps (a move that removes volatiles copies at most four).
 const FRESH: usize = 32;
+/// A shown health at its lowest step above fainting.
+const LOWEST: &str = "1/";
 
 pub(crate) type Name = FixedStr<NAME_BYTES>;
 pub(crate) type Id = FixedStr<ID_BYTES>;
@@ -520,6 +522,8 @@ struct Occupant {
     /// The hits the action's move made on this Pokemon so far (a Substitute's included) and whether the latest dealt number damage.
     hit_count: u32,
     hurt: bool,
+    /// Its health was last shown at the lowest step (`1/...`).
+    lowest: bool,
     /// Attackers this turn: `3 * own + letter`, so that the numeric order is the reference's string order.
     attackers: FixedVec<u8, 6>,
     attackers_unsettled: bool,
@@ -556,6 +560,8 @@ struct RosterEntry {
     unknown: bool,
     /// The `times_attacked` a fainted Pokemon keeps until it is revived.
     attacked: u32,
+    /// It is known to hold nothing.
+    bare: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -930,6 +936,9 @@ impl<'a> HistoryReader<'a> {
             }
             "-hitcount" => self.hit_count(line)?,
             "-damage" => self.damage(line),
+            "-heal" | "-sethp" => {
+                self.shown(line);
+            }
             "-boost" => self.stat(line, true),
             "-unboost" => self.stat(line, false),
             // The engine prints `-setboost` only from its boost step, after a boost that went through (Belly Drum, Anger Point): the stat was raised.
@@ -1185,6 +1194,7 @@ impl<'a> HistoryReader<'a> {
             hit_base: 0,
             hit_count: 0,
             hurt: false,
+            lowest: line.arg(2).is_some_and(|h| h.starts_with(LOWEST)),
             attackers: FixedVec::new(),
             attackers_unsettled: false,
             result: Outcome::None,
@@ -1222,6 +1232,7 @@ impl<'a> HistoryReader<'a> {
                 last_item: Id::new(),
                 unknown: false,
                 attacked: 0,
+                bare: false,
             };
             if let Some(side) = self.sides.get_mut(reference.side) {
                 side.roster.push(Field::Roster, entry)?;
@@ -1307,6 +1318,7 @@ impl<'a> HistoryReader<'a> {
             last_item: Id::new(),
             unknown: true,
             attacked: 0,
+            bare: false,
         };
         match self.roster_index(reference.side, reference.name) {
             Some(at) => {
@@ -1521,6 +1533,16 @@ impl<'a> HistoryReader<'a> {
         action.other = true;
     }
 
+    /// The health a line shows for a Pokemon; whether it was and still is at its lowest step.
+    fn shown(&mut self, line: &Parsed<'_>) -> bool {
+        let lowest = line.arg(1).is_some_and(|h| h.starts_with(LOWEST));
+        let Some((side, letter)) = self.at(line.arg(0)) else {
+            return false;
+        };
+        self.occupant_mut(side, letter)
+            .is_some_and(|o| core::mem::replace(&mut o.lowest, lowest) && lowest)
+    }
+
     fn damage(&mut self, line: &Parsed<'_>) {
         let Some((side, letter)) = self.at(line.arg(0)) else {
             return;
@@ -1538,7 +1560,9 @@ impl<'a> HistoryReader<'a> {
                 o.result = Outcome::Failed;
             }
         }
-        if !direct {
+        // Its last point of health that it keeps: the damage was 0, which hurts nothing.
+        let kept = self.shown(line);
+        if !direct && !kept {
             if let Some(o) = self.occupant_mut(side, letter) {
                 o.hurt = true;
             }
@@ -1714,7 +1738,10 @@ impl<'a> HistoryReader<'a> {
         if eaten {
             if let Some(entry) = self.roster_mut(reference.side, reference.name) {
                 entry.ate = true;
-                entry.last_item = item;
+                // One that holds nothing eats a berry again (Cud Chew): not its last item.
+                if !entry.bare {
+                    entry.last_item = item;
+                }
             }
         } else if from.is_some_and(|f| listed(self.data.steal_eat_tags, f)) {
             if let Some(eater) = line.tag("of").and_then(ident) {
@@ -1740,9 +1767,16 @@ impl<'a> HistoryReader<'a> {
                 if let (Some(_), false, Some((tside, tletter))) = (from, gem, target) {
                     if listed(self.data.eaten_berries, item.as_str()) {
                         let name = self.occupant(tside, tletter).map(|o| o.name);
-                        // It is eaten when the throw lands (the target's `onHit`): a Substitute's absorbing or a miss, before or after this
-                        // line, takes it back.
-                        let open = self.action.is_some_and(|a| !a.absorbed && a.misses == 0);
+                        // It is eaten when the throw lands (the target's `onHit`), after its damage: a Substitute's absorbing or a miss,
+                        // before or after this line, takes it back.
+                        let open = self.action.is_some_and(|a| {
+                            !a.absorbed
+                                && a.misses == 0
+                                && a.targets
+                                    .iter()
+                                    .take(a.target_count)
+                                    .any(|hit| *hit == (tside, tletter))
+                        });
                         if let (Some(name), true) = (name, open) {
                             if let Some(entry) = self.roster_mut(tside, name.as_str()) {
                                 let was = entry.ate;
@@ -1756,10 +1790,14 @@ impl<'a> HistoryReader<'a> {
                 }
             }
         }
+        if let Some(entry) = self.roster_mut(reference.side, reference.name) {
+            entry.bare = true;
+        }
         Ok(())
     }
 
     fn item(&mut self, line: &Parsed<'_>) -> Res {
+        self.holds(line.arg(0));
         let Some(from) = line.tag("from") else {
             return Ok(());
         };
@@ -1853,7 +1891,20 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
+    /// The Pokemon a line names may hold an item again.
+    fn holds(&mut self, text: Option<&str>) {
+        if let Some(named) = text.and_then(ident) {
+            if let Some(entry) = self.roster_mut(named.side, named.name) {
+                entry.bare = false;
+            }
+        }
+    }
+
     fn activate(&mut self, line: &Parsed<'_>) -> Res {
+        // An ability that hands its holder's item to the `[of]` Pokemon names the item, and no `-item` line follows (Symbiosis).
+        if line.arg(2).is_some() {
+            self.holds(line.tag("of"));
+        }
         if line.tag("damage").is_some() {
             // A Substitute took the hit: nothing the move's `onHit` does reaches the target (a thrown berry is not eaten).
             if let Some(a) = self.action.as_mut() {
@@ -3130,6 +3181,7 @@ mod tests {
         thrown.eaten_berries = &["oranberry"];
         let fling = "|move|p1a: A|Fling|p2a: B";
         let berry = "|-enditem|p1a: A|Oran Berry|[from] move: Fling";
+        let hit = "|-damage|p2a: B|90/100";
         let absorbed = "|-activate|p2a: B|move: Substitute|[damage]";
         let ate = |extra: &[&'static str]| -> bool {
             let facts: serde_json::Value =
@@ -3138,13 +3190,24 @@ mod tests {
                 .as_bool()
                 .unwrap()
         };
-        assert!(ate(&[fling, berry]));
+        assert!(ate(&[fling, hit, berry]));
+        // an ability that stops the throw still ends the item: no damage, not eaten
+        assert!(!ate(&[
+            fling,
+            "|-activate|p2a: B|ability: Telepathy",
+            berry
+        ]));
         assert!(!ate(&[fling, absorbed, berry]));
-        assert!(!ate(&[fling, berry, absorbed]));
+        assert!(!ate(&[fling, hit, berry, absorbed]));
         assert!(!ate(&[fling, "|-activate|p2a: B|move: Protect", berry]));
-        assert!(!ate(&[fling, berry, "|-activate|p2a: B|move: Protect"]));
+        assert!(!ate(&[
+            fling,
+            hit,
+            berry,
+            "|-activate|p2a: B|move: Protect"
+        ]));
         assert!(!ate(&[fling, "|-miss|p1a: A|p2a: B", berry]));
-        assert!(!ate(&[fling, berry, "|-immune|p2a: B"]));
+        assert!(!ate(&[fling, hit, berry, "|-immune|p2a: B"]));
         assert!(ate(&[
             "|-enditem|p2a: B|Oran Berry|[eat]",
             fling,
@@ -3153,11 +3216,61 @@ mod tests {
         ]));
         assert!(ate(&[
             fling,
+            hit,
             berry,
             "|",
             "|move|p1b: C|Tackle|p2a: B",
             "|-miss|p1b: C|p2a: B"
         ]));
+    }
+
+    #[test]
+    fn a_berry_eaten_again_by_a_pokemon_that_holds_nothing_is_not_the_last_item() {
+        let last = |extra: &[&'static str]| -> serde_json::Value {
+            facts_json(&with_head(extra))["own"]["roster"]["A"]["last_item"].clone()
+        };
+        let eat = "|-enditem|p1a: A|Oran Berry|[eat]";
+        let sitrus = "|-enditem|p1a: A|Sitrus Berry|[eat]";
+        let knocked = "|-enditem|p1a: A|Oran Berry|[from] move: Knock Off|[of] p2a: B";
+        assert_eq!(last(&[eat]), "oranberry");
+        assert_eq!(last(&[knocked, eat]), serde_json::Value::Null);
+        assert_eq!(last(&[eat, sitrus]), "oranberry");
+        let stolen = "|-item|p1a: A|Sitrus Berry|[from] move: Thief|[of] p2a: B";
+        assert_eq!(last(&[knocked, stolen, sitrus]), "sitrusberry");
+        let given = "|-activate|p1b: C|ability: Symbiosis|Sitrus Berry|[of] p1a: A";
+        assert_eq!(last(&[knocked, given, sitrus]), "sitrusberry");
+        let other = "|-activate|p1b: C|ability: Symbiosis|Sitrus Berry|[of] p2a: B";
+        assert_eq!(last(&[knocked, other, sitrus]), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_hit_that_leaves_the_last_point_of_health_where_it_was_does_not_hurt() {
+        let hurt = |before: &[&'static str], after: &'static str| -> serde_json::Value {
+            let mut lines = with_head(before);
+            lines.extend_from_slice(&["|move|p1a: A|Tackle|p2a: B", after]);
+            facts_json(&lines)["opponent"]["active"]["a"].clone()
+        };
+        let one = "|-damage|p2a: B|1/100";
+        let set = "|-sethp|p2a: B|1/100|[from] move: Pain Split";
+        let kept = hurt(&[set], one);
+        assert_eq!(kept["hurt_this_turn"], false);
+        assert_eq!(kept["times_attacked"], 1);
+        assert_eq!(
+            hurt(&["|switch|p2a: B|y|1/100 brn"], one)["hurt_this_turn"],
+            false
+        );
+        assert_eq!(hurt(&[], one)["hurt_this_turn"], true);
+        assert_eq!(
+            hurt(&[set, "|-heal|p2a: B|50/100"], one)["hurt_this_turn"],
+            true
+        );
+        let eleven = "|-heal|p2a: B|11/100";
+        assert_eq!(
+            hurt(&[eleven], "|-damage|p2a: B|11/100")["hurt_this_turn"],
+            true
+        );
+        // a line on an empty position shows nothing
+        assert_eq!(hurt(&["|-heal|p2c: X|1/100"], one)["hurt_this_turn"], true);
     }
 
     #[test]

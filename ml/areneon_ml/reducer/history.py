@@ -1,6 +1,6 @@
 """The history facts of the reduced state (ADR-022 erratum E-22.5.2, slice H1).
 
-The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/6`): the battle
+The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/7`): the battle
 history the pinned engine reads from fields of its own (`activeMoveActions`, `stall`'s counter,
 `timesAttacked`, `hurtThisTurn`, `attackedBy`, `moveLastTurnResult`, `statsRaisedThisTurn`,
 `ateBerry`, `lastItem`, `moveSlots[].used`, `side.totalFainted`, `battle.lastMove`, the pending
@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-HISTORY_FACTS_FORMAT = "history-facts/6"
+HISTORY_FACTS_FORMAT = "history-facts/7"
 _SMART_TARGETS = 2  # the targets a `smartTarget` move hits, one hit on each
 UNSETTLED = "unsettled"
 
@@ -35,6 +35,7 @@ _NON_ID = re.compile(r"[^a-z0-9]+")
 _DERIVED_SUFFIX = re.compile(r"(?:\d+|atk|def|spa|spd|spe)$")
 _CALLED = re.compile(r"^(move|ability|item):")
 _PREFIX = re.compile(r"^[a-z ]+: ")
+_LOWEST = "1/"  # a shown health at its lowest step above fainting
 
 _BOUNDARY = frozenset(
     {
@@ -119,6 +120,7 @@ class _Occupant:
     # The hits the action's move made on this Pokemon so far (a Substitute's hits included).
     hit_count: int = 0
     hurt: bool = False
+    lowest: bool = False  # its health was last shown at the lowest step (`1/...`)
     attackers: set[str] = field(default_factory=set)
     attackers_unsettled: bool = False
     result: str = "none"  # "ok" | "failed" | "unknown" | "none"
@@ -144,6 +146,7 @@ class _Roster:
     last_item: str = ""
     unknown: bool = False
     attacked: int = 0  # the `times_attacked` a fainted Pokemon keeps until it is revived
+    bare: bool = False  # it is known to hold nothing
 
 
 @dataclass
@@ -488,6 +491,8 @@ class HistoryTracker:
             "-hitcount": lambda line: self._hit_count(_arg(line, 0), _arg(line, 1)),
             "-immune": self._miss,
             "-damage": self._damage,
+            "-heal": self._shown,
+            "-sethp": self._shown,
             "-boost": lambda line: self._stat(line, True),
             "-unboost": lambda line: self._stat(line, False),
             # the engine prints `-setboost` only from its boost step, after a boost that went
@@ -593,7 +598,11 @@ class HistoryTracker:
         # A revived Pokemon returns with the count it fainted with; any other Pokemon was
         # reset when it left play.
         entry = side.roster.get(name)
-        occupant = _Occupant(name=name, times_attacked=0 if entry is None else entry.attacked)
+        occupant = _Occupant(
+            name=name,
+            times_attacked=0 if entry is None else entry.attacked,
+            lowest=(_arg(line, 2) or "").startswith(_LOWEST),
+        )
         if entry is not None:
             entry.attacked = 0
         origin = line.tags.get("from")
@@ -761,6 +770,12 @@ class HistoryTracker:
             action.slot = None
         action.other = True
 
+    def _shown(self, line: _Line) -> None:
+        """The health a line shows for a Pokemon."""
+        found = self._at(_arg(line, 0))
+        if found is not None:
+            found[2].lowest = (_arg(line, 1) or "").startswith(_LOWEST)
+
     def _damage(self, line: _Line) -> None:
         target = self._at(line.args[0] if line.args else None)
         if target is None:
@@ -772,7 +787,10 @@ class HistoryTracker:
         if origin == "confusion":
             target[2].move_actions += 1
             target[2].result = "failed"
-        if not direct:
+        # its last point of health that it keeps: the damage was 0, which hurts nothing
+        kept = target[2].lowest
+        self._shown(line)
+        if not direct and not (kept and target[2].lowest):
             target[2].hurt = True
         if origin is None and action is not None and not own:
             self._hit(action, target, True)
@@ -850,7 +868,9 @@ class HistoryTracker:
         if any(tag in self._eat_tags for tag in line.tags):
             if entry is not None:
                 entry.ate = True
-                entry.last_item = item
+                # one that holds nothing eats a berry again (Cud Chew): not its last item
+                if not entry.bare:
+                    entry.last_item = item
         elif origin is not None and origin in self._steal_eat:
             of = line.tags.get("of")
             eater = None if of is None else _IDENT.match(of)
@@ -873,19 +893,30 @@ class HistoryTracker:
                 roster = (
                     None if eater_occ is None else self._sides[target[0]].roster.get(eater_occ.name)
                 )
-                # it is eaten when the throw lands (the target's `onHit`): a Substitute's absorbing
-                # or a miss, before or after this line, takes it back
+                # it is eaten when the throw lands (the target's `onHit`), after its damage: a
+                # Substitute's absorbing or a miss, before or after this line, takes it back
                 action = self._action
                 if (
                     roster is not None
                     and action is not None
+                    and any(hit is eater_occ for hit in action.targets)
                     and not action.absorbed
                     and action.misses == 0
                 ):
                     action.eats.append((roster, roster.ate))
                     roster.ate = True
+        if entry is not None:
+            entry.bare = True
+
+    def _holds(self, text: str | None) -> None:
+        """The Pokemon a line names may hold an item again."""
+        match = _IDENT.match(text or "")
+        entry = None if match is None else self._sides[match[1]].roster.get(match[3])
+        if entry is not None:
+            entry.bare = False
 
     def _item(self, line: _Line) -> None:
+        self._holds(_arg(line, 0))
         origin = line.tags.get("from")
         if origin is None:
             return
@@ -932,6 +963,10 @@ class HistoryTracker:
         )
 
     def _activate(self, line: _Line) -> None:
+        # an ability that hands its holder's item to the `[of]` Pokemon names the item, and no
+        # `-item` line follows (Symbiosis)
+        if _arg(line, 2) is not None:
+            self._holds(line.tags.get("of"))
         if "damage" in line.tags:
             # A Substitute took the hit: nothing the move's `onHit` does reaches the target (a
             # thrown berry is not eaten).
