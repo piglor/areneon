@@ -68,8 +68,6 @@ HELD_FACTS_DIGESTS = {
     "harness": "8a0e5bd86d5f9dab24c13600ec3a4499ee71c898d5c5433b356d0051276e48de",
     "matchup-target-recent": "8f607b7a4a92fcccffee1867a09b2069f7b0f2144b0ecada5c0b01bdabea72e8",
     "outcome": "be59e4b97933295dc7e384da44d294546e910ab73b606e983b568497e443fb17",
-    "damage-1": "41319721e183f1041b461875987d08b4b46a29f7275da7c62311eb3f80d5e611",
-    "damage-2": "25277bcb42e934675c85f0b9598657066bace69fcd968e67d5a30a167004cf8c",
 }
 
 
