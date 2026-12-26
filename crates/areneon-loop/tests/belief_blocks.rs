@@ -124,9 +124,31 @@ impl TrapProbe for Declining {
     }
 }
 
+/// The reference: the corpus battles, then the scenes played for states the corpus does not reach (they hold their channels).
+fn reference() -> Value {
+    let mut all = read("fixtures/native-loop/belief-blocks.json");
+    let scenes = read("fixtures/native-loop/trap-scenes.json");
+    for key in ["prior", "config", "block_hash"] {
+        assert_eq!(all[key], scenes[key], "{key}");
+    }
+    let more = scenes["battles"].as_array().unwrap().clone();
+    assert!(more.len() >= 6);
+    all["battles"].as_array_mut().unwrap().extend(more);
+    all
+}
+
+/// The teams and channels of a battle of the reference.
+fn played(battle: &Value, format: &str) -> Value {
+    if battle.get("channels").is_some() {
+        return battle.clone();
+    }
+    let id = battle["id"].as_str().unwrap();
+    read(&format!("fixtures/showdown/{format}/random/{id}.json"))
+}
+
 #[test]
 fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
-    let reference = read("fixtures/native-loop/belief-blocks.json");
+    let reference = reference();
     let setup = setup(&reference);
     // One for all games, as a run has: what it holds of one game changes no block of another.
     let belief = SheetBelief::new(setup);
@@ -137,10 +159,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
     let (mut served, mut probed, mut declined, mut refused) = (0, 0, 0, 0);
     let mut declined_probe = 0;
     for battle in reference["battles"].as_array().unwrap() {
-        let file = read(&format!(
-            "fixtures/showdown/{format}/random/{}.json",
-            battle["id"].as_str().unwrap()
-        ));
+        let file = played(battle, format);
         for seat in battle["seats"].as_array().unwrap() {
             let player = seat["player"].as_str().unwrap();
             let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
@@ -155,7 +174,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                 let line = want["line"].as_u64().unwrap() as usize;
                 assert!(lines[line].starts_with(REQUEST));
                 rows.sync(&lines[..=line]).unwrap();
-                let input = rows.trap_input();
+                let input = rows.trap_input().unwrap();
                 let found = if want["trap"].is_null() {
                     assert!(input.is_none(), "{} {player} line {line}", battle["id"]);
                     declined += 1;

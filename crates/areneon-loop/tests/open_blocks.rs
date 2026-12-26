@@ -149,7 +149,7 @@ fn every_open_block_equals_the_typescript_builder_with_the_recorded_trapping_che
                     errors += 1;
                     continue;
                 }
-                let input = rows.trap_input();
+                let input = rows.trap_input().unwrap();
                 let found = if want["trap"].is_null() {
                     assert!(input.is_none(), "{at}");
                     rows.open_sheet(&belief, None)

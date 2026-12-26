@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0]
+        part: [0, 1, 2]
     env:
       DATASET_TAG: dataset-train-md-v1-4424e6a854a5
       DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
@@ -85,7 +85,7 @@ jobs:
           set -euo pipefail
           mkdir -p out && pids=()
           for k in 0 1 2 3; do
-            REF_OUT="$PWD/out/ref-$k.json" SWEEP=1 node --max-old-space-size=3500 packages/team-dataset/scripts/spike-trap-ref.ts $((PART * 4 + k)) 4 100000 900 > out/ref-$k.log 2>&1 & pids+=($!)
+            REF_OUT="$PWD/out/ref-$k.json" SWEEP=1 node --max-old-space-size=3500 packages/team-dataset/scripts/spike-trap-ref.ts $((PART * 4 + k)) 12 100000 2400 > out/ref-$k.log 2>&1 & pids+=($!)
           done
           for p in "${pids[@]}"; do wait "$p" || { tail -n 20 out/*.log; exit 1; }; done
           grep -h "^END" out/ref-*.log
@@ -98,8 +98,7 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data" ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt" CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
           one() { cp "$1" fixtures/native-loop/belief-blocks.json; cargo test --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --test trap_on_ninjask ninjask_answers -- --nocapture > "$2" 2>&1; }
           bad=0
-          for form in asis fixed; do
-            if [ "$form" = fixed ]; then cp packages/team-dataset/scripts/spike-trap-fixed.rs.txt crates/areneon-loop-ninjask/src/trap.rs; fi
+          for form in fixed; do
             for k in 0 1 2 3; do
               log=out/test-$form-$k.log
               if one out/ref-$k.json $log; then echo "$form part $k EQUAL"; else
@@ -107,7 +106,7 @@ jobs:
                 echo "$form part $k DIFFERENT: $(grep -m1 -o '[0-9]* mismatches over.*' $log)"
                 echo "  blocks that differ: $(grep -c 'the block differs' $log), not served: $(grep -c 'the block is not served' $log), observations: $(grep -c 'the observation differs' $log), answers: $(grep -c ': Showdown ' $log)"
                 grep -m12 'the block differs\|the block is not served\|the observation differs' $log | cut -c1-300
-                echo "  asked on one side only: $(grep -c 'asked where Showdown' $log)"; grep -m4 'asked where Showdown' $log | cut -c1-2500
+                echo "  asked on one side only: $(grep -c 'one side asks' $log)"; grep -m4 'one side asks' $log | cut -c1-2500
                 grep ': Showdown ' $log | sed 's/^[^:]* line [0-9]*\( (sweep)\)\? //' | sort | uniq -c | sort -rn | head -12
                 grep -q 'mismatches over' $log || tail -n 20 $log | cut -c1-300
               fi
