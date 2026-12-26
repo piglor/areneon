@@ -1,0 +1,191 @@
+"""scripts/production_run.py: a run starts only from a declaration without open values."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from areneon_ml.learner.config import read_run_config
+from areneon_ml.loop.run_limits import read_limits
+from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
+
+from scripts import learning_rate_pilot, native_profile, start_run, trial
+from scripts import production_run as pr
+from scripts import sheet_experiment as se
+from tests.scripts.test_trial import ledger_form
+
+ROOT = Path(__file__).resolve().parents[2]
+FILE = ROOT / pr.FOLDER / f"{ACTIVE_FORMAT}.v1.json"
+#: Made up for the tests: none of them is a choice for the real run.
+CHOSEN: dict[str, Any] = {
+    "arm": "sheet",
+    "games": 768,
+    "generations": 30,
+    "open_only_generations": 5,
+    "seed": 71,
+    "seconds_per_generation": 600,
+    "experiment_arm": True,
+}
+
+
+def committed() -> dict[str, Any]:
+    declared: dict[str, Any] = json.loads(FILE.read_text())
+    return declared
+
+
+def closed(**change: Any) -> dict[str, Any]:
+    ledger = str(ledger_form()[1]["admission_hash"])[:12]
+    return committed() | CHOSEN | {"ledger": ledger, "open": []} | change
+
+
+def fill(argv: Sequence[str], **_: object) -> str:
+    """The script that fills in the source hashes, without the engine."""
+    return Path(argv[-1]).read_text().replace(trial.PLACEHOLDER, "a" * 64)
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A checkout with this one's records and the declared versions."""
+    (tmp_path / "config").symlink_to(ROOT / "config")
+    found = {name: committed()[name] for name in ("encoder_format", "engine_data")}
+    monkeypatch.setattr(se, "versions", lambda *_: found)
+    return tmp_path
+
+
+def written(root: Path, declared: object) -> tuple[dict[str, Any], Path]:
+    file = root / "declaration.json"
+    file.write_text(json.dumps(declared))
+    path = pr.write(root, file, root / "out", run=fill)
+    return json.loads(path.read_text()), path
+
+
+def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: Path) -> None:
+    declared = committed()
+    empty = {name for name, value in declared.items() if value is None}
+    assert empty == set(CHOSEN) | {"ledger"}
+    assert empty <= {one["name"] for one in declared["open"]}
+    assert {one["waits_for"] for one in declared["open"]} == {"E1", "pin", "trial", "owner"}
+    with pytest.raises(pr.Refused, match="still open: arm, ledger"):
+        pr.write(root, FILE, root / "out", run=fill)
+    assert not (root / "out").exists()
+
+
+def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
+    declared = committed()
+    assert declared["learning_rate"] == "steady"
+    assert declared["minibatch_size"] == 256
+    assert declared["closed_share_ppm"] == 500_000
+    assert declared["feature_sets"] == {arm: trial.ROWS[kind] for arm, kind in se.ARMS.items()}
+    assert declared["template"] == trial.TEMPLATE
+
+
+@pytest.mark.parametrize("arm", ["sheet", "control"])
+def test_a_closed_declaration_gives_e1s_config_under_its_own_name(root: Path, arm: str) -> None:
+    config, path = written(root, closed(arm=arm))
+    read_run_config(config)
+    template = json.loads((ROOT / trial.TEMPLATE).read_text())
+    template["ppo"] |= learning_rate_pilot.rate(ROOT, "steady")
+    engines = trial.engines(ROOT, closed()["ledger"])
+    same = se.run_config(template, arm, "a", 71, games=768, engines=engines, open_only=5)
+    same["seeds"]["run_key"] = "md-production-1"
+    same["team_dataset"]["path"] = ".tmp/inputs/md-production-1/dataset"
+    assert config == json.loads(json.dumps(same).replace(trial.PLACEHOLDER, "a" * 64))
+    assert config["ppo"]["learning_rate_micro"] == 30
+    assert ("sheet_regimes" in config) == (arm == "sheet")
+    if arm == "sheet":
+        assert config["sheet_regimes"]["open_format"] == ACTIVE_OPEN_FORMAT
+    limits = read_limits(path.with_name("limits-md-production-1.json"))
+    assert limits.collapse_generations == tuple(range(1, 31))
+    assert limits.collapse_alarms_in_a_row == 2
+    assert (limits.run_key, limits.max_generations) == ("md-production-1", 30)
+
+
+def test_a_run_that_is_no_experiment_needs_a_full_ledger(root: Path) -> None:
+    # The live ledger is a provisional one, which only an experiment may use.
+    with pytest.raises(pr.Refused, match="not a valid run config"):
+        written(root, closed(experiment_arm=False))
+    assert not (root / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ({"games": None}, "still open: games"),
+        ({"open": [{"name": "stops", "waits_for": "owner", "question": "?"}]}, "open: stops"),
+        ({"format": "production-run/2"}, "not a production-run/1"),
+        ({"extra": 1}, "not a production-run/1"),
+        ({"minibatch_size": 128}, "minibatch"),
+        ({"closed_share_ppm": 1}, "closed share"),
+        ({"arm": "both"}, "arm is one of"),
+        ({"feature_sets": {"sheet": "probe-damage/1", "control": "probe-damage/1"}}, "feature"),
+        ({"learning_rate": "fast"}, "learning rate is one of"),
+        ({"encoder_format": 99}, "this checkout has"),
+        ({"open_only_generations": 30}, "open_only_generations"),
+        ({"games": 770}, "multiple of"),
+    ],
+)
+def test_a_declaration_that_is_not_whole_or_not_true_here_is_refused(
+    root: Path, change: dict[str, Any], rule: str
+) -> None:
+    with pytest.raises(pr.Refused, match=rule):
+        written(root, closed(**change))
+    assert not (root / "out").exists()
+
+
+def test_a_written_config_is_never_replaced(root: Path) -> None:
+    written(root, closed())
+    with pytest.raises(pr.Refused, match="exists already"):
+        written(root, closed())
+
+
+def test_the_command_prints_what_is_open_and_fails(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert pr.main(["open", str(FILE)], root=root) == 1
+    out = capsys.readouterr().out
+    assert "ledger (waits for the pin)" in out
+    file = root / "declaration.json"
+    file.write_text(json.dumps(closed()))
+    assert pr.main(["open", str(file)], root=root) == 0
+    assert "nothing is open" in capsys.readouterr().out
+    assert pr.main(["write", str(FILE), "--out", "out"], root=root) == 1
+    assert "refused: still open" in capsys.readouterr().err
+
+
+def test_the_command_writes(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(native_profile, "shell", fill)
+    file = root / "declaration.json"
+    file.write_text(json.dumps(closed()))
+    assert pr.main(["write", str(file), "--out", "out"], root=root) == 0
+    assert capsys.readouterr().out.strip().endswith("out/md-production-1.json")
+    assert (root / "out/md-production-1.json").is_file()
+
+
+# ---- the start ----
+
+
+def start(root: Path, config: object) -> start_run.Command:
+    path = root / "run.json"
+    path.write_text(json.dumps(config))
+    state = root / ".tmp/run-host"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "installed.json").write_text(json.dumps({"node_bin": "/n", "native": None}))
+    return start_run.command(root, path, None, [])
+
+
+def test_the_declaration_itself_is_no_run_config(root: Path) -> None:
+    for declared in (committed(), closed()):
+        with pytest.raises(start_run.Refused, match="production_run write"):
+            start(root, declared)
+
+
+def test_a_config_under_the_name_of_an_open_declaration_does_not_start(root: Path) -> None:
+    config = {"format_id": ACTIVE_FORMAT, "seeds": {"run_key": "md-production-1"}}
+    with pytest.raises(start_run.Refused, match="still open: arm, ledger"):
+        start(root, config)
+    start(root, config | {"seeds": {"run_key": "another"}})

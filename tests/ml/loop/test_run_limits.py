@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop import layout
 from areneon_ml.loop import run_limits as rl
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 LIMITS: dict[str, Any] = {
     "format": "run-limits/1",
@@ -313,3 +314,48 @@ def test_every_broken_rule_is_named_and_no_value_is_shown(start: rl.Start) -> No
         "tree_dirty",
     )
     assert "canary-value" not in str(caught.value)
+
+
+def test_no_committed_config_of_the_format_starts_at_the_rate_that_collapsed(
+    start: rl.Start,
+) -> None:
+    folder = Path(rl.__file__).resolve().parents[3] / "config/training"
+    found = [json.loads(path.read_text()) for path in sorted(folder.glob("*.json"))]
+    configs = [c for c in found if c["format_id"] == ACTIVE_FORMAT]
+    assert configs
+    for config in configs:
+        fixed = config | CONFIG | {"format_id": ACTIVE_FORMAT}
+        write(start.config, fixed)
+        rl.preflight(start)
+        for ppo in (
+            {"learning_rate_micro": 300},
+            {"learning_rate_micro": 1000},
+            {"learning_rate_schedule": {"kind": "linear", "final_micro": 300, "generations": 9}},
+        ):
+            write(start.config, fixed | {"ppo": config["ppo"] | ppo})
+            assert codes(start) == ("learning_rate_collapsed",)
+
+
+@pytest.mark.parametrize(
+    ("change", "refused"),
+    [
+        ({}, True),
+        ({"format_id": "afmt"}, False),
+        ({"model": {"d_model": 16}}, False),  # the small networks of the smokes
+        ({"ppo": {"learning_rate_micro": 150}}, False),
+        ({"ppo": {}}, True),  # nothing says what it learns at
+    ],
+)
+def test_the_collapsed_rate_is_of_one_format_and_of_full_size_networks(
+    start: rl.Start, change: dict[str, Any], refused: bool
+) -> None:
+    config = CONFIG | {
+        "format_id": ACTIVE_FORMAT,
+        "model": {"d_model": 256},
+        "ppo": {"learning_rate_micro": 300},
+    }
+    write(start.config, config | change)
+    if refused:
+        assert codes(start) == ("learning_rate_collapsed",)
+    else:
+        rl.preflight(start)
