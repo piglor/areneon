@@ -258,3 +258,16 @@ def test_nothing_is_trained_when_a_check_fails_after_the_stream_was_loaded(
     assert not layout.generation_dir(tmp_path, 1).exists()
     assert not any(path.name.startswith(".stream") for path in (tmp_path / "native").glob(".*"))
     assert not any(p.is_alive() for p in loads[-1].processes)
+
+
+def test_a_start_without_the_option_removes_the_stream_a_killed_run_left(tmp_path: Path) -> None:
+    def native(run_dir: Path) -> Loop:
+        loop = make_loop(run_dir, player=NativePlayer())
+        loop.native = NativeRun({}, {}, wave=True)
+        return loop
+
+    native(tmp_path).run(1)
+    left = tmp_path / "native" / ".stream-g000002.jsonl"
+    left.write_text("a whole generation")
+    native(tmp_path).run(1)
+    assert not left.exists()
