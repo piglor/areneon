@@ -840,7 +840,7 @@ def test_what_the_workers_did_not_have_is_read_in_the_load_phase(beside: Beside)
 def test_the_load_phase_waits_for_a_read_under_way(
     beside: Beside, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real, entered, go = early.stream_episodes, threading.Event(), threading.Event()
+    real, entered, go = stream_episodes, threading.Event(), threading.Event()
 
     def slow(*args: Any) -> Any:
         entered.set()
