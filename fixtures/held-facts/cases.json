@@ -11,8 +11,10 @@
   "item_known": false,
   "item_lost": false,
   "ability": null,
+  "ability_borrowed": false,
   "own_item": null,
-  "own_ability": null
+  "own_ability": null,
+  "own_moves": []
  },
  "cases": [
   {
@@ -1095,7 +1097,10 @@
      "foes": [
       {
        "name": "Snorlax",
-       "position": "a"
+       "position": "a",
+       "own_moves": [
+        "thief"
+       ]
       },
       {
        "name": "Slowbro",
@@ -1129,7 +1134,10 @@
        "position": "a",
        "item_known": true,
        "item_lost": true,
-       "own_item": "sitrusberry"
+       "own_item": "sitrusberry",
+       "own_moves": [
+        "thief"
+       ]
       },
       {
        "name": "Slowbro",
@@ -1161,7 +1169,10 @@
        "name": "Snorlax",
        "position": "a",
        "item": "airballoon",
-       "item_known": true
+       "item_known": true,
+       "own_moves": [
+        "thief"
+       ]
       },
       {
        "name": "Slowbro",
@@ -1196,7 +1207,10 @@
        "position": "a",
        "item": "whiteherb",
        "item_known": true,
-       "own_item": "whiteherb"
+       "own_item": "whiteherb",
+       "own_moves": [
+        "thief"
+       ]
       },
       {
        "name": "Slowbro",
@@ -1715,7 +1729,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "mummy",
-       "own_ability": "thickfat"
+       "own_ability": "thickfat",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -1743,7 +1758,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "mummy",
-       "own_ability": "thickfat"
+       "own_ability": "thickfat",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -1774,7 +1790,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "intimidate",
-       "own_ability": "thickfat"
+       "own_ability": "thickfat",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -1802,7 +1819,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "limber",
-       "own_ability": "thickfat"
+       "own_ability": "thickfat",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -1828,11 +1846,13 @@
      "foes": [
       {
        "name": "Snorlax",
-       "position": "a"
+       "position": "a",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
-       "position": "b"
+       "position": "b",
+       "ability_borrowed": true
       }
      ]
     },
@@ -1844,11 +1864,13 @@
       {
        "name": "Snorlax",
        "position": "a",
-       "ability": "intimidate"
+       "ability": "intimidate",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
-       "position": "b"
+       "position": "b",
+       "ability_borrowed": true
       }
      ]
     }
@@ -1872,12 +1894,14 @@
       {
        "name": "Snorlax",
        "position": "a",
-       "own_ability": "intimidate"
+       "own_ability": "intimidate",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
        "position": "b",
-       "ability": "intimidate"
+       "ability": "intimidate",
+       "ability_borrowed": true
       }
      ]
     }
@@ -1901,7 +1925,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "insomnia",
-       "own_ability": "thickfat"
+       "own_ability": "thickfat",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -1969,7 +1994,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "limber",
-       "own_ability": "trace"
+       "own_ability": "trace",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -1986,7 +2012,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "limber",
-       "own_ability": "trace"
+       "own_ability": "trace",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -2017,7 +2044,8 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "insomnia",
-       "own_ability": "thickfat"
+       "own_ability": "thickfat",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -2074,13 +2102,15 @@
        "name": "Snorlax",
        "position": "a",
        "ability": "limber",
-       "own_ability": "thickfat"
+       "own_ability": "thickfat",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
        "position": "b",
        "ability": "limber",
-       "own_ability": "oblivious"
+       "own_ability": "oblivious",
+       "ability_borrowed": true
       }
      ]
     }
@@ -2103,7 +2133,8 @@
       {
        "name": "Ditto",
        "position": "a",
-       "own_ability": "imposter"
+       "own_ability": "imposter",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -2120,7 +2151,8 @@
        "name": "Ditto",
        "position": "a",
        "ability": "intimidate",
-       "own_ability": "imposter"
+       "own_ability": "imposter",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -2168,13 +2200,300 @@
       {
        "name": "Ditto",
        "position": "a",
-       "ability": "oblivious"
+       "ability": "oblivious",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
        "position": "b",
        "ability": "oblivious",
        "own_ability": "oblivious"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-used",
+   "says": "A move the Pokemon chose is one of its set, named once.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Body Slam|p1a: Persian",
+      "|move|p2b: Slowbro|Protect||[still]",
+      "|move|p2a: Snorlax|Body Slam|p1b: Clefable",
+      "|move|p2a: Snorlax|Crunch|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "bodyslam",
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "own_moves": [
+        "protect"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-called",
+   "says": "A move another effect called says nothing of the set; the one that called it does.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Sleep Talk|p2a: Snorlax",
+      "|move|p2a: Snorlax|Crunch|p1a: Persian|[from] move: Sleep Talk",
+      "|move|p2b: Slowbro|Copycat|p2b: Slowbro",
+      "|move|p2b: Slowbro|Fake Out|p1a: Persian|[from] move: Copycat"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "sleeptalk"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "own_moves": [
+        "copycat"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "struggle",
+   "says": "Struggle is no move of a set.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Struggle|p1a: Persian",
+      "|-activate|p2a: Snorlax|move: Struggle"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-of-the-copied-one",
+   "says": "After Transform the moves are the copied Pokemon's, also Transform itself, and stay so when it faints.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Ditto|Ditto, L50|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-transform|p2a: Ditto|p1a: Persian|[from] ability: Imposter",
+      "|move|p2a: Ditto|Transform|p1b: Clefable",
+      "|move|p2a: Ditto|Night Slash|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "position": "a",
+       "ability_borrowed": true,
+       "own_ability": "imposter"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|faint|p2a: Ditto"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "position": "a",
+       "ability_borrowed": true,
+       "own_ability": "imposter"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-after-a-copy-ends",
+   "says": "The own moves are those used before the copy and after the Pokemon has left the field.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Transform|p1a: Persian",
+      "|-transform|p2a: Snorlax|p1a: Persian",
+      "|move|p2a: Snorlax|Night Slash|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability_borrowed": true,
+       "own_moves": [
+        "transform"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "own_moves": [
+        "transform"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic",
+       "position": "a"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|move|p2a: Snorlax|Crunch|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "transform",
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-of-a-disguised-one",
+   "says": "What the disguised Pokemon used goes to the real one; the one shown keeps what it had used itself.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Crunch|p1a: Persian",
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|move|p2a: Snorlax|Night Daze|p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "crunch",
+        "nightdaze"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|replace|p2a: Zoroark|Zoroark, L50, M"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "own_moves": [
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "own_moves": [
+        "nightdaze"
+       ]
       }
      ]
     }
@@ -2291,7 +2610,8 @@
        "ability": "mummy",
        "item": "gengarite",
        "item_known": true,
-       "own_item": "gengarite"
+       "own_item": "gengarite",
+       "ability_borrowed": true
       },
       {
        "name": "Slowbro",
@@ -2466,7 +2786,8 @@
        "name": "Zoroark",
        "position": "a",
        "ability": "insomnia",
-       "own_ability": "illusion"
+       "own_ability": "illusion",
+       "ability_borrowed": true
       }
      ]
     }

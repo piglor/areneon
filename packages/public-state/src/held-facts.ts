@@ -29,11 +29,16 @@
 //     it replaces.
 //   - Transform borrows the copied Pokemon's ability: known only if that one is an opposing Pokemon too.
 //   - A Mega Evolution puts the form's ability in force.
+// Moves
+//   - A move the Pokemon used is its own, unless another effect called it (`[from]`), it has copied another Pokemon since it entered the field
+//     (the moves are that one's), or it is Struggle, which no set holds.
 // Whether an ability is suppressed is the shared reader's `ability_suppressed`; this module says which one it is.
 //
 // Illusion: what the lines said of the Pokemon shown goes to the real one with `|replace|`, and the one shown is again as it was before.
-// Until then the disguised Pokemon's facts stand under the name it shows. A second entry under a name that is already on the field is a
-// `phantom`. A fainted Pokemon that enters again without a revival was an Illusion user: the name starts over with nothing known.
+// Until then the disguised Pokemon's facts stand under the name it shows, and they stay there when it leaves without a `|replace|`: no line
+// tells the two apart. A reader of a team that may hold an Illusion user has to allow for that.
+// A second entry under a name that is already on the field is a `phantom`. A fainted Pokemon that enters
+// again without a revival was an Illusion user: the name starts over with nothing known.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
 export const HELD_FACTS_FORMAT = "held-facts/1";
@@ -58,10 +63,14 @@ export interface HeldFacts {
   readonly item_lost: boolean;
   /** The ability in force on it now, or null: unknown. */
   readonly ability: string | null;
+  /** The ability in force was handed over or copied: it is not its set's, nor its Mega form's. */
+  readonly ability_borrowed: boolean;
   /** The item its set was built with, or null: unknown. */
   readonly own_item: string | null;
   /** The ability its set was built with, or null: unknown. */
   readonly own_ability: string | null;
+  /** The moves of its set it has used, in the order they were first used. */
+  readonly own_moves: readonly string[];
 }
 
 export interface HeldFactsTracker {
@@ -98,6 +107,9 @@ interface Entry {
   species: string | null;
   ownItem: string | null;
   ownAbility: string | null;
+  /** It has the moves of the Pokemon it copied. */
+  copying: boolean;
+  ownMoves: readonly string[];
   fainted: boolean;
 }
 
@@ -107,7 +119,8 @@ type Change =
   | { do: "mega"; stone: string }
   | { do: "holds"; item: string; effect: boolean }
   | { do: "ends"; item: string }
-  | { do: "swaps" | "chews" }
+  | { do: "swaps" | "chews" | "copies" }
+  | { do: "uses"; move: string }
   /** `by`: how it came. A used item is followed by Symbiosis; a thief holds nothing; the rest name what is held from then on. */
   | { do: "gets"; item: string; by: "swap" | "theft" | "symbiosis" | "return" }
   | { do: "had"; item: string }
@@ -127,7 +140,7 @@ interface Occupant {
   changes: Said[];
 }
 
-const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: null, chewing: false, ended: null, ate: null, ability: null, borrowed: false, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, fainted: false });
+const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: null, chewing: false, ended: null, ate: null, ability: null, borrowed: false, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, ownMoves: [], fainted: false });
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const REF = /^(p[12])([a-c])?: (.*)$/;
@@ -139,6 +152,8 @@ const COPIES = ["abilitytrace", "moveroleplay", "moveentrainment"];
 /** The lines that begin something new: an item handed over names one that acted since the last of them. */
 const ACTIONS = ["move", "switch", "drag", "cant", "upkeep", "turn"];
 const ILLUSION = "illusion";
+/** The move of a Pokemon with no move left. */
+const STRUGGLE = "struggle";
 
 /** Follow the opposing side of `player` through that player's own channel. */
 export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsTracker {
@@ -183,6 +198,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
       case "enter":
       case "leave":
         entry.borrowed = false;
+        entry.copying = false;
         entry.ability = entry.evolved ? entry.form : entry.ownAbility;
         return;
       case "faint":
@@ -233,6 +249,12 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         return;
       case "swaps":
         [entry.item, entry.known, entry.lost, entry.received, entry.swapping, entry.ended] = [null, false, false, true, true, null];
+        return;
+      case "copies":
+        entry.copying = true;
+        return;
+      case "uses":
+        if (!entry.copying && !entry.ownMoves.includes(change.move)) entry.ownMoves = [...entry.ownMoves, change.move];
         return;
       case "chews":
         entry.chewing = true;
@@ -377,7 +399,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
     const species = toId((args[1] ?? "").split(",")[0] as string);
     if (ACTIONS.includes(kind)) {
       action += 1;
-      flying = kind === "move" && species === "fling";
+      flying = kind === "move" && toId(args[1] ?? "") === "fling";
     }
     switch (kind) {
       case "switch":
@@ -412,10 +434,12 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         return;
       case "-transform": {
         ability(kind, who, args, from, of, undefined);
+        say(who, { do: "copies" });
         return say(who, { do: "borrows", ability: find(args[1])?.entry.ability ?? null, replaced: null });
       }
       default:
         if (!kind.startsWith("-") && kind !== "move" && kind !== "cant") return;
+        if (kind === "move" && from === undefined && toId(args[1] ?? "") !== STRUGGLE) say(who, { do: "uses", move: toId(args[1] ?? "") });
         if (kind === "-heal" && ref(who) !== null && find(who)?.entry.fainted === true) say(who, { do: "revive" });
         if (kind === "-activate" && SWAPS.includes(toId(args[1] ?? "")) && of !== undefined) {
           swap = [who, of].map((one) => ({ who: one, received: find(one)?.entry.received ?? true }));
@@ -430,7 +454,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
     }
   }
 
-  const facts = (name: string, entry: Entry, position: string | null, phantom: boolean): HeldFacts => ({ name, position, phantom, item: entry.item, item_known: entry.known, item_lost: entry.lost, ability: entry.ability, own_item: entry.ownItem, own_ability: entry.ownAbility });
+  const facts = (name: string, entry: Entry, position: string | null, phantom: boolean): HeldFacts => ({ name, position, phantom, item: entry.item, item_known: entry.known, item_lost: entry.lost, ability: entry.ability, ability_borrowed: entry.borrowed, own_item: entry.ownItem, own_ability: entry.ownAbility, own_moves: entry.ownMoves });
   return {
     feed,
     snapshot() {
