@@ -18,6 +18,10 @@
 //   - Symbiosis: the holder's item goes to the Pokemon `[of]` names.
 //   - An effect line (`[from] item: X`, `item: X`): the Pokemon holds X, unless X is the item it has just used up, or a berry it ate
 //     that it did not hold (another Pokemon's by Bug Bite or Pluck, or one eaten again): the engine prints the effect after the item is gone.
+//     An effect line while a thrown item is on its way (from the Fling until its `-enditem`) may be that item's, so it says nothing.
+//   - Cud Chew's `-enditem` names a berry eaten before, not one that is held.
+//   - An item can act before the line that says it was handed over: `-enditem` (used up at once) or `-item` (it shows itself), then `-item`.
+//     It is then the one received, not the own one. Where the lines allow both, item and own item are unknown.
 //   - A Mega Evolution shows the stone.
 // Abilities
 //   - A line that shows one: it is in force; it is the Pokemon's own, or its Mega form's, unless the one in force is borrowed.
@@ -77,6 +81,12 @@ interface Entry {
   lost: boolean;
   /** It got an item from elsewhere, so the one it holds says nothing of its set. */
   received: boolean;
+  /** In an item swap, before the line that says what it got: what is said of its item in between is said of the received one. */
+  swapping: boolean;
+  /** What was said of an item in the running action before a line that hands it over: whether it ended, and what was known before. */
+  early: { action: number; item: string; ended: boolean; nothing: boolean; ownItem: string | null } | null;
+  /** The next item that ends is a berry eaten again. */
+  chewing: boolean;
   /** The last item that ended, and the last one it ate that was not in its hands (another's, or one eaten again): their effect lines come after. */
   ended: string | null;
   ate: string | null;
@@ -97,11 +107,16 @@ type Change =
   | { do: "mega"; stone: string }
   | { do: "holds"; item: string; effect: boolean }
   | { do: "ends"; item: string }
-  | { do: "gets"; item: string }
+  | { do: "swaps" | "chews" }
+  /** `by`: how it came. A used item is followed by Symbiosis; a thief holds nothing; the rest name what is held from then on. */
+  | { do: "gets"; item: string; by: "swap" | "theft" | "symbiosis" | "return" }
   | { do: "had"; item: string }
   | { do: "ate"; item: string }
   | { do: "shows"; ability: string }
   | { do: "borrows"; ability: string | null; replaced: string | null };
+
+/** A change and the number of the action (move, entry, end of turn) it was said in. */
+type Said = Change & { action: number };
 
 interface Occupant {
   name: string;
@@ -109,10 +124,10 @@ interface Occupant {
   phantom: boolean;
   /** What was known of the name before this appearance, and what the lines said since. */
   before: Entry;
-  changes: Change[];
+  changes: Said[];
 }
 
-const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, ended: null, ate: null, ability: null, borrowed: false, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, fainted: false });
+const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: null, chewing: false, ended: null, ate: null, ability: null, borrowed: false, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, fainted: false });
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const REF = /^(p[12])([a-c])?: (.*)$/;
@@ -121,6 +136,8 @@ const ABILITY = "ability: ";
 const SWAPS = ["movetrick", "moveswitcheroo"];
 /** The sources of an `-ability` line whose `[of]` Pokemon has the same ability in force. */
 const COPIES = ["abilitytrace", "moveroleplay", "moveentrainment"];
+/** The lines that begin something new: an item handed over names one that acted since the last of them. */
+const ACTIONS = ["move", "switch", "drag", "cant", "upkeep", "turn"];
 const ILLUSION = "illusion";
 
 /** Follow the opposing side of `player` through that player's own channel. */
@@ -131,10 +148,37 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
   const field = new Map<string, Occupant>();
   /** The two Pokemon of the last item swap: who they are and whether each had got an item before it. */
   let swap: { who: string; received: boolean }[] = [];
+  let action = 0;
+  /** A Fling whose item has not ended yet. */
+  let flying = false;
 
   const formOf = (entry: Entry): string | null => (entry.species !== null && Object.hasOwn(data.mega_abilities, entry.species) ? (data.mega_abilities[entry.species] as string) : null);
 
-  function apply(entry: Entry, change: Change): void {
+  /** An item that was handed over, by another Pokemon, and may have acted before the line that says so. */
+  function got(entry: Entry, { item, by, action: now }: Said & { do: "gets" }): void {
+    const early = entry.early?.action === now && entry.early.item === item ? entry.early : null;
+    entry.early = null;
+    entry.received = true;
+    if (by === "swap" && entry.swapping) {
+      entry.swapping = false;
+      if (entry.known) return;
+    }
+    if (by === "symbiosis" && early?.ended === true && early.nothing) return;
+    if (by === "theft" && early !== null) {
+      entry.ownItem = early.ownItem;
+      if (early.ended) {
+        // It held nothing before, so the stolen one is used up; or its own was used up in the same move, and it holds the stolen one.
+        if (!early.nothing) [entry.item, entry.known, entry.lost] = [null, false, false];
+        return;
+      }
+    }
+    entry.item = item;
+    entry.known = true;
+    entry.lost = false;
+    entry.ended = null;
+  }
+
+  function apply(entry: Entry, change: Said): void {
     switch (change.do) {
       case "enter":
       case "leave":
@@ -162,6 +206,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         return;
       case "holds":
         if (change.effect && (entry.ate === change.item || (entry.known && entry.item === null && entry.ended === change.item))) return;
+        entry.early = { action: change.action, item: change.item, ended: false, nothing: entry.known && entry.item === null, ownItem: entry.ownItem };
         // It holds something no line gave it: where it came from is not known.
         if (entry.known && entry.item !== change.item) entry.received = true;
         entry.item = change.item;
@@ -170,23 +215,30 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         if (!entry.received) entry.ownItem ??= change.item;
         return;
       case "ends":
+        if (entry.chewing) {
+          entry.chewing = false;
+          entry.ate = change.item;
+          return;
+        }
         if (entry.item !== null && change.item !== "" && entry.item !== change.item) {
           entry.ate = change.item;
           return;
         }
+        entry.early = entry.item === null ? { action: change.action, item: change.item, ended: true, nothing: entry.known, ownItem: entry.ownItem } : null;
         if (!entry.known && !entry.received && change.item !== "") entry.ownItem ??= change.item;
         entry.item = null;
         entry.known = true;
         entry.lost = true;
         if (change.item !== "") entry.ended = change.item;
         return;
-      case "gets":
-        entry.item = change.item;
-        entry.known = true;
-        entry.lost = false;
-        entry.received = true;
-        entry.ended = null;
+      case "swaps":
+        [entry.item, entry.known, entry.lost, entry.received, entry.swapping, entry.ended] = [null, false, false, true, true, null];
         return;
+      case "chews":
+        entry.chewing = true;
+        return;
+      case "gets":
+        return got(entry, change);
       case "had":
         entry.ownItem ??= change.item;
         return;
@@ -200,7 +252,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         else entry.ownAbility = change.ability;
         return;
       case "borrows":
-        if (!entry.borrowed && change.replaced !== null) apply(entry, { do: "shows", ability: change.replaced });
+        if (!entry.borrowed && change.replaced !== null) apply(entry, { do: "shows", ability: change.replaced, action: change.action });
         entry.borrowed = true;
         entry.ability = change.ability;
         return;
@@ -228,15 +280,16 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
   function say(text: string | undefined, change: Change): void {
     const found = find(text);
     if (found === null) return;
-    apply(found.entry, change);
-    found.occupant?.changes.push(change);
+    const said = { ...change, action };
+    apply(found.entry, said);
+    found.occupant?.changes.push(said);
   }
 
   function enter(text: string, species: string): void {
     const who = ref(text);
     if (who?.letter === undefined) return;
     const previous = field.get(who.letter);
-    if (previous !== undefined) apply(previous.entry, { do: "leave" });
+    if (previous !== undefined) apply(previous.entry, { do: "leave", action });
     field.delete(who.letter);
     let entry = byName(who.name);
     const phantom = [...field.values()].some((one) => one.entry === entry);
@@ -265,8 +318,10 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
   /** What a line says of who holds an item because of its effect. */
   function itemEffect(kind: string, who: string, args: readonly string[], from: string | undefined, of: string | undefined): void {
     const what = args[1] ?? "";
+    if (kind === "-activate" && toId(what) === "abilitycudchew") say(who, { do: "chews" });
     if (kind === "-activate" && toId(what) === "movepoltergeist" && args[2] !== undefined) say(who, { do: "holds", item: toId(args[2]), effect: false });
-    if ((kind === "-activate" || kind === "-block") && what.startsWith(ITEM)) say(who, { do: "holds", item: toId(what.slice(ITEM.length)), effect: true });
+    if (!flying && (kind === "-activate" || kind === "-block") && what.startsWith(ITEM)) say(who, { do: "holds", item: toId(what.slice(ITEM.length)), effect: true });
+    if (flying) return;
     // The `[of]` Pokemon of a healing is the one that was hit, not the holder.
     if (from?.startsWith(ITEM) === true && !(kind === "-heal" && of !== undefined)) say(of ?? who, { do: "holds", item: toId(from.slice(ITEM.length)), effect: true });
   }
@@ -277,8 +332,10 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
     if (SWAPS.includes(source)) {
       const other = swap.find((one) => one.who !== who);
       if (other !== undefined && swap.length === 2 && !other.received) say(other.who, { do: "had", item: name });
-    } else say(of, { do: "ends", item: name });
-    say(who, { do: "gets", item: name });
+      return say(who, { do: "gets", item: name, by: "swap" });
+    }
+    say(of, { do: "ends", item: name });
+    say(who, { do: "gets", item: name, by: of === undefined ? "return" : "theft" });
   }
 
   /** What a line says of abilities. */
@@ -318,6 +375,10 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
     const tag = (name: string): string | undefined => parts.find((part) => part.startsWith(`[${name}] `))?.slice(name.length + 3);
     const [from, of, who] = [tag("from"), tag("of"), args[0] ?? ""];
     const species = toId((args[1] ?? "").split(",")[0] as string);
+    if (ACTIONS.includes(kind)) {
+      action += 1;
+      flying = kind === "move" && species === "fling";
+    }
     switch (kind) {
       case "switch":
       case "drag":
@@ -345,6 +406,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         ability(kind, who, args, from, of, undefined);
         return item(who, toId(args[1] ?? ""), from, of);
       case "-enditem":
+        if (toId(from ?? "") === "movefling") flying = false;
         say(who, { do: "ends", item: toId(args[1] ?? "") });
         if (from === "stealeat") say(of, { do: "ate", item: toId(args[1] ?? "") });
         return;
@@ -357,10 +419,11 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         if (kind === "-heal" && ref(who) !== null && find(who)?.entry.fainted === true) say(who, { do: "revive" });
         if (kind === "-activate" && SWAPS.includes(toId(args[1] ?? "")) && of !== undefined) {
           swap = [who, of].map((one) => ({ who: one, received: find(one)?.entry.received ?? true }));
+          for (const one of [who, of]) say(one, { do: "swaps" });
         }
         if (kind === "-activate" && toId(args[1] ?? "") === "abilitysymbiosis" && args[2] !== undefined) {
           say(who, { do: "ends", item: toId(args[2]) });
-          say(of, { do: "gets", item: toId(args[2]) });
+          say(of, { do: "gets", item: toId(args[2]), by: "symbiosis" });
         }
         itemEffect(kind, who, args, from, of);
         ability(kind, who, args, from, of, tag("ability"));
