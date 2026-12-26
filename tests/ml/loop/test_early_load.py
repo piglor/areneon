@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -12,14 +13,17 @@ from typing import Any
 
 import pytest
 from areneon_ml.learner.early import EarlyLoad
+from areneon_ml.learner.trainer import Learner
 from areneon_ml.loop import layout
 from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.metrics import read_run_metrics
+from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayRequest
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.learner.test_early import WAIT, bodies, spool
 from tests.ml.loop.support import FakePlayer, make_loop, manifests
+from tests.ml.loop.test_native_run import NativePlayer
 
 
 class SpoolingPlayer(FakePlayer):
@@ -148,3 +152,122 @@ def test_asking_for_it_where_it_cannot_run_is_an_error_not_a_slow_run(
     loop.early_load_workers = 1
     with pytest.raises(LoopError, match="fork"):
         loop.run(1)
+
+
+class CheckedPlayer(NativePlayer):
+    """A native play that leaves word of its stream and then checks it, with a verdict."""
+
+    def __init__(self, verdict: Callable[[Path], None]) -> None:
+        super().__init__()
+        self.verdict = verdict
+
+    def play(self, request: PlayRequest) -> None:
+        super().play(request)
+        out = request.out_dir
+        text = (out / "stream.jsonl").read_text()
+        for episode, body in bodies(text).items():
+            spool(out, 1, episode, body)
+        stream = out / "attempts" / "1" / "stream.jsonl"
+        (out / "stream.jsonl").rename(stream)
+        marker = Path(self.states[-1]["played"])
+        word = {
+            "attempt": 1,
+            "stream_path": str(stream.resolve()),
+            "training_set": json.loads((out / "training-set.json").read_text()),
+        }
+        part = marker.with_suffix(".tmp")
+        part.write_text(json.dumps(word))
+        part.rename(marker)
+        self.verdict(out)
+        stream.rename(out / "stream.jsonl")
+        shutil.rmtree(out / "attempts")
+
+
+def beside_loop(run_dir: Path, player: NativePlayer) -> Loop:
+    loop = make_loop(run_dir, player=player)
+    loop.native = NativeRun({}, {}, wave=True, parallel_checks=True)
+    loop.early_load_workers = 2
+    loop.early_load_mb = 64
+    loop.load_beside_checks = True
+    return loop
+
+
+def scratch(run_dir: Path) -> list[str]:
+    return [path.name for path in (run_dir / "native").glob(".*")]
+
+
+def test_a_stream_loaded_beside_the_checks_trains_the_same_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plain = tmp_path / "plain"
+    ordinary = NativePlayer()
+    loop = make_loop(plain, player=ordinary)
+    loop.native = NativeRun({}, {}, wave=True, parallel_checks=True)
+    loop.run(2)
+    assert "played" not in ordinary.states[0]
+    done: list[bool] = []
+
+    def passes(_out: Path) -> None:
+        # The checks take longer than the read: it ends while they still run.
+        (reader,) = [t for t in threading.enumerate() if t.name == "load-beside"]
+        reader.join(WAIT)
+        done.append(not reader.is_alive())
+
+    monkeypatch.chdir(tmp_path)
+    beside_loop(Path("beside"), CheckedPlayer(passes)).run(2)  # a relative run directory too
+    assert done == [True, True]
+    same_run(tmp_path / "beside", plain)
+    said = capsys.readouterr().err
+    for generation in (1, 2):
+        assert (
+            f"generation {generation}: early load: 2 of 2 Episodes were ready, loaded beside "
+            "the checks" in said
+        )
+    assert scratch(tmp_path / "beside") == []
+
+
+def test_nothing_is_trained_when_a_check_fails_after_the_stream_was_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded: list[bool] = []
+    loads: list[EarlyLoad] = []
+    real = EarlyLoad.start
+
+    def start(*args: Any, **kwargs: Any) -> EarlyLoad | None:
+        load = real(*args, **kwargs)
+        assert load is not None
+        loads.append(load)
+        return load
+
+    monkeypatch.setattr(EarlyLoad, "start", start)
+
+    def fails(_out: Path) -> None:
+        ahead = loads[-1]._ahead
+        assert ahead is not None
+        ahead._thread.join(WAIT)
+        loaded.append(ahead._found is not None)
+        raise LoopError("the re-score differs")
+
+    loop = beside_loop(tmp_path, CheckedPlayer(fails))
+    learner_steps: list[Any] = []
+    monkeypatch.setattr(Learner, "train", lambda *args: learner_steps.append(args))
+    with pytest.raises(LoopError, match="re-score differs"):
+        loop.run(1)
+    assert loaded == [True]
+    assert learner_steps == []
+    assert not layout.generation_dir(tmp_path, 1).exists()
+    assert not any(path.name.startswith(".stream") for path in (tmp_path / "native").glob(".*"))
+    assert not any(p.is_alive() for p in loads[-1].processes)
+
+
+def test_a_start_without_the_option_removes_the_stream_a_killed_run_left(tmp_path: Path) -> None:
+    def native(run_dir: Path) -> Loop:
+        loop = make_loop(run_dir, player=NativePlayer())
+        loop.native = NativeRun({}, {}, wave=True)
+        return loop
+
+    native(tmp_path).run(1)
+    left = tmp_path / "native" / ".stream-g000002.jsonl"
+    left.write_text("a whole generation")
+    native(tmp_path).run(1)
+    assert not left.exists()
