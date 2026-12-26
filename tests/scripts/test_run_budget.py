@@ -19,7 +19,7 @@ NOW = 2_000_000_000.0
 #: Made up, as every amount here: the real ones are in a file that git never sees.
 LIMITS: dict[str, Any] = {
     "format": "experiment-budget/1",
-    "note": "made up",
+    "note": "made up, and long enough to be a random text",
     "usd": 77,
     "hours": 130,
     "ask_above_usd": 44,
@@ -33,6 +33,8 @@ DECLARED: dict[str, Any] = {
     "generations": 40,
     "run_config_hashes": {FIRST: "a", OTHER: "b"},
     "max_hours": {FIRST: 30, OTHER: 30},
+    "limits": {FIRST: {"max_hours": 30, "kl_ppm": 5}, OTHER: {"max_hours": 30, "kl_ppm": 5}},
+    "start_settings": {"--native-play": "a-card"},
     "order": {"first": FIRST, "alone_up_to": 12},
     "budget": {
         "limits_hash": hashlib.sha256(json.dumps(LIMITS).encode()).hexdigest(),
@@ -54,7 +56,7 @@ def root(tmp_path: Path) -> Path:
     set_up(tmp_path, 10)
     write(tmp_path / rb.BUDGET, LIMITS)
     write(tmp_path / rb.DECLARATION, DECLARED)
-    write(tmp_path / "limits.json", {"max_hours": 30})
+    write(tmp_path / "limits.json", {"kl_ppm": 5, "max_hours": 30})
     return tmp_path
 
 
@@ -97,6 +99,8 @@ def test_the_limits_are_in_a_file_that_git_never_sees() -> None:
         {"seeds": 1.5},
         {"games": -1},
         {"more": 1},
+        {"note": None},
+        {"note": "short: the amounts could be guessed"[:31]},
     ],
 )
 def test_limits_that_are_missing_or_malformed_are_refused_without_a_value(
@@ -106,12 +110,20 @@ def test_limits_that_are_missing_or_malformed_are_refused_without_a_value(
     with pytest.raises(rb.OverBudget, match="is not an experiment-budget/1 file") as refused:
         started(root)
     assert not any(str(value) in str(refused.value) for value in (77, 78, 130, 44))
-    for text in ("{", "[]"):
+    for text in ("{", "[]", "[" * 100_000):
         (root / rb.BUDGET).write_text(text)
         with pytest.raises(rb.OverBudget, match="is not an experiment-budget/1 file"):
             started(root)
     (root / rb.BUDGET).unlink()
     with pytest.raises(rb.OverBudget, match=r"is not here.*private.*copy it"):
+        started(root)
+
+
+def test_a_declaration_without_the_hash_of_its_limits_is_refused(root: Path) -> None:
+    declared = json.loads(json.dumps(DECLARED))
+    del declared["budget"]["limits_hash"]
+    write(root / rb.DECLARATION, declared)
+    with pytest.raises(rb.OverBudget, match="not the ones the declaration was written with"):
         started(root)
 
 
@@ -126,7 +138,7 @@ def test_a_start_that_fits_says_so_without_an_amount_and_tells_the_watchdog(root
     # Ten hours here since the setup, four on the trial's machine; the run may take thirty.
     assert "budget: 10% used" in said
     assert "at most 30.0 h more" in said
-    assert "66% are then left" in said
+    assert said.count("%") == 1  # two shares beside hours would tell the whole
     assert not any(amount in said for amount in ("77", "130", "44", "USD"))
     assert json.loads(words) == {
         "before_hours": 4.0,
@@ -142,7 +154,7 @@ def test_idle_hours_count_and_a_run_that_does_not_fit_is_refused(
 ) -> None:
     set_up(root, hours)
     if fits:
-        assert "0% are then left" in started(root)[0]
+        assert "at most 30.0 h more" in started(root)[0]
         return
     with pytest.raises(rb.OverBudget, match=r"30\.0 h more, which is more than is left"):
         started(root)
@@ -228,7 +240,39 @@ def test_no_other_run_starts_beside_an_open_stop_of_the_first(root: Path) -> Non
     started(root, OTHER)
 
 
-@pytest.mark.parametrize("value", [{"max_hours": 31}, {}])
+@pytest.mark.parametrize("going", [False, True])
+@pytest.mark.parametrize(("stopped", "key"), [(FIRST, OTHER), (OTHER, FIRST)])
+def test_an_open_stop_of_any_run_holds_every_other_one_back(
+    root: Path, stopped: str, key: str, going: bool
+) -> None:
+    played(root, stopped, 12)
+    if going:  # also one that has begun long ago
+        played(root, key, 13)
+    stop = write(root / run_status.RUNS / f"{stopped}.watch/stop.json", {"cause": "disk"})
+    with pytest.raises(rb.OverBudget, match=f"{stopped} has an open stop") as refused:
+        started(root, key)
+    # Two runs can stop together: the way out accepts this stop without a start of its run.
+    way = f"scripts.start_run --accept-stop 1 --run-dir {root / run_status.RUNS / stopped}"
+    assert str(refused.value).endswith(way)
+    (root / run_status.RUNS / f"{stopped}.watch/accepted-stop-1.json").write_text("{}")
+    with pytest.raises(rb.OverBudget, match=" --accept-stop 2 "):
+        started(root, key)
+    started(root, stopped)  # its own stop is for the watchdog and --accept-stop
+    stop.rename(stop.with_name("accepted-stop-2.json"))
+    started(root, key)
+
+
+def test_the_trials_hours_are_paid_at_the_trials_price(root: Path) -> None:
+    declared = json.loads(json.dumps(DECLARED))
+    declared["budget"] |= {"price": 1.0, "trial_machine": {"id": 1, "hours": 4.0, "price": 6.0}}
+    write(root / rb.DECLARATION, declared)
+    # 24 of the 77 USD went to the trial: 53 h at 1 USD are left, and the trial's own 4.
+    assert "24% used" in started(root)[0]
+
+
+@pytest.mark.parametrize(
+    "value", [{"max_hours": 31, "kl_ppm": 5}, {"max_hours": 30, "kl_ppm": 6}, {"max_hours": 30}, {}]
+)
 def test_only_the_limits_that_were_declared_count(root: Path, value: object) -> None:
     write(root / "limits.json", value)
     with pytest.raises(rb.OverBudget, match="not the limits file that was written with"):
@@ -251,8 +295,11 @@ def test_the_starter_refuses_before_it_accepts_a_stop_and_hands_the_budget_on(
     monkeypatch.setattr("time.time", lambda: NOW)
     monkeypatch.setattr(run_status, "boot_time", lambda: None)
     monkeypatch.chdir(ROOT)
-    write(root / ".tmp/run-host/installed.json", {"node_bin": "/n", "native": None})
-    config = write(root / "run.json", {"format_id": "f", "seeds": {"run_key": FIRST}})
+    write(root / ".tmp/run-host/installed.json", {"node_bin": "/n", "native": {}})
+    write(root / "config/native-play/a-card.json", {})
+    native = {"backends": [{"kind": "battle-native"}]}
+    run = {"format_id": "f", "seeds": {"run_key": FIRST}, "generation": native}
+    config = write(root / "run.json", run)
     seen: list[Mapping[str, str]] = []
 
     def start(argv: Sequence[str], env: Mapping[str, str]) -> int:

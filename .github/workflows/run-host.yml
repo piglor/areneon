@@ -27,6 +27,7 @@ on:
       - scripts/setup-run-host.sh
       - scripts/run_budget.py
       - scripts/start_run.py
+      - scripts/start_settings.py
       - scripts/stop_run.py
       - scripts/with_credentials.py
       - packages/team-dataset/scripts/run-archive.ts

@@ -23,6 +23,7 @@ from scripts import (
     run_budget,
     run_host,
     start_run,
+    start_settings,
     trial,
 )
 from scripts import sheet_experiment as se
@@ -42,7 +43,8 @@ TIMED: dict[str, Any] = {
     "learning_rate": "rising",
     "price": 0.5,
     "hours_on_top": 12,
-    "machine": {"id": 7, "hours": 3.5},
+    "machine": {"id": 7, "hours": 3.5, "price": 0.5},
+    "start_settings": start_settings.on_record(ROOT, start_settings.L4),
     "runs": {
         "trial-sheet": {"seconds": 780, "games": 2304},
         "trial-control": {"seconds": 520, "games": 2304},
@@ -170,6 +172,25 @@ def test_the_collapse_rule_is_the_pilots_and_stands_in_the_declaration(root: Pat
         assert (found["clip_ppm"], found["kl_ppm"]) == (pilot["clip_ppm"], pilot["kl_ppm"])
 
 
+def test_the_settings_of_the_trial_are_declared_for_every_run(root: Path) -> None:
+    _, declaration = written(root)
+    assert declaration["start_settings"] == TIMED["start_settings"]
+    for key in declaration["run_config_hashes"]:
+        file = root / se.FILES / f"limits-{key}.json"
+        assert declaration["limits"][key] == json.loads(file.read_text())
+        assert start_settings.of_run(root, key, experiment=True) == TIMED["start_settings"]
+
+
+@pytest.mark.parametrize("settings", [None, {}, {"--native-play": "x", "--generations": "9"}])
+def test_a_trial_result_without_sound_start_settings_is_refused(
+    root: Path, settings: object
+) -> None:
+    (root / "result.json").write_text(json.dumps(TIMED | {"start_settings": settings}))
+    with pytest.raises(se.Refused, match="--trial-result"):
+        written(root)
+    assert not (root / se.FILES).exists()
+
+
 def test_a_run_starts_only_as_declared_and_under_a_decided_rule(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -209,7 +230,10 @@ def test_the_start_check_accepts_every_run(root: Path) -> None:
         (dataset / "manifest.json").write_text('{"data_class": "synthetic"}')
         path = root / se.FILES / f"{key}.json"
         limits = root / se.FILES / f"limits-{key}.json"
-        started = start_run.command(root, path, trial.NATIVE_PLAY, [])
+        settings = start_settings.of_run(root, key, experiment=True)
+        assert settings is not None
+        play, rest = start_settings.fill(settings, None, [])
+        started = start_run.command(root, path, play, rest)
         run_limits.preflight(
             run_limits.Start(
                 limits=run_limits.read_limits(limits),
@@ -537,14 +561,19 @@ def priced(root: Path, price: float, **more: Any) -> None:
     (root / "result.json").write_text(json.dumps(TIMED | {"price": price} | more))
 
 
-# Two seeds of 40 x 500 s are 11.1 hours, with 12 on top 23.1.
+# Two seeds of 40 x 500 s are 11.1 hours, with 12 on top 23.1. The trial's 3.5 hours cost 1.75 USD.
 @pytest.mark.parametrize(
     ("price", "agreed", "rule"),
     [
-        (2.2, None, "50.84 USD: above the sum.*asked again.*--owner-agreed"),
-        (2.2, (50.0, "note 12"), "more than the owner agreed to"),
-        (4.4, (200.0, "note 12"), "101.69 USD: over the budget"),
-        (2.2, (51.0, " "), "where the owner's yes is written down"),
+        (
+            1.85,
+            None,
+            "44.51 USD: above the sum.*asked again.*--owner-agreed",
+        ),  # 42.76 without the trial
+        (2.2, None, "52.59 USD: above the sum.*asked again.*--owner-agreed"),
+        (2.2, (52.0, "note 12"), "more than the owner agreed to"),
+        (4.4, (200.0, "note 12"), "103.44 USD: over the budget"),
+        (2.2, (53.0, " "), "where the owner's yes is written down"),
     ],
 )
 def test_a_result_above_the_owners_mark_needs_the_owners_recorded_yes(
@@ -559,9 +588,9 @@ def test_the_owners_yes_stands_in_the_declaration(root: Path) -> None:
     assert written(root)[1]["budget"]["owner_agreed"] is None
     (root / se.FILES).rename(root / "before")
     priced(root, 2.2)
-    budget = written(root, agreed=(52.0, "note 12"))[1]["budget"]
+    budget = written(root, agreed=(54.0, "note 12"))[1]["budget"]
     assert budget["owner_agreed"] == {"where": "note 12"}
-    assert (budget["expected_usd"], budget["price"]) == (50.84, 2.2)
+    assert (budget["expected_usd"], budget["price"]) == (52.59, 2.2)
     # The limits themselves are not in it: a declaration is published.
     assert budget["limits_hash"] == run_budget.read_budget(root).hash
     assert not {"usd", "hours", "ask_above_usd"} & set(budget)
@@ -571,8 +600,9 @@ def test_the_owners_yes_stands_in_the_declaration(root: Path) -> None:
 @pytest.mark.parametrize(
     ("change", "rule"),
     [
-        ({"hours_on_top": 200}, "211.1 h.*over the hours of the budget"),
+        ({"hours_on_top": 200}, "214.6 h.*over the hours of the budget"),
         ({"machine": None}, "does not say how long the trial's machine"),
+        ({"machine": {"id": 7, "hours": 3.5}}, "is not what"),
         ({"price": None}, "is not what"),
         ({"hours_on_top": "x"}, "is not what"),
     ],
