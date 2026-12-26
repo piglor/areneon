@@ -1,6 +1,7 @@
 """The files and the answer of the trial before a paid experiment (docs/rented-run.md, "The trial").
 
   .venv/bin/python -m scripts.trial prepare --learning-rate steady
+  .venv/bin/python -m scripts.trial memory
   .venv/bin/python -m scripts.trial start trial-sheet
   .venv/bin/python -m scripts.trial result
 
@@ -11,7 +12,10 @@ and `trial-sheet-small` and `trial-control-small` are the same two with fewer ga
 not depend on the number of games, so one size alone would make a smaller one look too cheap.
 Nothing but `.tmp/` is written, and no credential is read.
 
-`start` becomes the watchdog of one of the runs, through `scripts/start_run.py`, with the trial's fixed settings.
+`memory` plays and trains one generation of a run to throw away, with `scripts/learner_memory_check.py`, and says whether the
+learner has room beside the inference service with those settings. Exit code 0: it has; 1: it has not, or there is no answer.
+
+`start` becomes the watchdog of one of the runs, through `scripts/start_run.py`, with the settings that `prepare` kept.
 
 `result` reads what the runs recorded of their second generation and says what the experiment would cost in each size,
 with one seed (a run of either kind) and what a second seed adds.
@@ -26,6 +30,8 @@ import argparse
 import json
 import math
 import os
+import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -41,6 +47,7 @@ from scripts import (
     run_host,
     run_status,
     start_run,
+    start_settings,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,8 +65,12 @@ PLACEHOLDER = "0" * 64
 TIMED = 2
 #: The most moves one Pokemon can show: four of a disguised one, four of the one it looks like, and Struggle.
 MAX_MOVES = 9
-#: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
-NATIVE_PLAY, MICRO_BATCH = "colab-l4-v4", 256
+#: Where `prepare` keeps the settings its runs start with; the experiment is then declared with them.
+SETTINGS = "start-settings.json"
+#: The memory rule of docs/training-run.md: what the inference service holds at its fullest, and what has to stay free, in MiB.
+SERVICE_MIB, LEAST_LEFT_MIB = 10_288, 2048
+#: `SIZES` of scripts/learner_memory_check.py, which cannot be read here: it needs torch.
+MEASURED_PARTS = (64, 128, 256)
 
 
 class Refused(Exception):
@@ -187,11 +198,13 @@ def prepare(
     *,
     learning_rate: str,
     rows: bool = True,
+    settings: str | Path = start_settings.L4,
     fetch: Callable[[Path, str], Path] = native_profile.fetch_dataset,
     run: Callable[..., str] = native_profile.shell,
 ) -> list[Path]:
     template = json.loads((root / TEMPLATE).read_text(encoding="utf-8"))
     template["ppo"] |= learning_rate_pilot.rate(root, learning_rate)
+    kept = {start_settings.FIELD: start_settings.on_record(root, settings)}
     found = backends(root, rows)
     if not games[0] > games[1]:
         raise Refused("--games is the larger size, then the smaller")
@@ -203,6 +216,7 @@ def prepare(
     }
     out = root / FILES
     fetch(out, "piglor/areneon")
+    (out / SETTINGS).write_text(json.dumps(kept, indent=1) + "\n", encoding="utf-8")
     for key, config in configs.items():
         path = out / f"{key}.json"
         path.write_text(json.dumps(config), encoding="utf-8")
@@ -213,17 +227,91 @@ def prepare(
     return [out / f"{key}.json" for key in configs]
 
 
-def start_words(key: str, micro_batch: int = MICRO_BATCH) -> list[str]:
+def settings_of(root: Path) -> dict[str, Any]:
+    """What `prepare` kept for the starts of the trial's runs."""
+    path = root / FILES / SETTINGS
+    if not path.is_file():
+        raise Refused(f"{FILES}/{SETTINGS} is not there: `scripts.trial prepare` makes it")
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    return start_settings.check(kept.get(start_settings.FIELD), f"{FILES}/{SETTINGS}")
+
+
+def start_words(key: str, settings: Mapping[str, Any]) -> list[str]:
     """`scripts.start_run`'s options for one of the runs, from the checkout."""
     options = {
         "--config": f"{FILES}/{key}.json",
-        "--native-play": NATIVE_PLAY,
         "--limits": f"{FILES}/limits-{key}.json",
         "--run-dir": f".tmp/runs/{key}",
         "--generations": str(TIMED),
-        "--learner-micro-batch": str(micro_batch),
     }
-    return [word for pair in options.items() for word in pair] + ["--profile"]
+    fixed = [word for pair in options.items() for word in pair]
+    return [*fixed, "--profile", *start_settings.words(settings)]
+
+
+def started_file(root: Path, key: str) -> Path:
+    """The settings a run of the trial was started with."""
+    return root / FILES / f"started-{key}.json"
+
+
+def same_settings(root: Path, key: str, settings: Mapping[str, Any]) -> None:
+    """The times of a run are those of the settings it played with."""
+    path = started_file(root, key)
+    if not path.is_file() or json.loads(path.read_text(encoding="utf-8")) != settings:
+        raise Refused(
+            f"{key} was played with other settings than the prepared ones ({FILES}/{SETTINGS}): move .tmp/runs/{key}* away and play it again"
+        )
+
+
+def note_start(root: Path, key: str, settings: Mapping[str, Any]) -> None:
+    """Write down what a run starts with; one that has begun goes on with the same."""
+    if (root / ".tmp/runs" / key).exists():
+        same_settings(root, key, settings)
+    else:
+        started_file(root, key).write_text(json.dumps(settings) + "\n", encoding="utf-8")
+
+
+def part_size(root: Path, settings: Mapping[str, Any]) -> int:
+    """The decisions the learner takes at once with these settings; the whole minibatch when they do not say."""
+    profile = settings.get("--learner-profile")
+    if profile is not None:
+        return int(json.loads((root / profile).read_text(encoding="utf-8"))["micro_batch"])
+    return int(settings.get("--learner-micro-batch", 256))
+
+
+def memory(root: Path, settings: Mapping[str, Any]) -> tuple[bool, str]:
+    """Whether the learner has room beside the inference service, measured with the start of a small run; and why."""
+    if (size := part_size(root, settings)) not in MEASURED_PARTS:
+        raise Refused("the memory check measures parts of 64, 128 or 256 decisions only")
+    away, out = f"{FILES}/memory-check", root / FILES / "memory.json"
+    shutil.rmtree(
+        root / away, ignore_errors=True
+    )  # with a generation in it the run would train nothing
+    out.unlink(missing_ok=True)
+
+    def check(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        """The start's command line without the watchdog and its limits, as a run of the memory check."""
+        words = list(argv[1 + len(start_run.WATCHDOG) :])
+        at = words.index("--limits")
+        del words[at : at + 2]
+        for option, value in (("--run-dir", away), ("--generations", "1")):
+            words[words.index(option) + 1] = value
+        line = [argv[0], "scripts/learner_memory_check.py", str(out), "run", *words]
+        return subprocess.run(line, env=dict(env), cwd=root, check=False).returncode
+
+    code = start_run.main(start_words(KINDS[SHEET][1], settings), root=root, start=check)
+    shutil.rmtree(root / away, ignore_errors=True)
+    if code != 0 or not out.is_file():
+        raise Refused("the memory check did not end: its last lines say why")
+    found = next(
+        one for one in json.loads(out.read_text(encoding="utf-8")) if one["micro_batch"] == size
+    )
+    if not found["fits"]:
+        return False, f"parts of {size} did not fit beside the inference service"
+    left = found["total_mib"] - found["allocated_mib"] - max(found["others_mib"], SERVICE_MIB)
+    return (
+        left >= LEAST_LEFT_MIB,
+        f"parts of {size}: {left} MiB are left at the fullest, {LEAST_LEFT_MIB} are needed",
+    )
 
 
 def second_generation(run_dir: Path) -> dict[str, Any]:
@@ -290,11 +378,16 @@ def cost(
     seeds: int,
     on_top: float,
     price: float,
+    machine: Mapping[str, Any] | None,
 ) -> tuple[float, float]:
-    """The hours and the USD of the whole experiment: a run of either kind for each seed, and the hours on top."""
+    """The hours and the USD of the whole experiment: a run of either kind for each seed, the hours on top, and what the
+    trial's own machine has used, at the price of that one."""
     each = sum(generation_seconds(runs, kind, games) for kind in KINDS)
     hours = seeds * generations * each / 3600 + on_top
-    return hours, hours * price
+    if machine is None:
+        return hours, hours * price
+    used = float(machine["hours"])
+    return hours + used, hours * price + used * float(machine["price"])
 
 
 def result(
@@ -302,6 +395,7 @@ def result(
     runs: Path,
     *,
     price: float,
+    trial_price: float,
     sizes: Sequence[tuple[int, int]],
     extra_hours: float,
     seeds: int,
@@ -309,11 +403,20 @@ def result(
     limits: run_budget.Budget,
 ) -> dict[str, Any]:
     """What the experiment would cost in each size, at the speed the trial had on this machine."""
+    settings = settings_of(root)
     timed = {key: second_generation(runs / key) for key in RUNS}
+    for key in RUNS:
+        same_settings(root, key, settings)
     rate = learned_at(root, runs)
+    here = run_status.machine(root, run_status.boot_time())
+    machine: dict[str, Any] | None = None
+    if here is not None:
+        hours = round((time.time() - here.since) / 3600, 2)
+        machine = {"id": here.id, "hours": hours, "price": trial_price}
+    given: dict[str, Any] = {"seeds": seeds, "on_top": extra_hours, "price": price}
     found: list[dict[str, Any]] = []
     for games, generations in sizes:
-        hours, usd = cost(timed, games, generations, seeds=seeds, on_top=extra_hours, price=price)
+        hours, usd = cost(timed, games, generations, **given, machine=machine)
         found.append(
             {
                 "size": f"{games}x{generations}",
@@ -324,19 +427,19 @@ def result(
                 "verdict": "go" if usd <= money and hours <= limits.hours else "stop",
             }
         )
-    here = run_status.machine(root, run_status.boot_time())
     return {
         "learning_rate": rate,
+        start_settings.FIELD: settings,
         "runs": timed,
         "price": price,
         "hours_on_top": extra_hours,
         "seeds": seeds,
         # By which limits it was judged. They are private, and this result is not.
         "limits_hash": limits.hash,
-        # Its hours count towards the experiment's.
-        "machine": None
-        if here is None
-        else {"id": here.id, "hours": round((time.time() - here.since) / 3600, 2)},
+        # Whether another sum was given in place of the one in the limits.
+        "own_money": money != limits.ask_above_usd,
+        # Its hours count towards the experiment's, and are in the figures below.
+        "machine": machine,
         "sizes": found,
     }
 
@@ -377,11 +480,21 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         "--learning-rate", required=True, help="the winner of the learning-rate pilot, by its name"
     )
     first.add_argument("--without-damage-rows", action="store_true")
+    first.add_argument(
+        "--start-settings",
+        default=start_settings.L4,
+        help="the file with the settings the runs start with, from the checkout",
+    )
+    commands.add_parser("memory", help="whether the learner has room beside the inference service")
     begin = commands.add_parser("start", help="become the watchdog of one of the runs")
     begin.add_argument("run", choices=RUNS)
-    begin.add_argument("--learner-micro-batch", type=_count, default=MICRO_BATCH)
     last = commands.add_parser("result", help="what the experiment would cost")
     last.add_argument("--price", type=run_status.price, default="", help=run_status.PRICE_HELP)
+    last.add_argument(
+        "--trial-price",
+        type=run_status.price,
+        help="of this machine, when --price is that of another one the experiment will use",
+    )
     last.add_argument(
         "--money",
         type=_positive,
@@ -393,13 +506,26 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     last.add_argument(
         "--size", type=size, action="append", help="GAMESxGENERATIONS in place of the declared size"
     )
-    last.add_argument("--extra-hours", type=_positive, default=12, help="set-up, matches, campaign")
+    last.add_argument(
+        "--extra-hours",
+        type=_positive,
+        default=12,
+        help="set-up, matches, campaign; the trial's own hours are added",
+    )
     last.add_argument("--runs", type=Path, default=Path(".tmp/runs"))
     args = parser.parse_args(argv)
-    if args.command == "start":
-        os.chdir(root)
-        return start_run.main(start_words(args.run, args.learner_micro_batch), root=root)
     try:
+        if args.command == "start":
+            settings = settings_of(root)
+            note_start(root, args.run, settings)
+            os.chdir(root)
+            return start_run.main(start_words(args.run, settings), root=root)
+        if args.command == "memory":
+            settings = settings_of(root)
+            os.chdir(root)
+            room, why = memory(root, settings)
+            print(f"trial: {'enough room' if room else 'NOT ENOUGH ROOM'}: {why}")
+            return 0 if room else 1
         if args.command == "prepare":
             paths = prepare(
                 root,
@@ -407,6 +533,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
                 args.hours,
                 learning_rate=args.learning_rate,
                 rows=not args.without_damage_rows,
+                settings=args.start_settings,
             )
             for path in paths:
                 print(path.relative_to(root))
@@ -416,13 +543,20 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
             root,
             root / args.runs,
             price=args.price,
+            trial_price=args.trial_price or args.price,
             money=args.money or budget.ask_above_usd,
             limits=budget,
             seeds=args.seeds or budget.seeds,
             sizes=args.size or [(budget.games, budget.generations)],
             extra_hours=args.extra_hours,
         )
-    except (Refused, run_budget.OverBudget, run_host.Refused, native_profile.Refused) as exc:
+    except (
+        Refused,
+        run_budget.OverBudget,
+        run_host.Refused,
+        native_profile.Refused,
+        start_settings.Wrong,
+    ) as exc:
         print(f"trial: refused: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(found, indent=1))
