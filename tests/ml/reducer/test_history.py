@@ -985,6 +985,9 @@ HERB = "|-enditem|p1a: Alpha|White Herb"
 HERB_GIVEN = "|-item|p1a: Alpha|White Herb|[from] move: Trick"
 WEAKEN = "|-enditem|p1a: Alpha|Oran Berry|[weaken]"
 BITTEN = "|-enditem|p2a: Gamma|Oran Berry|[from] stealeat|[move] Bug Bite|[of] p1a: Alpha"
+THROWN = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"
+HANDED = "|-activate|p1b: Beta|ability: Symbiosis|Oran Berry|[of] p1a: Alpha"
+PICKED_UP = "|-item|p2a: Gamma|Oran Berry|[from] ability: Pickup"
 SWAPPED = "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha"
 
 
@@ -998,6 +1001,7 @@ SWAPPED = "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha"
         ([EAT, BACK, *AGAIN], UNSETTLED),
         ([EAT, BACK, *AGAIN, EAT], "oranberry"),
         ([BITTEN, *AGAIN], UNSETTLED),
+        ([THROWN, HANDED, PICKED_UP, *AGAIN], UNSETTLED),
         ([RIPEN, EAT], "oranberry"),
         ([EAT, GIVEN, WEAKEN, LUM], "lumberry"),
         ([EAT, GIVEN, WEAKEN, RIPEN, LUM], UNSETTLED),

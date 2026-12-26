@@ -585,6 +585,9 @@ describe("berries and the last item", () => {
     // it holds the same berry: that one, or the one of before?
     expect(last(eat, back, ...again)).toBe(UNSETTLED);
     expect(last(eat, back, ...again, eat)).toBe("oranberry");
+    // it threw its berry, and Pickup took it: what was handed to it since may be eaten, or that one again
+    const thrown = ["|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling", "|-activate|p1b: Beta|ability: Symbiosis|Oran Berry|[of] p1a: Alpha"];
+    expect(last(...thrown, "|-item|p2a: Gamma|Oran Berry|[from] ability: Pickup", ...again)).toBe(UNSETTLED);
     // an ability that only makes the berry stronger shows itself the same way
     expect(last("|-activate|p1a: Alpha|ability: Ripen", eat)).toBe("oranberry");
     expect(last(eat, "|-activate|p1b: Beta|ability: Ripen", sitrus)).toBe("sitrusberry");

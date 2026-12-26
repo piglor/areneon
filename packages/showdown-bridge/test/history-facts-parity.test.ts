@@ -150,9 +150,11 @@ const lockedMoves = (lines: readonly string[]): { mover: string; at: number }[] 
 };
 
 export function explainedBy(diff: string, lines: readonly string[]): string {
-  const user = /: own:[a-c] (.+) moves_used: fact /.exec(diff)?.[1];
+  const [, player, user] = /\/(p[12])\/turn \d+: own:[a-c] (.+) moves_used: fact /.exec(diff) ?? [];
+  // `moves_used` starts again when the Pokemon comes in.
+  const entered = lines.findLastIndex((l) => /^\|(switch|drag)\|/.test(l) && l.split("|")[2]?.startsWith(player ?? "") === true && l.split("|")[2]?.slice(5) === user);
   const last = lines.findLastIndex((l) => l.startsWith("|move|"));
-  const locked = lockedMoves(lines).some((f) => (user === undefined ? diff.includes(": field_last_move: fact ") && f.at === last : f.mover.endsWith(`: ${user}`)));
+  const locked = lockedMoves(lines).some((f) => (user === undefined ? diff.includes(": field_last_move: fact ") && f.at === last : f.at > entered && f.mover.startsWith(player as string) && f.mover.slice(5) === user));
   return locked ? " [explained: choice-lock-after-magic-room]" : "";
 }
 
@@ -248,6 +250,27 @@ async function sweep(name: string, specs: Spec[]): Promise<void> {
 }
 
 const KNOWN_GAPS: Record<string, string[]> = {};
+
+describe("the class of a move stopped by a choice lock", () => {
+  const TAG = " [explained: choice-lock-after-magic-room]";
+  const locked = ["|switch|p1a: Alpha|Eevee|1/1", "|switch|p2a: Alpha|Eevee|1/1", "|turn|3", "|-fieldend|move: Magic Room|[of] p2a: Alpha", "|move|p1a: Alpha|Tackle||[still]", "|-fail|p1a: Alpha"];
+  const used = (player: string) => `b/${player}/turn 4: own:a Alpha moves_used: fact ["tackle"] engine []`;
+  const last = 'b/p1/turn 4: field_last_move: fact "tackle" engine null';
+
+  it("names the two facts it changes, until the Pokemon leaves or another moves", () => {
+    expect([used("p1"), last].map((d) => explainedBy(d, locked))).toEqual([TAG, TAG]);
+    expect(explainedBy(last, [...locked, "|move|p2a: Alpha|Tackle|p1a: Alpha"])).toBe("");
+    for (const kind of ["switch", "drag"]) expect(explainedBy(used("p1"), [...locked, `|${kind}|p1a: Beta|Eevee|1/1`, `|${kind}|p1b: Alpha|Eevee|1/1`])).toBe("");
+  });
+
+  it("does not name another Pokemon's, another fact's or another turn's difference", () => {
+    expect(explainedBy(used("p2"), locked)).toBe("");
+    expect(explainedBy(used("p1").replace("Alpha", "Beta"), locked)).toBe("");
+    expect(explainedBy("b/p1/turn 4: own:a Alpha move_actions: fact 1 engine 0", locked)).toBe("");
+    expect(explainedBy(used("p1"), locked.map((l) => (l.startsWith("|-fieldend|") ? "|-fieldend|move: Trick Room" : l)))).toBe("");
+    expect(explainedBy(used("p1"), [...locked.slice(0, 4), "|turn|4", ...locked.slice(4)])).toBe("");
+  });
+});
 
 describe("history facts equal the live engine's fields at every request of both seats", () => {
   it("random-play corpus", async () => sweep("random", loadRandomCorpus().slice(0, MAX) as Spec[]), 600_000);
