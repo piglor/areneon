@@ -123,6 +123,15 @@ export interface NativeGenerationInput {
    * shadow's games ahead so that its threads replay them. Every sampled decision and game is still compared, here, and one that differs or cannot be checked voids the attempt.
    */
   check_processes?: number;
+  /** Called once an attempt's stream is written, before its two checks after the games: the checks may still void it. The driver can read the stream ahead. */
+  on_played?: (played: PlayedStream) => void;
+}
+
+/** The stream of an attempt that nothing has checked against Showdown or scored again yet. */
+export interface PlayedStream {
+  attempt: number;
+  stream_path: string;
+  training_set: GenerationResult["set"];
 }
 
 /** How awaited work ended, as a value: it can be waited for later without an unhandled rejection. */
@@ -347,6 +356,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
           if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true, rows_differ: true };
         }
+        input.on_played?.({ attempt, stream_path: join(dir, "stream.jsonl"), training_set: result.set });
         // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
         const truncation = truncationOf(config);
         const rescoring = async ({ worker, played, bound_ppm }: NonNullable<typeof input.rescore>, written: NativeAttemptResult): Promise<RescoreSeen> => {
