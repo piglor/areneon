@@ -83,6 +83,20 @@ describe("the lists of a finished game", () => {
     }
     for (const request_seq of [1, 999]) expect(compareLists({ ...record, forced_lists: [{ ...waiting, request_seq }] })?.cause).toBe("other_list");
   });
+
+  it("must be there for every forced switch that was answered: a missing one is a wrong one", () => {
+    const all = record.forced_lists as OfferedList[];
+    for (const left of all) {
+      const seen = compareLists({ ...record, forced_lists: all.filter((list) => list !== left) });
+      expect(seen).toMatchObject({ cause: "other_list", at: [{ player: left.player, request_seq: left.request_seq, native: [] }] });
+    }
+    // A loop that hands over no list at all is only allowed while the engine is not said to follow the rule.
+    const { forced_lists: _none, ...silent } = record;
+    expect(compareLists(silent, null)).toBeNull();
+    expect(compareLists(silent, "own-waiting-switches/1")).toMatchObject({ cause: "other_list" });
+    expect(compareLists(silent, "own-waiting-switches/1")?.at).toHaveLength(all.length);
+    expect(compareLists(record, "own-waiting-switches/1")).toBeNull();
+  });
 });
 
 describe("the kept record", () => {
