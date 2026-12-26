@@ -11,7 +11,8 @@ stands under `open`, with what it waits for: the sheet experiment (E1), the engi
 the declaration does not name is as in the sheet experiment (`scripts/sheet_experiment.py`): the network, the encoder's
 inputs, the opponents, and a collapse check after every generation. It writes over nothing.
 
-A decision is written into a new file with the next version once a run has used the old one.
+A decision is filled in in the declaration until the first game. After that the file stays as it is: a new version is a new file with another
+`run_key`.
 """
 
 # ruff: noqa: E501  (rule messages read better unwrapped)
