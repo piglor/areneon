@@ -82,7 +82,10 @@ export interface WorldSamplePort {
 }
 
 /** The world input without the opponent: the player's own view. The sampler fills the opponent in. */
-export type WorldRequest = Omit<WorldInput, "opponent">;
+export type WorldRequest = Omit<WorldInput, "opponent"> & {
+  /** The opponent's half as the belief reads it (`setFactsSide`); `state` keeps the reader's. */
+  readonly believed: PublicSide;
+};
 
 /** The 32-byte per-decision search stream: SHA-256 of the JCS of `{seed, game, player, policy_id, request_seq, purpose: "search/1"}`, derived by the harness. */
 export function searchStream(parts: { readonly seed: string; readonly game: number; readonly player: string; readonly policy_id: string; readonly request_seq: number }): Uint8Array {
@@ -293,7 +296,7 @@ export function createWorldSampler(context: WorldSamplerContext): WorldSampler {
         counts.trapping_checks += 1;
         if (check.observed.some((level) => level === 1)) counts.trapping_seen += 1;
       }
-      const opened = port.open({ opponent: request.state.opponent, flags: request.flags, trapping: check });
+      const opened = port.open({ opponent: request.believed, flags: request.flags, trapping: check });
       if (opened.kind === "refused") {
         if (BELIEF_DEFECTS.has(opened.code)) throw new WorldMappingError(`the belief refused the setup: ${opened.code}`);
         bump(counts.belief_refusals, opened.code);

@@ -16,6 +16,7 @@
 //     is counted by cause in `memo.belief.fallbacks` (the service reports it per task).
 //   - `feature_set_hash` adds the belief identity, the world count and `BELIEF_FEATURES_FORMAT` to `probe-damage/1`'s preimage;
 //     the other sets' hashes are untouched.
+import { setFactsSide } from "@areneon/public-state";
 import { AssumedSetError, buildWorldAssumedSet, WorldMismatchError } from "./damage-aware-assumed-set.ts";
 import type { Candidate } from "./choices.ts";
 import { jcs } from "./canonical-json.ts";
@@ -114,7 +115,7 @@ export function candidateFeaturesBelief(
   counts.decisions += 1;
   let sampled;
   try {
-    sampled = port.sample({ opponent: state.opponent, flags: allFlags, stream: featureWorldsStream({ request_hash, request_seq, player: channel.player }), n });
+    sampled = port.sample({ opponent: setFactsSide(channel.player, lines, state.opponent), flags: allFlags, stream: featureWorldsStream({ request_hash, request_seq, player: channel.player }), n });
   } catch (error) {
     const code = refusalCode(error);
     if (code === null || BELIEF_DEFECTS.has(code)) throw error;

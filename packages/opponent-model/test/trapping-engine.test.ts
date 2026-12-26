@@ -44,7 +44,7 @@ describe("the real check over the committed battles", () => {
           checked += 1;
           informative += trapping.observed.length;
           const ids = frame.state.opponent.roster.map((m) => m.base_species);
-          const base = { prior: uniformPrior(ids), vocabulary: realVocabulary, config, opponent: frame.state.opponent, flags: run.flags };
+          const base = { prior: uniformPrior(ids), vocabulary: realVocabulary, config, opponent: point.believed, flags: run.flags };
           const without = belief(base);
           const withTrap = belief({ ...base, trapping });
           // At this pin the roster has no species that lists a trapping ability beside the one it holds, so nothing is excluded.
@@ -66,8 +66,8 @@ describe("a species that lists a trapping ability (outside the format's roster, 
     // the first request of b00 from p1 with two active Pokemon on each side (b00/p1/33 held that at the earlier pin)
     const c = cases().find((x) => x.id.startsWith("b00/p1/") && (x.input.request.active?.length ?? 0) === 2 && x.input.state.opponent.roster.some((m) => m.active_slot !== null));
     if (c === undefined) throw new Error("the case is missing");
-    const roster = c.input.state.opponent.roster.map((mon, index) => (index === c.input.state.opponent.roster.findIndex((m) => m.active_slot !== null) ? { ...mon, species: "diglett", base_species: "diglett", temp_species: null, name: null } : mon));
-    const opponent = { ...c.input.state.opponent, roster };
+    const roster = c.input.believed.roster.map((mon, index) => (index === c.input.state.opponent.roster.findIndex((m) => m.active_slot !== null) ? { ...mon, species: "diglett", base_species: "diglett", temp_species: null, name: null } : mon));
+    const opponent = { ...c.input.believed, roster };
     const ids = roster.map((m) => m.base_species);
     const others = uniformPrior(ids.filter((id) => id !== "diglett"));
     const forme = { id: "diglett", weight: 1, abilities: { denominator: 1, entries: [], residual: 1, unmapped: 0 }, items: { denominator: 2, entries: [], no_item: 1, residual: 1, unmapped: 0 }, spreads: { denominator: 1, entries: [], residual: 1, unmapped: 0 }, moves: { denominator: 2, slots: 4, entries: [], empty_slots: 0, residual: 8, unmapped: 0 } };

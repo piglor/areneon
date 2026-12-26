@@ -114,7 +114,7 @@ UNTESTED = {
     ],
 }
 #: What the experiment is declared with: the encoder's format and the version of the engine-data table.
-VERSIONS = {"encoder_format": 3, "engine_data": 2}
+VERSIONS = {"encoder_format": 5, "engine_data": 2}
 
 
 class Refused(Exception):
