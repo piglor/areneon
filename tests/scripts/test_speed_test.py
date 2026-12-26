@@ -1190,6 +1190,21 @@ def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
         "outside": {"seconds": 50.0, "gpu_percent": None},
     }
     assert st.native_phases([{"record": native()}]) is None
+    busy = [
+        {name: {**cost, "cpu_percent": 40} for name, cost in one.items()} for one in two["phases"]
+    ]
+    half = {
+        "record": native(),
+        "phases": [
+            phases(999, 1),
+            {n: {**c, "cpu_percent": 61} for n, c in phases(50, None).items()},
+        ],
+    }
+    loads = st.native_phases([one, {"record": native(), "phases": busy}, half])
+    assert (
+        loads is not None and loads["wave"]["cpu_percent"] == 50
+    )  # of the generations that have one
+    assert "cpu_percent" not in loads["outside"]
 
 
 def test_two_thread_settings_that_are_the_same_for_a_worker_are_refused(tmp_path: Path) -> None:

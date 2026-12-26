@@ -1714,9 +1714,11 @@ def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
 
 
 def native_phases(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """The mean seconds and GPU use of each phase of a warm native generation, and what no phase of the play covers."""
+    """The mean seconds, GPU use and (where it was noted) processor load of each phase of a warm native generation, and
+    what no phase of the play covers."""
     seconds: dict[str, list[float]] = {}
     used: dict[str, list[float]] = {}
+    busy: dict[str, list[float]] = {}
     count = 0
     for run in runs:
         generations, found = run["record"]["generations"], run.get("phases", [])
@@ -1729,12 +1731,15 @@ def native_phases(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
                 seconds.setdefault(name, []).append(cost["seconds"])
                 if cost.get("gpu_percent") is not None:
                     used.setdefault(name, []).append(cost["gpu_percent"])
+                if cost.get("cpu_percent") is not None:
+                    busy.setdefault(name, []).append(cost["cpu_percent"])
     if not count:
         return None
     return {
         name: {
             "seconds": round(sum(values) / count, 1),
             "gpu_percent": round(statistics.fmean(used[name])) if name in used else None,
+            **({"cpu_percent": round(statistics.fmean(busy[name]))} if name in busy else {}),
         }
         for name, values in seconds.items()
     }
