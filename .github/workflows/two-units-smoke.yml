@@ -33,6 +33,9 @@ jobs:
           jq -e '[.rounds[]] | length == 4 and all(.[]; .measured.wall > 0 and .measured.checks > 0 and .calculated.games_an_hour > 0)' l4.json
           jq -e '[.rounds[].measured | .learner == [256, true] and .cpu_percent > 0 and .least_available_mib > 0] | all' l4.json
           jq -e '.checks.same_games == true and .left_out == {}' l4.json
+          jq -e '[.rounds[] | .measured.audit.mode == "full" and .calculated.sampled_audit.wall > 0 and .calculated.sampled_audit.wall <= .measured.wall] | all' l4.json
+          grep -c 'with a full audit (measured)' smoke.log
+          test -z "$(sudo find . -path '*speed-test-two-units-weights*')"
           test -z "$(sudo find . -path '*speed-test-two-units-*' -name '*.safetensors')"
       - name: what the parts said, when a step failed
         if: failure()
