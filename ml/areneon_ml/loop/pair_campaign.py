@@ -112,6 +112,12 @@ def wrong(message: str) -> CampaignError:
     return CampaignError(message)
 
 
+#: How often one battle process is started before its deaths end the command.
+SHARD_STARTS = 3
+#: From here on an exit code is a signal's (``tether``): the process died and said nothing itself.
+SIGNALLED = 128
+
+
 def stopped(cause: str, message: str) -> CampaignError:
     return CampaignError(message, STOPPED, cause)
 
@@ -255,6 +261,15 @@ class Shards:
                     "blocks": battle.get("blocks", {"requests": 0, "refused": 0}),
                 }
 
+    def may_differ(self, path: Path) -> bool:
+        """Whether a line cut short does not show that its battle had no difference."""
+        if not path.exists():
+            return False
+        with path.open("rb") as handle:
+            handle.seek(self.read.get(path, 0))
+            torn = handle.read()
+        return bool(torn) and re.search(rb'"difference": ?null', torn) is None
+
     def of(self, folder: Path) -> dict[int, dict[str, Any]]:
         found: dict[int, dict[str, Any]] = {}
         for path, battles in self.lines.items():
@@ -335,26 +350,48 @@ class Player:
                 start_new_session=True,
             )
 
+    def again(self, job: Job, code: int, starts: int) -> bool:
+        """Whether a process that failed is started again: only battles, only when it died of a
+        signal, as when Node itself crashes (an error it states would come back), and never when
+        the battle it was writing may have ended in a difference. Its whole battles are kept, and
+        the others are the same ones: their numbers give their seeds."""
+        if job.shard is None or code <= SIGNALLED or starts >= SHARD_STARTS:
+            return False
+        if self.shards.may_differ(job.shard):
+            return False
+        self.say(
+            f"{job.name} died (exit code {code}): started again, try {starts + 1} of {SHARD_STARTS}"
+        )
+        return True
+
     def play(self, jobs: Sequence[Job]) -> None:
         waiting = list(jobs)
         running: dict[str, subprocess.Popen[bytes]] = {}
-        paths = {job.name: job.shard for job in jobs}
+        known = {job.name: job for job in jobs}
+        starts = dict.fromkeys(known, 0)
         since = time.monotonic()
         try:
             while waiting or running:
                 while waiting and len(running) < self.processes:
                     job = waiting.pop(0)
                     running[job.name] = self.start(job)
+                    starts[job.name] += 1
                 time.sleep(self.poll)
                 # first who has ended, then the files: a shard's last lines are then there
                 ended = [name for name, child in running.items() if child.poll() is not None]
                 for name in running:
-                    path = paths[name]
+                    path = known[name].shard
                     if path is not None:
                         self.shards.look(path)
                 for name in ended:
-                    if running.pop(name).returncode != 0:
+                    child = running.pop(name)
+                    if child.returncode == 0:
+                        continue
+                    if not self.again(known[name], child.returncode, starts[name]):
                         raise stopped("process_failed", f"{name} failed: see its file in {LOGS}/")
+                    with contextlib.suppress(ProcessLookupError):  # what it started
+                        os.killpg(child.pid, signal.SIGKILL)
+                    waiting.insert(0, known[name])
                 since = self.tick(since)
         finally:
             end_all(running)
