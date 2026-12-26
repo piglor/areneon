@@ -546,7 +546,7 @@ player's own channel and own choices. The cause of a difference decides what hap
 |---|---|---|
 | `candidate_list` | the native list also offers a Pokemon that the partner's own waiting switch brings in | the same attempt is played again without the game; Showdown plays it, for the rest of the generation too |
 | `refused_choice` | the engine refused a choice of its own list | the game is skipped, as described above |
-| `other_list` | anything else | native play ends as it does when an audited tensor differs, and the generation is played on Showdown |
+| `other_list` | anything else, also a forced switch whose list the worker did not hand over | native play ends as it does when an audited tensor differs, and the generation is played on Showdown |
 
 The games sent to Showdown this way and the skipped games count together against the cap of skipped games; more of them end the generation. The native summary names
 the games in the optional field `rerouted`; `generation.json` shows them as Showdown's. A generation without such a game has the same bytes as before.

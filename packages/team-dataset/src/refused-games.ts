@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type BattleBackend, type BattleComparison, type BattleTrace, compareBattles } from "@areneon/differential/battle";
-import { type Actor, decodeRequestShared, type Engine, enumerateCandidates, jcs, type Json, type ListedRequest, type NativeGameRecord, type PokemonSet, recordBattleTrace, teamHash, withWaitingSwitches } from "@areneon/showdown-bridge";
+import { type Actor, decodeRequestShared, type Engine, enumerateCandidates, jcs, type Json, type ListedRequest, NATIVE_CANDIDATE_RULE, type NativeGameRecord, type PokemonSet, recordBattleTrace, teamHash, withWaitingSwitches } from "@areneon/showdown-bridge";
 import type { RecordWithLists, RefusedGame } from "./offered-lists.ts";
 
 /** The directory of a generation that holds the records, one file a game. */
@@ -29,7 +29,7 @@ export interface ListAt {
   /** The turn the game was in; 0 before the first, and when the engine kept no lines to read it from. */
   turn: number;
   request_seq: number;
-  /** The list the native engine offered. */
+  /** The list the native engine offered; empty when it handed over none for a forced switch. */
   native: string[];
   /** The refused choice; only for `refused_choice`. */
   choice?: string;
@@ -104,11 +104,29 @@ const TURN = "|turn|";
 const listOf = (request: ListedRequest): string[] => enumerateCandidates(request).candidates.map(({ choice }) => choice);
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
-/** The lists of a finished game that are not the enumerator's; null when there is none. A record without lists is not judged here: the Episode writer still refuses the game in which the rule matters. */
-export function compareLists(record: RecordWithLists): Omit<SeenGame, "game"> | null {
+/** The forced switches a seat answered in a finished game, by request number. */
+function answeredSwitches({ channels, choices }: NativeGameRecord, player: Seat): number[] {
+  const answered = new Set(choices.filter((c) => c.player === player).map(({ request_seq }) => request_seq));
+  const requests = channels[player].filter((line) => line.startsWith(REQUEST));
+  return requests.flatMap((line, at) => (answered.has(at + 1) && line.includes('"forceSwitch"') && decodeRequestShared(line.slice(REQUEST.length)).phase === "forceSwitch" ? [at + 1] : []));
+}
+
+/**
+ * The lists of a finished game that are not the enumerator's; null when there is none. A forced switch without its list is one of them, as an empty list: the
+ * native loop hands over none when a choice on it is no switch. A record without any list is of a loop that does not hand them over. That is only allowed as long
+ * as the engine is not said to follow the rule of the waiting switches (`rule`): the Episode writer then refuses every game in which the rule matters.
+ */
+export function compareLists(record: RecordWithLists, rule: string | null = NATIVE_CANDIDATE_RULE): Omit<SeenGame, "game"> | null {
   const at: ListAt[] = [];
   let cause: RefusedGameCause = "candidate_list";
-  for (const { player, request_seq, offered } of record.forced_lists ?? []) {
+  const lists = [...(record.forced_lists ?? [])];
+  if (lists.length > 0 || rule !== null) {
+    const listed = new Set(lists.map(({ player, request_seq }) => `${player}:${request_seq}`));
+    for (const player of SEATS) {
+      for (const request_seq of answeredSwitches(record, player)) if (!listed.has(`${player}:${request_seq}`)) lists.push({ player, request_seq, offered: [] });
+    }
+  }
+  for (const { player, request_seq, offered } of lists) {
     const lines = record.channels[player];
     let seq = 0;
     const line = lines.findIndex((text) => text.startsWith(REQUEST) && (seq += 1) === request_seq);

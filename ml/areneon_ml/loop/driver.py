@@ -129,6 +129,12 @@ StageHook = Callable[[int, str], None]
 Clock = Callable[[], float]
 #: The file of a generation that was trained with ``--learner-shared-parts``; others have none.
 LEARNER_PATH = "learner-path.json"
+#: What an audit of the native games compared, in words, by the name in the summary.
+COMPARISONS = {
+    "tensor_digest": "tensor digest",
+    "sheet_block_hash": "opponent sheet hash",
+    "offered_list": "native engine's list of choices",
+}
 #: What the run says when the check with its own model moves its play to Showdown.
 _CHECK_WORDS = {
     "check_overdue": "WARNING: the check with this run's own model is overdue. The next "
@@ -995,9 +1001,7 @@ class Loop:
             return
         words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
         for seen in summary.get("audit_failures", []):
-            what = (
-                "tensor digest" if seen["comparison"] == "tensor_digest" else "opponent sheet hash"
-            )
+            what = COMPARISONS.get(seen["comparison"], f"comparison {seen['comparison']}")
             requests = ", ".join(str(seq) for seq in seen["request_seqs"][:10])
             words += (
                 f"\ngeneration {found.generation}, attempt {seen['attempt']}: the {what} of game "
