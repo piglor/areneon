@@ -115,6 +115,17 @@ def test_negative_control_the_form_of_another_pokemon_is_no_evidence() -> None:
     assert unattributed(side, lines, "p2") == [f"{form} on {side['roster'][1]['name']}"]
 
 
+def test_negative_control_the_own_mega_evolution_is_no_evidence_for_a_foe_of_that_name() -> None:
+    form = VOCAB.form_abilities["venusaurmega"]
+    side = run().to_dict()["opponent"]
+    side["roster"][0]["ability"] = form
+    lines = [*HEADER, *(line.replace("p2a: ", "p1a: ") for line in MEGA)]
+    megas = mega_abilities_shown(lines, "p2")
+    assert megas == {}
+    assert leaks(side, {form}, None, megas) == [f"secret {form}"]
+    assert unattributed(side, lines, "p2") == [f"{form} on Venusaur"]
+
+
 def _opponent(species: str, item: str, ability: str, moves: list[str]) -> dict[str, Any]:
     return {**TEAM[0], "species": species, "item": item, "ability": ability, "moves": moves}
 

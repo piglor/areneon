@@ -129,6 +129,21 @@ def test_an_unknown_player_and_the_other_players_half_are_refused() -> None:
         HeldFacts("p1", MEGA).feed("|split|p2")
 
 
+def test_an_entry_on_two_positions_is_given_at_the_first_by_letter() -> None:
+    # No battle prints these lines; the order is still the same in every implementation.
+    tracker = HeldFacts("p1", MEGA)
+    for line in (
+        "|switch|p2a: Snorlax|Snorlax, L50|100/100",
+        "|switch|p2b: Zoroark|Zoroark, L50|100/100",
+        "|switch|p2a: Snorlax|Snorlax, L50|100/100",
+        "|replace|p2a: Zoroark|Zoroark, L50",
+    ):
+        tracker.feed(line)
+    zoroark = tracker.named("Zoroark")
+    assert zoroark is not None
+    assert zoroark.position == "a"
+
+
 def test_lines_that_place_no_opposing_pokemon_say_nothing() -> None:
     tracker = HeldFacts("p1", MEGA)
     for line in (
