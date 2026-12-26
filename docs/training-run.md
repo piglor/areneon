@@ -1629,6 +1629,15 @@ driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 d
 the profile has writers. A start on another
 commit costs five of them, unless only tests or documents changed. So does a start on another processor model, GPU or driver. Restart a run when you need to, not as a routine.
 
+**Going on with another machine.** A run goes on by itself when its next start is on another GPU, driver, library version or
+processor. The new machine first has to pass the row-invariance check, or nothing is played. After the first generation there,
+the run says on its error output which fields of `inference-env.json` changed, and that generation holds one more file,
+`environment-change.json`, with the generation it was compared with and those fields. Its games are as valid for training as the
+others. But a generation played again gives equal bytes only in the environment it was played in: the dashboard says where the
+environment changed and which generations share one. So change the machine between two generations only when you need to, and not in a
+run that you compare with another one byte by byte. A run with `--native-units` above 1 does not go on: it stops before that
+generation is committed, and goes on when it is started on machines like the ones before.
+
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
 full again. Stop the run first, update, then start it again.
