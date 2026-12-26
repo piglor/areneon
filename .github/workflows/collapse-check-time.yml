@@ -1,0 +1,18 @@
+name: collapse-check-time
+on:
+  push:
+    branches: [1160-collapse-check-time]
+permissions:
+  contents: read
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: PYTHONPATH="$PWD" OMP_NUM_THREADS=1 uv run --no-sync python spike/check_time.py "$RUNNER_TEMP"
