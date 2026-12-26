@@ -190,11 +190,11 @@ def test_the_cache_formats_are_bumped_so_old_entries_are_never_read(tmp_path: Pa
     assert cache.lookup_cross(cross())
     for path, old in (
         (cache.directory / f"{key()}.json", "rinv-cache/2"),
-        (cache.directory / f"cross-{cross()}.json", "cross-cache/1"),
+        (cache.directory / f"cross-{cross()}.json", "cross-cache/2"),
     ):
         current = path.read_text(encoding="utf-8")
         path.write_text(
-            current.replace("rinv-cache/3", old).replace("cross-cache/2", old), encoding="utf-8"
+            current.replace("rinv-cache/3", old).replace("cross-cache/3", old), encoding="utf-8"
         )
     assert cache.lookup(key()) is None
     assert not cache.lookup_cross(cross())
