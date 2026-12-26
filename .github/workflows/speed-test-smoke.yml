@@ -52,12 +52,12 @@ jobs:
           cd "$RUNNER_TEMP/runtime"
           df -h . && nproc && free -m
           # The loop's memory guard counts a GPU machine's inference service, 1 GB for each of its workers, and what writes and
-          # audits the games: more than this runner has with the 3 workers of the L4's settings, and the first run
-          # divides the checks into 2 parts, which takes memory too. So the training loop gets 1 here,
-          # with one engine thread, because the settings with more threads must give a worker more than these do.
+          # audits the games: more than this runner has with the 3 workers of the L4's settings. So the training loop gets 1 here,
+          # with one engine thread, because the settings with more threads must give a worker more than these do. It runs the checks
+          # at once but not in parts: with 2 parts the guard asks for more than the smaller of these runners has.
           jq '.native_workers = 1 | .native_threads = 1' "$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json" > "$RUNNER_TEMP/runner-profile.json"
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false PARALLEL_CHECKS=true CHECK_PROCESSES=2 \
+            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false PARALLEL_CHECKS=true \
             st.NATIVE_PROFILE="\"$RUNNER_TEMP/runner-profile.json\"" 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
           jq -e '.smoke_only and .ratio.warm.pairs == 1 and .routed_share_ppm == 0 and (.void | length) == 0' first.json
@@ -67,8 +67,8 @@ jobs:
           jq -e '([.learner[].generations[]] | length) == 2 and (.native_threads | length) == 2 and ([.clock.native, .clock.showdown] | map(length) == [2, 2])' first.json
           # the time of every phase was read, in the training loop and in the native run, and no line of the phase log was lost
           jq -e '[.learner[] | .phases, .play_phases, .load_seconds | length] == [2, 2, 2] and ([.learner[].load_seconds[] | keys == ["encode", "reduce", "validate"]] | all)' first.json
-          # the loop was asked to run its two checks of a generation at once, each in two parts, and timed them together and each
-          jq -e '[.learner[] | .parallel_checks, .check_processes] == [true, 2]' first.json
+          # the loop was asked to run its two checks of a generation at once, and timed them together and each
+          jq -e '[.learner[] | .parallel_checks, .check_processes] == [true, 1]' first.json
           jq -e '[.learner[].play_phases[] | has("checks") and has("rescore") and has("shadow")] | length == 2 and all' first.json
           jq -e '.native_phases.wave.seconds > 0 and .bad_phase_lines == 0 and ([.learner[].bad_phase_lines] | add) == 0' first.json
           # the check of the learner's memory ran for every size; there is no GPU here, so it measured none

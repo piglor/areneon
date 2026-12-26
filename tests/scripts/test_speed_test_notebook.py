@@ -21,6 +21,8 @@ from typing import Any
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from areneon_ml.loop import memory_guard
+from areneon_ml.loop.native_run import DEFAULT_WRITERS
 
 from scripts import native_profile as np
 from scripts import speed_test as st
@@ -923,6 +925,39 @@ def test_the_smokes_smaller_profile_is_one_worker_with_a_thread_that_the_stage_a
     assert text.count('st.NATIVE_PROFILE="\\"$RUNNER_TEMP/runner-profile.json\\""') == 3
     assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v4.json"
     assert "no-memory-guard" not in text + NOTEBOOK.read_text()
+
+
+@pytest.mark.parametrize(
+    ("workflow", "sheets"),
+    [("speed-test-smoke", True), ("two-units-smoke", True), ("learning-rate-pilot-smoke", False)],
+)
+def test_the_loop_of_every_smoke_fits_the_runner_by_the_loops_own_guard(
+    workflow: str, sheets: bool, tmp_path: Path
+) -> None:
+    """13,197 MB is the least a loop has found on the smaller
+    of the two kinds of runner. The pilot reads no sheet."""
+    text = (WORKFLOW.parent / f"{workflow}.yml").read_text()
+    made = re.search(
+        r"jq '\.native_workers = (\d+) \| \.native_threads = 1' .*runner-profile", text
+    )
+    workers = int(made[1]) if made else 3  # the settings files' own
+    parts = max([1, *map(int, re.findall(r"CHECK_PROCESSES=(\d+)", text))])
+    play = memory_guard.NativePlay(
+        service_workers=workers,
+        sheet_threads=DEFAULT_WRITERS if sheets else 0,
+        audit_processes=DEFAULT_WRITERS,
+        check_processes=parts,
+    )
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemAvailable: {(13197 - 300) * 1024} kB\n")
+    memory_guard.check(
+        game_processes=1,
+        policy_workers=1,
+        members=1,
+        metrics_dir=tmp_path,
+        meminfo=meminfo,
+        native=play,
+    )
 
 
 def test_the_workflow_runs_the_notebook_three_times_and_starts_for_every_file_it_reads() -> None:
