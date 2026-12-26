@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
+import { startWhole } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WaveEvent, WaveHostError, type WaveRequest } from "../src/native-wave-host.ts";
 import { ringWaveHost } from "../src/native-wave-ring.ts";
@@ -155,6 +156,24 @@ describe("runRingHost", () => {
     const phases = lines(path).map((line) => JSON.parse(line) as { phase: string; process: string; wall_ms: number });
     expect(phases.map((p) => `${p.process} ${p.phase}`)).toEqual(["play wave_first_worker", "play wave"]);
     expect(phases[1]?.wall_ms as number).toBeGreaterThanOrEqual(phases[0]?.wall_ms as number);
+  });
+
+  it("ends its phases when the wave fails, so that what comes after it counts as unnamed", async () => {
+    const path = join(scratch(), "phases.jsonl");
+    vi.stubEnv("ARENEON_PHASE_LOG", path);
+    try {
+      const m = made("die-at-1");
+      await m.host.begin({ generation: 1, ...pair(1) });
+      const generationEnded = startWhole("play", "generation");
+      await expect(events(m.host, request(4))).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      generationEnded();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const phases = lines(path).map((line) => JSON.parse(line) as { phase: string; wall_ms: number });
+    expect(phases.map((p) => p.phase).sort()).toEqual(["generation", "generation_unnamed", "wave", "wave_first_worker"]);
+    expect(phases.find((p) => p.phase === "generation_unnamed")?.wall_ms).toBeGreaterThanOrEqual(390);
   });
 
   it("hands on a record while its worker still plays, and says done last", async () => {
