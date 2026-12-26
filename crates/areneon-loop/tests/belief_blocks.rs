@@ -89,14 +89,20 @@ fn levels(list: &Value) -> Vec<TrapLevel> {
     list.as_array().unwrap().iter().map(level).collect()
 }
 
-/// A probe over the recorded answers of one request: a candidate the reference did not ask about is a failure.
+/// A probe over the recorded answers of one request: a candidate the reference did not ask about is a failure. The block is first
+/// asked for with every own active the request leaves open, and the reference judged `judged` of them: a question about more has no
+/// recorded answer, and is told that all may be trapped, which has the block ask again about those the shared reader's state leaves.
 struct Table<'a> {
+    judged: usize,
     shows: &'a Value,
     asked: RefCell<BTreeSet<String>>,
 }
 
 impl TrapProbe for Table<'_> {
-    fn shows(&self, _: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+    fn shows(&self, input: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        if input.indices.len() != self.judged {
+            return Some(vec![TrapLevel::Maybe; input.indices.len()]);
+        }
         let key = format!(
             "{}|{}|{}",
             c.species,
@@ -124,9 +130,31 @@ impl TrapProbe for Declining {
     }
 }
 
+/// The reference: the corpus battles, then the scenes played for states the corpus does not reach (they hold their channels).
+fn reference() -> Value {
+    let mut all = read("fixtures/native-loop/belief-blocks.json");
+    let scenes = read("fixtures/native-loop/trap-scenes.json");
+    for key in ["prior", "config", "block_hash"] {
+        assert_eq!(all[key], scenes[key], "{key}");
+    }
+    let more = scenes["battles"].as_array().unwrap().clone();
+    assert!(more.len() >= 6);
+    all["battles"].as_array_mut().unwrap().extend(more);
+    all
+}
+
+/// The teams and channels of a battle of the reference.
+fn played(battle: &Value, format: &str) -> Value {
+    if battle.get("channels").is_some() {
+        return battle.clone();
+    }
+    let id = battle["id"].as_str().unwrap();
+    read(&format!("fixtures/showdown/{format}/random/{id}.json"))
+}
+
 #[test]
 fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
-    let reference = read("fixtures/native-loop/belief-blocks.json");
+    let reference = reference();
     let setup = setup(&reference);
     // One for all games, as a run has: what it holds of one game changes no block of another.
     let belief = SheetBelief::new(setup);
@@ -137,10 +165,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
     let (mut served, mut probed, mut declined, mut refused) = (0, 0, 0, 0);
     let mut declined_probe = 0;
     for battle in reference["battles"].as_array().unwrap() {
-        let file = read(&format!(
-            "fixtures/showdown/{format}/random/{}.json",
-            battle["id"].as_str().unwrap()
-        ));
+        let file = played(battle, format);
         for seat in battle["seats"].as_array().unwrap() {
             let player = seat["player"].as_str().unwrap();
             let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
@@ -155,11 +180,24 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                 let line = want["line"].as_u64().unwrap() as usize;
                 assert!(lines[line].starts_with(REQUEST));
                 rows.sync(&lines[..=line]).unwrap();
-                let input = rows.trap_input();
+                let input = rows.trap_input().unwrap();
                 let found = if want["trap"].is_null() {
                     assert!(input.is_none(), "{} {player} line {line}", battle["id"]);
                     declined += 1;
-                    rows.belief_sheet(&belief, None)
+                    // With an engine at hand too, whatever it says: nothing is judged at this request.
+                    let table = Table {
+                        judged: 0,
+                        shows: &Value::Null,
+                        asked: RefCell::new(BTreeSet::new()),
+                    };
+                    let served = rows.belief_sheet(&belief, Some(&table));
+                    assert_eq!(
+                        served,
+                        rows.belief_sheet(&belief, None),
+                        "{} {player} line {line}",
+                        battle["id"]
+                    );
+                    served
                 } else {
                     let input = input.expect("the check informs where the reference's does");
                     assert_eq!(input.seat, usize::from(player == "p2"));
@@ -189,6 +227,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                         declined_probe += 1;
                     }
                     let table = Table {
+                        judged: input.indices.len(),
                         shows: &want["trap"]["shows"],
                         asked: RefCell::new(BTreeSet::new()),
                     };
