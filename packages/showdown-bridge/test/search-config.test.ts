@@ -76,8 +76,8 @@ describe("the committed SearchConfig", () => {
 
 // The label search config of the search distillation (ADR-026 erratum E2 decision 2, SD-b). Hashes computed with Python hashlib over the canonical
 // JSON (sort_keys, separators (",", ":")) of the file and, for the identity, of the same 13 inputs as above with search_config_hash = LABEL_CONFIG_HASH.
-const LABEL_CONFIG_HASH = "333765cbe97fd30354df788fa0f87d1bedaa1c5fc9565481c05b553e0aa01fd0";
-const LABEL_SEARCH_HASH = "12400489cebbc7fa56c9fa23d20e71252083e49700906115ad8eb00477145d38";
+const LABEL_CONFIG_HASH = "1c12b89dfdc0eee07fdd27ec2f8f6feecb27de4055f63e4a03dda338a1f7c903";
+const LABEL_SEARCH_HASH = "f48ea477a0dc701a765fbfd57f56ff47bf64a1e5c70327d33e256e33b942efe9";
 
 describe("the label search config", () => {
   const label = loadSearchConfig(FORMAT, "rerank-1-label.v3.a2eddd7d");
