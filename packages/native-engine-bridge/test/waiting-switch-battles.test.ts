@@ -19,8 +19,8 @@ const FROM = count("ARENEON_WAITING_FROM", 0);
 const CASES = count("ARENEON_WAITING_CASES", 1);
 const CONTROL = process.env.ARENEON_WAITING_CONTROL;
 
-/** Enough battles for both kinds on both seats. */
-const SMALL = 60;
+/** Enough battles for both kinds on both seats: the rarest, a cancelled switch of p2, comes first in battle 71 and three times in these. */
+const SMALL = 160;
 
 type Tally = Record<string, number>;
 const add = (tally: Tally, key: string): void => {
