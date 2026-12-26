@@ -688,6 +688,28 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     assert [native.check_processes for native in made] == [1, 3]
 
 
+def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    wave = ("--backend-ledger", str(ledger), "--native-wave")
+    assert main(run(config, tmp_path / "no", 1, *wave, "--load-beside-checks")) != 0
+    assert "--load-beside-checks needs --early-load-workers" in capsys.readouterr().err
+    assert built == []
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.load_beside_checks)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    early = ("--early-load-workers", "2")
+    for number, more in enumerate([(), ("--load-beside-checks",)]):
+        assert main(run(config, tmp_path / f"r{number}", 1, *wave, *early, *more)) != 0
+    assert asked == [False, True]
+
+
 def test_a_native_wave_run_refused_by_the_predicate_never_builds_a_player(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
