@@ -32,6 +32,7 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | Stop | When |
 | --- | --- |
 | `max_hours` | All starts of the run on this machine together have used the hours |
+| `superseded` | Another machine claimed the run, and the push ended because of it ("Two machines" in `docs/run-results.md`). The run cannot go on here |
 | `disk` | The disk is fuller than `disk_used_permille` |
 | `no_progress` | Three starts in a row brought no new committed generation. The fault of each is in `watchdog.log` |
 | `run_refused` | The run refused its own config (exit code 3). Set it right before you accept the stop |
@@ -41,8 +42,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `clip_fraction`, `approx_kl` | The Battle network's value is above the limit in three generations in a row |
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
-| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
-| `collapse_unchecked` | That check could not be made |
+| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
+| `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
 | `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
 | `plateau_unchecked` | Two of those matches in a row gave no score |
@@ -50,6 +51,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+
+The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
+Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of
+`collapse_generations`. Any other alarm is only reported: it stands in `watchdog.log` as "an alarm, no stop". Numbers that are not
+finite still stop the run at once. With this entry `collapse_generations` lists every generation from its first to its last.
 
 `clip_ppm` and `kl_ppm` are in parts per million: 600000 is a clip fraction of 60%, 200000 an approximate KL of 0.2. They are there
 to stop a run whose updates have got out of hand, not to judge a learning rate. A run that learned well for hundreds of
@@ -70,6 +76,11 @@ the interpreters and Node, the engine-data table of the run's format, and for a 
 native module, the inference service's command and `--native-profile config/native-play/<name>.json`. It needs no
 variable from your shell. `--config`, `--limits` and `--run-dir` are read from the directory you call it in. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
 is refused: its seat record is not part of the setup.
+
+**A declared run needs no settings on this line.** For a run of the sheet experiment, and for one of a declaration in `config/production/`,
+`start_run` takes the native engine's settings file, the learner's settings and the way the checks run from the field `start_settings` of
+the declaration. What you type all the same has to say the same. Any other option than `--generations`, `--prune-keep`, `--check-only` and `--profile` is
+refused, so runs that are compared, and one run before and after a stop, cannot differ in them.
 
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
 
@@ -149,6 +160,9 @@ seconds. It does so in every way of starting it.
 - **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
   supervisor or a reboot. Every new generation gives three
   new tries, also when the start that made it fails afterwards, and so does an accepted stop.
+- A start that you end in order does not count: `scripts.stop_run`, `kill`, a service that is stopped, a machine that shuts down.
+  A machine that is gone without a signal counts as a crash if it comes back with its disk. On a new machine, which gets
+  the run from the bucket, the count begins again.
 - A run that refuses its own config is not tried again (`run_refused`, exit code 3). A fault of a file or the disk, or too little
   free memory, may pass, so it is tried again like the others.
 - `max_hours` and the other limits count over all starts, the pauses included: another try never extends them.
@@ -162,7 +176,10 @@ ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
 ```
 
 It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
-Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 0.53 USD an hour (`--price` for another price).
+Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 1.03 USD an hour, one L4 on demand (`--price 0.69`, or the name of a
+machine in `config/run-host/prices.json`, for another price). On a machine of the sheet experiment a line says which share of the
+experiment's budget is used, with `WARNING` from 90% on. The watchdog says the same in its log at 90% and again when the budget is
+used up. It does not stop the run for it, and nothing here ends the rental.
 Exit code 1 means that nothing plays, so the machine costs money for nothing.
 
 ### Run it under a supervisor
@@ -186,6 +203,8 @@ ExecStart=%h/areneon/.venv/bin/python -m scripts.start_run <the options above>
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=2 3 20 21
+SuccessExitStatus=143
+OOMPolicy=continue
 TimeoutStopSec=300
 
 [Install]
@@ -200,6 +219,12 @@ systemctl --user status areneon-run
 
 Exit codes 20 (stopped), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config) are
 never tried again. Everything else is a watchdog that died, and the watchdog itself counts those starts too. A service has a clean environment, so no credential of your shell reaches the run.
+
+`OOMPolicy=continue` matters: without it systemd ends the service in order when the kernel kills one process of the run for its
+memory. That would count as no failed try, and the run would be started again until its hours are used up.
+
+A finished run starts nothing when its service starts again with the machine: the watchdog says so in its log and ends with 0. Ask
+for more generations to go on.
 
 A container without systemd can use a loop in its place. After a restart of the container, start it again yourself:
 
@@ -246,7 +271,7 @@ again, and follow "Giving up the machine" in `docs/run-results.md`.
 To go on, read why it stopped, deal with the cause, and give the command that the end of `watchdog.log` and
 `scripts/run_status.py` print. It accepts this one stop by its number and starts the run as it was started before (a container's
 loop is not started with it). By hand: `.venv/bin/python -m scripts.start_run --accept-stop 1 --run-dir <run>` renames `stop.json`
-to `accepted-stop-1.json` (the next one is number 2, and so on), and then the start command. After `max_hours` a run cannot go on. The push stores that the stop was accepted. Never
+to `accepted-stop-1.json` (the next one is number 2, and so on), and then the start command. After `max_hours` a run cannot go on, and after `superseded` not on this machine. The push stores that the stop was accepted. Never
 delete the record or move it elsewhere: the watchdog counts the stops, and refuses the start as `stop_not_accepted`.
 
 Never remove `<run-dir>.watch/` either: it holds the hours used. A run that has generations is not started without it:

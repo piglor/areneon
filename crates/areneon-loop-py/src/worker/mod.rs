@@ -628,6 +628,7 @@ fn sum_reports(total: Option<Report>, more: Report) -> Report {
     add_counts(&mut sum.stages, &more.stages);
     sum.seats.extend(more.seats);
     sum.skipped.extend(more.skipped);
+    sum.refused_games.extend(more.refused_games);
     sum.forfeits.extend(more.forfeits);
     sum
 }
@@ -743,6 +744,7 @@ fn play_groups(
                 .map(areneon_loop::damage_seat::GameReport::to_json)
                 .collect(),
             skipped: found.skipped,
+            refused_games: found.refused_games,
             forfeits: found.forfeits,
         };
         total = Some(sum_reports(total, report));
@@ -1462,6 +1464,7 @@ mod tests {
             request_hashes: [Vec::new(), Vec::new()],
             choices: Vec::new(),
             decisions: Vec::new(),
+            forced_lists: Vec::new(),
             winner: None,
             turns: 1,
             feature_state: None,

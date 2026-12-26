@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:run-claim",
+  "title": "RunClaim",
+  "description": "That one machine goes on with a public training run, as it stored it in the results bucket before it pulled the run. Claims are numbered from 1 without a gap and written only where nothing is stored, so two machines never hold one number. The highest number holds: a machine that finds a higher one than its own ends its push and its run. It is no lock, and says nothing of which generations are whole: that is the chain of the archived generations alone. Nothing in it names the machine or a time. Written as JCS bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "data_class",
+    "run_key",
+    "run_config_hash",
+    "claim",
+    "holder"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "data_class": {
+      "description": "Always synthetic: only a public run is archived this way.",
+      "const": "synthetic"
+    },
+    "run_key": {
+      "description": "The run (TrainingRunConfig.seeds.run_key).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "run_config_hash": {
+      "description": "SHA-256 of the JCS bytes of the run config (runConfigHash).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "claim": {
+      "description": "The claim's number, from 1; also in its object key.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999999
+    },
+    "holder": {
+      "description": "128 random bits, made for this claim: how a machine knows its own claim again when the answer to its write was lost.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "from_generation": {
+      "description": "The newest generation that was archived when the claim was made; absent when there was none.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999
+    }
+  }
+}

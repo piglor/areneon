@@ -14,7 +14,7 @@ import { InMemoryObjectStore } from "@areneon/object-store";
 import { ACTIVE_FORMAT, engineDataPath, generationName } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { indexesPrefix, openRun, runArchiveLayout, sha256Of } from "../src/run-archive.ts";
-import { pullRun } from "../src/run-archive-pull.ts";
+import { isBulkFile, pullRun } from "../src/run-archive-pull.ts";
 import { pushCommitted } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
 import { buildRunInputs, fetchRunInputs, runInputLayout, uploadRunInputs } from "../src/run-inputs.ts";
@@ -48,7 +48,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     JSON.parse(execFileSync(PYTHON, args(generations), { encoding: "utf8", env })) as never;
   const fetchInputs = () => fetchRunInputs({ store: inputs, engine, runKey: RUN_KEY, outDir: join(machine, "inputs"), headCommit: () => COMMIT });
   const provenance = (from: string, out: string): void => void execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "provenance", "--run-dir", from, "--out", out], { env });
-  const pull = (store: InMemoryObjectStore) => pullRun({ store, runKey: RUN_KEY, out: runDir(), provenance, sheetConfig: () => "" });
+  const pull = (store: InMemoryObjectStore, toGoOn = false) => pullRun({ store, toGoOn, runKey: RUN_KEY, out: runDir(), provenance, sheetConfig: () => "" });
   /** What the push command does, with a state as the watchdog leaves it (its own test has the real one). */
   const push = async (store: InMemoryObjectStore, state: object): Promise<number | null> => {
     put(`${runDir()}.watch`, "watch.json", watchState(state));
@@ -149,6 +149,18 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(tree()).toEqual(uninterrupted);
     expect(await push(bucket, { judged_generation: 2, used_seconds: 800 })).toBe(2);
     expect(await bucket.list(indexesPrefix(RUN_KEY))).toHaveLength(3);
+    lose();
+  }, 300_000);
+
+  it("goes on to the same bytes without the bulk files of the older generations", async () => {
+    const bucket = await copyOf(pushed);
+    await fetchInputs();
+    const { left_out } = await pull(bucket, true);
+    expect(left_out?.files).toBeGreaterThan(0);
+    expect(run(2)).toMatchObject({ resumed_from: 1, played: [2], learner_state_hash: learnerState });
+    const left = Object.keys(uninterrupted).filter((path) => path.startsWith("generations/g000000/") && isBulkFile(path));
+    expect(left).toHaveLength(left_out?.files as number);
+    expect(tree()).toEqual(Object.fromEntries(Object.entries(uninterrupted).filter(([path]) => !left.includes(path))));
     lose();
   }, 300_000);
 });

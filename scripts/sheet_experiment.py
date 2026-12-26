@@ -18,11 +18,15 @@ needs another `--out`.
 One run goes first and alone, up to generation 12, whatever the learning rate: its safety stops see the full rate at the
 full size before the others cost anything. Its strength is not looked at then.
 
+The hours and the money of the whole experiment have a limit, in a private file of the owner (`scripts/run_budget.py`). `write`
+refuses a trial result over it, and one above the mark at which the owner is asked again, unless the yes is recorded:
+`--owner-agreed USD WHERE`. `scripts/run_budget.py` says how the hours count; `elsewhere --hours H` adds those of earlier machines.
+
 `report`, on the machine of the runs, says whether the comparison still holds: a run that was stopped because its training
-or its games went wrong ends it for all of them, also when that stop was accepted. A stop of the collapse check is not
-such a cause yet: its rule is provisional, and `scripts/start_run.py` starts no run of an experiment whose declaration
-says so. Set `COLLAPSE_RULE` in a reviewed change, then write the files again. Exit code 0: every match may be played;
-1: not yet, not any more, or refused.
+or its games went wrong ends it for all of them, also when that stop was accepted. A collapsed network is such a cause, by
+the learning-rate pilot's rule (`COLLAPSE_RULE`); a single alarm before the last generation is only reported.
+`scripts/start_run.py` starts no run of an experiment whose declaration calls that rule provisional. Exit code 0: every
+match may be played; 1: not yet, not any more, or refused.
 """
 
 # ruff: noqa: E501, PLR0913  (rule messages read better unwrapped)
@@ -35,13 +39,25 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from areneon_ml.inspector import collapse_check
+from areneon_ml.inspector.checkpoint_health import Thresholds
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.model.encoder import ENCODER_FORMAT
 
-from scripts import learning_rate_pilot, native_profile, run_host, run_status, start_run, trial
+from scripts import (
+    learning_rate_pilot,
+    native_profile,
+    run_budget,
+    run_host,
+    run_status,
+    start_run,
+    start_settings,
+    trial,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ".tmp/sheet-experiment"
@@ -66,6 +82,7 @@ UNSOUND = (
     "approx_kl",
     "forfeits",
     "unreadable_generation",
+    "collapse",
 )
 #: The run that goes first and alone, and how far: a rate that rises reaches its last value in generation 11.
 FIRST_ARM, FIRST_SEED, FIRST_GENERATIONS = "control", "a", 12
@@ -74,12 +91,15 @@ ORDER = (
     "Only its safety values are looked at before that, never its strength"
 )
 RULE = "a run stopped for one of these causes ends the comparison of all runs"
-#: What a stop of the collapse check means is open. `status` becomes `start_run.DECIDED` once the rule is set.
+#: The learning-rate pilot's own rule; its numbers are read from the pilot's declaration. `start_run` asks for the status.
 COLLAPSE_RULE = {
-    "status": "provisional",
-    "causes": ["collapse", "collapse_unchecked"],
-    "rule": "the check stops a run at its first alarm, as a safety net only; the stopped run is to be judged",
-    "open_until": "the learning-rate pilot is read; the rule is declared before the experiment's first game",
+    "status": start_run.DECIDED,
+    "source": learning_rate_pilot.DECLARATION,
+    "rule": "every generation is checked, both networks. A run is stopped, which ends the comparison, when the same network has "
+    "an alarm in `alarms_in_a_row` generations in a row, or has one at the last generation, or has numbers that are not "
+    "finite. Any other alarm is only reported",
+    "unchecked": "a check that cannot be made stops the run too. It is made by hand and judged by this rule before that stop is "
+    "accepted, with the check's own output; until then no match is played and no other run is started",
 }
 #: What nobody has tested for this experiment.
 UNTESTED = {
@@ -94,7 +114,7 @@ UNTESTED = {
     ],
 }
 #: What the experiment is declared with: the encoder's format and the version of the engine-data table.
-VERSIONS = {"encoder_format": 3, "engine_data": 2}
+VERSIONS = {"encoder_format": 5, "engine_data": 2}
 
 
 class Refused(Exception):
@@ -164,7 +184,7 @@ def seconds(timed: Mapping[str, Any], arm: str, games: int) -> int:
         raise Refused(f"--trial-result: {exc}") from None
 
 
-def limits(key: str, each: int, generations: int) -> dict[str, Any]:
+def limits(key: str, each: int, generations: int, alarms_in_a_row: int) -> dict[str, Any]:
     """The watchdog's limits: its safety stops, and no rule that ends one run earlier than another."""
     return {
         "format": "run-limits/1",
@@ -178,7 +198,8 @@ def limits(key: str, each: int, generations: int) -> dict[str, Any]:
         "clip_ppm": 600_000,
         "kl_ppm": 200_000,
         "forfeit_ppm": 20_000,
-        "collapse_generations": sorted({1, min(FIRST_GENERATIONS, generations)}),
+        "collapse_generations": list(range(1, generations + 1)),
+        "collapse_alarms_in_a_row": alarms_in_a_row,
         "disk_used_permille": 900,
         "max_unpushed_generations": 3,
         # Off: no such generation is ever played.
@@ -186,6 +207,65 @@ def limits(key: str, each: int, generations: int) -> dict[str, Any]:
         "plateau_games": 2,
         "plateau_score_ppm": 1,
         "plateau_results": 1,
+    }
+
+
+def budget_of(
+    root: Path,
+    timed: Mapping[str, Any],
+    games: int,
+    generations: int,
+    *,
+    seeds: int,
+    agreed: tuple[float, str] | None,
+) -> dict[str, Any]:
+    """What the experiment may use and is expected to cost, for the declaration; refused when the owner has to be asked."""
+    try:
+        budget = run_budget.read_budget(root)
+    except run_budget.OverBudget as exc:
+        raise Refused(str(exc)) from None
+    try:
+        price, on_top = float(timed["price"]), float(timed["hours_on_top"])
+        machine = timed["machine"]
+        hours, usd = trial.cost(
+            timed["runs"],
+            games,
+            generations,
+            seeds=seeds,
+            on_top=on_top,
+            price=price,
+            machine=machine,
+        )
+    except (KeyError, TypeError, ValueError):
+        raise Refused("--trial-result is not what `scripts.trial result` prints") from None
+    if machine is None:
+        raise Refused(
+            "--trial-result does not say how long the trial's machine ran: ask for it on that machine"
+        )
+    said = f"at the trial's speed the experiment takes {hours:.1f} h and costs {usd:.2f} USD"
+    if hours > budget.hours:
+        raise Refused(f"{said}: over the hours of the budget")
+    if usd > budget.usd:
+        raise Refused(f"{said}: over the budget")
+    if agreed is None and usd > budget.ask_above_usd:
+        raise Refused(
+            f"{said}: above the sum at which the owner is asked again; record the yes with --owner-agreed USD WHERE"
+        )
+    if agreed is not None:
+        if usd <= budget.ask_above_usd:
+            raise Refused("--owner-agreed is only for a cost above the sum at which they are asked")
+        if usd > agreed[0]:
+            raise Refused(f"{said}: more than the owner agreed to")
+        if not agreed[1].strip():
+            raise Refused("--owner-agreed names where the owner's yes is written down")
+    return {
+        # The limits themselves are private, and a declaration is not.
+        "limits_hash": budget.hash,
+        "price": price,
+        "expected_hours": round(hours, 1),
+        "expected_usd": round(usd, 2),
+        "owner_agreed": None if agreed is None else {"where": agreed[1]},
+        "trial_machine": machine,
     }
 
 
@@ -201,6 +281,7 @@ def write(
     learning_rate: str,
     judged: int | None = None,
     open_only: int | None = None,
+    agreed: tuple[float, str] | None = None,
     name: str = NAME,
     node: str = "node",
     run: Callable[..., str] = native_profile.shell,
@@ -211,6 +292,8 @@ def write(
         template["ppo"] |= learning_rate_pilot.rate(root, learning_rate)
     except learning_rate_pilot.Refused as exc:
         raise Refused(str(exc)) from None
+    pilot = json.loads((root / learning_rate_pilot.DECLARATION).read_text(encoding="utf-8"))
+    in_a_row = pilot["stops"]["alarms_in_a_row"]
     teams = json.loads((root / TEAMS).read_text(encoding="utf-8"))
     judged, open_only = schedule(generations, judged, open_only)
     timed = start_run.read(trial_result, "--trial-result")
@@ -219,10 +302,15 @@ def write(
         raise Refused(
             f"--trial-result is of a trial at the learning rate {trialled}: its times do not count here"
         )
+    try:
+        settings = start_settings.check(timed.get(start_settings.FIELD), "--trial-result")
+    except start_settings.Wrong as exc:
+        raise Refused(str(exc)) from None
     if not 1 <= len(seeds) <= len(SEEDS):
         raise Refused("--seeds takes one seed or two")
     if len(seeds) > 1 and abs(seeds[0] - seeds[1]) < len(SEEDED):
         raise Refused(f"the two seeds are at least {len(SEEDED)} apart: each gives that many")
+    budget = budget_of(root, timed, games, generations, seeds=len(seeds), agreed=agreed)
     if (found := versions(root, template["format_id"])) != VERSIONS:
         raise Refused(f"the experiment is declared with {VERSIONS}, this checkout has {found}")
     if teams["training"]["dataset_hash"] != native_profile.DATASET_HASH:
@@ -246,7 +334,7 @@ def write(
         for arm in ARMS
     }
     bounds = {
-        run_key(arm, seed, name): limits(run_key(arm, seed, name), each[arm], generations)
+        run_key(arm, seed, name): limits(run_key(arm, seed, name), each[arm], generations, in_a_row)
         for seed in numbers
         for arm in ARMS
     }
@@ -270,13 +358,21 @@ def write(
             "seeds": numbers,
             "predicted_seconds_per_generation": each,
             "max_hours": {key: bound["max_hours"] for key, bound in bounds.items()},
+            "limits": bounds,
+            "budget": budget,
+            start_settings.FIELD: settings,
             "order": {
                 "first": run_key(FIRST_ARM, FIRST_SEED, name),
                 "alone_up_to": min(FIRST_GENERATIONS, generations),
                 "rule": ORDER,
             },
             "stop_rule": {"causes": list(UNSOUND), "rule": RULE},
-            "collapse_rule": COLLAPSE_RULE,
+            "collapse_rule": COLLAPSE_RULE
+            | {
+                "alarms_in_a_row": in_a_row,
+                "last_generation": generations,
+                "thresholds": asdict(Thresholds()),
+            },
             "learning_rate": {"name": learning_rate, "source": learning_rate_pilot.DECLARATION},
             "untested": UNTESTED,
             **found,
@@ -302,6 +398,21 @@ def write(
     return declaration
 
 
+def _not_checked(
+    record: Mapping[str, Any], run: Path, rule: Mapping[str, Any], accepted: bool
+) -> str | None:
+    """Why the check made by hand does not settle this stop, or None when it does. The output is in the accepted stop; when it was
+    lost on the way to another machine, one made again beside the run is as good. A stop still open is not settled by it."""
+    generation = int(record.get("generation", 0))
+    path = collapse_check.output_file(run, generation)
+    made = record.get("collapse_check") or run_status.read(path)
+    if not made:
+        return "no output of the check"
+    return collapse_check.problem(made, run, generation, rule) or (
+        None if accepted else "the stop is not accepted yet"
+    )
+
+
 def report(out: Path, runs: Path) -> tuple[list[str], bool]:
     """One line for each run, then whether the matches may be played."""
     declared = start_run.read(out / DECLARATION, "the declaration")
@@ -309,36 +420,42 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
     first, alone = declared["order"]["first"], declared["order"]["alone_up_to"]
     lines: list[str] = []
     unsound: list[str] = []
-    unjudged: list[str] = []
+    unchecked: list[str] = []
+    unknown: list[str] = []
     ready = True
     for key in declared["run_config_hashes"]:
         folder = runs / f"{key}.watch"
         stops = sorted(
             folder.glob("accepted-stop-*.json"), key=lambda path: (len(path.name), path.name)
         )
-        found = [
-            str(run_status.read(p).get("cause"))
-            for p in [*stops, folder / "stop.json"]
-            if p.exists()
-        ]
+        records = [run_status.read(p) for p in [*stops, folder / "stop.json"] if p.exists()]
+        found = [str(record.get("cause", "not known")) for record in records]
         newest = run_status.newest(runs / key)
         ready = ready and newest >= judged
         lines.append(
             f"{key}: generation {newest} of {judged}"
             + (f", stops: {', '.join(found)}" if found else "")
         )
-        for causes, those in (
-            (declared["stop_rule"]["causes"], unsound),
-            (declared["collapse_rule"]["causes"], unjudged),
-        ):
-            those += [f"{key} ({cause})" for cause in found if cause in causes]
+        unsound += [f"{key} ({c})" for c in found if c in declared["stop_rule"]["causes"]]
+        for at, record in enumerate(records):
+            if record.get("cause") == start_run.UNCHECKED:
+                why = _not_checked(
+                    record, runs / key, declared["collapse_rule"], accepted=at < len(stops)
+                )
+                unchecked += [] if why is None else [f"{key} ({why})"]
+        if any("cause" not in record for record in records):
+            unknown.append(key)
     if unsound:
         lines.append(
             f"THE COMPARISON IS OVER: {', '.join(unsound)}. {RULE}: play no match, and start all of them again with another --name."
         )
-    elif unjudged:
+    elif unchecked:
         lines.append(
-            f"STOPPED, TO BE JUDGED: {', '.join(unjudged)}. Until the experiment's collapse rule says what follows, play no match and start no other run."
+            f"NOT CHECKED: {', '.join(unchecked)}. Make the collapse check by hand (docs/rented-run.md) and accept the stop with its output; until then play no match and start no other run. If the reason is a collapse, or numbers that are not finite, the comparison is over."
+        )
+    elif unknown:
+        lines.append(
+            f"CAUSE NOT KNOWN: {', '.join(unknown)}. The file of an accepted stop does not name it: read it in the run's stored stops, and play no match before."
         )
     elif run_status.newest(runs / first) < alone:
         lines.append(f"Start no other run before {first} has reached generation {alone}.")
@@ -348,7 +465,14 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
         lines.append(
             "The comparison holds so far. No match is played before every run has reached its generation."
         )
-    return lines, ready and not unsound and not unjudged
+    return lines, ready and not (unsound or unchecked or unknown)
+
+
+def _hours(text: str) -> float:
+    value = float(text)
+    if not 0 <= value < math.inf:
+        raise argparse.ArgumentTypeError("a number from 0")
+    return value
 
 
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
@@ -378,12 +502,29 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         "--learning-rate", required=True, help="the winner of the learning-rate pilot, by its name"
     )
     make.add_argument("--name", default=NAME, help="of the experiment; another when it is repeated")
+    make.add_argument(
+        "--owner-agreed",
+        nargs=2,
+        metavar=("USD", "WHERE"),
+        help="the owner's yes to a cost above the mark of the budget: up to how much, and where it is written down",
+    )
+    spent = commands.add_parser(
+        "elsewhere", help="write down the hours of the machines before this one"
+    )
+    spent.add_argument("--hours", type=_hours, required=True, help="all of them, the trial's too")
     told = commands.add_parser("report", help="whether the comparison still holds")
     told.add_argument("--runs", type=Path, default=Path(".tmp/runs"))
     for command in (make, told):
         command.add_argument("--out", type=Path, default=Path(FILES))
     args = parser.parse_args(argv)
+    if args.command == "elsewhere":
+        run_budget.write_elsewhere(root, args.hours)
+        print(f"{args.hours:g} h on other machines count towards the experiment's budget")
+        return 0
     try:
+        agreed = None
+        if args.command == "write" and args.owner_agreed is not None:
+            agreed = (_hours(args.owner_agreed[0]), args.owner_agreed[1])
         if args.command == "report":
             lines, ready = report(root / args.out, root / args.runs)
             print("\n".join(lines))
@@ -399,6 +540,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
             judged=args.judged_generation,
             open_only=args.open_only,
             learning_rate=args.learning_rate,
+            agreed=agreed,
             name=args.name,
         )
     except (

@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { InMemoryObjectStore, type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import type { RunWatchRecord } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type ArchivedRun, openRun, runArchiveLayout, RunArchiveError, sha256Of, stopKey, watchKey } from "../src/run-archive.ts";
-import { stopStoredFile, storedWatch, WATCH_SECONDS, watchedFile, WatchLog, writeWatch } from "../src/run-archive-watch.ts";
+import { acceptedStopKey, type ArchivedRun, openRun, runArchiveLayout, RunArchiveError, sha256Of, stopKey, watchKey } from "../src/run-archive.ts";
+import { stopStoredFile, storedAcceptedStops, storedChain, storedWatch, WATCH_SECONDS, watchedFile, WatchLog, writeWatch } from "../src/run-archive-watch.ts";
 import { CONFIG_HASH, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir } from "./run-archive-support.ts";
 
 let root: string;
@@ -153,6 +153,64 @@ describe("what the watchdog knows, in the bucket", () => {
     const there = await WatchLog.open(store, next); // the same state: nothing new to say yet
     await there.push();
     expect(there.newest).toEqual(log.newest);
+  });
+
+  describe("a stop that was accepted", () => {
+    const CHECK = { format: "collapse-check/1", generations: [{ generation: 26, report: { value_sd: 0.25 } }] };
+    const file = (n: number, dir = folder()): string => readFileSync(join(dir, `accepted-stop-${n}.json`), "utf8");
+    /** The files another machine gets from these objects. */
+    const pulled = async (from: ObjectStore, name: string): Promise<(n: number) => string> => {
+      const chain = await storedChain(from, RUN_KEY, CONFIG_HASH, null);
+      const dir = join(root, name);
+      writeWatch(dir, chain.at(-1) as RunWatchRecord, await storedAcceptedStops(from, chain));
+      return (n) => file(n, dir);
+    };
+    let kept: string;
+    beforeEach(async () => {
+      watch();
+      const log = await WatchLog.open(store, run);
+      stop({ cause: "disk" });
+      await log.push();
+      accept(1);
+      stop({ cause: "collapse_unchecked", collapse_check: CHECK });
+      accept(2); // before the push saw it
+      stop({ cause: "forfeits" });
+      await log.push();
+      kept = acceptedStopKey(RUN_KEY, sha256Of(readFileSync(join(folder(), "accepted-stop-2.json"))));
+    });
+
+    it("comes back with its cause, and byte for byte when it holds a check made by hand", async () => {
+      const there = await pulled(store, "next.watch");
+      expect(JSON.parse(there(1))).toEqual({ ...STOP, cause: "disk" });
+      expect(there(2)).toBe(file(2));
+      expect(JSON.parse(readFileSync(join(root, "next.watch/stop.json"), "utf8"))).toEqual({ ...STOP, cause: "forfeits" });
+      expect(store.keys()).toContain(kept);
+      const count = store.keys().length;
+      await (await WatchLog.open(store, run)).push(); // nothing new to say
+      expect(store.keys()).toHaveLength(count);
+    });
+
+    it("comes back without the check when that file is gone or is another one", async () => {
+      const plain = { ...STOP, cause: "collapse_unchecked" };
+      for (const [name, bytes] of [["gone", null], ["other", new TextEncoder().encode(file(2).replace("0.25", "0.75"))]] as const) {
+        const there = await pulled(await altered({ [kept]: bytes }), `${name}.watch`);
+        expect(JSON.parse(there(2)), name).toEqual(plain);
+      }
+    });
+
+    it("comes back as it was stored when the kept file names another cause", async () => {
+      stop({ cause: "forfeits", committed_generations: 27, collapse_check: CHECK });
+      put(folder(), "stop.json", readFileSync(join(folder(), "stop.json"), "utf8").replace("forfeits", "disk"));
+      accept(3);
+      await (await WatchLog.open(store, run)).push();
+      expect(JSON.parse((await pulled(store, "changed.watch"))(3))).toEqual({ ...STOP, cause: "forfeits" });
+    });
+
+    it("says only that it was accepted when no record has its cause", () => {
+      const record = { ...STATE, stops_accepted: 1, plateau: { done: 0, missed: 0, results: [] } } as unknown as RunWatchRecord;
+      writeWatch(join(root, "bare.watch"), record);
+      expect(JSON.parse(file(1, join(root, "bare.watch")))).toEqual({ accepted: true });
+    });
   });
 
   it("leaves a state the watchdog does not start from when there is no record", () => {

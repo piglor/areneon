@@ -1279,6 +1279,7 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
             "a comparison with damage-aware@v1 is between two users of the same probe.</p>"
         )
         + showdown_banner(model)
+        + environment_banner(model)
     )
     body = "".join(
         [
@@ -1314,6 +1315,25 @@ def showdown_banner(model: ReportModel) -> str:
     halted = None if model.on_showdown is None else model.on_showdown.text()
     said = [text for text in (halted, model.event_log_warning) if text is not None]
     return "".join(f'<p class="banner"><b>Warning:</b> {esc(text)}.</p>' for text in said)
+
+
+def environment_banner(model: ReportModel) -> str:
+    """Where the run went on in another inference environment, and which generations equal bytes
+    are claimed among; empty for a run that kept one."""
+    changes = sorted(model.environment_changes.items())
+    if not changes:
+        return ""
+    said = "; ".join(f"at generation {g}: {', '.join(c.fields)}" for g, c in changes)
+    starts = [1, *(g for g, _ in changes)]
+    ends = [*(g - 1 for g, _ in changes), model.generations[-1].number]
+    spans = ", ".join(
+        str(a) if a == b else f"{a} to {b}" for a, b in zip(starts, ends, strict=True)
+    )
+    return (
+        f'<p class="banner"><b>The environment changed</b> {esc(said)}. A generation played again '
+        "gives equal bytes only in the environment it was played in. Generations of one "
+        f"environment: {spans}.</p>"
+    )
 
 
 def signed_pct(ppm: int, *, up: bool = False, down: bool = False) -> str:

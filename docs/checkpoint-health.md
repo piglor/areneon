@@ -67,6 +67,16 @@ row the encoder refuses, is left out of the swap measure and counted in the repo
 Preview decision depends on the opponent's six and the public evidence, not on the player's own
 six.
 
+## By hand after `collapse_unchecked`
+
+    .venv/bin/python -m areneon_ml.inspector.collapse_check --run-dir <run> --generation <n>
+
+makes this check where the watchdog could not, and after an alarm the one of the generation before as well. It writes the figures
+and the SHA-256 of both checkpoints to `<run>.watch/collapse-check-g<n>.json`, with exit code `0` also when there is an alarm, and
+`2` when the check cannot be made. `scripts/start_run.py --accept-stop` reads that file. Where the stored decisions of a
+generation are missing, for example on a new machine, give the command on a full copy of the run and put the file beside the run
+here: it is held to the run's key and to the checkpoints.
+
 ## Thresholds
 
 The thresholds are the named settings of `Thresholds` in

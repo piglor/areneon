@@ -27,13 +27,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from areneon_contracts.contracts import jcs
-
 from areneon_ml.learner.config import RunConfigError, read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_ledger import declared_admission_hash, load_backend_ledger, routing_of
 from areneon_ml.loop.driver import LoopError
-from areneon_ml.loop.native_run import NativeRun, NativeStandingError, standing_state
+from areneon_ml.loop.native_run import (
+    NativeRun,
+    NativeStandingError,
+    StandingEncoder,
+    standing_state,
+)
 from areneon_ml.phase_log import phase, started
 
 #: What a build can be refused with: a rule sentence for the caller, never a crash of the server.
@@ -81,8 +84,9 @@ class RootCache:
 
 
 class StandingBuilder:
-    """The standing files of one run: the run-level parts are held, the per-generation parts
-    (events, committed history, ledger delta, last committed) are built at each call."""
+    """The standing files of one run: the run-level parts are held (the root ledger and its
+    canonical bytes), the per-generation parts (events, committed history, ledger delta, last
+    committed) are built at each call."""
 
     def __init__(
         self, config: Any, pin: str, ledger_path: Path, run_dir: Path, cache: RootCache
@@ -92,6 +96,7 @@ class StandingBuilder:
             raise LoopError("the run config declares no native battle backend")
         self._config, self._pin, self._ledger_path = config, pin, ledger_path
         self._routing, self._run_dir, self._cache = routing, run_dir, cache
+        self._encoder = StandingEncoder()
 
     @classmethod
     def open(
@@ -121,7 +126,7 @@ class StandingBuilder:
                 standing["threads"] = threads
             if writers is not None:
                 standing["writers"] = writers
-            layout.write_atomic(state_out, jcs(standing) + b"\n")
+            layout.write_atomic(state_out, self._encoder.encode(standing))
 
 
 def _positive(name: str, value: object) -> int | None:

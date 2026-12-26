@@ -10,8 +10,10 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 from collections.abc import Callable
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +21,7 @@ from typing import Any
 import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
+from areneon_ml.loop.native_profile import parse_profile
 
 from scripts import learning_rate_pilot as lp
 from scripts import native_profile as base
@@ -108,13 +111,83 @@ def test_the_loop_is_started_as_a_run_of_the_experiment(stage: lp.Stage) -> None
     words = " ".join(step.argv)
     assert "--unaudited-experiment" not in words
     assert "--native-wave" in words
-    assert f"--native-profile {stage.root / st.NATIVE_PROFILE}" in words
-    assert "--learner-micro-batch 256" in words
+    assert f"--native-profile {stage.root / lp.PROFILES['L4']}" in words
+    assert "--learner-micro-batch 64" in words, "the speed test's own number"
+    larger = replace(stage, micro_batch=256)
+    assert "--learner-micro-batch 256" in " ".join(lp.loop_step(larger, STEADY).argv)
     assert "--generations 3 " in words
     assert "--load-processes 4" in words
     service = json.loads(step.env["ARENEON_WAVE_SERVICE_COMMAND"])
     assert "areneon_ml.native_play.service" in service
     assert "--device" not in service
+
+
+def test_each_gpu_has_settings_made_for_it_and_no_other_gpu_is_taken() -> None:
+    names = {"L4": "NVIDIA L4, 23034", "A100": "NVIDIA A100-SXM4-40GB, 40960"}
+    assert lp.PROFILES.keys() == names.keys()
+    assert lp.PROFILES["L4"] == "config/native-play/colab-l4-v3.json"  # the pilot's runs
+    for gpu, path in lp.PROFILES.items():
+        profile = st.read_json(ROOT / path)
+        assert parse_profile(profile).name == Path(path).stem
+        assert profile["machine"]["gpu_name"] == gpu
+        for other, printed in names.items():
+            if other == gpu:
+                st.require_gpu(profile, printed)
+                assert st.machine_notes(profile, 12, printed) == []
+            else:
+                with pytest.raises(st.Refused, match=f"made for an {gpu}"):
+                    st.require_gpu(profile, printed)
+
+
+def test_the_loop_plays_with_the_settings_of_its_gpu(stage: lp.Stage) -> None:
+    other = replace(stage, profile=lp.PROFILES["A100"])
+    argv = lp.loop_step(other, STEADY).argv
+    assert argv[argv.index("--native-profile") + 1] == str(stage.root / lp.PROFILES["A100"])
+    assert other.folder(STEADY) != stage.folder(STEADY)
+
+
+def test_only_a_smoke_measures_the_learners_memory(stage: lp.Stage) -> None:
+    assert st.MEMORY_CHECK not in lp.loop_step(stage, STEADY).argv
+    small = replace(stage, smoke=True)
+    argv = lp.loop_step(small, STEADY).argv
+    at = argv.index(st.MEMORY_CHECK)
+    assert argv[at + 1 : at + 3] == (str(small.folder(STEADY) / lp.MEMORY), "run")
+    assert "areneon_ml.loop" not in argv
+
+
+def test_networks_made_with_other_settings_are_never_gone_on_with(stage: lp.Stage) -> None:
+    other = DECLARED["variants"] | {"steady": {"epochs": 3, "learning_rate_micro": 30}}
+    stages = [
+        stage,
+        replace(stage, micro_batch=256),
+        replace(stage, cpu=True),
+        replace(stage, smoke=True),
+        replace(stage, declaration=SMALL | {"variants": other}),
+        replace(stage, declaration=SMALL | {"max_moves": 8}),
+        replace(stage, declaration=SMALL | {"generations": 4}),
+    ]
+    folders = [one.folder(STEADY) for one in stages] + [stage.folder(RISING)]
+    folders.append(stage.folder(lp.Run("steady", 6201)))
+    assert len({folder.name for folder in folders}) == len(folders)
+    # What changes only the speed goes on with the same networks.
+    assert replace(stage, vcpus=4).folder(STEADY) == stage.folder(STEADY)
+
+
+def test_a_run_with_another_micro_batch_begins_anew(stage: lp.Stage, loop: Loop) -> None:
+    loop.stops_after = 1
+    first = session(stage, loop, match=lambda *_: match_of([1, 1]), deadline=-1.0)
+    with pytest.raises(lp.Refused, match="time limit"):
+        first.play(STEADY)
+    first.pool.shutdown()
+    assert lp.committed(stage.folder(STEADY) / "run") != []
+    larger = replace(stage, micro_batch=256)
+    again = session(larger, loop)
+    again.store = st.Store(stage.root / "another")
+    assert lp.committed(larger.folder(STEADY) / "run") == []
+    loop.stops_after = None
+    again.play(STEADY)
+    again.wait()
+    assert lp.complete(again, STEADY)
 
 
 def test_without_a_gpu_the_loop_gets_the_small_service(stage: lp.Stage) -> None:
@@ -169,9 +242,10 @@ def test_the_health_check_reports_with_and_without_an_alarm(
 def test_a_generation_that_cannot_be_checked_is_not_passed(
     stage: lp.Stage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_run(monkeypatch, 2)
-    with pytest.raises(lp.Refused, match="could not be checked: the reason"):
-        lp.health(stage, Path("/run"), 4)
+    fake_run(monkeypatch, 2, "what it did")
+    with pytest.raises(lp.Refused, match=r"could not be checked: the reason \(exit status 2\)"):
+        lp.health(stage, stage.root / "r/run", 4)
+    assert (stage.root / "r/check-g4.log").read_text() == "what it did\nthe reason"
 
 
 def record(outcomes: list[dict[str, Any]], match: str = "actor-rule-argmax") -> dict[str, Any]:
@@ -211,6 +285,7 @@ def test_a_match_that_fails_is_said(stage: lp.Stage, monkeypatch: pytest.MonkeyP
     fake_run(monkeypatch, 1)
     with pytest.raises(lp.Refused, match="match of generation 2 failed: the reason"):
         lp.evaluate(stage, stage.root / "r/run", 2, 6)
+    assert (stage.root / "r/match-g2.log").is_file()
 
 
 # ---- a run directory ----
@@ -234,6 +309,10 @@ def commit(run_dir: Path, generation: int, weights: str = "w") -> None:
         (run_dir / "checkpoints" / f"{part}-{name}.safetensors").write_text(name)
     (run_dir / "metrics" / f"g{generation:06d}.json").write_text(
         json.dumps({"phase_ms": {"play": 90_000, "train": 30_500}})
+    )
+    (run_dir / "native").mkdir(exist_ok=True)
+    (run_dir / "native" / f"g{generation:06d}.json").write_text(
+        json.dumps({"rescore": {"sampled": 256, "differing": generation}})
     )
     (run_dir / ".lock").touch()
     # Generation 1 holds the start; after it a generation takes 100 seconds.
@@ -327,12 +406,18 @@ class Loop:
         #: Generations a start makes before it ends by itself, and how it ends.
         self.stops_after: int | None = None
         self.code = 0
+        self.says = ""
 
-    def __call__(self, argv: list[str], **_: Any) -> Any:
+    def __call__(self, argv: list[str], **given: Any) -> Any:
         config = Path(argv[argv.index("--config") + 1])
         run_dir = Path(argv[argv.index("--run-dir") + 1])
         key = json.loads(config.read_text())["seeds"]["run_key"]
         self.starts.append(key)
+        given["stdout"].write(self.says.encode())
+        given["stdout"].flush()
+        assert given["env"]["PYTHONUNBUFFERED"] == "1"
+        phase = {"process": "loop", "phase": "learn", "wall_ms": 1}
+        Path(given["env"][st.PHASE_LOG_ENV]).write_text(json.dumps(phase) + "\n")
         child = SimpleNamespace(returncode=None, pid=0, made=0, wait=lambda **_: None)
 
         def poll() -> int | None:
@@ -409,6 +494,7 @@ def test_a_session_plays_one_run_and_gives_its_block(stage: lp.Stage, loop: Loop
     assert not lp.complete(play, RISING)
     assert (found["variant"], found["seed"], found["finished"]) == ("steady", 6101, True)
     assert (found["out"], found["smoke"], found["alarms"]) == (None, False, {})
+    assert found["rescore"] == {str(g): {"sampled": 256, "differing": g} for g in (1, 2, 3)}
     assert {g: match["pairs"] for g, match in found["scores"].items()} == {
         "1": [1, 1],
         "3": [2, 2, 2, 1],
@@ -471,6 +557,36 @@ def test_with_copies_a_lost_machine_costs_one_generation(stage: lp.Stage, loop: 
     second.wait()
     assert len(second.rows(STEADY)) == 3
     assert lp.complete(second, STEADY)
+
+
+@pytest.mark.parametrize("cpu", [True, False])
+def test_without_a_gpu_a_match_left_from_before_ends_before_the_loop_starts(
+    stage: lp.Stage, loop: Loop, cpu: bool
+) -> None:
+    stage = replace(stage, cpu=cpu)
+    late = iter([0.0, 0.0, 11.0])
+    first = session(stage, loop, deadline=10.0, clock=lambda: next(late))
+    with pytest.raises(lp.Refused, match="the time limit"):
+        first.play(RISING)
+    first.pool.shutdown()
+    (stage.root / f"drive/match-{RISING.key}-g1.json").unlink()  # it was cut off during the match
+
+    started = threading.Event()
+    before: list[bool] = []
+
+    def popen(argv: list[str], **given: Any) -> Any:
+        started.set()
+        return loop(argv, **given)
+
+    def match(_: lp.Stage, _run_dir: Path, generation: int, games: int) -> dict[str, Any]:
+        if generation == 1:
+            # Beside the loop this ends at once; before it, nothing starts however long the match takes.
+            before.append(not started.wait(timeout=0.3 if cpu else 30))
+        return match_of([1] * (games // 2))
+
+    second = session(stage, loop, popen=popen, match=match)
+    assert played(second, RISING)["finished"]
+    assert before == [cpu]
 
 
 def test_what_is_known_of_other_weights_is_forgotten(stage: lp.Stage, loop: Loop) -> None:
@@ -547,9 +663,120 @@ def test_a_loop_that_ends_is_started_again_until_it_brings_nothing(
     play.play(STEADY)
     assert len(loop.starts) == 4, "generation 0 and three more, one a start"
     loop.stops_after = 0
-    with pytest.raises(lp.Refused, match="3 starts brought no generation"):
+    loop.says = f"Traceback\nRuntimeError: no room below {stage.root}/x"
+    with pytest.raises(
+        lp.Refused, match=r"3 starts brought no generation\. The last one: "
+    ) as stop:
         play.play(RISING)
+    assert "RuntimeError: no room below ./x (exit status 5 of: the training loop)" in str(
+        stop.value
+    )
     play.pool.shutdown()
+    # Every failed start is in the block, also those that a later start made good.
+    assert len(lp.block(play, STEADY, PINS)["failed_starts"]) == 4
+    failed = lp.block(play, RISING, PINS)["failed_starts"]
+    assert len(failed) == 3
+    assert failed[0]["last_output"] == "Traceback\nRuntimeError: no room below ./x"
+    assert failed[0]["training_loop"]["last_phase"] == "learn"
+    assert str(stage.root) not in json.dumps(failed)
+
+
+def test_a_smoke_with_a_failed_start_stops_the_pilot_and_stands_in_its_block(
+    stage: lp.Stage, loop: Loop
+) -> None:
+    small = replace(stage, declaration=lp.smoke(SMALL), smoke=True)
+    loop.stage, loop.stops_after, loop.code, loop.says = small, 1, 5, "RuntimeError: odd"
+    tried = session(small, loop, match=lambda *_: match_of([2, 3]))
+    tried.store = st.Store(stage.root / "smoke")
+    tried.play(STEADY)
+    tried.wait()
+    assert lp.complete(tried, STEADY), "later starts made it good"
+    with pytest.raises(lp.Refused, match=r"3 of the smoke's starts failed.*RuntimeError: odd"):
+        lp.require_clean(tried, "steady")
+    with pytest.raises(lp.Refused, match="did not measure the learner's memory"):
+        lp.require_clean(tried, "rising")
+    pilot = session(stage, loop)
+    found = lp.block(pilot, lp.Run("steady", 6201), PINS, tried)
+    assert found["failed_starts"] == []
+    assert len(found["failed_smoke_starts"]) == 3
+    assert found["failed_smoke_starts"][0]["exit_status"] == 5
+    assert lp.block(pilot, STEADY, PINS)["failed_smoke_starts"] == []
+
+
+def test_a_smoke_that_leaves_too_little_memory_stops_the_pilot(
+    stage: lp.Stage, loop: Loop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    small = replace(stage, declaration=lp.smoke(SMALL), smoke=True)
+    loop.stage = small
+    fits = {
+        "fits": True,
+        "store_mib": 0,
+        "total_mib": 22_563,
+        "others_mib": 9_000,
+        "reserved_mib": 1,
+    }
+    sizes = [
+        fits | {"micro_batch": n, "allocated_mib": need}
+        for n, need in ((64, 6_500), (128, 8_300), (256, 10_800))
+    ]
+    step = lp.loop_step
+
+    def measuring(one: lp.Stage, run: lp.Run) -> base.Step:
+        (one.folder(run) / lp.MEMORY).write_text(json.dumps(sizes))
+        return step(one, run)
+
+    monkeypatch.setattr(lp, "loop_step", measuring)
+    tried = session(small, loop, match=lambda *_: match_of([2, 3]))
+    tried.store = st.Store(stage.root / "smoke")
+    tried.play(STEADY)
+    tried.wait()
+    tried.clear()
+    lp.require_clean(tried, "steady")
+    whole = replace(tried, stage=replace(small, micro_batch=256))
+    with pytest.raises(lp.Refused, match="largest minibatch in parts of 256"):
+        lp.require_clean(whole, "steady")
+    found = lp.block(session(stage, loop), STEADY, PINS, tried)
+    assert found["native_profile"] == "colab-l4-v3"
+    assert [one["micro_batch"] for one in found["memory_check"]] == [64, 128, 256]
+    assert [one["enough"] for one in found["memory_check"]] == [True, True, False]
+
+
+def test_a_failed_start_says_how_far_it_came_and_what_the_gpu_held(stage: lp.Stage) -> None:
+    folder = stage.folder(STEADY)
+    commit(folder / "run", 0)
+    commit(folder / "run", 1)
+    (folder / lp.GPU).write_text("90, 2000\n95, 21000\n10, 9000\n")
+    lp.metrics_file(folder / "run", 1).write_text(
+        json.dumps({"generation": 1, "peak_accelerator_memory_bytes": 7, "phase_ms": {}})
+    )
+    error = st.CommandFailed("the training loop", 5, 90.0, "out of memory")
+    facts = lp.failed_start(stage.root, folder, error)
+    assert facts["reason"] == "out of memory (exit status 5 of: the training loop)"
+    assert (facts["exit_status"], facts["minutes"]) == (5, 1.5)
+    assert facts["gpu_memory"] == {"last_used_mib": 9000, "most_used_mib": 21000}
+    assert facts["training_loop"]["committed"] == [0, 1]
+    assert facts["last_whole_generation"] == {
+        "generation": 1,
+        "peak_accelerator_memory_bytes": 7,
+    }
+    assert facts["disk_free_gib"] > 0
+
+
+def test_the_kept_logs_hold_no_network_and_no_game(stage: lp.Stage, tmp_path: Path) -> None:
+    folder = stage.folder(STEADY)
+    commit(folder / "run", 1)
+    for name in (lp.LOOP_LOG, lp.PHASES, lp.GPU, "match-g10.log", "config.json"):
+        (folder / name).write_text("x")
+    (stage.root / lp.FILES / lp.TEAMS_LOG).write_text("x")
+    (stage.root / ".tmp" / st.INSTALL_LOG).write_text("x")
+    to = tmp_path / "evidence"
+    mine = f"pilot/{folder.name}"
+    names = lp.keep_evidence(stage.root, to)
+    assert sorted(names) == sorted(
+        [st.INSTALL_LOG, lp.TEAMS_LOG]
+        + [f"{mine}/{n}" for n in (lp.LOOP_LOG, lp.PHASES, lp.GPU, "match-g10.log", "g000001.json")]
+    )
+    assert {str(p.relative_to(to)) for p in to.rglob("*") if p.is_file()} == set(names)
 
 
 def test_a_match_that_fails_stops_the_pilot(stage: lp.Stage, loop: Loop) -> None:
@@ -652,7 +879,7 @@ def test_an_alarm_counts_when_the_same_network_has_it_again_or_at_the_end() -> N
 
 def test_the_check_calls_numbers_that_are_not_finite_what_the_driver_looks_for() -> None:
     source = (ROOT / "ml/areneon_ml/inspector/checkpoint_health.py").read_text()
-    assert f'"{lp.NOT_FINITE.removeprefix(": ")}"' in source
+    assert f'"{lp.COLLAPSE_RULE.NOT_FINITE.removeprefix(": ")}"' in source
 
 
 def scores(early: int, late: int, pairs: int = 40) -> dict[int, list[int]]:
@@ -771,6 +998,8 @@ def block(variant: str, late: int = 20, seed: int = 6101, **change: Any) -> dict
         "seed": seed,
         "out": None,
         "finished": True,
+        "micro_batch": 64,
+        "native_profile": "colab-l4-v3",
         "scores": pairs,
     } | change
 
@@ -807,6 +1036,8 @@ def test_a_run_that_is_out_needs_no_matches() -> None:
         ({"pins": PINS | {"ledger": "d" * 64}}, "same pins"),
         ({"pins": {"commit": "c" * 40, "ledger": "l"}}, "does not name its module"),
         ({"teams": "u" * 64}, "same teams"),
+        ({"micro_batch": 256}, "same micro_batch"),
+        ({"native_profile": "colab-a100-v1"}, "same native_profile"),
         ({"declaration": "u" * 64}, "same declaration"),
         ({"smoke": True}, "this is a smoke"),
         ({"finished": False}, "not finished"),

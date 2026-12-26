@@ -63,7 +63,7 @@ pub struct SlotEvidence {
     /// The item revealed on the Pokemon itself.
     pub item: Option<String>,
     pub ability: Option<String>,
-    /// Moves the Pokemon chose, empty while it is transformed.
+    /// Moves of its set the Pokemon chose, none it copied.
     pub moves: Vec<String>,
     pub transformed: bool,
     pub mega: bool,

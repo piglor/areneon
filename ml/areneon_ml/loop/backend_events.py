@@ -97,6 +97,7 @@ def read_run_log(run_dir: Path) -> list[dict[str, Any]]:
 WHY_SHOWDOWN = {
     "canary_failure": "a safety check of its native games failed (a damage row, a tensor or the "
     "privacy canary)",
+    "host_failure": "the native engine's host crashed, hung or answered something invalid",
     "check_overdue": "the check with the run's own model is overdue",
     "check_difference": "the check with the run's own model found a difference",
     "consecutive_differences": "the native engine differed in two generations in a row",

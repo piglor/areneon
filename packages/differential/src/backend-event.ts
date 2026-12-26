@@ -20,7 +20,7 @@ const CAUSES: Record<BackendEvent["kind"], readonly string[]> = {
   ledger: ["shadow_difference", "reference_limit", "check_difference"],
   taint: ["shadow_difference", "check_difference"],
   clear: ["owner_decision"],
-  mode: ["consecutive_differences", "owner_decision", "operator_off", "arm_single_difference", "canary_failure", "check_overdue", "check_difference"],
+  mode: ["consecutive_differences", "owner_decision", "operator_off", "arm_single_difference", "canary_failure", "host_failure", "check_overdue", "check_difference"],
   check: ["declared", "dropped", "recorded"],
 };
 const FIELD = { ledger: "admission_hash", taint: "generations", clear: "generations", mode: "backend_mode", check: "state_hash" } as const;

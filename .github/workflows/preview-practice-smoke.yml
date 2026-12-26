@@ -2,7 +2,8 @@ name: preview-practice-smoke
 
 # Runs notebooks/preview-practice.ipynb from its first cell to its last in its smoke mode: the pinned commit is fetched, the older
 # checkout is built from public sources, the driver is put into it, and a tiny random network plays a few games through every step.
-# Then it runs once more, to prove that a rerun plays nothing again and gives the same result.
+# Then it runs once more, to prove that a rerun plays nothing again and gives the same result, and a game process is killed in the
+# middle of another run, to prove that finished games are kept.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
   pull_request:
@@ -11,10 +12,13 @@ on:
       - config/experiments/preview-practice.json
       - notebooks/preview-practice.ipynb
       - packages/team-dataset/scripts/preview-practice.ts
+      - packages/team-dataset/src/preview-labels/**
       - packages/team-dataset/src/preview-practice/**
       - scripts/native_profile.py
       - scripts/preview_practice.py
       - scripts/preview_practice_analysis.py
+      - scripts/speed_test.py
+      - tests/scripts/games_kept_after_a_failure.py
       - tests/scripts/run_notebook.py
   workflow_dispatch:
 
@@ -55,3 +59,8 @@ jobs:
             "$GITHUB_WORKSPACE/notebooks/preview-practice.ipynb" SMOKE_ONLY=true 2>&1 | tee second.log
           test "$before" = "$(sudo sha256sum preview-practice-smoke/lines.jsonl)"
           diff <(jq -S . first.json) <(grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 | jq -S .)
+      - name: a game process is killed, and every finished game is kept
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/runtime"
+          sudo env/bin/python "$GITHUB_WORKSPACE/tests/scripts/games_kept_after_a_failure.py" .

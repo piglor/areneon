@@ -485,7 +485,7 @@ jobs:
     needs: [plan, native, shard]
     if: ${{ !cancelled() && (needs.shard.result == 'success' || inputs.campaign == 'targeted') && inputs.campaign != 'classes' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 300
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

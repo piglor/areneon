@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.contracts import jcs
 from areneon_ml.learner.config import read_run_config
-from areneon_ml.loop import layout, native_standing
+from areneon_ml.loop import layout, native_run, native_standing
 from areneon_ml.loop.backend_ledger import load_backend_ledger
 from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.native_run import HISTORY
@@ -228,6 +229,26 @@ def test_the_root_is_loaded_and_checked_once_for_all_generations(
     for generation in (3, 4, 5, 6):
         builder.build(generation, tmp_path / f"s{generation}.json", threads=None, writers=None)
     assert counter.calls == 1
+
+
+def test_the_root_is_encoded_once_for_all_generations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = files(tmp_path)
+    committed_run(tmp_path)
+    whole = []
+
+    def counted(value: Any) -> bytes:
+        whole.append(isinstance(value, dict) and ("ledger" in value or "backend" in value))
+        return jcs(value)
+
+    monkeypatch.setattr(native_run, "jcs", counted)
+    builder = open_builder(args)
+    for generation in (3, 4, 5, 6):
+        out = tmp_path / f"s{generation}.json"
+        builder.build(generation, out, threads=None, writers=None)
+        assert out.read_bytes() == jcs(json.loads(out.read_bytes())) + b"\n"
+    assert sum(whole) == 1
 
 
 def test_a_resume_after_a_kill_rebuilds_and_verifies_the_root_again(

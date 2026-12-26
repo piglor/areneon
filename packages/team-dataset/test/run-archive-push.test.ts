@@ -47,6 +47,15 @@ const code = (action: () => unknown): string => {
 };
 
 describe("the archive of one generation", () => {
+  it("does not take a copy of networks made for a measurement: it holds no run config", async () => {
+    const dir = makeRun(root, 2);
+    expect((await openRun(dir)).dir).toBe(dir);
+    // what scripts/two_units.py leaves out of its copies, and the marker it adds
+    rmSync(join(dir, "run-config.json"));
+    put(dir, "ONLY-FOR-THIS-MEASUREMENT.json", "{}");
+    expect(await refusal(() => openRun(dir))).toBe("run_invalid");
+  });
+
   it("holds every file of the generation, its checkpoints and its run files, byte for byte, in bounded parts", async () => {
     const dir = makeRun(root, 2);
     put(dir, "native/g000001.json", "{}");

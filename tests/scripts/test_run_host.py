@@ -10,8 +10,12 @@ import re
 import subprocess
 import sys
 import tarfile
+import urllib.error
+import urllib.request
 from collections.abc import Sequence
 from dataclasses import replace
+from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any
 
@@ -243,6 +247,7 @@ class Host:
     def __init__(self, tmp: Path) -> None:
         self.root = tmp / "host"
         self.steps: list[str] = []
+        self.pauses: list[float] = []
         self.shipped: dict[str, Any] = dict(SHIPPED)
         self.gpu: dict[str, Any] = dict(ON_GPU)
         self.built_for = SHOWDOWN
@@ -284,6 +289,7 @@ class Host:
             step=self.step,
             releases=(tmp / "releases").as_uri(),
             node_site=(tmp / "node").as_uri(),
+            sleep=self.pauses.append,
         )
 
     def _write(self, path: str, text: str) -> None:
@@ -324,6 +330,10 @@ class Host:
     def main(self, *extra: str) -> int:
         args = ["--generations", "20", "--games", "2304", *(extra or ("--ledger", LEDGER))]
         return rh.main(args, root=self.root, seams=self.seams)
+
+
+def failure(url: str, code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(url, code, "x", Message(), None)
 
 
 @pytest.fixture
@@ -394,7 +404,74 @@ def test_a_commit_without_a_published_module_stops_before_any_install(
 ) -> None:
     host.manifest.unlink()
     assert "module_release_missing" in refusal(host, capsys)
-    assert host.steps == []
+    assert (host.steps, host.pauses) == ([], [])
+
+
+@pytest.mark.parametrize("error", [403, 429, 503, IncompleteRead(b"x"), ConnectionResetError()])
+def test_a_site_that_fails_for_a_moment_is_asked_again(
+    host: Host, monkeypatch: pytest.MonkeyPatch, error: Any
+) -> None:
+    left = [error, error]
+    urlopen = urllib.request.urlopen
+
+    def flaky(url: str, timeout: float) -> Any:
+        if left:
+            error = left.pop()
+            raise failure(url, error) if isinstance(error, int) else error
+        return urlopen(url, timeout=timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", flaky)
+    assert host.main() == 0
+    assert host.pauses == [rh.PAUSE_S] * 2
+
+
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_release_that_is_not_there_is_refused_at_once(
+    host: Host, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    def gone(url: str, timeout: float) -> Any:
+        raise failure(url, code)
+
+    monkeypatch.setattr(urllib.request, "urlopen", gone)
+    assert "module_release_missing" in refusal(host, capsys)
+    assert host.pauses == []
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), 403, IncompleteRead(b"x")])
+@pytest.mark.parametrize("args", [(), ("--ready", "--ledger", LEDGER)])
+def test_a_site_that_stays_away_does_not_read_as_a_missing_release(
+    host: Host,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    args: Any,
+    error: Any,
+) -> None:
+    def away(url: str, timeout: float) -> Any:
+        if args and "native-battle-ledger" not in url:
+            return io.BytesIO(host.manifest.read_bytes())
+        raise failure(url, error) if isinstance(error, int) else error
+
+    monkeypatch.setattr(urllib.request, "urlopen", away)
+    assert host.main(*args) == 1
+    said = capsys.readouterr().err
+    assert "release_unreachable" in said
+    assert "release_missing" not in said
+    assert (host.steps, host.pauses) == ([], [rh.PAUSE_S] * (rh.TRIES - 1))
+
+
+def test_an_install_command_that_fails_once_is_given_again(host: Host) -> None:
+    failed: list[str] = []
+
+    def flaky(step: native_profile.Step) -> str:
+        if step.name not in failed:
+            failed.append(step.name)
+            raise subprocess.CalledProcessError(1, ["x"])
+        return host.step(step)
+
+    host.seams = replace(host.seams, step=flaky)
+    assert host.main() == 0
+    assert host.steps == failed
+    assert host.pauses == [rh.PAUSE_S] * len(failed)
 
 
 def test_a_release_of_another_commit_is_refused(
@@ -597,6 +674,7 @@ def origin(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
     git(repo, "commit", "-qm", "x")
     git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
     env = {
+        "RUN_HOST_PAUSE_S": "0",
         "PATH": f"{with_driver(tmp_path / 'good', '13.0')}:/usr/local/bin:/usr/bin:/bin",
         "HOME": str(tmp_path),
         "RUN_HOST_REPO_URL": repo.as_uri(),
@@ -625,6 +703,37 @@ def test_the_script_checks_out_the_commit_and_hands_over(
         env = env | {"RUN_HOST_UV_URL": "file:///nowhere"}
     assert git(host, "rev-parse", "HEAD") == commit
     assert (host / "vendor/pokemon-showdown/x").is_file()
+
+
+def test_the_script_tries_a_failed_download_again(
+    origin: tuple[Path, str, dict[str, str]], tmp_path: Path
+) -> None:
+    """git and curl fail on their first two downloads each, then work."""
+    _, commit, env = origin
+    tools = tmp_path / "flaky"
+    tools.mkdir()
+    for name, words in (("git", "fetch|submodule"), ("curl", "https://|file://")):
+        count = tmp_path / f"{name}.count"
+        (tools / name).write_text(
+            f'#!/bin/bash\nif [[ "$*" =~ {words} && $(wc -l 2>/dev/null <{count} || echo 0) -lt 2 ]]; then\n'
+            f'  echo x >>{count}\n  exit 22\nfi\nexec /usr/bin/{name} "$@"\n'
+        )
+        (tools / name).chmod(0o755)
+        count.touch()
+    env = env | {"PATH": f"{tools}:{env['PATH']}"}
+    done = setup(env, "--commit", commit, "--dir", str(tmp_path / "host"))
+    assert (done.returncode, done.stdout) == (0, "ran\n"), done.stderr
+    assert done.stderr.count("trying again") == 4
+
+
+def test_every_command_that_fetches_the_script_tries_again() -> None:
+    fetch = "curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 "
+    for name in ("docs/run-host.md", "docs/rented-run.md", ".github/workflows/run-host.yml"):
+        lines = [x.strip() for x in (ROOT / name).read_text().splitlines()]
+        found = [x for x in lines if x.startswith("curl") and "setup-run-host.sh" in x]
+        assert found
+        assert all(x.startswith(fetch) for x in found), name
+    assert fetch in rh.trial_setup(SHA, LEDGER)
 
 
 def test_the_script_refuses_a_wrong_commit_directory_or_tree(

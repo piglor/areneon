@@ -12,6 +12,7 @@ import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { campaignCanGoOn } from "@areneon/showdown-bridge";
 import { type ArchivedRun, newestGeneration, RunArchiveError } from "./run-archive.ts";
 import { CAMPAIGN, type CampaignPorts, campaignState } from "./run-archive-campaign.ts";
+import { takeClaim } from "./run-archive-claim.ts";
 import { evaluationPath, evaluationRoots, pushEvaluation, unknownBeside } from "./run-archive-evaluation.ts";
 import { lockFile, pushCommitted, readPushState } from "./run-archive-push.ts";
 import { watchDir, WatchLog } from "./run-archive-watch.ts";
@@ -29,17 +30,25 @@ export interface ReleaseInput {
   readonly say: (line: string) => void;
 }
 
-/** The processes the watchdog's state names: itself and the leader of the run. */
-function processes(run: ArchivedRun): number[] {
+/** What the watchdog's state says of its own run: how it ended, and the processes; null while there is none. */
+function watchdogState(run: ArchivedRun): { exit_code?: number | null; pid?: number; started?: { pid?: number } } | null {
   const path = join(watchDir(run.dir), "watch.json");
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) return null;
   try {
-    const { pid, started } = JSON.parse(readFileSync(path, "utf8")) as { pid?: number; started?: { pid?: number } };
-    return [pid, started?.pid].filter((found) => found !== undefined);
+    return JSON.parse(readFileSync(path, "utf8")) as object;
   } catch {
     throw new RunArchiveError("watch_invalid");
   }
 }
+
+/** The processes the watchdog's state names: itself and the leader of the run. */
+export function processes(run: ArchivedRun): number[] {
+  const state = watchdogState(run);
+  return [state?.pid, state?.started?.pid].filter((found) => found !== undefined);
+}
+
+/** Whether the watchdog has said how the run ended. While it watches, and after a crash of it, it has not. */
+export const watchEnded = (run: ArchivedRun): boolean => typeof watchdogState(run)?.exit_code === "number";
 
 /** Why something could not be stored, in the fixed words of its refusal. */
 const reason = (error: unknown): string => (error instanceof RunArchiveError || error instanceof ObjectStoreError ? error.message : "it could not be stored");
@@ -48,6 +57,17 @@ const reason = (error: unknown): string => (error instanceof RunArchiveError || 
 function unusable(error: ObjectStoreError): ObjectStore {
   const refuse = (): Promise<never> => Promise.reject(error);
   return { putIfAbsent: refuse, get: refuse, head: refuse, list: refuse, overwriteCurrent: refuse };
+}
+
+/** Why the bucket would not take this machine's claim; null when the machine has the run. */
+async function claimRefused(store: ObjectStore, run: ArchivedRun): Promise<ObjectStoreError | null> {
+  try {
+    await takeClaim(store, run);
+    return null;
+  } catch (error) {
+    if (error instanceof ObjectStoreError) return error;
+    throw error;
+  }
 }
 
 export interface ReleaseVerdict {
@@ -68,7 +88,9 @@ export async function releaseLosses(input: ReleaseInput): Promise<ReleaseVerdict
     unlock();
   }
   const state = campaign === null ? "passed" : campaignState(campaign);
-  const store = input.unusable === null ? input.store : unusable(input.unusable);
+  // A machine that was replaced stores nothing more: its hours are not the run's any longer. The refusal ends the command.
+  const refused = input.unusable ?? (await claimRefused(input.store, run));
+  const store = refused === null ? input.store : unusable(refused);
   const { say } = input;
   const stopFile = join(watchDir(run.dir), "stop.json");
   const losses: string[] = [];

@@ -13,7 +13,7 @@
     "gametype": "doubles",
     "history": {
       "field_last_move": "curse",
-      "history_facts_format": "history-facts/6",
+      "history_facts_format": "history-facts/7",
       "opponent": {
         "active": {
           "a": null,
@@ -387,7 +387,7 @@
           "hp_den": 100,
           "hp_fraction": 0.0,
           "hp_num": 0,
-          "item": "sitrusberry",
+          "item": null,
           "item_known": true,
           "item_lost": true,
           "level": 50,
