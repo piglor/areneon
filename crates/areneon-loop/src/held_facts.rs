@@ -52,12 +52,12 @@ pub struct HeldFacts {
     pub own_moves: Vec<String>,
 }
 
-/// What was said of an item in the running action before a line that hands it over.
+/// An item that acted in an action, which a line may still say was handed over before.
 #[derive(Clone)]
-struct Early {
-    action: u32,
+struct Act {
     item: String,
     ended: bool,
+    /// It was known to hold nothing.
     nothing: bool,
     own_item: Option<String>,
 }
@@ -70,7 +70,9 @@ struct Entry {
     lost: bool,
     received: bool,
     swapping: bool,
-    early: Option<Early>,
+    /// The action of `acts`, and the items that acted in it.
+    acted: u32,
+    acts: Vec<Act>,
     chewing: bool,
     ended: Option<String>,
     ate: Option<String>,
@@ -84,6 +86,8 @@ struct Entry {
     own_item: Option<String>,
     own_ability: Option<String>,
     copying: bool,
+    /// The move another effect called last: it may go on in the turns after, on a line that names no caller.
+    called: Option<String>,
     own_moves: Vec<String>,
     fainted: bool,
 }
@@ -109,11 +113,19 @@ enum Change {
         item: String,
         effect: bool,
     },
+    /// Used up or destroyed.
     Ends(String),
+    /// Another Pokemon has it now.
+    Loses(String),
     Swaps,
     Chews,
     Copies,
-    Uses(String),
+    /// `still`: the line shows no animation, as when a choice item forbids a move that goes on.
+    Uses {
+        id: String,
+        still: bool,
+    },
+    Called(String),
     Gets {
         item: String,
         by: By,
@@ -149,12 +161,28 @@ fn some(id: String) -> Option<String> {
 }
 
 impl Entry {
+    /// The items that acted in this action are kept, without `item`; that one is given back.
+    fn take_act(&mut self, item: &str, now: u32) -> Option<Act> {
+        if self.acted != now {
+            self.acts.clear();
+            self.acted = now;
+        }
+        let at = self.acts.iter().position(|one| one.item == item)?;
+        Some(self.acts.remove(at))
+    }
+
+    fn act(&mut self, item: &str, ended: bool) {
+        self.acts.push(Act {
+            item: item.to_owned(),
+            ended,
+            nothing: self.known && self.item.is_none(),
+            own_item: self.own_item.clone(),
+        });
+    }
+
     /// An item that was handed over, by another Pokemon, and may have acted before the line that says so.
     fn got(&mut self, item: &str, by: By, now: u32) {
-        let early = self
-            .early
-            .take()
-            .filter(|early| early.action == now && early.item == item);
+        let early = self.take_act(item, now);
         self.received = true;
         if by == By::Swap && self.swapping {
             self.swapping = false;
@@ -169,10 +197,9 @@ impl Entry {
             if by == By::Theft {
                 self.own_item = early.own_item;
                 if early.ended {
-                    // It held nothing before, so the stolen one is used up; or its own was used up in the same move, and it holds
-                    // the stolen one.
-                    if !early.nothing {
-                        self.item = None;
+                    // Only empty hands steal. It held nothing before, or holds another item since: the stolen one is used up.
+                    // Else its own may have been used up in the same move, and it holds the stolen one.
+                    if !early.nothing && self.item.is_none() {
                         self.known = false;
                         self.lost = false;
                     }
@@ -183,23 +210,23 @@ impl Entry {
         self.item = Some(item.to_owned());
         self.known = true;
         self.lost = false;
-        self.ended = None;
+        // Symbiosis answers a used item, whose effect may be shown after it.
+        if by != By::Symbiosis {
+            self.ended = None;
+        }
     }
 
     fn holds(&mut self, item: &str, effect: bool, now: u32) {
         if effect
             && (self.ate.as_deref() == Some(item)
-                || (self.known && self.item.is_none() && self.ended.as_deref() == Some(item)))
+                || (self.known
+                    && self.item.as_deref() != Some(item)
+                    && self.ended.as_deref() == Some(item)))
         {
             return;
         }
-        self.early = Some(Early {
-            action: now,
-            item: item.to_owned(),
-            ended: false,
-            nothing: self.known && self.item.is_none(),
-            own_item: self.own_item.clone(),
-        });
+        self.take_act(item, now);
+        self.act(item, false);
         // It holds something no line gave it: where it came from is not known.
         if self.known && self.item.as_deref() != Some(item) {
             self.received = true;
@@ -222,21 +249,32 @@ impl Entry {
             self.ate = Some(item.to_owned());
             return;
         }
-        self.early = self.item.is_none().then(|| Early {
-            action: now,
-            item: item.to_owned(),
-            ended: true,
-            nothing: self.known,
-            own_item: self.own_item.clone(),
-        });
+        self.take_act(item, now);
+        if self.item.is_none() {
+            self.act(item, true);
+        }
+        self.loses(item);
+        if !item.is_empty() {
+            self.ended = Some(item.to_owned());
+        }
+    }
+
+    fn loses(&mut self, item: &str) {
         if !self.known && !self.received && !item.is_empty() && self.own_item.is_none() {
             self.own_item = Some(item.to_owned());
         }
         self.item = None;
         self.known = true;
         self.lost = true;
-        if !item.is_empty() {
-            self.ended = Some(item.to_owned());
+    }
+
+    fn uses(&mut self, id: &str, still: bool) {
+        if still && self.called.as_deref() == Some(id) {
+            return;
+        }
+        self.called = None;
+        if !self.copying && !self.own_moves.iter().any(|one| one == id) {
+            self.own_moves.push(id.to_owned());
         }
     }
 
@@ -257,6 +295,7 @@ impl Entry {
             Change::Moves => {
                 self.borrowed = false;
                 self.copying = false;
+                self.called = None;
                 self.ability = if self.evolved {
                     self.form.clone()
                 } else {
@@ -281,6 +320,7 @@ impl Entry {
             }
             Change::Holds { item, effect } => self.holds(item, *effect, now),
             Change::Ends(item) => self.ends(item, now),
+            Change::Loses(item) => self.loses(item),
             Change::Swaps => {
                 self.item = None;
                 self.known = false;
@@ -290,11 +330,8 @@ impl Entry {
                 self.ended = None;
             }
             Change::Copies => self.copying = true,
-            Change::Uses(id) => {
-                if !self.copying && !self.own_moves.contains(id) {
-                    self.own_moves.push(id.clone());
-                }
-            }
+            Change::Uses { id, still } => self.uses(id, *still),
+            Change::Called(id) => self.called = Some(id.clone()),
             Change::Chews => self.chewing = true,
             Change::Gets { item, by } => self.got(item, *by, now),
             Change::Had(item) => {
@@ -303,7 +340,7 @@ impl Entry {
             Change::Ate(item) => self.ate = Some(item.clone()),
             Change::Shows(ability) => {
                 let given_up = self.gave.as_ref().is_some_and(|(action, gave)| {
-                    *action == now && gave.as_deref() == Some(ability.as_str())
+                    *action == now && gave.as_ref().is_none_or(|gave| gave == ability)
                 });
                 if !(self.borrowed && given_up) {
                     self.shows(ability);
@@ -328,6 +365,10 @@ struct Line<'a> {
     from: Option<&'a str>,
     of: Option<&'a str>,
     old: Option<&'a str>,
+    /// The tags without a value.
+    silent: bool,
+    still: bool,
+    weaken: bool,
 }
 
 impl<'a> Line<'a> {
@@ -346,6 +387,9 @@ impl<'a> Line<'a> {
             from: tag("[from] "),
             of: tag("[of] "),
             old: tag("[ability] "),
+            silent: parts.contains(&"[silent]"),
+            still: parts.contains(&"[still]"),
+            weaken: parts.contains(&"[weaken]"),
         }
     }
 
@@ -619,7 +663,7 @@ impl HeldFactsTracker {
             let by = By::Swap;
             return self.say(Some(who), Change::Gets { item, by });
         }
-        self.say(line.of, Change::Ends(item.clone()));
+        self.say(line.of, Change::Loses(item.clone()));
         let by = if line.of.is_none() {
             By::Return
         } else {
@@ -752,11 +796,19 @@ impl HeldFactsTracker {
                 self.ability(&line);
                 self.item(&line);
             }
+            // The effect of a berry whose end an earlier line has told; the partner may have handed over another one since.
+            "-enditem" if line.weaken => {}
             "-enditem" => {
                 if to_id(line.from.unwrap_or("")) == "movefling" {
                     self.flying = false;
                 }
-                self.say(who, Change::Ends(line.id(1)));
+                let item = line.id(1);
+                let change = if line.silent {
+                    Change::Loses(item)
+                } else {
+                    Change::Ends(item)
+                };
+                self.say(who, change);
                 if line.from == Some("stealeat") {
                     self.say(line.of, Change::Ate(line.id(1)));
                 }
@@ -780,9 +832,14 @@ impl HeldFactsTracker {
     fn rest(&mut self, line: &Line) {
         let who = Some(line.arg(0));
         let what = line.id(1);
-        // Struggle is the move of a Pokemon with no move left: no set holds it.
-        if line.kind == "move" && line.from.is_none() && what != "struggle" {
-            self.say(who, Change::Uses(what.clone()));
+        if line.kind == "move" {
+            // Struggle is the move of a Pokemon with no move left: no set holds it.
+            if line.from.is_some() {
+                self.say(who, Change::Called(what.clone()));
+            } else if what != "struggle" {
+                let (id, still) = (what.clone(), line.still);
+                self.say(who, Change::Uses { id, still });
+            }
         }
         if line.kind == "-heal"
             && let Some(entry) = self.find(who)
@@ -806,7 +863,7 @@ impl HeldFactsTracker {
             self.say(line.of, Change::Swaps);
         }
         if line.kind == "-activate" && what == "abilitysymbiosis" && line.args.len() > 2 {
-            self.say(who, Change::Ends(line.id(2)));
+            self.say(who, Change::Loses(line.id(2)));
             let (item, by) = (line.id(2), By::Symbiosis);
             self.say(line.of, Change::Gets { item, by });
         }
