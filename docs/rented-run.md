@@ -69,6 +69,16 @@ a GPU with 24 GB or more.
   The runs start with the settings of `config/experiments/start-settings-l4-v1.json`, which is for one L4. For another card add
   `--start-settings FILE`. The trial's result names them, and the experiment is then declared with the same ones.
 
+- [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
+  that is thrown away, with `scripts/learner_memory_check.py`:
+
+  ```bash
+  .venv/bin/python -m scripts.trial memory 2>&1 | tee .tmp/trial/memory.log | tail -n 1
+  ```
+
+  `enough room`: go on. `NOT ENOUGH ROOM`: do not start the trial with these settings; `prepare` it with others. After another
+  `prepare`, runs that have already played do not count: `start` and `result` refuse them and say what to move away.
+
 - [ ] Start the first run, and look at the first lines. `refused` means that nothing runs. A run ends by itself after two hours, a
   small one after one:
 

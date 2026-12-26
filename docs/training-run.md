@@ -191,11 +191,12 @@ Measured on one L4 (12 CPUs), 384 games a generation, minibatches of 256, the le
 | without shared parts, the fastest setting (CUDA graphs, parts of 128) | 45.2 to 45.4 | 4,922 MiB | 12,658 MiB |
 
 In the training loop, without shared parts and in parts of 64, the train phase of the second generation took 43.7 to 44.2 s. Early loading cut the load phase
-from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. The training loop has not
-yet run with shared parts on a GPU.
+from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. With shared parts the training
+loop has so far trained two generations at a time on a GPU, in the memory check below; a whole generation was not timed.
 
-**The memory beside the running inference service was not measured, only added up**: about 10,300 MiB for the service and 4,069 MiB
-for the learner of a card with 22,563 MiB. A larger generation fills more of the 4096 MB store, and wider decisions need more. So
+**Beside the running inference service it fits on an L4**, measured with the memory check below: decisions as wide as they can be and a
+full store took 7,427 MiB for the learner. With 10,288 MiB for the service at its fullest, 4,848 of the card's 22,563 MiB were left.
+That was without the damage rows. Damage rows need more. So
 before a long run, start the run's own command once through the memory check, with a run directory to throw away:
 
 ```bash

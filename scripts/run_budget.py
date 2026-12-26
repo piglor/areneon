@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import math
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -115,8 +116,13 @@ def _came_from_elsewhere(root: Path, declared: Mapping[str, Any]) -> str | None:
 
 def _alone(declared: Mapping[str, Any], key: str, runs: Path) -> None:
     for other in declared["run_config_hashes"]:
-        if other != key and (runs / f"{other}.watch/stop.json").exists():
-            raise OverBudget(f"{other} has an open stop: deal with it before another run plays")
+        watch = runs / f"{other}.watch"
+        if other != key and (watch / "stop.json").exists():
+            number = len(list(watch.glob("accepted-stop-*.json"))) + 1
+            raise OverBudget(
+                f"{other} has an open stop. Read its cause, and deal with it before another run plays. This accepts it and starts nothing: "
+                f".venv/bin/python -m scripts.start_run --accept-stop {number} --run-dir {shlex.quote(str(runs / other))}"
+            )
     first, alone = declared["order"]["first"], declared["order"]["alone_up_to"]
     # A run with generations began when the first allowed it, perhaps on another machine.
     if key == first or run_status.newest(runs / key) > 0:

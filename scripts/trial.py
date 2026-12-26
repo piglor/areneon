@@ -1,6 +1,7 @@
 """The files and the answer of the trial before a paid experiment (docs/rented-run.md, "The trial").
 
   .venv/bin/python -m scripts.trial prepare --learning-rate steady
+  .venv/bin/python -m scripts.trial memory
   .venv/bin/python -m scripts.trial start trial-sheet
   .venv/bin/python -m scripts.trial result
 
@@ -10,6 +11,9 @@ opponent's sheet and plays open and closed games from its first generation on, `
 and `trial-sheet-small` and `trial-control-small` are the same two with fewer games. A part of a generation's time does
 not depend on the number of games, so one size alone would make a smaller one look too cheap.
 Nothing but `.tmp/` is written, and no credential is read.
+
+`memory` plays and trains one generation of a run to throw away, with `scripts/learner_memory_check.py`, and says whether the
+learner has room beside the inference service with those settings. Exit code 0: it has; 1: it has not, or there is no answer.
 
 `start` becomes the watchdog of one of the runs, through `scripts/start_run.py`, with the settings that `prepare` kept.
 
@@ -26,6 +30,8 @@ import argparse
 import json
 import math
 import os
+import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -61,6 +67,8 @@ TIMED = 2
 MAX_MOVES = 9
 #: Where `prepare` keeps the settings its runs start with; the experiment is then declared with them.
 SETTINGS = "start-settings.json"
+#: The memory rule of docs/training-run.md: what the inference service holds at its fullest, and what has to stay free, in MiB.
+SERVICE_MIB, LEAST_LEFT_MIB = 10_288, 2048
 
 
 class Refused(Exception):
@@ -238,6 +246,71 @@ def start_words(key: str, settings: Mapping[str, Any]) -> list[str]:
     return [*fixed, "--profile", *start_settings.words(settings)]
 
 
+def started_file(root: Path, key: str) -> Path:
+    """The settings a run of the trial was started with."""
+    return root / FILES / f"started-{key}.json"
+
+
+def same_settings(root: Path, key: str, settings: Mapping[str, Any]) -> None:
+    """The times of a run are those of the settings it played with."""
+    path = started_file(root, key)
+    if not path.is_file() or json.loads(path.read_text(encoding="utf-8")) != settings:
+        raise Refused(
+            f"{key} was played with other settings than the prepared ones ({FILES}/{SETTINGS}): move .tmp/runs/{key}* away and play it again"
+        )
+
+
+def note_start(root: Path, key: str, settings: Mapping[str, Any]) -> None:
+    """Write down what a run starts with; one that has played goes on with the same."""
+    if run_status.newest(root / ".tmp/runs" / key) > 0:
+        same_settings(root, key, settings)
+    else:
+        started_file(root, key).write_text(json.dumps(settings) + "\n", encoding="utf-8")
+
+
+def part_size(root: Path, settings: Mapping[str, Any]) -> int:
+    """The decisions the learner takes at once with these settings; the whole minibatch when they do not say."""
+    profile = settings.get("--learner-profile")
+    if profile is not None:
+        return int(json.loads((root / profile).read_text(encoding="utf-8"))["micro_batch"])
+    return int(settings.get("--learner-micro-batch", 256))
+
+
+def memory(root: Path, settings: Mapping[str, Any]) -> tuple[bool, str]:
+    """Whether the learner has room beside the inference service, measured with the start of a small run; and why."""
+    away, out = f"{FILES}/memory-check", root / FILES / "memory.json"
+    shutil.rmtree(
+        root / away, ignore_errors=True
+    )  # with a generation in it the run would train nothing
+    out.unlink(missing_ok=True)
+
+    def check(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        """The start's command line without the watchdog and its limits, as a run of the memory check."""
+        words = list(argv[1 + len(start_run.WATCHDOG) :])
+        at = words.index("--limits")
+        del words[at : at + 2]
+        for option, value in (("--run-dir", away), ("--generations", "1")):
+            words[words.index(option) + 1] = value
+        line = [argv[0], "scripts/learner_memory_check.py", str(out), "run", *words]
+        return subprocess.run(line, env=dict(env), cwd=root, check=False).returncode
+
+    code = start_run.main(start_words(KINDS[SHEET][1], settings), root=root, start=check)
+    shutil.rmtree(root / away, ignore_errors=True)
+    if code != 0 or not out.is_file():
+        raise Refused("the memory check did not end: its last lines say why")
+    size = part_size(root, settings)
+    found = next(
+        one for one in json.loads(out.read_text(encoding="utf-8")) if one["micro_batch"] == size
+    )
+    if not found["fits"]:
+        return False, f"parts of {size} did not fit beside the inference service"
+    left = found["total_mib"] - found["allocated_mib"] - max(found["others_mib"], SERVICE_MIB)
+    return (
+        left >= LEAST_LEFT_MIB,
+        f"parts of {size}: {left} MiB are left at the fullest, {LEAST_LEFT_MIB} are needed",
+    )
+
+
 def second_generation(run_dir: Path) -> dict[str, Any]:
     name = f"g{TIMED:06d}.json"
     try:
@@ -329,6 +402,8 @@ def result(
     """What the experiment would cost in each size, at the speed the trial had on this machine."""
     settings = settings_of(root)
     timed = {key: second_generation(runs / key) for key in RUNS}
+    for key in RUNS:
+        same_settings(root, key, settings)
     rate = learned_at(root, runs)
     here = run_status.machine(root, run_status.boot_time())
     machine: dict[str, Any] | None = None
@@ -405,6 +480,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         default=start_settings.L4,
         help="the file with the settings the runs start with, from the checkout",
     )
+    commands.add_parser("memory", help="whether the learner has room beside the inference service")
     begin = commands.add_parser("start", help="become the watchdog of one of the runs")
     begin.add_argument("run", choices=RUNS)
     last = commands.add_parser("result", help="what the experiment would cost")
@@ -435,9 +511,16 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "start":
-            words = start_words(args.run, settings_of(root))
+            settings = settings_of(root)
+            note_start(root, args.run, settings)
             os.chdir(root)
-            return start_run.main(words, root=root)
+            return start_run.main(start_words(args.run, settings), root=root)
+        if args.command == "memory":
+            settings = settings_of(root)
+            os.chdir(root)
+            room, why = memory(root, settings)
+            print(f"trial: {'enough room' if room else 'NOT ENOUGH ROOM'}: {why}")
+            return 0 if room else 1
         if args.command == "prepare":
             paths = prepare(
                 root,
