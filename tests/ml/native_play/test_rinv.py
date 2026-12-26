@@ -48,6 +48,10 @@ def test_a_row_dependent_forward_is_caught() -> None:
     assert not report.passed
     assert report.mismatch_count > 0
     assert 0 < len(report.mismatches) <= rinv.MAX_MISMATCHES_KEPT
+    # Every check is counted in its graph, and a mismatch names it.
+    assert sum(g["checks"] for g in report.graphs.values()) == report.queries
+    assert sum(g["mismatches"] for g in report.graphs.values()) == report.mismatch_count
+    assert {m["graph"] for m in report.mismatches} <= set(report.graphs)
 
 
 def _neighbour_leaky(inf: BucketedInference) -> None:
