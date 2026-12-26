@@ -14,8 +14,9 @@ import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.run_limits import read_limits
 
-from scripts import learning_rate_pilot, native_profile, run_host, start_run
+from scripts import learning_rate_pilot, native_profile, run_budget, run_host, start_run
 from scripts import trial as tr
+from tests.scripts.test_run_budget import LIMITS, write
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = (run_host.ROOT / "tests/native_ledger_names.py").read_text()
@@ -39,6 +40,7 @@ def root(tmp_path: Path) -> Path:
     installed.parent.mkdir(parents=True)
     native = {"ledger_hash": ledger_form()[1]["admission_hash"]}
     installed.write_text(json.dumps({"node_bin": "/n", "native": native}))
+    write(tmp_path / run_budget.BUDGET, LIMITS)
     return tmp_path
 
 
@@ -195,7 +197,10 @@ def test_the_result_is_the_cost_of_every_size(
     code, found = answer(root, capsys, *every, "--money", "1000")
     # 2,304 x 40: 40 x 1,800 s is 20 hours for a seed, two seeds are declared, and 10 hours on top.
     names = ("size", "estimated", "hours", "cost")
-    assert (code, found["seeds"], found["money"]) == (0, 2, 1000)
+    assert (code, found["seeds"]) == (0, 2)
+    # Which limits it was judged by, and none of their amounts: the result is sent around.
+    assert found["limits_hash"] == run_budget.read_budget(root).hash
+    assert not {"money", "most_hours"} & set(found)
     assert [[one[name] for name in names] for one in found["sizes"]] == [
         ["768x40", False, 26.3, 13.14],
         ["2304x40", False, 50.0, 25.0],
@@ -214,9 +219,9 @@ def test_the_result_is_the_cost_of_every_size(
         (["--money", "24.99"], 1, "stop"),  # one seed alone would cost 15
         (["--money", "24.99", "--seeds", "1"], 0, "go"),
         ([], 0, "go"),
-        (["--extra-hours", "80"], 0, "go"),  # 60 USD exactly is no more than the limit
-        (["--extra-hours", "81"], 1, "stop"),
-        (["--price", "0.1", "--extra-hours", "111"], 1, "stop"),  # cheap, but over 150 hours
+        (["--extra-hours", "48"], 0, "go"),  # 44 USD exactly is no more than the limit
+        (["--extra-hours", "49"], 1, "stop"),
+        (["--price", "0.1", "--extra-hours", "91"], 1, "stop"),  # cheap, but over 130 hours
     ],
 )
 def test_the_verdict_is_for_every_declared_seed(
@@ -275,6 +280,16 @@ def test_a_size_has_the_time_that_was_measured_or_lies_on_the_line_between(
         "trial-sheet-small": {"games": 768, "seconds": small},
     }
     assert tr.generation_seconds(runs, tr.SHEET, games) == seconds
+
+
+def test_no_trial_is_judged_without_the_limits(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    (root / run_budget.BUDGET).unlink()
+    assert tr.main(["result", "--money", "1000"], root=root) == 1
+    assert f"refused: {run_budget.BUDGET} is not here" in capsys.readouterr().err
 
 
 def test_the_large_size_comes_first(root: Path) -> None:

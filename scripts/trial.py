@@ -306,7 +306,7 @@ def result(
     extra_hours: float,
     seeds: int,
     money: float,
-    most_hours: float,
+    limits: run_budget.Budget,
 ) -> dict[str, Any]:
     """What the experiment would cost in each size, at the speed the trial had on this machine."""
     timed = {key: second_generation(runs / key) for key in RUNS}
@@ -321,7 +321,7 @@ def result(
                 "estimated": all(run["games"] != games for run in timed.values()),
                 "hours": round(hours, 1),
                 "cost": round(usd, 2),
-                "verdict": "go" if usd <= money and hours <= most_hours else "stop",
+                "verdict": "go" if usd <= money and hours <= limits.hours else "stop",
             }
         )
     here = run_status.machine(root, run_status.boot_time())
@@ -331,8 +331,8 @@ def result(
         "price": price,
         "hours_on_top": extra_hours,
         "seeds": seeds,
-        "money": money,
-        "most_hours": most_hours,
+        # By which limits it was judged. They are private, and this result is not.
+        "limits_hash": limits.hash,
         # Its hours count towards the experiment's.
         "machine": None
         if here is None
@@ -416,13 +416,13 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
             root,
             root / args.runs,
             price=args.price,
-            money=args.money or budget["ask_above_usd"],
-            most_hours=budget["hours"],
-            seeds=args.seeds or budget["seeds"],
-            sizes=args.size or [(budget["games"], budget["generations"])],
+            money=args.money or budget.ask_above_usd,
+            limits=budget,
+            seeds=args.seeds or budget.seeds,
+            sizes=args.size or [(budget.games, budget.generations)],
             extra_hours=args.extra_hours,
         )
-    except (Refused, run_host.Refused, native_profile.Refused) as exc:
+    except (Refused, run_budget.OverBudget, run_host.Refused, native_profile.Refused) as exc:
         print(f"trial: refused: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(found, indent=1))

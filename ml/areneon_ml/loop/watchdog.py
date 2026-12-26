@@ -100,7 +100,8 @@ from areneon_ml.loop.prune import (
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
 #: What ``scripts/start_run.py`` gives a run whose experiment has a budget: the hours it may use in
-#: all, those used on other machines, since when this one counts, its price and when to warn.
+#: all, those used on other machines, since when this one counts and when to warn. They are private:
+#: the log names shares only.
 BUDGET = "ARENEON_BUDGET"
 #: Apart from the run command's own codes, so that a supervisor can tell when not to start again.
 EXIT_STOPPED = 20
@@ -408,15 +409,14 @@ class Watch:
         """Say once that the experiment's budget is nearly used, and once that it is."""
         if self.budget is None:
             return
-        whole, price = float(self.budget["hours"]), float(self.budget["price"])
+        whole = float(self.budget["hours"])
         used = self.budget["before_hours"] + (now - self.budget["since_unix"]) / 3600
         level = 2 if used >= whole else int(used * 1000 >= whole * self.budget["warn_permille"])
         if level > self.told:
             words = "THE BUDGET IS USED UP" if level == 2 else "WARNING: BUDGET"  # noqa: PLR2004
-            share = int(used * 100 / whole)
             self.say(
-                f"watchdog: {words}: {used:.1f} of {whole:.1f} h used ({share}%), about "
-                f"{used * price:.0f} USD. The run goes on, and nothing here ends the rental"
+                f"watchdog: {words}: {int(used * 100 / whole)}% used. The run goes on, and "
+                "nothing here ends the rental"
             )
             self.told = level
 

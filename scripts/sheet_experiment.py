@@ -18,7 +18,7 @@ needs another `--out`.
 One run goes first and alone, up to generation 12, whatever the learning rate: its safety stops see the full rate at the
 full size before the others cost anything. Its strength is not looked at then.
 
-The hours and the money of the whole experiment have a limit (`config/experiments/sheet-experiment-budget.json`). `write`
+The hours and the money of the whole experiment have a limit, in a private file of the owner (`scripts/run_budget.py`). `write`
 refuses a trial result over it, and one above the mark at which the owner is asked again, unless the yes is recorded:
 `--owner-agreed USD WHERE`. `scripts/run_budget.py` says how the hours count; `elsewhere --hours H` adds those of earlier machines.
 
@@ -219,8 +219,10 @@ def budget_of(
     agreed: tuple[float, str] | None,
 ) -> dict[str, Any]:
     """What the experiment may use and is expected to cost, for the declaration; refused when the owner has to be asked."""
-    budget = run_budget.read_budget(root)
-    most, mark = budget["usd"], budget["ask_above_usd"]
+    try:
+        budget = run_budget.read_budget(root)
+    except run_budget.OverBudget as exc:
+        raise Refused(str(exc)) from None
     try:
         price, on_top = float(timed["price"]), float(timed["hours_on_top"])
         hours, usd = trial.cost(
@@ -233,28 +235,28 @@ def budget_of(
             "--trial-result does not say how long the trial's machine ran: ask for it on that machine"
         )
     said = f"at the trial's speed the experiment takes {hours:.1f} h and costs {usd:.2f} USD"
-    if hours > budget["hours"]:
-        raise Refused(f"{said}: over its budget of {budget['hours']} h")
-    if usd > most:
-        raise Refused(f"{said}: over its budget of {most} USD")
-    if agreed is None and usd > mark:
+    if hours > budget.hours:
+        raise Refused(f"{said}: over the hours of the budget")
+    if usd > budget.usd:
+        raise Refused(f"{said}: over the budget")
+    if agreed is None and usd > budget.ask_above_usd:
         raise Refused(
-            f"{said}: above {mark} USD the owner is asked again; record the yes with --owner-agreed USD WHERE"
+            f"{said}: above the sum at which the owner is asked again; record the yes with --owner-agreed USD WHERE"
         )
     if agreed is not None:
-        if usd <= mark:
-            raise Refused(f"--owner-agreed is only for a cost above {mark} USD")
+        if usd <= budget.ask_above_usd:
+            raise Refused("--owner-agreed is only for a cost above the sum at which they are asked")
         if usd > agreed[0]:
-            raise Refused(f"{said}: the owner agreed to {agreed[0]:g} USD")
+            raise Refused(f"{said}: more than the owner agreed to")
         if not agreed[1].strip():
             raise Refused("--owner-agreed names where the owner's yes is written down")
     return {
-        "source": run_budget.BUDGET,
-        **{name: budget[name] for name in ("usd", "hours", "ask_above_usd", "warn_permille")},
+        # The limits themselves are private, and a declaration is not.
+        "limits_hash": budget.hash,
         "price": price,
         "expected_hours": round(hours, 1),
         "expected_usd": round(usd, 2),
-        "owner_agreed": None if agreed is None else {"usd": agreed[0], "where": agreed[1]},
+        "owner_agreed": None if agreed is None else {"where": agreed[1]},
         "trial_machine": machine,
     }
 
