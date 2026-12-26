@@ -932,7 +932,9 @@ class HistoryTracker:
         match = _IDENT.match(text or "")
         entry = None if match is None else self._sides[match[1]].roster.get(match[3])
         if entry is not None:
-            entry.holds = item
+            # an item that acts at once has its end before the line that hands it over, and another
+            # may have come in between
+            entry.holds = "" if entry.last_item == item else item
 
     def _item(self, line: _Line) -> None:
         self._holds(_arg(line, 0), _to_id(_arg(line, 1) or ""))

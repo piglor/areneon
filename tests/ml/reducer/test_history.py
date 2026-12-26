@@ -981,6 +981,8 @@ STOLEN = "|-item|p1a: Alpha|Sitrus Berry|[from] move: Thief|[of] p2a: Gamma"
 RIPEN = "|-activate|p1a: Alpha|ability: Ripen"
 GIVEN = "|-activate|p1b: Beta|ability: Symbiosis|Lum Berry|[of] p1a: Alpha"
 LUM = "|-enditem|p1a: Alpha|Lum Berry|[eat]"
+HERB = "|-enditem|p1a: Alpha|White Herb"
+HERB_GIVEN = "|-item|p1a: Alpha|White Herb|[from] move: Trick"
 WEAKEN = "|-enditem|p1a: Alpha|Oran Berry|[weaken]"
 BITTEN = "|-enditem|p2a: Gamma|Oran Berry|[from] stealeat|[move] Bug Bite|[of] p1a: Alpha"
 SWAPPED = "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha"
@@ -999,6 +1001,7 @@ SWAPPED = "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha"
         ([RIPEN, EAT], "oranberry"),
         ([EAT, GIVEN, WEAKEN, LUM], "lumberry"),
         ([EAT, GIVEN, WEAKEN, RIPEN, LUM], UNSETTLED),
+        ([HERB, GIVEN, HERB_GIVEN, RIPEN, LUM], "lumberry"),
     ],
 )
 def test_a_berry_that_may_be_eaten_again_is_not_taken_for_the_last_item(

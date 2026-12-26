@@ -974,7 +974,8 @@ export class HistoryFactsReader {
   #holds(text: string | undefined, item: string): void {
     const match = IDENT.exec(text ?? "");
     const entry = match === null ? undefined : this.#sides[match[1] as HistoryPlayer].roster.get(match[3] as string);
-    if (entry !== undefined) entry.holds = item;
+    // An item that acts at once has its end before the line that hands it over, and another may have come in between.
+    if (entry !== undefined) entry.holds = entry.last_item === item ? "" : item;
   }
 
   /** `-item` with a `[from]` that restores the Pokemon's `lastItem` (it is cleared) or takes another's (an unsettled one). */

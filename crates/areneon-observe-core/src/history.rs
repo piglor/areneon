@@ -1938,7 +1938,12 @@ impl<'a> HistoryReader<'a> {
     fn holds(&mut self, text: Option<&str>, item: Id) {
         if let Some(named) = text.and_then(ident) {
             if let Some(entry) = self.roster_mut(named.side, named.name) {
-                entry.holds = Some(item);
+                // An item that acts at once has its end before the line that hands it over, and another may have come in between.
+                entry.holds = Some(if entry.last_item == item {
+                    Id::new()
+                } else {
+                    item
+                });
             }
         }
     }
@@ -3305,6 +3310,9 @@ mod tests {
         assert_eq!(last(&[&[eat, given, weaken, lum]]), "lumberry");
         let ripen = "|-activate|p1a: A|ability: Ripen";
         assert_eq!(last(&[&[eat, given, weaken, ripen, lum]]), "unsettled");
+        let herb = "|-enditem|p1a: A|White Herb";
+        let herb_given = "|-item|p1a: A|White Herb|[from] move: Trick";
+        assert_eq!(last(&[&[herb, given, herb_given, ripen, lum]]), "lumberry");
     }
 
     #[test]

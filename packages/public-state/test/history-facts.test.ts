@@ -601,6 +601,8 @@ describe("berries and the last item", () => {
     expect(last(eat, given("Lum Berry"), weaken, ripen, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe(UNSETTLED);
     // given to another Pokemon: it still holds nothing; two abilities that change places hand over no item
     expect(last(eat, "|-item|p1a: Alpha|Kebia Berry|[from] move: Recycle", "|-enditem|p1a: Alpha|Kebia Berry|[from] move: Knock Off", given("Lum Berry", "p2a: Gamma"), "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha", ripen, eat)).toBe(null);
+    // an item that is used before the line that hands it over, and replaced before it too
+    expect(last("|-enditem|p1a: Alpha|White Herb", given("Kebia Berry"), "|-item|p1a: Alpha|White Herb|[from] move: Trick", ripen, eat)).toBe("kebiaberry");
     // an item taken and taken back; the line of an item stolen and used before says nothing of the one it was given
     const back = ["|-enditem|p1a: Alpha|Lum Berry|[silent]|[from] move: Thief", "|-item|p2a: Gamma|Lum Berry|[from] move: Thief|[of] p1a: Alpha", "|-item|p1a: Alpha|Lum Berry|[from] ability: Pickpocket|[of] p2a: Gamma"];
     expect(last(...back, "|-enditem|p1a: Alpha|White Herb", ripen, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe(UNSETTLED);
