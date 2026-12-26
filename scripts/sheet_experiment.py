@@ -55,6 +55,7 @@ from scripts import (
     run_host,
     run_status,
     start_run,
+    start_settings,
     trial,
 )
 
@@ -225,12 +226,19 @@ def budget_of(
         raise Refused(str(exc)) from None
     try:
         price, on_top = float(timed["price"]), float(timed["hours_on_top"])
+        machine = timed["machine"]
         hours, usd = trial.cost(
-            timed["runs"], games, generations, seeds=seeds, on_top=on_top, price=price
+            timed["runs"],
+            games,
+            generations,
+            seeds=seeds,
+            on_top=on_top,
+            price=price,
+            machine=machine,
         )
     except (KeyError, TypeError, ValueError):
         raise Refused("--trial-result is not what `scripts.trial result` prints") from None
-    if (machine := timed.get("machine")) is None:
+    if machine is None:
         raise Refused(
             "--trial-result does not say how long the trial's machine ran: ask for it on that machine"
         )
@@ -294,6 +302,10 @@ def write(
         raise Refused(
             f"--trial-result is of a trial at the learning rate {trialled}: its times do not count here"
         )
+    try:
+        settings = start_settings.check(timed.get(start_settings.FIELD), "--trial-result")
+    except start_settings.Wrong as exc:
+        raise Refused(str(exc)) from None
     if not 1 <= len(seeds) <= len(SEEDS):
         raise Refused("--seeds takes one seed or two")
     if len(seeds) > 1 and abs(seeds[0] - seeds[1]) < len(SEEDED):
@@ -346,7 +358,9 @@ def write(
             "seeds": numbers,
             "predicted_seconds_per_generation": each,
             "max_hours": {key: bound["max_hours"] for key, bound in bounds.items()},
+            "limits": bounds,
             "budget": budget,
+            start_settings.FIELD: settings,
             "order": {
                 "first": run_key(FIRST_ARM, FIRST_SEED, name),
                 "alone_up_to": min(FIRST_GENERATIONS, generations),

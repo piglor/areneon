@@ -77,6 +77,11 @@ native module, the inference service's command and `--native-profile config/nati
 variable from your shell. `--config`, `--limits` and `--run-dir` are read from the directory you call it in. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
 is refused: its seat record is not part of the setup.
 
+**A declared run needs no settings on this line.** For a run of the sheet experiment, and for one of a declaration in `config/production/`,
+`start_run` takes the native engine's settings file, the learner's settings and the way the checks run from the field `start_settings` of
+the declaration. What you type all the same has to say the same. Any other option than `--generations`, `--prune-keep`, `--check-only` and `--profile` is
+refused, so runs that are compared, and one run before and after a stop, cannot differ in them.
+
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
 
 - the limits file is incomplete, names another run, changed since the first start, or allows fewer generations;
