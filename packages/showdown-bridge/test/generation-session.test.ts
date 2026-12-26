@@ -355,7 +355,7 @@ describe("play-generation --session", () => {
   describe("--service-lifetime", () => {
     const digest = (c: string): string => c.repeat(64);
     /** A native runner with a run-lifetime host factory that records what the process asks of it. */
-    const kit = (failAt?: number) => {
+    const kit = (failAt?: number, goneAt?: number) => {
       const log: string[] = [];
       const runner = Object.assign(
         (context: { generation: number; early?: { handle: unknown; cancel(): Promise<void> } }) => (log.push(`play ${context.generation} ${String((context.early?.handle as { tag?: string } | undefined)?.tag)}`), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 1, summary: { committed_attempt: 1 } })),
@@ -369,6 +369,10 @@ describe("play-generation --session", () => {
                 log.push(`begin ${next.generation}`);
                 if (next.generation === failAt) return Promise.reject(new Error("the service refused the reload"));
                 return Promise.resolve({ handle: { tag: `g${next.generation}` }, served: { preview: digest("1"), battle: digest(next.generation === 1 ? "2" : "3") } });
+              },
+              check: () => {
+                log.push("check");
+                if (log.includes(`begin ${String(goneAt)}`)) throw new Error("the service ended after its reload");
               },
               close: () => (log.push("close"), Promise.resolve()),
             };
@@ -455,7 +459,7 @@ describe("play-generation --session", () => {
       const { log, runner } = kit();
       const ahead = await play([], [1, reloadLine(2, A, B), 2], runner);
       expect(ahead.code).toBe(0);
-      expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "play 2 g2", "close"]);
+      expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "check", "play 2 g2", "close"]);
       const plain = await play([], [1, 2], kit().runner);
       for (const g of ["g1", "g2"]) expect(readFileSync(join(ahead.root, g, SERVED_WEIGHTS_FILE), "utf8")).toBe(readFileSync(join(plain.root, g, SERVED_WEIGHTS_FILE), "utf8"));
       expect(ahead.printed).toEqual(plain.printed);
@@ -475,8 +479,26 @@ describe("play-generation --session", () => {
         } };
       }) as never;
       expect((await play([], [1, reloadLine(2, A, B), 2], runner)).code).toBe(0);
-      expect(log.slice(2)).toEqual(["begin 1", "passed 1", "play 1 g1", "begin 2", "passed 2", "play 2 g2", "close"]);
+      expect(log.slice(2)).toEqual(["begin 1", "passed 1", "play 1 g1", "begin 2", "passed 2", "check", "play 2 g2", "close"]);
     }, 120_000);
+
+    it("does not play with a host that ended after it had passed the reload made ahead, nor reload one ahead that cannot tell", async () => {
+      const error = quiet();
+      try {
+        const gone = kit(undefined, 2);
+        const { code, printed } = await play([], [1, reloadLine(2, A, B), 2, 3], gone.runner);
+        expect([code, printed.at(-1)]).toEqual([1, '{"code":1,"generation":2,"kind":"generation_end"}']);
+        expect(gone.log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "check", "close"]);
+        expect(error.mock.calls.flat().join(" ")).toContain("the service ended after its reload");
+        const mute = kit();
+        const open = mute.runner.run_host as (...args: unknown[]) => object;
+        mute.runner.run_host = ((...args: unknown[]) => ({ ...open(...args), check: undefined })) as never;
+        expect((await play([], [1, reloadLine(2, A, B), 2], mute.runner)).code).toBe(2);
+        expect(mute.log).not.toContain("begin 2");
+      } finally {
+        error.mockRestore();
+      }
+    }, 240_000);
 
     it("a reload made ahead that fails is that generation's failure; one for another generation or pair, or a second one, plays nothing", async () => {
       const error = quiet();
