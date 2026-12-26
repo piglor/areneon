@@ -33,6 +33,7 @@ import { largest, ownPeakRss } from "./process-usage.ts";
 import { combineUsage, featuresDirOf, optionalFlag, ownShard, parallelCount, POOL_FILE, readShardFile, type ResourceUsage, SHARD_FILE, type ShardProcess, startShard, USAGE_FILE, usageOf, writeShardFile } from "./shard-process.ts";
 import { readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
 import { runSession } from "./generation-session.ts";
+import { SheetClock } from "./sheet-clock.ts";
 import { servedWeights, writeServedWeights } from "./served-weights.ts";
 
 // The further-game-process helpers live in `shard-process.ts` (the population generation uses them too); re-exported for the existing importers.
@@ -69,6 +70,7 @@ export interface NativeGenerationContext {
   /** The opponent sheet the run's pair reads (`sheetSetup`), with the generation's own counter of its blocks; absent when the config names none. */
   sheet?: SheetSetup;
   on_sheet_counts?: NonNullable<GenerationOptions["on_sheet_counts"]>;
+  sheet_clock?: SheetClock;
   /** The native probe router's opt-in (`--native-probe-ledger`, `--native-probe-admission-hash`): the probe admission ledger file and the hash it must have. Operational: no hashed record carries it. */
   native_probe?: { ledger: string; admission_hash?: string };
   /** `--native-wave` (ADR-032 section 7): the natively routed games are played by the batched wave loop; `routed` is `--native-routed`, the routed Showdown processes budgeted beside it. Operational. */
@@ -742,7 +744,9 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   const sheetArgs =
     sheet === undefined
       ? { client: {}, options: {}, report: () => undefined }
-      : { client: { sheet: sheet.statement }, options: { sheet: sheet.setup, on_sheet_counts: totals.add }, report: totals.report };
+      : { client: { sheet: sheet.statement }, options: { sheet: sheet.setup, on_sheet_counts: totals.add, sheet_clock: new SheetClock() }, report: totals.report };
+  // What the blocks cost, for the run metrics (`sheet_cost`): a further game process leaves its figures, the first one prints the sum.
+  const sheetClock = sheetArgs.options.sheet_clock;
   // The search labelling the config asks for (none: nothing below changes), at or after its start generation.
   let labels: ReturnType<typeof labelSetup>;
   try {
@@ -832,6 +836,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
       mkdirSync(request.out, { recursive: true });
       writeShardFile(join(request.out, SHARD_FILE), entries);
       await divergence.leave(request.out, client, makeClient);
+      sheetClock?.leave(request.out);
       writeFileSync(join(request.out, USAGE_FILE), `${jcs(usageOf(ownPeakRss(), largest(clients.map((worker) => worker.peakRssBytes()))) as unknown as Json)}\n`);
       leaveFigures(profile, (own as Shard).index, ownPeakRss());
       return 0;
@@ -866,6 +871,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
       sheetArgs.report();
       seam.report();
       print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
+      sheetClock?.report(undefined, 1, print);
       return 0;
     }
     const result = await playGeneration({ engine, config, generation, policy_id: request.policy_id, client, peers, pool, ...divergence.observer, stream_path: join(request.out, "stream.jsonl"), episodes_dir: episodesDir, ...labelArgs, ...(labelling ? { labels_path: join(request.out, "labels.jsonl") } : {}), belief_worlds: beliefWorlds, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...seam.options, features_dir: featuresDir, ...(own === undefined ? {} : { shard: own }), others: others.then((all) => all.flat()), live_children: () => children.filter((child) => child.alive()).length });
@@ -880,6 +886,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     if (Object.keys(usage).length > 0) print(jcs({ resource_usage: usage } as unknown as Json));
     // The batched run's divergence from batch 1 on a sample of its decisions, this process's and the further game processes' (a diagnostic line; no file the manifest hashes).
     await divergence.report(client, makeClient, scratch, processes, print);
+    sheetClock?.report(scratch, processes, print);
     // The workers write their figures when they end, so they end now; the game processes have ended (their results were read above).
     await printProfile(profile, async () => {
       await Promise.all(clients.map((worker) => worker.close()));

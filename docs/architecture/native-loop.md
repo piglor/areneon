@@ -173,6 +173,7 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 - **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
   the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
   `ms` (milliseconds spent building them again, without the hash comparison, summed over the threads that build them).
+  `sheet_cost` of the run metrics adds the other parts: building the blocks in play and loading them ([opponent sheet](opponent-sheet.md)).
 - **Where they are built.** The writers hand each Episode's channel, team and regime to a pool of worker threads (`sheet-pool.ts`, one
   thread for each writer; `sheet-service.ts` is what a thread runs) and wait for its blocks, so the thread that plays goes on. The blocks
   are a pure function of the Episode, so the number of threads changes no byte. A thread that fails or ends fails the generation, and
@@ -215,7 +216,9 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 
 - **Phase timers** (#1538). `Stats` carries `engine_ns` (engine start, pending, requests, choose, and the end-of-game outcome, channel check and record in `finish_ended`),
   `reducer_encoder_ns` (`build_rows`, with its channel reads) and `sampler_ns` (applying the policy's draw), `u64` nanoseconds from
-  `std::time::Instant`, summed over jobs and merged across half-waves like the counts. They are measurements only: they
+  `std::time::Instant`, summed over jobs and merged across half-waves like the counts. `sheet_build_ns` is the time of the
+  rows' opponent sheet blocks, summed over the threads that encode them; it lies inside the reducer and encoder step but adds up threads, so it can be the larger number, and
+  the hosts report it among their counters, not as a stage. They are measurements only: they
   never enter a record or a hashed output, so record bytes do not depend on them or on the thread count. The jobs of
   a half overlap with the policy's inference, so the sum is CPU-side time per phase, not wall-clock of the wave.
 

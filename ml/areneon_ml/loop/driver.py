@@ -117,6 +117,7 @@ from areneon_ml.loop.records import (
     team_set_manifest,
 )
 from areneon_ml.loop.routed_id import routed_policy_id_of
+from areneon_ml.loop.sheet_cost import sheet_cost
 from areneon_ml.loop.sheet_regimes import manifests_problem
 from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
 from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start
@@ -254,6 +255,8 @@ class Timing:
         #: (``native_diagnostics``).
         self.tensor_audit: dict[str, Any] | None = None
         self.sheet_blocks: dict[str, Any] | None = None
+        #: What the opponent sheet cost the generation (``sheet_cost``).
+        self.sheet_cost: dict[str, int] | None = None
         #: What the learner's device held at the end of the training phase, every process counted.
         self.device_memory_at_end: dict[str, int] | None = None
         #: What the learner's minibatches held (``Learner.last_passes``).
@@ -712,6 +715,9 @@ class Loop:
             dict(getattr(self.player, "last_inference_device", None) or {}) or None
         )
         timing.tensor_audit, timing.sheet_blocks = native_diagnostics(native_summary)
+        timing.sheet_cost = sheet_cost(
+            getattr(self.player, "last_sheet_cost", None) or {}, native_summary
+        )
         self._on_stage(generation, "played")
         timed = self.profile or phase_log.enabled()
         if timed:
@@ -1247,6 +1253,7 @@ class Loop:
                     timing.passes,
                     timing.early_load,
                     self.learner_shared_parts,
+                    timing.sheet_cost,
                 ),
             ),
         )

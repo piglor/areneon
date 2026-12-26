@@ -244,6 +244,9 @@ fn run(path: &str, dir: &str, regime: Regime) {
             .encode(&built.plain, kind, &[], &mut arena, 0, 0)
             .unwrap();
         assert_eq!(bare.sheet_sha256, None, "{at}");
+        // The time of the block is measured where there is one, and nowhere else.
+        assert!(found.sheet_ns > 0, "{at}");
+        assert_eq!(bare.sheet_ns, 0, "{at}");
         if found.digest != bare.digest {
             differs += 1;
         }

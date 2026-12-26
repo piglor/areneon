@@ -24,6 +24,7 @@ import { jcs, jcsFast, type Json } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
+import type { SheetClock } from "./sheet-clock.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
 import type { SheetCounts } from "./sheet-counts.ts";
@@ -233,6 +234,8 @@ export interface TrainingInput {
      * decision, otherwise the blocks are recomputed here. The same function of the same Episode, so no stream byte depends on it.
      */
     precomputed?: (hash: string, request_seqs: readonly number[]) => readonly NonNullable<TrainingExample["opponent_sheet"]>[] | undefined;
+    /** Times the reading or rebuilding of the blocks and counts the Episodes rebuilt. Observes only; never changes a byte. */
+    clock?: SheetClock;
   };
   /**
    * The formats the run's games may have (ADR-027 5a, only a run with `sheet_regimes`: the closed format and the open one): the loader
@@ -300,9 +303,11 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
   const memo = createFeatureMemo(); // one Episode is one game, as at play time; the memo never changes a byte
   const given = features?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
   const rows = given?.length === episode.decisions.length ? given : undefined;
-  const givenSheets = sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
+  const clocked = <T>(work: () => T): T => (sheet?.clock === undefined ? work() : sheet.clock.load(work));
+  const givenSheets = clocked(() => sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq)));
   const sheets = givenSheets?.length === episode.decisions.length ? givenSheets : undefined;
   const builder = sheet === undefined || sheets !== undefined ? undefined : createSheetBuilder({ engine: sheet.engine, vocabulary: sheet.vocabulary, port: sheet.port, scenario_id: sheet.scenario_id }, regime);
+  if (sheet !== undefined) sheet.clock?.loaded(sheets === undefined);
   return episode.decisions.flatMap(({ choice }, i) => {
     const observation = observations[i] as TrainingExample["observation"];
     if (only !== undefined && !only.has(observation.identity.request_seq)) return [];
@@ -313,7 +318,7 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
       episode_hash: hash,
       waiting: waiting.get(observation.identity.request_seq),
       ...(features === undefined ? {} : { candidate_features: rows?.[i] ?? featuresOf(episode, observation, hash, features, memo, waiting.get(observation.identity.request_seq)) }),
-      ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: sheetOf(builder, observation, episode) }),
+      ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: clocked(() => sheetOf(builder, observation, episode)) }),
     }, true)];
   });
 }

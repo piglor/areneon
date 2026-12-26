@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, engineDataHash, engineDataPath, readEngineDataAny, resolveFormat, runGenerationCli } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataHash, engineDataPath, readEngineDataAny, resolveFormat, runGenerationCli, type SheetFigures } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
@@ -73,15 +73,32 @@ describe("play-generation with a sheet source", () => {
     const factory = (context: Parameters<typeof createBeliefFeatures>[0]) => createBeliefFeatures(context);
     const lone = join(dir, "one-process");
     const two = join(dir, "two-processes");
+    const printed: Record<string, string[]> = { lone: [], two: [] };
+    const to = (name: "lone" | "two") => (line: string) => void printed[name]?.push(line);
     try {
-      expect(await runGenerationCli(flags(config, lone, hash, []), () => undefined, pool as never, undefined, undefined, factory)).toBe(0);
-      expect(await runGenerationCli(flags(config, two, hash, ["--game-processes", "2"]), () => undefined, pool as never, SHARD, undefined, factory)).toBe(0);
+      expect(await runGenerationCli(flags(config, lone, hash, []), to("lone"), pool as never, undefined, undefined, factory)).toBe(0);
+      expect(await runGenerationCli(flags(config, two, hash, ["--game-processes", "2"]), to("two"), pool as never, SHARD, undefined, factory)).toBe(0);
       expect(scratch()).toEqual(before);
     } finally {
       if (savedTmp === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = savedTmp;
     }
     for (const name of ["stream.jsonl", "generation.json", "training-set.json"]) expect(readFileSync(join(two, name), "utf8"), name).toBe(readFileSync(join(lone, name), "utf8"));
-    expect(readFileSync(join(two, "stream.jsonl"), "utf8")).toContain("opponent_sheet");
+    const stream = readFileSync(join(two, "stream.jsonl"), "utf8");
+    expect(stream).toContain("opponent_sheet");
+    // What the blocks cost is printed after the summary line, once. Every decision's block was built in play, whichever process played it. One process keeps
+    // no blocks for the stream and builds them all again; with two, each Episode's saved file is read back and none is rebuilt.
+    const cost = (name: "lone" | "two"): SheetFigures => {
+      const found = (printed[name] as string[]).map((line) => JSON.parse(line) as { sheet_cost?: SheetFigures; examples?: number });
+      expect(found.findIndex((line) => line.examples !== undefined)).toBe(0);
+      expect(found.filter((line) => line.sheet_cost !== undefined)).toHaveLength(1);
+      return found.find((line) => line.sheet_cost !== undefined)?.sheet_cost as SheetFigures;
+    };
+    const blocks = stream.trimEnd().split("\n").length;
+    const episodes = 8; // four games of self-play, both seats
+    expect(cost("lone")).toEqual({ blocks, play_ms: expect.any(Number), load_ms: expect.any(Number), episodes, rebuilt_episodes: episodes });
+    expect(cost("two")).toEqual({ blocks, play_ms: expect.any(Number), load_ms: expect.any(Number), episodes, rebuilt_episodes: 0 });
+    for (const name of ["lone", "two"] as const) expect(cost(name).play_ms, name).toBeGreaterThan(0);
+    expect(cost("lone").load_ms).toBeGreaterThan(cost("two").load_ms);
   }, 1_200_000);
 });

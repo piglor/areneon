@@ -1215,6 +1215,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
     "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
+    "run-metrics/sheet-cost": runMetricsWith((r) => (r.sheet_cost = { blocks: 960, play_ms: 8200, writer_ms: 6100, load_ms: 410, total_ms: 14_710, episodes: 16, rebuilt_episodes: 1 })),
     "run-metrics/sheet-blocks": runMetricsWith((r) => (r.sheet_blocks = { decisions: 480, recomputed: 480, ms: 6100 })),
     "run-metrics/inference-divergence": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2000, sampled: 256, differing: 3, max_prior_diff_ppm: 41, target_met: true })),
     "run-metrics/inference-device": runMetricsWith((r) => {
@@ -1759,6 +1760,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/no-learner-state": recordWith((r) => delete r.learner_state_hash),
     "run-metrics/extra-field": runMetricsWith((r) => (r.notes = "x")),
     "run-metrics/tensor-audit-extra-field": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 1, mismatched: 0, ms: 1, share: 1 })),
+    "run-metrics/sheet-cost-without-a-total": runMetricsWith((r) => (r.sheet_cost = { blocks: 1, play_ms: 1, writer_ms: 1, load_ms: 1, episodes: 1, rebuilt_episodes: 0 })),
     "run-metrics/sheet-blocks-extra-field": runMetricsWith((r) => (r.sheet_blocks = { decisions: 1, recomputed: 1, ms: 1, share: 1 })),
     "run-metrics/tensor-audit-unknown-mode": runMetricsWith((r) => (r.tensor_audit = { mode: "some", checked: 1, mismatched: 0, ms: 1 })),
     "run-metrics/inference-divergence-extra-field": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0, target_met: true, share: 1 })),

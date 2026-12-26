@@ -195,6 +195,8 @@ class NodePlayer:
     #: The ``inference_divergence`` line of the last ``play`` call (a run whose config says
     #: ``generation.inference``): validated later as part of the run-metrics record.
     last_divergence: dict[str, Any] = field(default_factory=dict, compare=False)
+    #: The ``sheet_cost`` line of the last ``play`` call (a pair that reads the opponent sheet).
+    last_sheet_cost: dict[str, int] = field(default_factory=dict, compare=False)
     #: The run's config says ``generation.inference.device`` (ADR-030 step 4, #1458): the play
     #: workers answer on the GPU, and their device counts are read back after each ``play`` call.
     gpu_inference: bool = False
@@ -337,6 +339,7 @@ class NodePlayer:
         self.resource_usage.clear()
         self.last_profile.clear()
         self.last_divergence.clear()
+        self.last_sheet_cost.clear()
         self.last_inference_device.clear()
         if self.session and not self.gpu_inference:
             self._note(self._session_for(request).play(_session_request(request)))
@@ -442,6 +445,7 @@ class NodePlayer:
         """Keep what the play script reported about its processes (never an input to a file)."""
         self.resource_usage.update(_resource_usage(out))
         self.last_divergence.update(_divergence_line(out))
+        self.last_sheet_cost.update(_sheet_cost_line(out))
         if self.profile:
             self.last_profile.update(_profile_line(out))
 
@@ -642,6 +646,19 @@ def _divergence_line(stdout: str) -> dict[str, Any]:
         except ValueError:
             continue
         found = value.get("inference_divergence") if isinstance(value, dict) else None
+        if isinstance(found, dict):
+            return found
+    return {}
+
+
+def _sheet_cost_line(stdout: str) -> dict[str, int]:
+    """The ``sheet_cost`` line of the play script's output; empty when there is none."""
+    for line in stdout.splitlines():
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        found = value.get("sheet_cost") if isinstance(value, dict) else None
         if isinstance(found, dict):
             return found
     return {}

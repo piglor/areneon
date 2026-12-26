@@ -908,6 +908,7 @@ export { withMoveOutcome } from "./mechanics-config.ts";
 export { GOLDEN_FORMAT, goldenTeamVocabulary } from "./golden.ts";
 export { teamFixtures, TeamFixturesError, type TeamFixtures } from "./team-fixtures.ts";
 export { sampleTarget } from "./inference-divergence.ts";
+export { SheetClock, type SheetFigures } from "./sheet-clock.ts";
 // The battle-level differential's engine side (ADR-030 groundwork G2, ADR-028 section 5 F0, #1462): the forced-draw trace
 // recorder on the unmodified engine, the Showdown battle backend that replays a trace with its draws forced, the committed
 // battles. Read by the composition root's differential-battle files only (battle-trace-isolation.test.ts).

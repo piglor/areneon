@@ -1020,7 +1020,7 @@ pub const fn tensor_tuple(tensor: &RowTensor) -> TensorTuple {
     )
 }
 
-/// The counts of the retired half-waves, by name; the last three are wall-clock nanoseconds (operational, never hashed).
+/// The counts of the retired half-waves, by name; the last four are nanoseconds (operational, never hashed).
 #[must_use]
 pub fn stats_pairs(stats: &Stats) -> Vec<(&'static str, u64)> {
     vec![
@@ -1036,6 +1036,7 @@ pub fn stats_pairs(stats: &Stats) -> Vec<(&'static str, u64)> {
         ("engine_ns", stats.engine_ns),
         ("reducer_encoder_ns", stats.reducer_encoder_ns),
         ("sampler_ns", stats.sampler_ns),
+        ("sheet_build_ns", stats.sheet_build_ns),
     ]
 }
 
@@ -1377,11 +1378,12 @@ mod tests {
         };
         let pairs = stats_pairs(&stats);
         assert_eq!(pairs[0], ("games_started", 4));
-        assert_eq!(pairs.len(), 12);
+        assert_eq!(pairs.len(), 13);
         let timed = Stats {
             engine_ns: 11,
             reducer_encoder_ns: 12,
             sampler_ns: 13,
+            sheet_build_ns: 14,
             ..Stats::default()
         };
         let named: std::collections::BTreeMap<_, _> = stats_pairs(&timed).into_iter().collect();
@@ -1389,9 +1391,10 @@ mod tests {
             [
                 named["engine_ns"],
                 named["reducer_encoder_ns"],
-                named["sampler_ns"]
+                named["sampler_ns"],
+                named["sheet_build_ns"]
             ],
-            [11, 12, 13]
+            [11, 12, 13, 14]
         );
     }
 

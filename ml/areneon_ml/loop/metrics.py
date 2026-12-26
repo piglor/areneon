@@ -108,6 +108,8 @@ class Peaks:
     early_load: dict[str, Any] | None = None
     #: The learner ran with ``--learner-shared-parts``.
     shared_parts: bool = False
+    #: The ``sheet_cost`` value of a pair that reads the opponent sheet (``sheet_cost.py``).
+    sheet_cost: dict[str, int] | None = None
 
 
 def build_metrics(
@@ -151,10 +153,12 @@ def build_metrics(
         record["learner_micro_batch"] = peaks.learner_micro_batch
     if peaks.inference_device is not None:
         record["inference_device"] = peaks.inference_device
-    if peaks.tensor_audit is not None:
-        record["tensor_audit"] = peaks.tensor_audit
-    if peaks.sheet_blocks is not None:
-        record["sheet_blocks"] = peaks.sheet_blocks
+    apart = {
+        "tensor_audit": peaks.tensor_audit,
+        "sheet_blocks": peaks.sheet_blocks,
+        "sheet_cost": peaks.sheet_cost,
+    }
+    record |= {name: value for name, value in apart.items() if value is not None}
     if peaks.device is not None and config.device == "cuda":
         record["device_memory_at_end"] = peaks.device
     if peaks.passes:
@@ -252,6 +256,8 @@ def _check_diagnostics(raw: dict[str, Any], config: RunConfig) -> None:
         check_tensor_audit(raw["tensor_audit"])
     if "sheet_blocks" in raw:
         check_sheet_blocks(raw["sheet_blocks"])
+    if "sheet_cost" in raw:
+        check_sheet_cost(raw["sheet_cost"])
     for found in raw.get("learner_passes", {}).values():
         if found["padded_candidates"] < found["candidates"]:
             raise MetricsError("padding cannot make a pass smaller")
@@ -265,6 +271,14 @@ def check_sheet_blocks(found: dict[str, Any]) -> None:
     """No more blocks are built again than decisions were played with one."""
     if found["recomputed"] > found["decisions"]:
         raise MetricsError("no more sheet blocks can be recomputed than decisions had one")
+
+
+def check_sheet_cost(found: dict[str, Any]) -> None:
+    """The total is the sum of its parts, and no more Episodes are rebuilt than are loaded."""
+    if found["total_ms"] != found["play_ms"] + found["writer_ms"] + found["load_ms"]:
+        raise MetricsError("the total sheet cost is the sum of play, writer and load")
+    if found["rebuilt_episodes"] > found["episodes"]:
+        raise MetricsError("no more Episodes can have rebuilt sheet blocks than were loaded")
 
 
 def check_device_memory(raw: dict[str, Any]) -> None:

@@ -270,6 +270,9 @@ pub struct Stats {
     pub reducer_encoder_ns: u64,
     /// Nanoseconds applying the policy's draw (the sampler).
     pub sampler_ns: u64,
+    /// Nanoseconds spent on the opponent sheet blocks of the rows, summed over the threads that encode them (`reducer_encoder_ns` is
+    /// the wall clock of the whole step, so this can be the larger one); 0 without the encoder option.
+    pub sheet_build_ns: u64,
 }
 
 /// Nanoseconds since `start`, saturating.
@@ -297,6 +300,7 @@ impl Stats {
             .reducer_encoder_ns
             .saturating_add(other.reducer_encoder_ns);
         self.sampler_ns = self.sampler_ns.saturating_add(other.sampler_ns);
+        self.sheet_build_ns = self.sheet_build_ns.saturating_add(other.sheet_build_ns);
         for (key, stat) in &other.replays {
             let mine = self.replays.entry(*key).or_default();
             mine.replays += stat.replays;
@@ -407,8 +411,11 @@ struct GameJob<'a> {
     seats: Vec<SeatJob<'a>>,
 }
 
+/// One encoded row and the nanoseconds its opponent sheet block took.
+type TimedRow = (RowRef, u64);
+
 /// Encode the game's rows in seat order; the first error ends the game's rows.
-fn encode_game(encoder: &RowEncoder, job: GameJob<'_>) -> Result<Vec<RowRef>, AttemptError> {
+fn encode_game(encoder: &RowEncoder, job: GameJob<'_>) -> Result<Vec<TimedRow>, AttemptError> {
     let GameJob { decisions, seats } = job;
     seats
         .into_iter()
@@ -422,7 +429,7 @@ fn encode_seat(
     encoder: &RowEncoder,
     job: SeatJob<'_>,
     decisions: &mut [DecisionRecord],
-) -> Result<RowRef, AttemptError> {
+) -> Result<TimedRow, AttemptError> {
     let SeatJob {
         seat,
         request,
@@ -510,7 +517,7 @@ fn encode_seat(
             ))
         })
         .transpose()?;
-    Ok(done.row)
+    Ok((done.row, done.sheet_ns))
 }
 
 #[derive(Clone, Copy)]
@@ -1064,7 +1071,7 @@ impl<E: Engine> Half<E> {
             job_slots.push(slot);
             jobs.push(job);
         }
-        let done: Vec<Result<Vec<RowRef>, AttemptError>> = jobs
+        let done: Vec<Result<Vec<TimedRow>, AttemptError>> = jobs
             .into_par_iter()
             .map(|job| encode_game(encoder, job))
             .collect();
@@ -1076,15 +1083,17 @@ impl<E: Engine> Half<E> {
     fn place_rows(
         &mut self,
         slots: Vec<Slot>,
-        done: Vec<Result<Vec<RowRef>, AttemptError>>,
+        done: Vec<Result<Vec<TimedRow>, AttemptError>>,
     ) -> Result<Vec<Slot>, AttemptError> {
         let mut places = self.rows.iter_mut();
         let mut refused = Vec::new();
         for (slot, game) in slots.into_iter().zip(done) {
             match game {
                 Ok(rows) => {
-                    for row in rows {
+                    for (row, sheet_ns) in rows {
                         places.next().expect("a place per row").row = Some(row);
+                        self.stats.sheet_build_ns =
+                            self.stats.sheet_build_ns.saturating_add(sheet_ns);
                     }
                 }
                 Err(AttemptError::Rows(EncodeError::ReaderCapacity(_))) if self.skips => {

@@ -552,10 +552,12 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
     (tmp_path / "metrics/g000000.json").write_text(json.dumps(zero))
     (tmp_path / "metrics/g000001.json").write_text(json.dumps(one))
     sheets = {"decisions": 50, "recomputed": 50, "ms": 900}
+    cost = {"blocks": 50, "total_ms": 1900}
     two = {
         **one,
         "generation": 2,
         "sheet_blocks": sheets,
+        "sheet_cost": cost,
         "learner_passes": {"battle": {"store": "held"}},
         "early_load": {"episodes": 9, "used": 8},
         "learner_shared_parts": True,
@@ -578,6 +580,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "device_memory_at_end": {"in_use": 7, "total": 8},
     }
     assert facts["sheet_blocks"] is None and second["sheet_blocks"] == sheets
+    assert facts["sheet_cost"] is None and second["sheet_cost"] == cost
     assert (second["seconds"]["wall"], second["seconds"]["waiting"]) == (100.0, 12.9)
     assert facts["seconds"] == {"load": 2.0, "play": 9.0, "train": 76.1}
     assert facts["optimiser_steps"] == 4

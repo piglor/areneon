@@ -43,6 +43,7 @@ STATS_FIELDS = (
     "engine_ns",
     "reducer_encoder_ns",
     "sampler_ns",
+    "sheet_build_ns",
 )
 
 PlanRow = tuple[int, str, int, str, list[int], list[str], list[int], int | None]

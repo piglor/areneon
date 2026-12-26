@@ -408,6 +408,12 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       expect([seen.committed_attempt, seen.events, seen.tensor_audit.mismatched], gen(g)).toEqual([1, [], 0]);
       expect(seen.tensor_audit.checked, gen(g)).toBeGreaterThan(0);
       expect(seen.tensor_audit.mode, gen(g)).toBe(g < SAMPLED_FROM ? "full" : "sampled");
+      // The run's metrics say what the blocks of the generation cost: built by the host, built again by the writers, and loaded for the games Showdown played.
+      const { sheet_cost: cost, sheet_blocks: again } = json<{ sheet_cost: Record<"blocks" | "play_ms" | "writer_ms" | "load_ms" | "total_ms", number>; sheet_blocks: { decisions: number; ms: number } }>(read, "metrics", `${gen(g)}.json`);
+      expect(cost.blocks, gen(g)).toBeGreaterThanOrEqual(again.decisions);
+      expect(cost.writer_ms, gen(g)).toBe(again.ms);
+      expect(cost.play_ms, gen(g)).toBeGreaterThan(0);
+      expect(cost.total_ms, gen(g)).toBe(cost.play_ms + cost.writer_ms + cost.load_ms);
       if (g < SAMPLED_FROM) continue;
       const floor = seen.audit_floor as NonNullable<typeof seen.audit_floor>;
       expect(floor.required).toBe(floor.eligible);
