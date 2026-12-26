@@ -58,6 +58,21 @@ generation, 8 games in parallel). Copy it, then change:
 
 The config is hashed as a whole, so a change is a new run.
 
+**The learning rate of a Regulation M-D run.** That file learns at 300 (millionths). New Regulation M-D networks of this size
+collapsed at 300, so the watchdog refuses to start one at 300 or more, a rising schedule's last value included
+(`config/experiments/collapsed-learning-rates.json`). `python -m areneon_ml.loop run` without the watchdog does not check this.
+
+**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it, and what is still
+open. `open` prints the open points. `write` makes the run config, the watchdog's limits and a record of what they were made of
+in `.tmp/production/`; it refuses while anything is open. `scripts/start_run.py` starts a run of that name only from this
+config, and only while the declaration is unchanged. A machine that plays the run needs the declaration (it is in the
+checkout) and `.tmp/production/record-<run_key>.json`:
+
+```bash
+.venv/bin/python -m scripts.production_run open config/production/gen9championsvgc2026regmd.v1.json
+.venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
+```
+
 **The damage-aware baseline as a training opponent.** `generation.baseline_games`
 may list `{"actor": "damage-aware", "policy_id": "damage-aware@v1", "games": N}`
 beside `random-legal` and `actor-rule` (ADR-018); `"policy_id": "damage-aware@v3"` plays the corrected

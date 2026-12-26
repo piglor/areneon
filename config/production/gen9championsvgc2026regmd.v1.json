@@ -1,0 +1,85 @@
+{
+  "format": "production-run/1",
+  "format_id": "gen9championsvgc2026regmd",
+  "run_key": "md-production-1",
+  "template": "config/training/colab-speed-test-inputs.json",
+  "learning_rate": "steady",
+  "minibatch_size": 256,
+  "feature_sets": {
+    "sheet": "probe-damage-sheet/1",
+    "control": "probe-damage/4"
+  },
+  "closed_share_ppm": 500000,
+  "encoder_format": 4,
+  "engine_data": 2,
+  "arm": null,
+  "ledger": null,
+  "experiment_arm": null,
+  "games": null,
+  "generations": null,
+  "open_only_generations": null,
+  "seed": null,
+  "seconds_per_generation": null,
+  "open": [
+    {
+      "name": "arm",
+      "waits_for": "E1",
+      "question": "Does the policy read the opponent's sheet (sheet), or are all games closed without it (control)?"
+    },
+    {
+      "name": "ledger",
+      "waits_for": "pin",
+      "question": "The first 12 digits of the battle ledger at the new engine pin."
+    },
+    {
+      "name": "experiment_arm",
+      "waits_for": "pin",
+      "question": "False needs a ledger of the full tier. True allows a provisional one, but turns off the check a long run makes with its own networks."
+    },
+    {
+      "name": "seconds_per_generation",
+      "waits_for": "trial",
+      "question": "Measured on the production machine at the chosen size; the watchdog's hours and its speed stop come from it."
+    },
+    {
+      "name": "games",
+      "waits_for": "owner",
+      "question": "Games of a generation, the scripted opponents' included."
+    },
+    {
+      "name": "generations",
+      "waits_for": "owner",
+      "question": "How long the run is, and with it what it costs."
+    },
+    {
+      "name": "open_only_generations",
+      "waits_for": "owner",
+      "question": "How many first generations play open sheets only. E1 declares 10 of 40."
+    },
+    {
+      "name": "seed",
+      "waits_for": "owner",
+      "question": "Any whole number, set once before the first game."
+    },
+    {
+      "name": "opponents",
+      "waits_for": "owner",
+      "question": "The template's two scripted opponents get a third of the games. Keep them, change the share, or add older networks of the run?"
+    },
+    {
+      "name": "teams",
+      "waits_for": "owner",
+      "question": "Only the public synthetic training teams, or the owner's own teams too?"
+    },
+    {
+      "name": "opponent_blind_preview",
+      "waits_for": "owner",
+      "question": "The trained Team Preview network hardly reads the opponent's six Pokemon. Start with that, or only after a repair?"
+    },
+    {
+      "name": "plateau_stop",
+      "waits_for": "owner",
+      "question": "The watchdog can stop a run that no longer gets stronger. It is off, as in E1. Keep it off?"
+    }
+  ]
+}

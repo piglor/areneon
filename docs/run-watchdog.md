@@ -80,6 +80,7 @@ is refused: its seat record is not part of the setup.
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
 
 - the limits file is incomplete, names another run, changed since the first start, or allows fewer generations;
+- the run learns at a rate at which new networks of its format and size collapsed;
 - the run key is still the placeholder, the lineage is private, the run is a population run, or the team dataset is not
   labelled `synthetic`;
 - a credential is on the command line or in the environment: a variable with `SECRET`, `TOKEN`, `PASSWORD`,
