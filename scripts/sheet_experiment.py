@@ -39,6 +39,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import Thresholds
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.model.encoder import ENCODER_FORMAT
@@ -70,8 +71,6 @@ UNSOUND = (
     "unreadable_generation",
     "collapse",
 )
-#: The collapse check could not be made: neither a verdict nor a clean run.
-UNCHECKED = "collapse_unchecked"
 #: The run that goes first and alone, and how far: a rate that rises reaches its last value in generation 11.
 FIRST_ARM, FIRST_SEED, FIRST_GENERATIONS = "control", "a", 12
 ORDER = (
@@ -87,7 +86,7 @@ COLLAPSE_RULE = {
     "an alarm in `alarms_in_a_row` generations in a row, or has one at the last generation, or has numbers that are not "
     "finite. Any other alarm is only reported",
     "unchecked": "a check that cannot be made stops the run too. It is made by hand and judged by this rule before that stop is "
-    "accepted; until then no match is played and no other run is started",
+    "accepted, with the check's own output; until then no match is played and no other run is started",
 }
 #: What nobody has tested for this experiment.
 UNTESTED = {
@@ -326,17 +325,15 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
     lines: list[str] = []
     unsound: list[str] = []
     unchecked: list[str] = []
+    unknown: list[str] = []
     ready = True
     for key in declared["run_config_hashes"]:
         folder = runs / f"{key}.watch"
         stops = sorted(
             folder.glob("accepted-stop-*.json"), key=lambda path: (len(path.name), path.name)
         )
-        found = [
-            str(run_status.read(p).get("cause"))
-            for p in [*stops, folder / "stop.json"]
-            if p.exists()
-        ]
+        records = [run_status.read(p) for p in [*stops, folder / "stop.json"] if p.exists()]
+        found = [str(record.get("cause", "not known")) for record in records]
         newest = run_status.newest(runs / key)
         ready = ready and newest >= judged
         lines.append(
@@ -344,15 +341,30 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
             + (f", stops: {', '.join(found)}" if found else "")
         )
         unsound += [f"{key} ({c})" for c in found if c in declared["stop_rule"]["causes"]]
-        if run_status.read(folder / "stop.json").get("cause") == UNCHECKED:
+        if any(
+            record.get("cause") == start_run.UNCHECKED
+            and collapse_check.problem(
+                record.get("collapse_check"),
+                runs / key,
+                record.get("generation", 0),
+                declared["collapse_rule"],
+            )
+            for record in records
+        ):
             unchecked.append(key)
+        if any("cause" not in record for record in records):
+            unknown.append(key)
     if unsound:
         lines.append(
             f"THE COMPARISON IS OVER: {', '.join(unsound)}. {RULE}: play no match, and start all of them again with another --name."
         )
     elif unchecked:
         lines.append(
-            f"NOT CHECKED: {', '.join(unchecked)}. Make the collapse check by hand (docs/checkpoint-health.md) before you accept the stop; until then play no match and start no other run."
+            f"NOT CHECKED: {', '.join(unchecked)}. Make the collapse check by hand (docs/rented-run.md) and accept the stop with its output; until then play no match and start no other run."
+        )
+    elif unknown:
+        lines.append(
+            f"CAUSE NOT KNOWN: {', '.join(unknown)}. A stop was accepted on another machine: read its cause in the run's stored stops, and play no match before."
         )
     elif run_status.newest(runs / first) < alone:
         lines.append(f"Start no other run before {first} has reached generation {alone}.")
@@ -362,7 +374,7 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
         lines.append(
             "The comparison holds so far. No match is played before every run has reached its generation."
         )
-    return lines, ready and not unsound and not unchecked
+    return lines, ready and not (unsound or unchecked or unknown)
 
 
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:

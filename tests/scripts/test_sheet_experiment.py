@@ -19,6 +19,7 @@ from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from scripts import learning_rate_pilot, native_profile, run_host, start_run, trial
 from scripts import sheet_experiment as se
+from tests.ml.inspector.test_collapse_check import committed, output
 from tests.scripts.test_trial import ledger_form
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -309,7 +310,7 @@ def played(root: Path, key: str, generation: int, *causes: str, accepted: bool =
         ),
         (40, ("collapse",), True, 1, "OVER: sheet-experiment-control-b (collapse)"),
         (3, ("collapse_unchecked",), False, 1, "NOT CHECKED: sheet-experiment-control-b."),
-        (40, ("collapse_unchecked",), True, 0, "every match may be played"),
+        (40, ("collapse_unchecked",), True, 1, "NOT CHECKED: sheet-experiment-control-b."),
         (40, ("disk", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
     ],
 )
@@ -327,10 +328,47 @@ def test_the_report_says_whether_the_comparison_holds(  # noqa: PLR0913, PLR0917
     assert all(cause in said for cause in causes)
 
 
+def test_a_check_made_by_hand_lets_the_comparison_go_on(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    keys = list(written(root)[1]["run_config_hashes"])
+    for key in keys[1:]:
+        played(root, key, 40)
+    run = root / f".tmp/runs/{keys[0]}"
+    run.parent.mkdir(parents=True, exist_ok=True)
+    committed(root / "x", 40).rename(run)
+    (run / layout.CONFIG).unlink()
+    layout.write_json(run / layout.CONFIG, {"seeds": {"run_key": keys[0]}})
+    folder = run.with_name(f"{keys[0]}.watch")
+    folder.mkdir()
+    record = {"cause": "collapse_unchecked", "generation": 40, "collapse_check": output(run, 40)}
+    stop = folder / "accepted-stop-1.json"
+    stop.write_text(json.dumps(record))
+    assert se.main(["report"], root=root) == 0
+    # The same after a collapse at the last generation, or without any output.
+    record["collapse_check"] = output(run, 40, {40: ("battle", "value_sd")})
+    for bad in (record, {k: v for k, v in record.items() if k != "collapse_check"}):
+        stop.write_text(json.dumps(bad))
+        assert se.main(["report"], root=root) == 1
+        assert f"NOT CHECKED: {keys[0]}." in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_a_stop_accepted_on_another_machine_is_not_taken_for_a_harmless_one(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    keys = list(written(root)[1]["run_config_hashes"])
+    for key in keys:
+        played(root, key, 40)
+    stop = root / f".tmp/runs/{keys[2]}.watch/accepted-stop-1.json"
+    stop.write_text('{"accepted": true}')
+    assert se.main(["report"], root=root) == 1
+    assert f"CAUSE NOT KNOWN: {keys[2]}." in capsys.readouterr().out.splitlines()[-1]
+
+
 def test_every_cause_that_ends_the_comparison_is_one_the_watchdog_knows() -> None:
     loop = ROOT / "ml/areneon_ml/loop"
     known = "".join((loop / name).read_text() for name in ("watchdog.py", "health.py"))
-    assert all(f'"{cause}"' in known for cause in (*se.UNSOUND, se.UNCHECKED))
+    assert all(f'"{cause}"' in known for cause in (*se.UNSOUND, start_run.UNCHECKED))
 
 
 def test_a_repeated_experiment_has_other_names_and_so_other_games(root: Path) -> None:

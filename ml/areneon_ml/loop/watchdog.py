@@ -519,6 +519,10 @@ def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None
     if stop.cause in FINAL:
         say(f"watchdog: {FINAL[stop.cause]}")
     else:
+        if stop.cause == "collapse_unchecked":
+            check = "python -m areneon_ml.inspector.collapse_check"
+            words = f"{check} --run-dir {run_dir} --generation {stop.generation}"
+            say(f"watchdog: make the check by hand first: {words}")
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
     # A run that is with another machine has nothing here to be taken off.
     if stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:

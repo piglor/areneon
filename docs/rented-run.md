@@ -227,7 +227,10 @@ bucket until you decide.
 
   Stops for the hours, the disk, the results push or the speed end that run only; it can go on when their cause is dealt with, except after
   its hours are used up. When the collapse check could not be made (`collapse_unchecked`), make it by hand
-  (`docs/checkpoint-health.md`) and judge it by the same rule before you accept the stop.
+  with the command that stands at the end of `watchdog.log`, and then accept the stop: the acceptance reads what that command wrote,
+  and is refused when it is of another checkpoint or shows a collapse by the rule above. A refused stop ends the comparison.
+
+  The clip fraction and the KL of the Preview network are only reported: at no height do they stop a run.
 
   All the configs say `"experiment_arm": true`. Leave it so:
 
@@ -492,7 +495,8 @@ They are too heavy for the PC at home, so they are played here, before the machi
 
 - [ ] For the sheet experiment: `.venv/bin/python -m scripts.sheet_experiment report` says that every match may be played. A run that was
   stopped because its training or its games went wrong ends the comparison of all of them, also when somebody accepted that stop.
-  A collapsed network is such a stop.
+  A collapsed network is such a stop. `CAUSE NOT KNOWN` means that a stop was accepted on another machine: read its cause in the
+  run's stored stops (`results/<run_key>/stops/` in the bucket) and judge it by the table of step 3 before a match is played.
 - [ ] Every run reached generation `GENERATIONS`, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,

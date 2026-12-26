@@ -46,6 +46,8 @@ EXPERIMENT = ".tmp/sheet-experiment/declaration.json"
 EXPERIMENT_RUN = re.compile(r"-(sheet|control)-[ab]$")
 #: What its collapse rule says of itself once it is set.
 DECIDED = "declared"
+#: The stop after a collapse check that could not be made.
+UNCHECKED = "collapse_unchecked"
 
 
 class Refused(Exception):
@@ -184,7 +186,29 @@ def go_on(root: Path, run_dir: Path, start: Sequence[str]) -> str:
     return f"{program}{{ {again} sleep 20; tail -n 3 {log}; }}"
 
 
-def accept_stop(run_dir: Path, number: int) -> str:
+def _checked_by_hand(root: Path, run_dir: Path, stop: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The output of the collapse check made by hand, which a run of the sheet experiment needs after
+    `collapse_unchecked`; None for any other run. It is refused when the rule would have stopped the run."""
+    run_key = str(run_status.read(run_dir / "run-config.json").get("seeds", {}).get("run_key"))
+    if not EXPERIMENT_RUN.search(run_key):
+        return None
+    # Here, and not above: this file is also read where nothing is installed yet.
+    from areneon_ml.inspector import collapse_check  # noqa: PLC0415
+
+    generation = int(stop["generation"])
+    rule = read(root / EXPERIMENT, "the declaration")["collapse_rule"]
+    path = collapse_check.output_file(run_dir, generation)
+    if not path.exists():
+        raise Refused(
+            f"make the check first: python -m {collapse_check.__name__} --run-dir {run_dir} --generation {generation}"
+        )
+    made = read(path, "the output of the collapse check")
+    if (why := collapse_check.problem(made, run_dir, generation, rule)) is not None:
+        raise Refused(f"the stop stays: {why}")
+    return dict(made)
+
+
+def accept_stop(root: Path, run_dir: Path, number: int) -> str:
     """Accept the run's stop of this number; what was done. The record keeps its cause under another name."""
     folder = run_dir.with_name(f"{run_dir.name}.watch")
     stop, accepted = folder / "stop.json", folder / f"accepted-stop-{number}.json"
@@ -196,7 +220,14 @@ def accept_stop(run_dir: Path, number: int) -> str:
         raise Refused("the watchdog is still ending the run: try again in a few minutes")
     if number != (due := len(list(folder.glob("accepted-stop-*.json"))) + 1):
         raise Refused(f"the open stop is number {due}, not {number}: read its cause first")
-    cause = run_status.read(stop).get("cause")
+    record = run_status.read(stop)
+    cause = record.get("cause")
+    if cause == UNCHECKED and (made := _checked_by_hand(root, run_dir, record)) is not None:
+        partial = folder / ".stop.json.partial"
+        partial.write_text(
+            json.dumps(record | {"collapse_check": made}, sort_keys=True), encoding="utf-8"
+        )
+        partial.replace(stop)
     stop.rename(accepted)
     return f"accepted stop {number} ({cause})"
 
@@ -237,7 +268,7 @@ def main(
             config = args.config.resolve()
             found = command(root, config, args.profile, [*named, *rest])
         if args.accept_stop is not None:
-            done = accept_stop(args.run_dir.resolve(), args.accept_stop)
+            done = accept_stop(root, args.run_dir.resolve(), args.accept_stop)
             print(f"start-run: {done}", file=sys.stderr, flush=True)
     except Refused as exc:
         print(f"start-run: refused: {exc}", file=sys.stderr)
