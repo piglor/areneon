@@ -116,19 +116,22 @@ a GPU with 24 GB or more.
       --generation 2; } 2>&1 | tee .tmp/trial/collapse-check.txt
   ```
 
-- [ ] Ask what the real runs would cost here, in each size that is open (768 or 2,304 games, 40 or 120 generations). 12 hours
-  for setup, final matches and the campaign are added, which is a guess:
+- [ ] Ask what the whole experiment would cost here, in the size and with the number of seeds that are declared for it
+  in the owner's private limits file. **That file is not in the repository**: copy it to the machine by hand, to
+  `.tmp/ops/e1-budget.json` in the checkout. Without it, or with a malformed one, no trial is judged and no run of the experiment starts.
+  `scripts/run_budget.py` describes its fields. 12 hours for setup, final matches and the campaign are added, which is a guess:
 
   ```bash
   .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
   ```
 
-  `"estimated": true` marks a size with another number of games than the trial played: its time is calculated from the two it played. The
-  costs are for one seed, which is a run of either kind; `second_seed_adds` is what a second seed costs on top. The
+  `verdict` is `go` when the cost is no more than the sum above which the owner is asked again, and the hours no more than the
+  experiment may take; the exit code is then 0. `hours` and `cost` count every run of every seed. The result names neither limit. For another number of
+  seeds add `--seeds 1`. `"estimated": true` marks a size with another number of games than the trial played: its
+  time is calculated from the two it played. `machine` says how long this machine has run: those hours count too. The
   price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12` (the names are in
   `config/run-host/prices.json`, each with the day it was read). For another size add it, as in `--size 1536x40`.
-- [ ] **[owner]** Choose the size, or none, from these costs. With a limit, as in `--money 40`, it says `go` or `stop` for each size:
-  `verdict` for one seed, `verdict_with_two_seeds` for two.
+- [ ] **[owner]** After `stop` nothing goes on before you have decided again.
   **Do not start the real runs on this machine** after a trial run that ended without a second generation, or a kill step that left
   something behind.
 - [ ] Only if you were asked for it: measure a small part of what the 12 hours are for. **This block has not been tried yet:**
@@ -213,8 +216,7 @@ bucket until you decide.
     --games <GAMES> --generations <GENERATIONS> --seeds <A> --trial-result result.json --learning-rate <NAME>
   ```
 
-  One seed gives two runs. A second one, as in `--seeds <A> <B>`, gives four: it costs the same hours again
-  (`second_seed_adds` in `result.json`) and shows whether the answer holds for other starting weights. **Decide it now**: it is not
+  One seed gives two runs. A second one, as in `--seeds <A> <B>`, gives four: it costs the same hours again and shows whether the answer holds for other starting weights. **Decide it now**: it is not
   added after a look at the results. `<NAME>` is the learning rate the trial ran at; another is refused, because its times are others.
 
   Under `.tmp/sheet-experiment/` there are then, for each run, `<run_key>.json` and `limits-<run_key>.json`: two arms, `sheet` and
@@ -222,6 +224,10 @@ bucket until you decide.
   config hashes, the evaluation teams of each match, and which values nobody has tested. With other than 40 generations it asks for
   `--judged-generation` and `--open-only` too: they are chosen before the start, never after a look at results. A run may use
   1.25 times the hours that the trial's speed predicts, and no run is stopped for a plateau.
+
+  **The whole experiment has a limit of money and hours**, in the private file `.tmp/ops/e1-budget.json`. The files are not
+  written when the trial's result is over it. Above the sum at which the owner is asked again they are written only with the
+  owner's yes: `--owner-agreed <USD> "where the yes is written down"`. `declaration.json` keeps where, and the hash of the limits file, but no amount.
 
   **What stops one of these runs, and what is only reported.** The declaration holds the rule, and the start check reads it, so the
   machine needs that file too (step 4). Files written before the rule was decided are refused: write them again with another `--out`.
@@ -352,7 +358,21 @@ bucket until you decide.
   say that the comparison is over, that a run was not checked or that no other run may start. Then start it and its push again with the real `<GENERATIONS>`: it
   goes on from generation 12, and the other runs follow. If `watchdog.log` has an alarm of the collapse check at generation 12, start the
   others only when generation 13 is judged. **Look only at the safety stops then: play no match and compare no
-  strength**, for the rule of the experiment allows one look, at the end.
+  strength**, for the rule of the experiment allows one look, at the end. `start_run` refuses every other run before the first
+  has generation 12, and while the first has a stop that was not accepted.
+- [ ] For the sheet experiment: the private limits file is on the machine, the same one the declaration was written with. Each start prints which share of the budget is used and what the run may still take, and is
+  refused when that does not fit. **Every hour counts from the setup of the machine on**, also when nothing plays. The hours of the
+  trial's machine are in `declaration.json`. **On a further machine, for example after a Spot machine was taken away, write
+  down first how long all machines before it ran**, from the provider's bill, the trial's too:
+
+  ```bash
+  .venv/bin/python -m scripts.sheet_experiment elsewhere --hours <H>
+  ```
+
+  A run that came from another machine does not start before that. From 90% on, `watchdog.log` and `scripts.run_status` warn.
+  The check looks at the run it starts, so keep hours free for the final matches yourself. **It ends neither a run nor the
+  rental**: where the provider works with prepaid credit, load no more than the budget allows; where it has a limit on runtime,
+  set it; and delete the machine when the work is done.
 - [ ] Check the start, then start it. It goes on when the ssh link drops:
 
   ```bash
