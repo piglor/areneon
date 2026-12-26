@@ -476,6 +476,15 @@ def test_the_parts_of_the_checks_are_counted_beside_the_one_worker_of_any_run() 
     }
 
 
+def test_the_early_load_and_the_parts_of_the_checks_are_counted_at_once() -> None:
+    """With ``--load-beside-checks`` both run after the games: the sum holds the two together."""
+    early = guard.NativePlay(early_load_workers=4, early_load_mb=4096).parts
+    checks = guard.NativePlay(check_processes=3).parts
+    both = guard.NativePlay(early_load_workers=4, early_load_mb=4096, check_processes=3).parts
+    assert both == {**early, **checks}
+    assert len(both) == 2
+
+
 def test_the_early_load_workers_and_their_limit_are_counted(tmp_path: Path) -> None:
     native = guard.NativePlay(early_load_workers=4, early_load_mb=4096)
     assert native.parts == {"4 early load workers and what they hold": (4 * WORKER_MB + 4096) << 20}

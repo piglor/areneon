@@ -432,6 +432,13 @@ def _add_run(commands: Any) -> None:
         "counts what was used and why the rest was not)",
     )
     run.add_argument(
+        "--load-beside-checks",
+        action="store_true",
+        help="with --early-load-workers: read the generation's stream while its games are still "
+        "checked against Showdown and its decisions scored again, not after (operational: nothing "
+        "trains before both have passed, and every hash is the same; not measured yet)",
+    )
+    run.add_argument(
         "--early-load-mb",
         type=_positive,
         default=DEFAULT_LIMIT_MB,
@@ -1390,6 +1397,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
     for flag, given in (
         ("--profile", args.profile),
         ("--early-load-workers", args.early_load_workers),
+        ("--load-beside-checks", args.load_beside_checks),
         ("--early-start-check", args.early_start_check),
         ("--learner-shared-parts", args.learner_shared_parts),
         ("--switch-learner-path", args.switch_learner_path),
@@ -1405,6 +1413,7 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.learner_shared_parts = args.learner_shared_parts
     loop.switch_learner_path = args.switch_learner_path
     loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
+    loop.load_beside_checks = args.load_beside_checks
 
 
 def _learner_profile(args: argparse.Namespace) -> None:
@@ -1436,6 +1445,8 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
             "--early-load-workers: the run config declares no native battle backend, and only "
             "natively played games are written while others are still played"
         )
+    if args.load_beside_checks and not args.early_load_workers:
+        raise ConfigRefusedError("--load-beside-checks needs --early-load-workers")
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
