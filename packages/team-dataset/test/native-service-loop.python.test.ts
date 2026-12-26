@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, loadEngine, PHASE_LOG_ENV, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -107,7 +107,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   /** The most processes of its two checks the persistent run had at one time. */
   let wholeChecks: CheckProcesses;
 
-  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config, guard: readonly string[] = ["--no-memory-guard"]): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config, guard: readonly string[] = ["--no-memory-guard"], env: NodeJS.ProcessEnv = {}): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
       python as string,
       [
@@ -117,7 +117,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
         ...guard, ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
-      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
+      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache`, ...env }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
     );
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => (stderr = `${stderr}${chunk.toString()}`.slice(-8000)));
@@ -261,15 +261,19 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
   }, 1_800_000);
 
-  it("runs the two checks after the games at once, each in two parts, and loads beside them, to the same bytes, with the memory guard on", async () => {
+  it("runs the two checks after the games at once, each in two parts, loads beside them and checks the next pair early, to the same bytes, with the memory guard on", async () => {
     const split = join(dir, "split-checks");
     // One game worker and two parts: with more of either the guard's sum is above the free memory of the smaller of CI's runners. A runner it does not fit fails here, in the guard's words.
     // The training data is read while the checks run, by one early load worker with a small budget of its own, which the guard counts too.
     const early = ["--early-load-workers", "1", "--early-load-mb", "64", "--load-beside-checks"];
-    const started = start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2", ...early], service, GENERATIONS, config, []);
+    const started = start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2", "--early-start-check", ...early], service, GENERATIONS, config, [], { [PHASE_LOG_ENV]: `${split}-phases` });
     const most = await mostOfChecks(started);
     sameRun(split, 1);
     expect(serviceStarts(split)).toHaveLength(1);
+    // The pair of every generation but the first was loaded and checked ahead of it, once, on the one service; nothing is sent after the last.
+    const phases = readFileSync(`${split}-phases`, "utf8").split("\n").filter((line) => line !== "").map((line) => (JSON.parse(line) as { phase: string }).phase);
+    expect(phases.filter((phase) => phase === "reload_ahead")).toHaveLength(GENERATIONS - 1);
+    expect(gates(split)).toEqual(gates(persistent));
     // Both checks had two parts beside each other: one more worker that scores and one more engine that replays than in the run whose checks are whole.
     expect(wholeChecks.policyWorkers).toBeGreaterThan(0);
     expect(wholeChecks.replayEngines).toBeGreaterThan(0);
