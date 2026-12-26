@@ -1529,7 +1529,7 @@ impl<'a> Reducer<'a> {
         mon.types = None;
         mon.temp_species = None;
         mon.ability_suppressed = false;
-        mon.called = None;
+        mon.called.clear();
         if let Some(base) = mon.moves_base.take() {
             mon.moves_revealed = base;
         }
@@ -2258,19 +2258,22 @@ impl<'a> Reducer<'a> {
 
     /// `_reveal_move`: a move no other effect called is the Pokemon's own. A called move that goes on in the next turn (a
     /// charge, a rampage) names its caller no more when a choice item forbids it. Such a line has no animation
-    /// (`[still]`), as the first turn of a chosen charge has: it says nothing while the last move called is the same one.
+    /// (`[still]`), as the first turn of a chosen charge has: it says nothing if that move was
+    /// called since the Pokemon entered or last chose one, whatever else was called in between (Magic Bounce).
     fn reveal_move(&mut self, r: MonRef, move_id: Id, p: &Parsed<'_>) -> Res {
         let mon = self.mon_mut(r)?;
         if p.tag("from").is_some() {
-            mon.called = (!mon.own).then_some(move_id);
+            if !mon.own && !mon.called.as_slice().contains(&move_id) {
+                push(&mut mon.called, Field::Moves, move_id)?;
+            }
             return Ok(());
         }
-        if p.tag("still").is_some() && mon.called == Some(move_id) {
+        if p.tag("still").is_some() && mon.called.as_slice().contains(&move_id) {
             return Ok(());
         }
         if move_id.as_str() != STRUGGLE {
             // No set holds Struggle: it does not end what was called.
-            mon.called = None;
+            mon.called.clear();
         }
         if !mon.moves_revealed.as_slice().contains(&move_id) {
             push(&mut mon.moves_revealed, Field::Moves, move_id)?;

@@ -232,6 +232,9 @@ def _moves(state: Any, name: str) -> list[str]:
 def test_a_called_move_that_goes_on_is_no_own_move_of_a_foe() -> None:
     foe = [line.format("p2a: Venusaur") for line in (*CALLED, *GOES_ON)]
     assert _moves(run(*foe), "Venusaur") == ["copycat"]
+    # Another call in between (Magic Bounce) does not end it.
+    bounced = "|move|p2a: Venusaur|Screech|p1a: Venusaur|[from] ability: Magic Bounce"
+    assert _moves(run(*foe[:2], bounced, *foe[2:]), "Venusaur") == ["copycat"]
     # With an animation it is chosen; and Struggle in between does not end what was called.
     chosen = "|move|p2a: Venusaur|Dig|p1a: Venusaur"
     assert _moves(run(*foe, chosen), "Venusaur") == ["copycat", "dig"]
