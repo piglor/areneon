@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "formats": {
+    "gen9championsvgc2026regmd": {
+      "learning_rate_micro": 300,
+      "d_model": 256,
+      "evidence": "A new Team Preview network lost its spread in the first 10 to 20 optimiser steps at 300 and did not recover in the next generation (4 of 4 seeds, one generation of stored games, 2026-12-22). At 30 it kept it in the same comparison, and two runs of the learning-rate pilot (20 generations each) did not collapse."
+    }
+  }
+}

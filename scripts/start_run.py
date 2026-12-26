@@ -48,6 +48,9 @@ EXPERIMENT_RUN = re.compile(r"-(sheet|control)-[ab]$")
 DECIDED = "declared"
 #: The stop after a collapse check that could not be made.
 UNCHECKED = "collapse_unchecked"
+#: The declarations of production runs (`scripts/production_run.py`).
+PRODUCTION = "config/production"
+PRODUCTION_FORMAT = "production-run/1"
 
 
 class Refused(Exception):
@@ -125,11 +128,30 @@ def check_experiment(root: Path, config: Mapping[str, Any]) -> None:
         raise Refused(f"the run config is not the one the declaration records ({EXPERIMENT})")
 
 
+def still_open(declared: Mapping[str, Any]) -> list[str]:
+    """What of a production run is not decided: the empty values, and what else the declaration lists as open."""
+    empty = [name for name, value in declared.items() if value is None]
+    listed = [str(one["name"]) for one in declared.get("open", [])]
+    return list(dict.fromkeys([*empty, *listed]))
+
+
+def check_production(root: Path, config: Mapping[str, Any]) -> None:
+    """A production run starts from the config made of its declaration, and only when nothing in that is open."""
+    if config.get("format") == PRODUCTION_FORMAT:
+        raise Refused("this is a declaration: `scripts.production_run write` makes the run config")
+    run_key = config.get("seeds", {}).get("run_key")
+    for path in sorted((root / PRODUCTION).glob("*.json")):
+        declared = read(path, "a declaration of a production run")
+        if declared.get("run_key") == run_key and (names := still_open(declared)):
+            raise Refused(f"still open: {', '.join(names)} ({path.relative_to(root)})")
+
+
 def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) -> Command:
     """The watchdog's command line and environment for this run config on this machine."""
     host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
     raw = read(config, "the run config")
     check_experiment(root, raw)
+    check_production(root, raw)
     format_id = str(raw.get("format_id"))
     generation = raw.get("generation", {})
     table = engine_data(root, format_id)

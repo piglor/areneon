@@ -37,6 +37,8 @@ REFUSALS = {
     "limits_generations": "--generations is above the limits file's max_generations",
     "config_unreadable": "the run config cannot be read",
     "run_key_placeholder": "the run config's run_key is still the CHANGE-ME placeholder",
+    "learning_rate_collapsed": "a new network of this format and size collapsed at this learning"
+    " rate or a lower one (config/experiments/collapsed-learning-rates.json)",
     "population_run": "a population run is not supported",
     "private_run": "a private lineage does not run here",
     "dataset_missing": "the run config names no readable team dataset",
@@ -196,6 +198,25 @@ class Start:
 INSTALLED = ".tmp/run-host/installed.json"
 
 
+#: The learning rates at which the new networks of a format collapsed.
+COLLAPSED_RATES = (
+    Path(__file__).resolve().parents[3] / "config/experiments/collapsed-learning-rates.json"
+)
+
+
+def _collapsed_rate(raw: Mapping[str, Any]) -> bool:
+    """Whether the run learns at a rate at which networks of its format and size collapsed, or
+    does not say at which rate it learns."""
+    formats = json.loads(COLLAPSED_RATES.read_text(encoding="utf-8"))["formats"]
+    known = formats.get(raw.get("format_id"))
+    if known is None or raw.get("model", {}).get("d_model", 0) < known["d_model"]:
+        return False
+    ppo = raw.get("ppo", {})
+    rates = [ppo.get("learning_rate_micro")]
+    rates.append(ppo.get("learning_rate_schedule", {}).get("final_micro", 0))
+    return any(rate is None or rate >= known["learning_rate_micro"] for rate in rates)
+
+
 def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     codes = []
     run_key = str(raw.get("seeds", {}).get("run_key", ""))
@@ -203,6 +224,8 @@ def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
         codes.append("run_key_placeholder")
     if run_key != start.limits.run_key:
         codes.append("limits_other_run")
+    if _collapsed_rate(raw):
+        codes.append("learning_rate_collapsed")
     if raw.get("population") is not None:
         codes.append("population_run")
     if str(raw.get("lineage_id", "")).startswith(PRIVATE_LINEAGE):
