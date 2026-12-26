@@ -33,6 +33,9 @@ jobs:
           jq -e '[.play[]] | length == 2 and all(.[]; .measured.decisions > 0 and .measured.cpu_percent > 0)' g4.json
           jq -e '[.rounds[]] | length == 3 and all(.[]; .measured.seconds.wall > 0 and .measured.play_phases.checks.seconds > 0 and .calculated.games_an_hour > 0)' g4.json
           jq -e '[.rounds[].measured | .learner == [256, true] and .cpu_percent > 0 and .least_available_mib > 0] | all' g4.json
+          jq -e '.teams_left_out.ability == "Emergency Exit" and .left_out == {}' g4.json
+          sudo find . -path '*speed-test-two-units-*' -name 'config.json' | tee configs.txt
+          while read -r one; do sudo jq -e '.generation.excluded_abilities == ["Illusion", "Emergency Exit"]' "$one"; done < configs.txt
           test -z "$(sudo find . -path '*speed-test-two-units-*' -name '*.safetensors')"
       - name: what the parts said, when a step failed
         if: failure()
