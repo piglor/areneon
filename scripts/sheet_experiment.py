@@ -370,7 +370,7 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
         )
     elif unknown:
         lines.append(
-            f"CAUSE NOT KNOWN: {', '.join(unknown)}. A stop was accepted on another machine: read its cause in the run's stored stops, and play no match before."
+            f"CAUSE NOT KNOWN: {', '.join(unknown)}. The file of an accepted stop does not name it: read it in the run's stored stops, and play no match before."
         )
     elif run_status.newest(runs / first) < alone:
         lines.append(f"Start no other run before {first} has reached generation {alone}.")
