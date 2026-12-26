@@ -80,6 +80,9 @@ pub struct Mon {
     pub types: Option<FixedVec<Id, TYPES>>,
     pub moves_revealed: FixedVec<Id, MOVES_REVEALED>,
     pub moves_base: Option<FixedVec<Id, MOVES_REVEALED>>,
+    /// Opposing side only: the move another effect called last. It may go on in the turns after, on a line that names no
+    /// caller (bookkeeping, not part of the state's JSON).
+    pub called: Option<Id>,
     pub item: Option<Id>,
     pub item_known: bool,
     pub item_lost: bool,

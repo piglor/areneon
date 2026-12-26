@@ -95,6 +95,9 @@ class PokemonState:
     # The move list the Pokemon returns to on switching out: set when Transform replaces the
     # current one (not part of `to_dict`: it is bookkeeping, not an observation).
     moves_base: list[str] | None = None
+    # Opposing side only: the move another effect called last. It may go on in the turns after, on
+    # a line that names no caller (not part of `to_dict`: bookkeeping).
+    called: str | None = None
     item: str | None = None
     item_known: bool = False
     item_lost: bool = False
