@@ -30,6 +30,8 @@ pub const LETTERS: usize = 3;
 pub const ROSTER: usize = 16;
 /// What the lines said of one Pokemon while it is on the field, repetitions left out.
 pub const CHANGES: usize = 48;
+/// Different items that act on one Pokemon in one action (its own, one it stole, one its partner handed over).
+pub const ACTS: usize = 6;
 
 const ITEM: &str = "item: ";
 const ABILITY: &str = "ability: ";
@@ -64,10 +66,9 @@ pub struct HeldFact<'f> {
     pub own_ability: Option<&'f str>,
 }
 
-/// What was said of an item in the running action, before a line that hands it over.
-#[derive(Clone, Copy, Debug)]
-struct Early {
-    action: u32,
+/// An item that acted in the running action, which a line may still say was handed over before.
+#[derive(Clone, Copy, Debug, Default)]
+struct Act {
     item: Id,
     ended: bool,
     /// It was known to hold nothing before.
@@ -86,7 +87,8 @@ struct Entry {
     /// In an item swap, before the line that says what it got: what is said of its item in between is said of the
     /// received one.
     swapping: bool,
-    early: Option<Early>,
+    /// The items that acted, and in which action.
+    early: (u32, FixedVec<Act, ACTS>),
     /// The next item that ends is a berry eaten again.
     chewing: bool,
     /// The last item that ended.
@@ -134,7 +136,10 @@ enum Change {
         item: Id,
         effect: bool,
     },
+    /// Used up or destroyed.
     Ends(Id),
+    /// Another Pokemon has it now.
+    Loses(Id),
     Swaps,
     Chews,
     Gets {
@@ -159,6 +164,7 @@ impl Change {
             Change::Mega(_) => Part::Both,
             Change::Holds { .. }
             | Change::Ends(_)
+            | Change::Loses(_)
             | Change::Swaps
             | Change::Chews
             | Change::Gets { .. }
@@ -313,7 +319,11 @@ impl Entry {
             Change::Revive => self.fainted = false,
             Change::Species(species) => self.species = Some(species),
             Change::Shows(ability) => {
-                if !(self.borrowed && self.gave == Some((said.action, Some(ability)))) {
+                // Where it is not known which one it gave up, it may be any that is shown in that action.
+                let given_up = self.gave.is_some_and(|(action, gave)| {
+                    action == said.action && gave.is_none_or(|one| one == ability)
+                });
+                if !(self.borrowed && given_up) {
                     self.shows(Some(ability));
                 }
             }
@@ -332,8 +342,12 @@ impl Entry {
                 (self.item, self.known, self.lost) = (Some(stone), true, false);
                 self.own_item = Some(stone);
             }
-            Change::Holds { item, effect } => self.holds(item, effect, said.action),
-            Change::Ends(item) => self.ends(item, said.action),
+            Change::Holds { item, effect } => self.holds(item, effect, said.action)?,
+            Change::Ends(item) => self.ends(item, said.action)?,
+            Change::Loses(item) => {
+                self.held_first(item);
+                (self.item, self.known, self.lost) = (None, true, true);
+            }
             Change::Swaps => {
                 (self.item, self.known, self.lost) = (None, false, false);
                 (self.received, self.swapping, self.ended) = (true, true, None);
@@ -374,19 +388,44 @@ impl Entry {
         }
     }
 
-    fn holds(&mut self, item: Id, effect: bool, action: u32) {
-        let nothing = self.known && self.item.is_none();
-        if effect && (self.ate == Some(item) || (nothing && self.ended == Some(item))) {
-            return;
+    /// An item it is seen to have had before any other: what its set was built with.
+    fn held_first(&mut self, item: Id) {
+        if !self.known && !self.received && !item.is_empty() {
+            self.built_with(item);
         }
-        self.early = Some(Early {
-            action,
+    }
+
+    /// Take the item's act in this action out of the list, which afterwards is of this action.
+    fn take_act(&mut self, item: Id, action: u32) -> Option<Act> {
+        if self.early.0 != action {
+            self.early = (action, FixedVec::new());
+        }
+        let acts = &mut self.early.1;
+        let at = acts.as_slice().iter().position(|one| one.item == item)?;
+        acts.remove_at(at)
+    }
+
+    /// Note that an item acted, with what is known before it.
+    fn acts(&mut self, item: Id, ended: bool) -> Res {
+        let act = Act {
             item,
-            ended: false,
-            nothing,
+            ended,
+            nothing: self.known && self.item.is_none(),
             own_item: self.own_item,
-        });
-        if self.known && self.item != Some(item) {
+        };
+        let acts = &mut self.early.1;
+        acts.push(Field::Lines, act)
+            .map_err(|_| Fail::Cap(Field::Lines))
+    }
+
+    fn holds(&mut self, item: Id, effect: bool, action: u32) -> Res {
+        let other = self.known && self.item != Some(item);
+        if effect && (self.ate == Some(item) || (other && self.ended == Some(item))) {
+            return Ok(());
+        }
+        self.take_act(item, action);
+        self.acts(item, false)?;
+        if other {
             // It holds something no line gave it: where it came from is not known.
             self.received = true;
         }
@@ -394,40 +433,34 @@ impl Entry {
         if !self.received {
             self.built_with(item);
         }
+        Ok(())
     }
 
-    fn ends(&mut self, item: Id, action: u32) {
+    fn ends(&mut self, item: Id, action: u32) -> Res {
         if self.chewing {
             (self.chewing, self.ate) = (false, Some(item));
-            return;
+            return Ok(());
         }
         let named = !item.is_empty();
         if named && self.item.is_some_and(|held| held != item) {
             self.ate = Some(item);
-            return;
+            return Ok(());
         }
-        self.early = self.item.is_none().then_some(Early {
-            action,
-            item,
-            ended: true,
-            nothing: self.known,
-            own_item: self.own_item,
-        });
-        if !self.known && !self.received && named {
-            self.built_with(item);
+        self.take_act(item, action);
+        if self.item.is_none() {
+            self.acts(item, true)?;
         }
+        self.held_first(item);
         (self.item, self.known, self.lost) = (None, true, true);
         if named {
             self.ended = Some(item);
         }
+        Ok(())
     }
 
     /// An item handed over by another Pokemon, which may have acted before the line says so.
     fn gets(&mut self, item: Id, by: By, action: u32) {
-        let early = self
-            .early
-            .take()
-            .filter(|one| one.action == action && one.item == item);
+        let early = self.take_act(item, action);
         self.received = true;
         if by == By::Swap && self.swapping {
             self.swapping = false;
@@ -442,16 +475,20 @@ impl Entry {
             if by == By::Theft {
                 self.own_item = early.own_item;
                 if early.ended {
-                    // It held nothing before, so the stolen one is used up; or its own was used up in the same move,
-                    // and it holds the stolen one.
-                    if !early.nothing {
-                        (self.item, self.known, self.lost) = (None, false, false);
+                    // Only empty hands steal. It held nothing before, or holds another item since: the stolen one is
+                    // used up. Else its own may have been used up in the same move, and it holds the stolen one.
+                    if !early.nothing && self.item.is_none() {
+                        (self.known, self.lost) = (false, false);
                     }
                     return;
                 }
             }
         }
-        (self.item, self.known, self.lost, self.ended) = (Some(item), true, false, None);
+        (self.item, self.known, self.lost) = (Some(item), true, false);
+        if by != By::Symbiosis {
+            // Symbiosis answers a used item, whose effect may be shown after it.
+            self.ended = None;
+        }
     }
 }
 
@@ -770,7 +807,7 @@ impl<'a> HeldFacts<'a> {
             let by = By::Swap;
             return self.say(line.who(), Change::Gets { item, by });
         }
-        self.say(line.other(), Change::Ends(item))?;
+        self.say(line.other(), Change::Loses(item))?;
         let by = if line.of.is_none() {
             By::Return
         } else {
@@ -899,11 +936,17 @@ impl<'a> HeldFacts<'a> {
     }
 
     fn end_item(&mut self, line: &Line<'_>) -> Res {
+        // The effect of a berry whose end an earlier line has told; the partner may have handed over another one since.
+        if line.parts().any(|part| part == "[weaken]") {
+            return Ok(());
+        }
         if line.cause()?.as_str() == "movefling" {
             self.flying = false;
         }
         let item = to_id(line.arg(1))?;
-        self.say(line.who(), Change::Ends(item))?;
+        let taken = line.parts().any(|part| part == "[silent]");
+        let end = if taken { Change::Loses } else { Change::Ends };
+        self.say(line.who(), end(item))?;
         if line.source == Some("stealeat") {
             self.say(line.other(), Change::Ate(item))?;
         }
@@ -930,7 +973,7 @@ impl<'a> HeldFacts<'a> {
             }
             if cause.as_str() == "abilitysymbiosis" && !line.arg(2).is_empty() {
                 let (item, by) = (to_id(line.arg(2))?, By::Symbiosis);
-                self.say(line.who(), Change::Ends(item))?;
+                self.say(line.who(), Change::Loses(item))?;
                 self.say(line.other(), Change::Gets { item, by })?;
             }
         }
@@ -1088,6 +1131,29 @@ mod tests {
             }
         }
         assert!(matches!(refused, Some(Fail::Cap(Field::Lines))));
+    }
+
+    #[test]
+    fn more_acting_items_than_fit_are_a_capacity_refusal() {
+        let act = |tracker: &mut HeldFacts<'_>, at: usize| {
+            let item = ["a", "b", "c", "d", "e", "f", "g"][at];
+            let mut line = Text::new();
+            core::fmt::Write::write_fmt(&mut line, format_args!("|-item|p2a: A|{item}")).unwrap();
+            tracker.feed(line.as_str())
+        };
+        let mut tracker = fed(&["|switch|p2a: A|Snorlax, L50|100/100"]);
+        for at in 0..ACTS {
+            act(&mut tracker, at).unwrap();
+        }
+        // One that acted already takes no more room, and the next action begins a new list.
+        act(&mut tracker, 0).unwrap();
+        let mut next = tracker;
+        assert!(matches!(
+            act(&mut tracker, ACTS),
+            Err(Fail::Cap(Field::Lines))
+        ));
+        next.feed("|upkeep").unwrap();
+        act(&mut next, ACTS).unwrap();
     }
 
     #[test]
