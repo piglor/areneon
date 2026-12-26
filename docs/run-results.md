@@ -181,7 +181,7 @@ the provenance export and `receipt.json`, which names every object that was chec
 `<out>.watch/` holds what the watchdog knew: the hours used so far go on, and a run that was stopped is refused here as
 well until the stop is accepted (`docs/run-watchdog.md`). The accepted stops come back with their causes, and with the output of
 a check made by hand if its stored file still has the right hash; otherwise without it, and `scripts.sheet_experiment report`
-then asks for that check again. When those records are missing, or do not hold together, the
+then asks for that check again: make it by hand once more (`docs/checkpoint-health.md`), and the report reads its file. When those records are missing, or do not hold together, the
 pull is refused (`watch_missing`, `watch_invalid`).
 
 | Option | Meaning |
