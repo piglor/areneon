@@ -170,7 +170,10 @@ fn the_data_pins_the_reference_identity() {
         data["reducer_view_data_sha256"],
         corpus::hex(&Sha256::digest(&reducer))
     );
-    assert_eq!(data["encoder_format"], 3);
+    assert_eq!(
+        data["encoder_format"],
+        areneon_observe::encoder_driver::ENCODER_FORMAT
+    );
 }
 
 /// The release identity's `encoder_version` of the harness configuration over the active format's table.
