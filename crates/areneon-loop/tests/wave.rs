@@ -207,6 +207,7 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
         request_hashes: [p1.request_hashes, p2.request_hashes],
         choices,
         decisions,
+        forced_lists: Vec::new(),
         winner: outcome.winner,
         turns: outcome.turns,
     }
