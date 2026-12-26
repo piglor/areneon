@@ -100,7 +100,7 @@
       "player": "p2",
       "roster": [
         {
-          "ability": null,
+          "ability": "seedsower",
           "ability_suppressed": false,
           "active_slot": "b",
           "base_species": "arboliva",

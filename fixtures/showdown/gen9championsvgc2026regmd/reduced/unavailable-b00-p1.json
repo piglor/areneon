@@ -193,7 +193,7 @@
           "volatiles": []
         },
         {
-          "ability": null,
+          "ability": "shadowtag",
           "ability_suppressed": false,
           "active_slot": "a",
           "base_species": "gengar",
@@ -213,8 +213,8 @@
           "hp_den": 100,
           "hp_fraction": 0.2,
           "hp_num": 20,
-          "item": null,
-          "item_known": false,
+          "item": "gengarite",
+          "item_known": true,
           "item_lost": false,
           "level": 50,
           "mega": true,

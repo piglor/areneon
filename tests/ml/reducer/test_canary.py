@@ -22,7 +22,9 @@ from .support import (
     TEAM,
     VOCAB,
     leaks,
+    mega_abilities_shown,
     run,
+    unattributed,
     unrevealed_ids,
 )
 
@@ -63,6 +65,65 @@ def test_negative_control_a_contaminated_opponent_half_is_caught() -> None:
     assert "secret leftovers" in found
     assert "integer 159" in found
     assert any("exact own-side fields" in leak for leak in found)
+
+
+MEGA = (
+    "|detailschange|p2a: Venusaur|Venusaur-Mega, L50, M",
+    "|-mega|p2a: Venusaur|Venusaur|Venusaurite",
+)
+
+
+def test_only_the_mega_form_the_lines_showed_gives_its_ability() -> None:
+    form = VOCAB.form_abilities["venusaurmega"]
+    side = run(*MEGA).to_dict()["opponent"]
+    lines = [*HEADER, *MEGA]
+    megas = mega_abilities_shown(lines, "p2")
+    assert megas == {"Venusaur": form}
+    assert side["roster"][0]["ability"] == form
+    assert leaks(side, {form}, None, megas) == []
+    assert unattributed(side, lines, "p2") == []
+
+
+def test_negative_control_the_ability_hidden_before_a_mega_evolution_is_caught() -> None:
+    lines = [*HEADER, *MEGA]
+    side = run(*MEGA).to_dict()["opponent"]
+    side["roster"][0]["ability"] = "chlorophyll"  # the set's own, which no line showed
+    assert leaks(side, {"chlorophyll"}, None, mega_abilities_shown(lines, "p2")) == [
+        "secret chlorophyll"
+    ]
+    assert unattributed(side, lines, "p2") == ["chlorophyll on Venusaur"]
+
+
+def test_negative_control_a_mega_form_no_line_showed_is_no_evidence() -> None:
+    # The state says Mega, the species is the form's, the ability is the form's: all of it leaked.
+    form = VOCAB.form_abilities["venusaurmega"]
+    side = run().to_dict()["opponent"]
+    side["roster"][0].update(species="venusaurmega", mega=True, ability=form)
+    for lines in (HEADER, [*HEADER, MEGA[0]], [*HEADER, MEGA[1]]):
+        megas = mega_abilities_shown(list(lines), "p2")
+        assert megas == {}
+        assert leaks(side, {form}, None, megas) == [f"secret {form}"]
+        assert unattributed(side, list(lines), "p2") == [f"{form} on Venusaur"]
+
+
+def test_negative_control_the_form_of_another_pokemon_is_no_evidence() -> None:
+    form = VOCAB.form_abilities["venusaurmega"]
+    side = run(*MEGA).to_dict()["opponent"]
+    side["roster"][1]["ability"] = form
+    lines = [*HEADER, *MEGA]
+    assert leaks(side, {form}, None, mega_abilities_shown(lines, "p2")) == [f"secret {form}"]
+    assert unattributed(side, lines, "p2") == [f"{form} on {side['roster'][1]['name']}"]
+
+
+def test_negative_control_the_own_mega_evolution_is_no_evidence_for_a_foe_of_that_name() -> None:
+    form = VOCAB.form_abilities["venusaurmega"]
+    side = run().to_dict()["opponent"]
+    side["roster"][0]["ability"] = form
+    lines = [*HEADER, *(line.replace("p2a: ", "p1a: ") for line in MEGA)]
+    megas = mega_abilities_shown(lines, "p2")
+    assert megas == {}
+    assert leaks(side, {form}, None, megas) == [f"secret {form}"]
+    assert unattributed(side, lines, "p2") == [f"{form} on Venusaur"]
 
 
 def _opponent(species: str, item: str, ability: str, moves: list[str]) -> dict[str, Any]:
