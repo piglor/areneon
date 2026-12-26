@@ -13,13 +13,15 @@
 // module only reads them, and says in `<run-dir>.push/stop-stored.json` when a
 // stop is safe in the bucket. The watchdog never waits for that: it ends the run
 // at once, and only giving up the machine has to wait. `writeWatch` makes the files again on another
-// machine, without anything of the old one (its processes, its clock).
+// machine, without anything of the old one (its processes, its clock). The
+// accepted stops come back with their causes, and with the output of a check
+// made by hand where one was kept: that file is stored under `stops/<sha256>.json`.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { checkFollows, jcs, type Json, readRunWatchRecord, readRunWatchRecords, type RunWatchRecord, runWatchRecordBytes, runWatchRecordHash } from "@areneon/showdown-bridge";
-import { type ArchivedRun, RunArchiveError, sha256Of, stopKey, stopsPrefix, watchKey, watchPrefix } from "./run-archive.ts";
+import { acceptedStopKey, type ArchivedRun, RunArchiveError, sha256Of, stopKey, stopsPrefix, watchKey, watchPrefix } from "./run-archive.ts";
 
 /** A record is stored again after this many seconds of the run, also when nothing else has changed: the hours are money. */
 export const WATCH_SECONDS = 900;
@@ -68,10 +70,11 @@ async function sound<T>(action: () => T | Promise<T>): Promise<T> {
   }
 }
 
-function readStop(path: string): Stop {
-  const { cause, generation, committed_generations, used_seconds } = read(path) as Stop;
+function stopIn(file: unknown): Stop {
+  const { cause, generation, committed_generations, used_seconds } = file as Stop;
   return { cause, generation, committed_generations, used_seconds };
 }
+const readStop = (path: string): Stop => stopIn(read(path));
 
 /** The watchdog's state, or null while there is none. */
 function currentWatch(run: ArchivedRun): Watched | null {
@@ -102,6 +105,11 @@ const isNewStop = (record: RunWatchRecord, last: RunWatchRecord | null): boolean
  * null when there is none. A copy one ahead of the set is that record: only its second write is missing.
  */
 export async function storedWatch(store: ObjectStore, runKey: string, configHash: string, known: number | null): Promise<RunWatchRecord | null> {
+  return (await storedChain(store, runKey, configHash, known)).at(-1) ?? null;
+}
+
+/** That set itself, in order. */
+export async function storedChain(store: ObjectStore, runKey: string, configHash: string, known: number | null): Promise<RunWatchRecord[]> {
   const fetch = async (keys: readonly string[]): Promise<Uint8Array[]> => {
     const found: Uint8Array[] = [];
     for (const key of keys) found.push((await store.get(key)) as Uint8Array);
@@ -109,7 +117,7 @@ export async function storedWatch(store: ObjectStore, runKey: string, configHash
   };
   const parsed = (bytes: Uint8Array): unknown => JSON.parse(Buffer.from(bytes).toString("utf8"));
   const keys = await store.list(watchPrefix(runKey));
-  const copyKeys = await store.list(stopsPrefix(runKey));
+  const copyKeys = (await store.list(stopsPrefix(runKey))).filter((key) => COPY_NAME.test(key));
   const [records, copies] = [await fetch(keys), await fetch(copyKeys)];
   return sound(async () => {
     const ahead = copyKeys.at(-1) === stopKey(runKey, keys.length) ? copies.pop() : undefined;
@@ -121,13 +129,38 @@ export async function storedWatch(store: ObjectStore, runKey: string, configHash
     // Every stop has its copy, every copy its stop, and the two say the same.
     if (stops.length !== copies.length || stops.some((record, at) => copyKeys[at] !== stopKey(runKey, record.sequence) || !equal(copies[at] as Uint8Array, records[record.sequence] as Uint8Array))) throw new RunArchiveError("watch_invalid");
     if (newest !== null && (newest.run_key !== runKey || newest.run_config_hash !== configHash)) throw new RunArchiveError("watch_invalid");
-    return newest;
+    return chain;
   });
+}
+
+const COPY_NAME = /\/[0-9]{6}\.json$/;
+const stopFile = (stop: Stop, limitsHash: string): object => ({ ...stop, format: "run-stop/1", limits_hash: limitsHash });
+
+/**
+ * The files of the accepted stops, by their number, as the records of `chain` have them: the cause of each, and where a check made by
+ * hand was kept with it, the whole file. That one is held to its hash and to the stop; when it is missing or is another one, the stop comes back without it.
+ */
+export async function storedAcceptedStops(store: ObjectStore, chain: readonly RunWatchRecord[]): Promise<Map<number, string>> {
+  const files = new Map<number, string>();
+  for (const [at, record] of chain.entries()) {
+    const before = chain[at - 1];
+    if (before?.stop === undefined || record.stops_accepted === before.stops_accepted) continue;
+    const kept = record.accepted_stop_sha256 === undefined ? null : await keptFile(store, record.run_key, record.accepted_stop_sha256, before.stop);
+    files.set(record.stops_accepted, kept ?? JSON.stringify(stopFile(before.stop, record.limits_hash)));
+  }
+  return files;
+}
+
+async function keptFile(store: ObjectStore, runKey: string, hash: string, stop: Stop): Promise<string | null> {
+  const bytes = await store.get(acceptedStopKey(runKey, hash));
+  if (bytes === null || sha256Of(bytes) !== hash) return null;
+  const text = Buffer.from(bytes).toString("utf8");
+  return jcs(stopIn(JSON.parse(text)) as unknown as Json) === jcs(stop as unknown as Json) ? text : null;
 }
 
 /** Whether a record says something the last one does not: anything but a few more seconds. */
 function isNews(now: Watched, last: RunWatchRecord): boolean {
-  const { schema_version: _v, data_class: _c, run_key: _k, run_config_hash: _h, sequence: _s, previous_record_hash: _p, used_seconds, ...known } = last;
+  const { schema_version: _v, data_class: _c, run_key: _k, run_config_hash: _h, sequence: _s, previous_record_hash: _p, used_seconds, accepted_stop_sha256: _a, ...known } = last;
   const { used_seconds: seconds, stop, ...rest } = now;
   const text = (value: object): string => jcs(value as Json);
   return seconds >= used_seconds + WATCH_SECONDS || text({ ...rest, ...(stop === undefined ? {} : { stop }) }) !== text(known);
@@ -182,11 +215,22 @@ export class WatchLog {
     // A stop accepted before it was ever stored is stored first: the set shows every stop there was.
     for (let count = this.#newest?.stops_accepted ?? 0; count < accepted.length; count += 1) {
       if (this.#newest?.stop === undefined) await this.#add({ ...now, stops_accepted: count, stop: await sound(() => readStop(accepted[count] as string)) });
-      await this.#add({ ...now, stops_accepted: count + 1, stop: count + 1 === accepted.length ? now.stop : undefined });
+      const file = await this.#keepChecked(accepted[count] as string);
+      await this.#add({ ...now, ...file, stops_accepted: count + 1, stop: count + 1 === accepted.length ? now.stop : undefined });
     }
     const next = { ...now, stops_accepted: accepted.length };
     if (this.#newest === null || isNews(next, this.#newest) || (final && next.used_seconds > this.#newest.used_seconds)) await this.#add(next);
     if (this.#newest?.stop !== undefined) this.#say();
+  }
+
+  /** Store the file of an accepted stop when it holds the output of a check made by hand, which no record has. */
+  async #keepChecked(path: string): Promise<{ accepted_stop_sha256?: string }> {
+    const bytes = await sound(() => readFileSync(path));
+    const checked = await sound(() => "collapse_check" in (JSON.parse(bytes.toString("utf8")) as object));
+    if (!checked) return {};
+    const hash = sha256Of(bytes);
+    await this.#put(acceptedStopKey(this.#run.runKey, hash), bytes);
+    return { accepted_stop_sha256: hash };
   }
 
   /** The stop in the watchdog's file is in the bucket. A note for whoever gives up the machine; the watchdog ends the run without waiting for it. */
@@ -241,9 +285,10 @@ export class WatchLog {
  * Make the watchdog's files from a record, in a fresh directory. Without one, the state is a file the watchdog refuses to
  * start from (`watch_state_invalid`): the run can be looked at, and never goes on with its hours or its stop forgotten.
  */
-export function writeWatch(directory: string, record: RunWatchRecord | null): void {
+export function writeWatch(directory: string, record: RunWatchRecord | null, accepted: ReadonlyMap<number, string> = new Map()): void {
   mkdirSync(directory);
-  const put = (name: string, value: object): void => writeFileSync(join(directory, name), JSON.stringify(value), { flush: true });
+  const write = (name: string, text: string): void => writeFileSync(join(directory, name), text, { flush: true });
+  const put = (name: string, value: object): void => write(name, JSON.stringify(value));
   if (record === null) {
     put("watch.json", { read_only: true });
     return;
@@ -258,6 +303,6 @@ export function writeWatch(directory: string, record: RunWatchRecord | null): vo
     stops: stopsOf(record),
     used_seconds: record.used_seconds,
   });
-  for (let count = 1; count <= record.stops_accepted; count += 1) put(`accepted-stop-${count}.json`, { accepted: true });
-  if (stop !== undefined) put("stop.json", { ...stop, format: "run-stop/1", limits_hash: record.limits_hash });
+  for (let count = 1; count <= record.stops_accepted; count += 1) write(`accepted-stop-${count}.json`, accepted.get(count) ?? JSON.stringify({ accepted: true }));
+  if (stop !== undefined) put("stop.json", stopFile(stop, record.limits_hash));
 }

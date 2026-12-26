@@ -503,8 +503,8 @@ They are too heavy for the PC at home, so they are played here, before the machi
 
 - [ ] For the sheet experiment: `.venv/bin/python -m scripts.sheet_experiment report` says that every match may be played. A run that was
   stopped because its training or its games went wrong ends the comparison of all of them, also when somebody accepted that stop.
-  A collapsed network is such a stop. `CAUSE NOT KNOWN` means that a stop was accepted on another machine: read its cause in the
-  run's stored stops (`results/<run_key>/stops/` in the bucket) and judge it by the table of step 3 before a match is played.
+  A collapsed network is such a stop. `CAUSE NOT KNOWN` means that the file of an accepted stop does not name its cause, as after a
+  pull with an older checkout: read it in the run's stored stops (`results/<run_key>/stops/` in the bucket) and judge it by the table of step 3 before a match is played.
 - [ ] Every run reached generation `GENERATIONS`, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,
