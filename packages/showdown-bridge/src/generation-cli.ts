@@ -723,7 +723,9 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   const { max_line_bytes, n_parallel, handshake_timeout_ms } = config.generation;
   const { inferenceFlags, workerCount, processes, own, nativeWave, nativeProbe, runLifetime } = single;
   // The whole of a native generation in this process, from its request to its last file; the phases inside divide it.
-  let wholeEnded = request.native_state === undefined ? (): void => undefined : startWhole("play", "generation");
+  const generationEnded = request.native_state === undefined ? undefined : startWhole("play", "generation");
+  // It is written once the standing file has said that this is a whole generation, not a play unit's share: one that fails before that writes none.
+  let wholeEnded: (() => void) | undefined;
   const setupEnded = startPhase("play", "setup");
   let setup: ReturnType<GenerationRun["setupForGeneration"]>;
   try {
@@ -858,7 +860,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
       const statePath = request.native_state;
       const state = phased("play", "read_standing", () => JSON.parse(readFileSync(statePath, "utf8")) as unknown);
       // A play unit is asked for one share: the generation is the asking process's.
-      if ((state as { unit?: unknown }).unit !== undefined) wholeEnded = () => undefined;
+      if ((state as { unit?: unknown }).unit === undefined) wholeEnded = generationEnded;
       const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
@@ -908,7 +910,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
     if (ownLabels !== undefined) rmSync(ownLabels, { recursive: true, force: true });
     stopProfile(profile);
-    wholeEnded();
+    wholeEnded?.();
   }
 }
 

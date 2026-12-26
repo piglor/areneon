@@ -56,7 +56,9 @@ interface Pools {
   readonly callers: readonly Effect[];
   readonly lasting: readonly Effect[];
   readonly locks: readonly (Effect | null)[];
-  /** Item to the moves its code names: those of the volatile, the status or the type it answers. */
+  /** Abilities that call a move, or none. */
+  readonly reflectors: readonly (Effect | null)[];
+  /** Item or ability to the moves its code names: those of the flag, the volatile, the status or the type it answers. */
   readonly answers: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -82,24 +84,25 @@ export function pools(engine: Engine, formatId: string): Pools {
   const [moves, abilities, items] = [all(dex.moves), all(dex.abilities), all(dex.items)];
   const moving = (kind: Kind, of: any[]): Effect[] => of.filter((one) => MOVES_SOMETHING.test(code(one))).map((one) => ({ kind, name: one.name as string }));
   const names = (of: any[]): string[] => of.map((one) => one.name as string);
-  /** The quoted words of an item's code, and the moves that are, inflict or have one of them. */
+  /** The quoted words and the flags in the code of an item or ability, and the moves that are, inflict or have one of them. */
   const answered = (item: any): string[] => {
-    const words = new Set([...code(item).matchAll(/["'](\w+)["']/g)].map((found) => found[1]));
-    const causes = (one: any): unknown[] => [one.id, one.volatileStatus, one.status, ...(one.category === "Status" ? [] : [one.type]), one.secondary?.status, one.secondary?.volatileStatus];
+    const words = new Set([...code(item).matchAll(/(?:["']|flags\.)(\w+)/g)].map((found) => found[1]));
+    const causes = (one: any): unknown[] => [one.id, ...Object.keys(one.flags), one.volatileStatus, one.status, ...(one.category === "Status" ? [] : [one.type]), one.secondary?.status, one.secondary?.volatileStatus];
     return names(moves.filter((one) => causes(one).some((word) => typeof word === "string" && words.has(word))));
   };
   const lasts = (one: any): boolean => one.flags.charge || one.self?.volatileStatus || one.condition?.onLockMove;
-  const calls = moves.filter((one) => /\buseMove\(/.test(code(one)));
+  const calls = (of: any[]): any[] => of.filter((one) => /\buseMove\(/.test(code(one)));
   const effect = (kind: Kind, of: any[]): Effect[] => names(of).map((name) => ({ kind, name }));
-  return { callers: effect("move", calls), lasting: effect("move", moves.filter(lasts)), locks: [null, ...effect("item", items.filter((one) => one.isChoice))], answers: Object.fromEntries(items.map((one) => [one.name, answered(one)])), effects: [...moving("move", moves), ...moving("ability", abilities), ...moving("item", items)], any: { move: names(moves), ability: names(abilities), item: names(items) }, terrains: moves.filter((one) => one.terrain).map((one) => one.terrain as string) };
+  return { callers: effect("move", calls(moves)), reflectors: [null, ...effect("ability", calls(abilities))], lasting: effect("move", moves.filter(lasts)), locks: [null, ...effect("item", items.filter((one) => one.isChoice))], answers: Object.fromEntries([...items, ...abilities].map((one) => [one.name, answered(one)])), effects: [...moving("move", moves), ...moving("ability", abilities), ...moving("item", items)], any: { move: names(moves), ability: names(abilities), item: names(items) }, terrains: moves.filter((one) => one.terrain).map((one) => one.terrain as string) };
 }
 
 /** The Pokemon of both teams; the last of each can Mega Evolve. */
 const SPECIES = [["Snorlax", "Weavile", "Florges", "Gengar"], ["Slowbro", "Persian", "Clefable", "Lopunny"]] as const;
 const STONES: Readonly<Record<string, string>> = { Gengar: "Gengarite", Lopunny: "Lopunnite" };
-const TURNS = 3;
+/** The turns of a battle in odd and in even rounds. */
+const TURNS = [3, 7] as const;
 /** How often each called move is played in a round. */
-const CALLS = 4;
+const CALLS = 2;
 export type Placement = "one" | "partners" | "opponents";
 
 export interface Outcome {
@@ -113,8 +116,8 @@ export interface Outcome {
 export type Plant = (facts: readonly HeldFacts[]) => readonly HeldFacts[];
 const asIs: Plant = (facts) => facts;
 
-/** One battle with the two effects at the given places, a third one with the first. The same arguments give the same battle. */
-export function playPair(engine: Engine, formatId: string, data: HeldFactsData, from: Pools, pair: readonly [Effect, Effect, (Effect | null)?], placement: Placement, round: number, known: Known, plant: Plant = asIs): Outcome {
+/** One battle with the two effects at the given places, any more with the first. The same arguments give the same battle. */
+export function playPair(engine: Engine, formatId: string, data: HeldFactsData, from: Pools, pair: readonly [Effect, Effect, ...(Effect | null)[]], placement: Placement, round: number, known: Known, plant: Plant = asIs): Outcome {
   const text = JSON.stringify([pair, placement, round]);
   let state = 0x811c9dc5;
   for (const letter of text) state = Math.imul(state ^ letter.charCodeAt(0), 0x01000193) >>> 0;
@@ -127,7 +130,7 @@ export function playPair(engine: Engine, formatId: string, data: HeldFactsData, 
   };
   const pick = <T>(of: readonly T[]): T => of[below(of.length)] as T;
   // The rest of the battle: half from the effects, or in every other round three quarters, for longer chains.
-  const drawnEffects = round % 2 === 1 ? 2 : 3;
+  const [drawnEffects, turns] = round % 2 === 1 ? [2, TURNS[0]] : [3, TURNS[1]];
   const drawn = (kind: Kind): string => (below(4) < drawnEffects ? pick(from.effects.filter((one) => one.kind === kind)).name : pick(from.any[kind]));
   const order = SPECIES.map((names) => names.map((name) => ({ name, at: below(1000) })).sort((a, b) => a.at - b.at).map((one) => one.name));
   const teams = order.map((names) =>
@@ -138,7 +141,7 @@ export function playPair(engine: Engine, formatId: string, data: HeldFactsData, 
     if (effect.kind === "move") set.moves[move] = effect.name;
     else set[effect.kind] = effect.name;
   };
-  const places: [side: number, slot: number, move: number][] = [[0, 0, 0], placement === "one" ? [0, 0, 1] : placement === "partners" ? [0, 1, 0] : [1, 0, 0], [0, 0, 0]];
+  const places: [side: number, slot: number, move: number][] = [[0, 0, 0], placement === "one" ? [0, 0, 1] : placement === "partners" ? [0, 1, 0] : [1, 0, 0], [0, 0, 0], [0, 0, 0]];
   const placed = (moves: boolean): void => {
     for (const [k, place] of places.entries()) {
       const effect = pair[k];
@@ -146,8 +149,8 @@ export function playPair(engine: Engine, formatId: string, data: HeldFactsData, 
     }
   };
   placed(false);
-  // A third of the moves are drawn from those the items on the field answer.
-  const asked = teams.flatMap((team) => team.slice(0, 2).map((one) => from.answers[one.item] ?? [])).filter((one) => one.length > 0);
+  // A third of the moves are drawn from those the items and abilities on the field answer.
+  const asked = teams.flatMap((team) => team.slice(0, 2).flatMap((one) => [from.answers[one.item] ?? [], from.answers[one.ability] ?? []])).filter((one) => one.length > 0);
   for (const one of teams.flat()) one.moves = [0, 1, 2, 3].map(() => (asked.length > 0 && below(3) === 0 ? pick(pick(asked)) : drawn("move")));
   placed(true);
 
@@ -172,7 +175,7 @@ export function playPair(engine: Engine, formatId: string, data: HeldFactsData, 
   battle.choose("p1", "team 1234");
   battle.choose("p2", "team 1234");
   if (look()) return out;
-  for (let turn = 0, asked = 0; turn < TURNS && !battle.ended && asked < 12; asked++) {
+  for (let turn = 0, asked = 0; turn < turns && !battle.ended && asked < 4 * turns; asked++) {
     if (battle.requestState === "move") {
       turn += 1;
       // What makes items and abilities act: low HP, a lowered stat, a terrain.
@@ -191,6 +194,7 @@ export function playPair(engine: Engine, formatId: string, data: HeldFactsData, 
       side.clearChoice();
       for (const [slot, one] of side.active.entries()) {
         if (one.fainted || side.isChoiceDone()) continue;
+        if (turn > 1 && below(10) === 0 && side.chooseSwitch(`${3 + below(2)}`)) continue;
         const move = turn === 1 ? 1 : 1 + below(4);
         const mega = one.canMegaEvo && below(2) === 0 ? "mega" : "";
         const targets = [`${1 + below(2)}`, `-${2 - slot}`, ""].slice(below(3) === 0 ? 1 : 0);
@@ -216,15 +220,15 @@ export function sweep(engine: Engine, formatId: string, data: HeldFactsData, rou
   const from = pools(engine, formatId);
   const out: Sweep = { battles: 0, requests: 0, broken: {}, wrong: [] };
   const placements = ["one", "partners", "opponents"] as const;
-  const scenes: { pair: [Effect, Effect, (Effect | null)?]; placement: Placement; round: number }[] = [];
+  const scenes: { pair: [Effect, Effect, ...(Effect | null)[]]; placement: Placement; round: number }[] = [];
   for (const round of rounds)
     for (const placement of placements) {
       for (const first of from.effects)
         for (const second of from.effects) if (placement !== "one" || first.kind !== second.kind || first.kind === "move") scenes.push({ pair: [first, second], placement, round });
-      for (const first of from.callers) for (const second of from.lasting) for (const lock of from.locks) for (let k = 0; k < CALLS; k++) scenes.push({ pair: [first, second, lock], placement, round: CALLS * round + k });
+      for (const first of from.callers) for (const second of from.lasting) for (const lock of from.locks) for (const reflector of from.reflectors) for (let k = 0; k < CALLS; k++) scenes.push({ pair: [first, second, lock, reflector], placement, round: CALLS * round + k });
     }
   for (const { pair, placement, round } of scenes.filter((_, index) => index % parts === part)) {
-    const title = `${pair.map((one) => one?.name ?? "no item").join(", ")} (${placement}, ${round})`;
+    const title = `${pair.flatMap((one) => one?.name ?? []).join(", ")} (${placement}, ${round})`;
     out.battles += 1;
     try {
       const { faults, lines, requests } = playPair(engine, formatId, data, from, pair, placement, round, known, plant);
