@@ -80,14 +80,14 @@ pub struct Mon {
     pub types: Option<FixedVec<Id, TYPES>>,
     pub moves_revealed: FixedVec<Id, MOVES_REVEALED>,
     pub moves_base: Option<FixedVec<Id, MOVES_REVEALED>>,
+    /// Opposing side only: the moves other effects called since it entered or last chose one. One may go on in the turns
+    /// after, on a line that names no caller (bookkeeping, not part of the state's JSON). Places in the vocabulary's list
+    /// of moves, not ids, so that a roster stays small.
+    pub called: FixedVec<u16, MOVES_REVEALED>,
     pub item: Option<Id>,
     pub item_known: bool,
     pub item_lost: bool,
-    /// The item came from elsewhere (a `[from]` other than Frisk's): it is not the Pokemon's own. Sticky; not in the state JSON.
-    pub item_received: bool,
     pub ability: Option<Id>,
-    /// The ability was given or copied (`[from]` or `[of]`): it is not the Pokemon's own. Sticky; not in the state JSON.
-    pub ability_received: bool,
     pub ability_suppressed: bool,
     pub mega: bool,
     pub mega_stone: Option<Id>,

@@ -34,6 +34,9 @@ pub struct Vocab<'a> {
     pub stall_moves: Option<&'a [&'a str]>,
     /// The stalling moves whose target is the user's own side.
     pub ally_side_moves: &'a [&'a str],
+    /// `(form id, ability id)` of the formes that have exactly one ability, sorted by form: every Mega form is among them,
+    /// which is what the held facts read it for.
+    pub form_abilities: &'a [(&'a str, &'a str)],
     /// The history-facts data; `None` leaves the history out of the state.
     pub history: Option<&'a HistoryData<'a>>,
 }
@@ -235,6 +238,7 @@ mod tests {
             shed_tail_copies: Some(&SHED),
             stall_moves: None,
             ally_side_moves: &[],
+            form_abilities: &[],
             history: None,
         }
     }

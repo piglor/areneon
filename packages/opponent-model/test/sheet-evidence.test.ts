@@ -183,7 +183,7 @@ describe("the battle must agree with the sheet, and live changes never alter it"
 
   it("a consumed or knocked-off item, a received item or ability and a copied move are live state: no disagreement, same belief", () => {
     const quiet = text(run(out));
-    expect(text(run([...out, "|-item|p2a: Alp|Ix", "|-enditem|p2a: Alp|Ix"])) === quiet).toBe(true); // eaten: no longer a reveal
+    expect(text(run([...out, "|-item|p2a: Alp|Ix", "|-enditem|p2a: Alp|Ix"]))).toBe(text(run([...out, "|-item|p2a: Alp|Ix"]))); // used up: still the set's
     expect(() => run([...out, "|-item|p2a: Alp|Ix"])).not.toThrow(); // revealed Ix is the sheet's
     expect(() => run([...out, "|-item|p2a: Alp|Iy|[from] move: Trick"])).not.toThrow(); // received, not its own
     expect(text(run([...out, "|-item|p2a: Alp|Iy|[from] move: Trick"])) === quiet).toBe(true);

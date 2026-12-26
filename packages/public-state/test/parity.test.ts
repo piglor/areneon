@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { createHeldFacts, type HeldFacts } from "../src/held-facts.ts";
 import { ENGINE_DATA, fixtures, FORMAT_DIR, fullDex, loadInterpreter, readJson, ROOT } from "./support.ts";
 
 const api = loadInterpreter();
@@ -15,18 +16,46 @@ const here = dirname(fileURLToPath(import.meta.url));
 const SIDE_GUARDS = new Set(["quickguard", "wideguard"]);
 const withoutGuards = (conditions: Record<string, unknown> | undefined) => (conditions === undefined ? conditions : Object.fromEntries(Object.entries(conditions).filter(([id]) => !SIDE_GUARDS.has(id))));
 
+/**
+ * What an opposing Pokemon holds and which ability is in force on it: the reducer reads the held facts (`held-facts.ts`), the frozen
+ * interpreter does not follow every way these change. They are left out of the comparison with the interpreter and held equal to the
+ * TypeScript held facts instead (`expectHeldFacts`), at the same points; `held-facts-interpreter.test.ts` compares those with the interpreter.
+ */
+const HELD = ["item", "item_known", "item_lost", "ability"] as const;
+const megaAbilities = Object.fromEntries((readJson(ENGINE_DATA).species as { id: string; name: string; abilities: string[] }[]).filter((one) => /-Mega(-|$)/.test(one.name)).map((one) => [one.id, one.abilities[0]!]));
+
+/** The reducer's opposing roster against the held facts of the same lines: by position on the field, by name on the bench. Returns how many Pokemon were compared. */
+function expectHeldFacts(where: string, player: string, lines: readonly string[], state: any): number {
+  const tracker = createHeldFacts(player, { mega_abilities: megaAbilities });
+  for (const line of lines) tracker.feed(line);
+  const facts = tracker.snapshot();
+  const { roster, slots } = state.opponent as { roster: any[]; slots: Record<string, number | null> };
+  let compared = 0;
+  for (const [index, mon] of roster.entries()) {
+    const letter = Object.keys(slots).find((one) => slots[one] === index);
+    if (letter === undefined && mon.phantom === true) continue; // an added entry off the field keeps what it had
+    const fact: HeldFacts | undefined = letter === undefined ? facts.find((one) => !one.phantom && one.name === mon.name) : facts.find((one) => one.position === letter);
+    const expected = fact ?? { item: null, item_known: false, item_lost: false, ability: null };
+    if (mon.name !== null) expect(fact, `${where}: ${mon.name}`).toBeDefined();
+    for (const field of HELD) expect(mon[field], `${where}: ${field} of ${mon.name}`).toEqual(expected[field]);
+    compared += 1;
+  }
+  return compared;
+}
+
 function reducerShape(state: any): any {
-  const strip = (side: any) => ({
+  const strip = (side: any, foe = false) => ({
     ...side,
     conditions: withoutGuards(side.conditions),
     condition_turns: undefined,
     roster: side.roster.map((mon: any) => {
       const { hp_fraction: _fraction, own: _own, item_received: _ir, ability_received: _ar, types: _types, recent: _recent, ...rest } = mon;
+      if (foe) for (const field of HELD) delete rest[field];
       return rest;
     }),
   });
   const { schema_version: _version, labels: _labels, elapsed: _elapsed, history: _history, ...rest } = state;
-  return { ...rest, own: strip(state.own), opponent: strip(state.opponent) };
+  return { ...rest, own: strip(state.own), opponent: strip(state.opponent, true) };
 }
 
 const noMovesOf = (side: any) => ({ ...side, roster: side.roster.map(({ moves_revealed: _moves, ...rest }: any) => rest) });
@@ -46,6 +75,7 @@ describe("the interpreter against the reducer's committed golden states", () => 
       const run = api.interpretChannel(fixture.player, fixture.lines, dex);
       expect(run.flags).toEqual([]);
       expect(reducerShape(run.frames.at(-1)!.state)).toEqual(reducerShape(golden));
+      expect(expectHeldFacts(name, fixture.player, fixture.lines, golden)).toBeGreaterThan(0);
     });
   }
 
@@ -69,6 +99,7 @@ describe("the interpreter against the reducer's committed golden states", () => 
       const run = api.interpretChannel(fixture.player, fixture.lines, dex);
       const last = reducerShape(run.frames.at(-1)!.state);
       const expected = reducerShape(golden);
+      expect(expectHeldFacts(id, fixture.player, fixture.lines, golden)).toBeGreaterThan(0);
       if (id.startsWith("illusion")) {
         // The page does not reconcile every Illusion twin: the active slots must still agree.
         for (const side of ["own", "opponent"] as const) {
@@ -132,6 +163,7 @@ describe.skipIf(!existsSync(python))("the interpreter against the reducer at req
       expect(unexpected(run.flags)).toEqual([]);
       for (const [cut, expected] of Object.entries(reference[fixture.id]!)) {
         if (expected.refused !== undefined) continue;
+        expectHeldFacts(`${fixture.id} cut ${cut}`, fixture.player, fixture.lines.slice(0, Number(cut)), expected);
         const got = reducerShape(run.frames[Number(cut)]!.state);
         const twin = run.flags.some((f) => f.reason === TWIN && f.index < Number(cut));
         if (twin) {

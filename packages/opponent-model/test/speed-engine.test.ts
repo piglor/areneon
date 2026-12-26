@@ -125,7 +125,7 @@ describe("the belief with the real check", () => {
           const port = createSpeedCheck(context(), { player: seat, lines: lines.slice(0, frame.index + 1), team: game.teams[seat] as unknown as PokemonSet[], run: cut });
           if (port === null) continue;
           const truthPoint = point as typeof point & { truth: NonNullable<typeof point.truth> };
-          const input = { prior: decoyPrior(truthPoint), vocabulary: realVocabulary, config: beliefConfig, opponent: point.state.opponent, flags: point.flags };
+          const input = { prior: decoyPrior(truthPoint), vocabulary: realVocabulary, config: beliefConfig, opponent: point.believed, flags: point.flags };
           const plain = belief(input);
           const b = belief({ ...input, speed: port });
           expect(sound(plain, truthPoint).length, `plain ${game.id}/${seat}/${point.request}`).toBeGreaterThan(0);

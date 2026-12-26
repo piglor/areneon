@@ -16,7 +16,7 @@
 // the SHA-256 for the block's source hash. The shape and reader rules are `opponent-sheet.ts`'s.
 
 import { createHash } from "node:crypto";
-import { interpretChannel, type PublicFlag, type PublicSide } from "@areneon/public-state";
+import { HELD_FACTS_FORMAT, interpretChannel, type PublicFlag, type PublicSide } from "@areneon/public-state";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import { jcs } from "./canonical-json.ts";
 import type { PlayerChannel } from "./observation.ts";
@@ -34,9 +34,10 @@ const MAX_MOVES = 4;
 /**
  * Bump when the revealed-only builder alone computes a value differently for the same input. It names only the revealed-only
  * block's source hash, so the engine-sheet hash (which the native loop and the worker state as a literal) stays as it was.
- * `revealed-only-builder/2`: an evolved Mega's own ability is not stated as the set's.
+ * `revealed-only-builder/2`: an evolved Mega's own ability is not stated as the set's. `/3`: it reads the held facts (`setFactsSide`), so
+ * Struggle, a copied move and an item or ability from elsewhere are not stated as the set's, and an own one is once it is gone too.
  */
-export const REVEALED_ONLY_FORMAT = "revealed-only-builder/2";
+export const REVEALED_ONLY_FORMAT = "revealed-only-builder/3";
 
 const hashOf = (feature_set: string, extra: Record<string, string> = {}): string => createHash("sha256").update(jcs({ feature_set, sheet_builders_format: SHEET_BUILDERS_FORMAT, ...extra })).digest("hex");
 export const ENGINE_SHEET_HASH = hashOf(ENGINE_SHEET_FEATURE_SET);
@@ -128,21 +129,21 @@ export function sheetWithBrought(block: OpponentSheet, belief: OpponentSheet, be
 export const sheetSourceFits = (block: Pick<OpponentSheet, "source">, stated_hash: string): boolean => block.source.hash === (block.source.kind === "engine-sheet" ? engineSheetHashOf(stated_hash) : stated_hash);
 
 /**
- * The `revealed-only/1` block of the reader's opponent half: revealed facts at 1,000,000 ppm, all else unknown. `before_mega` is
+ * The `revealed-only/1` block of the reader's opponent half with what is known of the sets (`setFactsSide`), the same evidence the
+ * belief reads: revealed facts at 1,000,000 ppm, all else unknown. `before_mega` is
  * the ability, by roster index, that a Pokemon showed as its own before it Mega Evolved (the state alone cannot tell it from the
  * Mega forme's); without it an evolved Mega's ability is unknown.
  */
-export function revealedOnlySheet(opponent: Pick<PublicSide, "roster">, flags: readonly PublicFlag[] = [], before_mega: ReadonlyMap<number, string> = new Map()): OpponentSheet {
+export function revealedOnlySheet(opponent: Pick<PublicSide, "roster" | "set_facts">, flags: readonly PublicFlag[] = [], before_mega: ReadonlyMap<number, string> = new Map()): OpponentSheet {
   // Fail closed, as the belief does (`reader_flagged`): a line the reader could not take, or an Illusion twin it could not
   // reconcile, leaves a state that is not the facts. Slots are then exactly the non-phantom roster.
   if (flags.length > 0 || opponent.roster.some((mon) => mon.phantom === true)) throw new SheetBuildError("reader_flagged");
+  if (opponent.set_facts !== HELD_FACTS_FORMAT && opponent.roster.some((mon) => mon.brought === true)) throw new TypeError("the opponent's half does not say what the sets hold (setFactsSide)");
   const slots = opponent.roster.map((mon, index): Slot => {
-    const transformed = mon.volatiles.includes("transform");
-    // The same evidence the belief reads: an item or ability a Pokemon received or copied is not its own.
-    const item = mon.item_known && mon.item !== null && !mon.item_received ? mon.item : mon.mega ? mon.mega_stone : null;
+    const item = mon.item ?? (mon.mega ? mon.mega_stone : null);
     // An evolved Mega's ability is the Mega forme's, not its set's: it counts only as the set's when it was shown before the evolution.
-    const ability = mon.mega ? (before_mega.get(index) ?? null) : mon.ability_received ? null : mon.ability;
-    const moves = transformed ? [] : [...new Set(mon.moves_revealed)].sort(byId);
+    const ability = mon.mega ? (before_mega.get(index) ?? null) : mon.ability;
+    const moves = [...new Set(mon.moves_revealed)].sort(byId);
     return {
       species: mon.base_species,
       brought_ppm: 0,
