@@ -15,10 +15,10 @@ import pytest
 import torch
 from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.native_play import fingerprint as fp
-from areneon_ml.native_play import queries
+from areneon_ml.native_play import queries, rinv
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.native_play.arena import ArenaQuerySource
-from areneon_ml.native_play.buckets import make_buckets
+from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index, make_buckets
 from areneon_ml.native_play.fake_host import FakeHost, PoolQuerySource
 from areneon_ml.native_play.host import HostPort, QuerySource
 from areneon_ml.native_play.inference import token_rows_of
@@ -615,6 +615,35 @@ def widened(query: EncodedQuery) -> EncodedQuery:
         mon_cat=torch.cat([query.mon_cat, query.mon_cat[-1:].repeat(extra, 1)]),
         mon_num=torch.cat([query.mon_num, query.mon_num[-1:].repeat(extra, 1)]),
     )
+
+
+def test_the_start_check_is_given_the_ports_graph_queries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[Any] = []
+    real = rinv.run_rinv
+
+    def recorded(*args: Any) -> Any:
+        given.append(args[-1])
+        return real(*args)
+
+    monkeypatch.setattr(rinv, "run_rinv", recorded)
+    made = dataclasses.replace(ports(), graph_queries_of=lambda *_: pool()[:3])
+    text = json.dumps(request(2, tmp_path / "inference-env.json")) + "\n"
+    argv = ["--dex", "dex.json", "--rows", "1", "--rinv-checks", "20"]
+    assert wh.run(argv, io.StringIO(text), io.StringIO(), io.StringIO(), made) == 0
+    assert given == [pool()[:3]]
+
+
+def test_the_graph_queries_reach_every_graph_of_the_default_buckets() -> None:
+    args = wh.parse_args(["--dex", "d", "--rinv-views", "1"])
+    assert wh.DEFAULT_PORTS.graph_queries_of is wh.rinv_graph_queries
+    buckets = make_buckets(DEFAULT_CANDIDATE_BUCKETS)
+    found = {
+        (q.kind, bucket_index(q.pending.shape[0], buckets))
+        for q in wh.rinv_graph_queries(args, networks(), game())
+    }
+    assert found == {(role, i) for role in networks() for i in range(len(buckets))}
 
 
 def test_the_rinv_pool_leaves_out_queries_beyond_the_fixed_token_rows(

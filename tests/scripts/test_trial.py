@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -12,8 +14,9 @@ import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.run_limits import read_limits
 
-from scripts import learning_rate_pilot, native_profile, run_host, start_run
+from scripts import learning_rate_pilot, native_profile, run_budget, run_host, start_run
 from scripts import trial as tr
+from tests.scripts.test_run_budget import LIMITS, write
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = (run_host.ROOT / "tests/native_ledger_names.py").read_text()
@@ -37,6 +40,7 @@ def root(tmp_path: Path) -> Path:
     installed.parent.mkdir(parents=True)
     native = {"ledger_hash": ledger_form()[1]["admission_hash"]}
     installed.write_text(json.dumps({"node_bin": "/n", "native": native}))
+    write(tmp_path / run_budget.BUDGET, LIMITS)
     return tmp_path
 
 
@@ -189,41 +193,61 @@ def test_the_result_is_the_cost_of_every_size(
     assert tr.main(["result", "--price", "0.5"], root=root) == 1
     assert "trial-control has no record" in capsys.readouterr().err
     timed(root, tr.CONTROL, 800)
-    code, found = answer(root, capsys)
-    # 2,304 x 40: 40 x 1,800 s is 20 hours, and 10 on top; a second seed is 20 more.
-    names = ("size", "estimated", "hours_of_the_runs", "cost", "second_seed_adds")
-    assert (code, "money" in found) == (0, False)
-    assert found["sizes"] == [
-        dict(zip(names, row, strict=True))
-        for row in (
-            ("768x40", False, 8.1, 9.07, 4.07),
-            ("2304x40", False, 20.0, 15.0, 10.0),
-            ("768x120", False, 24.4, 17.22, 12.22),
-        )
+    every = [word for size in ("768x40", "2304x40", "768x120") for word in ("--size", size)]
+    code, found = answer(root, capsys, *every, "--money", "1000")
+    # 2,304 x 40: 40 x 1,800 s is 20 hours for a seed, two seeds are declared, and 10 hours on top.
+    names = ("size", "estimated", "hours", "cost")
+    assert (code, found["seeds"]) == (0, 2)
+    # Which limits it was judged by, and none of their amounts: the result is sent around.
+    assert found["limits_hash"] == run_budget.read_budget(root).hash
+    assert not {"money", "most_hours"} & set(found)
+    assert [[one[name] for name in names] for one in found["sizes"]] == [
+        ["768x40", False, 26.3, 13.14],
+        ["2304x40", False, 50.0, 25.0],
+        ["768x120", False, 58.9, 29.43],
     ]
+    assert found["machine"] is None  # nobody set this one up
     assert found["learning_rate"] == "steady"
     assert found["runs"][tr.SHEET]["phase_seconds"] == {"play": 600, "train": 400}
     assert found["runs"][tr.SHEET]["routed_games"] == 3
 
 
 @pytest.mark.parametrize(
-    ("money", "code", "verdicts", "with_two"),
+    ("words", "code", "verdict"),
     [
-        ("25", 0, ["go", "go", "go"], ["go", "go", "stop"]),
-        ("24.99", 0, ["go", "go", "go"], ["go", "stop", "stop"]),
-        ("14.99", 0, ["go", "stop", "stop"], ["go", "stop", "stop"]),
-        ("8", 1, ["stop"] * 3, ["stop"] * 3),
+        (["--money", "25"], 0, "go"),
+        (["--money", "24.99"], 1, "stop"),  # one seed alone would cost 15
+        (["--money", "24.99", "--seeds", "1"], 0, "go"),
+        ([], 0, "go"),
+        (["--extra-hours", "48"], 0, "go"),  # 44 USD exactly is no more than the limit
+        (["--extra-hours", "49"], 1, "stop"),
+        (["--price", "0.1", "--extra-hours", "91"], 1, "stop"),  # cheap, but over 130 hours
     ],
 )
-def test_a_limit_is_compared_with_every_size(  # noqa: PLR0913, PLR0917
-    root: Path, capsys: pytest.CaptureFixture[str],
-    money: str, code: int, verdicts: list[str], with_two: list[str],
-) -> None:  # fmt: skip
+def test_the_verdict_is_for_every_declared_seed(
+    root: Path, capsys: pytest.CaptureFixture[str], words: list[str], code: int, verdict: str
+) -> None:
     timed(root, tr.SHEET, 1000)
     timed(root, tr.CONTROL, 800)
-    got, found = answer(root, capsys, "--money", money)
-    assert (got, [one["verdict"] for one in found["sizes"]]) == (code, verdicts)
-    assert [one["verdict_with_two_seeds"] for one in found["sizes"]] == with_two
+    got, found = answer(root, capsys, *words)
+    assert (got, [(one["size"], one["verdict"]) for one in found["sizes"]]) == (
+        code,
+        [("2304x40", verdict)],
+    )
+
+
+def test_the_result_names_the_machine_and_its_hours(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    made = root / ".git/description"
+    made.parent.mkdir()
+    made.touch()
+    os.utime(made, (time.time() - 7200, time.time() - 7200))
+    _, found = answer(root, capsys)
+    assert found["machine"]["id"] == int(made.stat().st_mtime)
+    assert found["machine"]["hours"] >= 2
 
 
 @pytest.mark.parametrize("other", [{"epochs": 2}, learning_rate_pilot.rate(ROOT, "rising")])
@@ -258,6 +282,16 @@ def test_a_size_has_the_time_that_was_measured_or_lies_on_the_line_between(
     assert tr.generation_seconds(runs, tr.SHEET, games) == seconds
 
 
+def test_no_trial_is_judged_without_the_limits(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    (root / run_budget.BUDGET).unlink()
+    assert tr.main(["result", "--money", "1000"], root=root) == 1
+    assert f"refused: {run_budget.BUDGET} is not here" in capsys.readouterr().err
+
+
 def test_the_large_size_comes_first(root: Path) -> None:
     with pytest.raises(tr.Refused, match="the larger size, then the smaller"):
         tr.prepare(root, (768, 768), 2, learning_rate="steady", fetch=fetch, run=fill)
@@ -267,7 +301,7 @@ def test_another_size_can_be_asked_for(root: Path, capsys: pytest.CaptureFixture
     timed(root, tr.SHEET, 1000)
     timed(root, tr.CONTROL, 800)
     _, found = answer(root, capsys, "--size", "2304x20")
-    assert [(one["size"], one["cost"]) for one in found["sizes"]] == [("2304x20", 10.0)]
+    assert [(one["size"], one["cost"]) for one in found["sizes"]] == [("2304x20", 15.0)]
 
 
 @pytest.mark.parametrize(
