@@ -15,11 +15,12 @@ import { existsSync } from "node:fs";
 import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/differential/battle";
 import { compareBattles } from "@areneon/differential/battle";
 import type { ForcedOutcome } from "@areneon/native-engine-bridge";
-import { playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Actor, declareReadsLegal, type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
+import { nativeBattleBackend, PLAY_JUDGE, playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
+import { type Actor, declareReadsLegal, type Engine, type GamePlan, loadEngine, type NativeForfeit, type NativeGameRecord, type NativeProbeCommand, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
 import { buildWaveRequest, SEAT_DAMAGE_AWARE, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
+import type { ReplayPool } from "./native-wave-pool.ts";
 
 export class WaveHostError extends Error {
   override name = "WaveHostError";
@@ -183,6 +184,8 @@ export interface WaveBackendOptions {
   counters?: WaveCounters;
   /** The shadow's replays give the event loop a turn before each choice, so that work beside them (the re-score's worker, answered one query at a time) is not held up for a whole game. The replayed games are the same. */
   yields?: boolean;
+  /** Threads that replay the shadow's games beside each other (`ahead`). Absent: this thread replays each when the shadow asks for it. The replays are the same. */
+  replays?: Pick<ReplayPool, "warm" | "replay" | "close">;
   /** Test seam: a microsecond clock. */
   now_us?: () => number;
 }
@@ -193,9 +196,32 @@ interface Kept {
   /** The carried steps, or those of the native replay once the shadow asked for the game. */
   steps?: BattleStepOutput[];
   trace?: BattleTrace;
+  /** The replays a thread was asked for. */
+  ahead?: Promise<Replayed>;
 }
 
-type Closable = BattleBackend & { closeAndWait?(): Promise<void> };
+// The two replays the shadow check needs of a game, and the service that makes them in a thread (`native-wave-pool.ts`). The play process makes them itself or
+// gives them to threads: it is the same code either way, and the comparison of the two stays with the play process.
+
+/** One game to replay: plain data, so it can go to a thread. */
+export interface ReplayTask {
+  battle_id: string;
+  format_id: string;
+  seed: string;
+  teams: { p1: PokemonSet[]; p2: PokemonSet[] };
+  record: NativeGameRecord;
+  max_turns: number;
+  /** The record carried its steps: only Showdown replays it. */
+  stepped: boolean;
+}
+
+export interface Replayed {
+  trace: BattleTrace;
+  /** The native replay's steps; absent for a record that carried its own. */
+  steps?: BattleStepOutput[];
+}
+
+export type Closable = BattleBackend & { closeAndWait?(): Promise<void> };
 
 /** A line's protocol token (up to its second bar, at most 16 characters): enough to name what differs, never a value of the line. */
 const tokenOf = (line: string | undefined): string => (line === undefined ? "(none)" : line.slice(0, Math.min(16, line.indexOf("|", 1) < 0 ? 16 : line.indexOf("|", 1))));
@@ -221,6 +247,93 @@ export function firstReplayDifference(record: Pick<NativeGameRecord, "channels" 
   return null;
 }
 
+type Wrap = (actor: Actor) => Actor;
+const asIs: Wrap = (actor) => actor;
+const actorsOf = (record: NativeGameRecord, wrap: Wrap): { p1: Actor; p2: Actor } => ({ p1: wrap(replayActor(record.choices as never, "p1")), p2: wrap(replayActor(record.choices as never, "p2")) });
+
+/** Showdown's replay of the game from its plan entry with the recorded choices. */
+export async function showdownReplay(engine: Engine, task: ReplayTask, wrap: Wrap = asIs): Promise<BattleTrace> {
+  const { battle_id, format_id, seed, teams, record, max_turns } = task;
+  return (await recordBattleTrace(engine, { battle_id, format_id, seed, teams, actors: actorsOf(record, wrap), max_turns, unjudged_runner: true })).trace as unknown as BattleTrace;
+}
+
+/** The steps of a game whose record carries none: its choices played again on the native engine, with the record's channels as the check. */
+export async function nativeReplay(engine: Engine, backend: BattleBackend, task: ReplayTask, wrap: Wrap = asIs): Promise<BattleStepOutput[]> {
+  const { battle_id, format_id, seed, teams, record, max_turns } = task;
+  const played = await playBackendGame({
+    engine,
+    backend,
+    battle_id,
+    format_id,
+    seed,
+    teams,
+    actors: actorsOf(record, wrap),
+    plan_index: record.plan_index,
+    team_indices: { p1: record.team_indices.p1, p2: record.team_indices.p2 },
+    attempt: record.attempt,
+    ledger_hash: record.ledger_hash,
+    max_turns,
+  }).catch((error: unknown) => {
+    throw new WaveHostError(`the native replay of a wave record failed: ${error instanceof Error ? error.name : "error"}`);
+  });
+  const difference = played.record === null ? "the replay ended without a record" : firstReplayDifference(record, played.record);
+  if (difference !== null) throw new WaveHostError(`the native replay of a wave record does not reproduce its channels and request hashes (game ${record.plan_index}, ${difference})`);
+  return played.steps;
+}
+
+/** What a thread is started with. */
+export interface ReplaySpec {
+  /** The pinned engine the play process runs: a thread that loads another one refuses. */
+  showdown_commit: string;
+  backend_commit: string;
+  /** The native engine's server command, by format. */
+  commands: Readonly<Record<string, NativeProbeCommand>>;
+}
+
+/** A failure in a thread, as its error's name and message: the play process throws the same words. */
+export interface ReplayFailure {
+  name: string;
+  message: string;
+}
+export type ReplayAnswer = { replayed: Replayed } | { failure: ReplayFailure };
+
+export interface ReplayService {
+  answer(task: ReplayTask): Promise<ReplayAnswer>;
+  /** Ends the native engines it started and waits for them. */
+  close(): Promise<void>;
+}
+
+/** `engine` and `open`: test seams, the pinned engine and the native engine of a format. */
+export function createReplayService(spec: ReplaySpec, engine: Engine = loadEngine(process.env.SHOWDOWN_DIR || undefined), open?: (format_id: string) => Closable): ReplayService {
+  if (engine.commit !== spec.showdown_commit) throw new Error("a replay thread loaded another Showdown than the play process");
+  const backends = new Map<string, Closable>();
+  const backendOf = (format_id: string): Closable => {
+    let backend = backends.get(format_id);
+    if (backend === undefined) {
+      const command = spec.commands[format_id];
+      if (open === undefined && command === undefined) throw new WaveHostError("a replay thread was given no native engine for a game's format");
+      backend = open?.(format_id) ?? nativeBattleBackend(engine, { command: command as NativeProbeCommand, backend_commit: spec.backend_commit, mode: "natural", judge: PLAY_JUDGE });
+      backends.set(format_id, backend);
+    }
+    return backend;
+  };
+  return {
+    async answer(task) {
+      try {
+        const trace = await showdownReplay(engine, task);
+        return { replayed: task.stepped ? { trace } : { trace, steps: await nativeReplay(engine, backendOf(task.format_id), task) } };
+      } catch (error) {
+        return { failure: error instanceof Error ? { name: error.name, message: error.message } : { name: "Error", message: String(error) } };
+      }
+    },
+    async close() {
+      const open_ones = [...backends.values()];
+      backends.clear();
+      await Promise.allSettled(open_ones.map((backend) => backend.closeAndWait?.()));
+    },
+  };
+}
+
 export function waveBackend(options: WaveBackendOptions): NativeBackend {
   const kept = new Map<string, Kept>();
   const forcedBackends = new Map<string, Closable>();
@@ -234,19 +347,11 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     return game;
   };
   const teamsOf = (entry: GamePlan): { p1: PokemonSet[]; p2: PokemonSet[] } => ({ p1: options.teams[entry.teams.p1] as PokemonSet[], p2: options.teams[entry.teams.p2] as PokemonSet[] });
-  const actorsOf = (record: NativeGameRecord): { p1: Actor; p2: Actor } => {
-    const seat = (player: "p1" | "p2"): Actor => {
-      const actor = replayActor(record.choices as never, player);
-      return options.yields === true ? declareReadsLegal(async (request) => (await new Promise<void>((resolve) => setImmediate(resolve)), actor(request)), false) : actor;
-    };
-    return { p1: seat("p1"), p2: seat("p2") };
-  };
+  const taskOf = (name: string, { entry, record, steps }: Kept): ReplayTask => ({ battle_id: name, format_id: formatOf(entry), seed: entry.seed, teams: teamsOf(entry), record, max_turns: options.max_turns, stepped: steps !== undefined });
+  const yielding = (actor: Actor): Actor => (options.yields === true ? declareReadsLegal(async (request) => (await new Promise<void>((resolve) => setImmediate(resolve)), actor(request)), false) : actor);
   const traceOf = async (name: string): Promise<BattleTrace> => {
     const game = known(name);
-    if (game.trace === undefined) {
-      game.trace = (await recordBattleTrace(options.engine, { battle_id: name, format_id: game.entry.format_id ?? options.format_id, seed: game.entry.seed, teams: teamsOf(game.entry), actors: actorsOf(game.record), max_turns: options.max_turns, unjudged_runner: true })).trace as unknown as BattleTrace;
-    }
-    return game.trace;
+    return (game.trace ??= await showdownReplay(options.engine, taskOf(name, game), yielding));
   };
   /** The steps of a game the record did not carry: its choices played again on the native engine, with the record's channels as the check. */
   const resimulate = async (name: string, game: Kept): Promise<void> => {
@@ -254,26 +359,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     if (options.natural === undefined) throw new WaveHostError("a record without steps needs the native engine in natural mode to be shadow-checked");
     const format = formatOf(game.entry);
     if (!naturalBackends.has(format)) naturalBackends.set(format, options.natural(format) as Closable);
-    const { record } = game;
-    const played = await playBackendGame({
-      engine: options.engine,
-      backend: naturalBackends.get(format) as Closable,
-      battle_id: name,
-      format_id: game.entry.format_id ?? options.format_id,
-      seed: game.entry.seed,
-      teams: teamsOf(game.entry),
-      actors: actorsOf(record),
-      plan_index: record.plan_index,
-      team_indices: { p1: record.team_indices.p1, p2: record.team_indices.p2 },
-      attempt: record.attempt,
-      ledger_hash: record.ledger_hash,
-      max_turns: options.max_turns,
-    }).catch((error: unknown) => {
-      throw new WaveHostError(`the native replay of a wave record failed: ${error instanceof Error ? error.name : "error"}`);
-    });
-    const difference = played.record === null ? "the replay ended without a record" : firstReplayDifference(record, played.record);
-    if (difference !== null) throw new WaveHostError(`the native replay of a wave record does not reproduce its channels and request hashes (game ${record.plan_index}, ${difference})`);
-    game.steps = played.steps;
+    game.steps = await nativeReplay(options.engine, naturalBackends.get(format) as Closable, taskOf(name, game), yielding);
   };
   const seatCounts = new Map<number, Record<string, number>>();
   return {
@@ -350,6 +436,8 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         }
       }
       if (!done) throw new WaveHostError("the wave host's answer ended without its done line");
+      // The games are played: the threads load while the last ones are written.
+      options.replays?.warm();
       if (handed !== entries.length) throw new WaveHostError("the wave host finished without all of the attempt's games");
     },
     has: (name) => kept.has(name),
@@ -360,9 +448,24 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     },
     // The shadow replays a sampled game before it reads its steps: this is where an unsampled game is not re-simulated and a sampled one is.
     async replay(name): Promise<BattleTrace | typeof REFERENCE_LIMIT> {
+      const game = known(name);
+      if (game.ahead !== undefined) {
+        const { trace, steps } = await game.ahead;
+        game.trace = trace;
+        if (steps !== undefined) game.steps = steps;
+        return trace;
+      }
       const trace = await traceOf(name);
       await resimulate(name, known(name));
       return trace;
+    },
+    ahead(names) {
+      for (const name of names) {
+        const game = kept.get(name);
+        if (game === undefined || options.replays === undefined) continue; // `replay` answers for it when it is asked
+        game.ahead ??= options.replays.replay(taskOf(name, game));
+        game.ahead.catch(() => undefined); // it is heard when the shadow asks for the game
+      }
     },
     async forced(name): Promise<ForcedOutcome> {
       const trace = await traceOf(name);
@@ -379,7 +482,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         const open = [...forcedBackends.values(), ...naturalBackends.values()];
         forcedBackends.clear();
         naturalBackends.clear();
-        await Promise.allSettled(open.map((backend) => backend.closeAndWait?.()));
+        await Promise.allSettled([...open.map((backend) => backend.closeAndWait?.()), options.replays?.close()]);
       }
     },
   };

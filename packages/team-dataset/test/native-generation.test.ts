@@ -153,7 +153,7 @@ describe("a generation played with the native backend", () => {
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase)).toEqual(["writing", "stream", "shadow", "native_generation"]);
+    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase)).toEqual(["plan", "route", "writing", "stream", "drop_spool", "shadow", "settle", "files", "native_generation_unnamed", "native_generation"]);
     for (const name of ["generation.json", "stream.jsonl", "training-set.json"]) expect(readFileSync(join(timed, name), "utf8")).toBe(readFileSync(join(plain, name), "utf8"));
   }, 300_000);
 
@@ -246,6 +246,8 @@ describe("a generation played with the native backend", () => {
     expect(run.summary.committed_attempt).toBe(2);
     expect(run.summary.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "canary_failure"]]);
     expect(run.standing.mode).toBe("showdown");
+    // The summary keeps what differed: the voided attempt's files are gone, so nothing else says it.
+    expect(run.summary.audit_failures).toEqual([{ attempt: 1, comparison: "tensor_digest", plan_index: expect.any(Number), player: expect.stringMatching(/^p[12]$/), request_seqs: expect.arrayContaining([expect.any(Number)]) }]);
     const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { native: Record<string, number> };
     expect(record.native.native_games).toBe(0);
     expect(existsSync(join(out, "attempts"))).toBe(false);

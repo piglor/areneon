@@ -1564,6 +1564,9 @@ a resume included, is the full one.
   threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
   own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
   play with 2 writers, and so with 2 such threads and 2 audit processes.
+- **On an L4 with 12 CPUs** start a new run with `config/native-play/colab-l4-v4.json`, which has 3 writers. A warm generation of
+  768 games took 169.9 s with 3 and 189.1 s with 2; 4 and 6 were no faster. With 1,536 games the 3 writers were the limit
+  again (38 s of waiting), so measure more writers before a run with generations of that size. A run that has begun keeps its file.
 - **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
   files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
   configuration with another shadow rate or seed than the profile's, other values typed beside it, and
@@ -1582,6 +1585,15 @@ a resume included, is the full one.
   how much the two slow each other down. To measure it, name a file in `ARENEON_PHASE_LOG` and compare the
   phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
   and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+- **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
+  Showdown beside each other, and N processes share the sampled decisions that are scored again. The same games and
+  decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
+  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
+  It is 1 by default, because nobody has measured yet what it saves on a rented machine: compare the phases `rescore` and
+  `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
+  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
+  The memory guard counts it.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
@@ -1601,7 +1613,7 @@ Before anything plays, the run checks what the command names: the game worker mu
 (`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
 must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
 The memory guard also counts what the generation starts beside its game processes: the service (4 GB) and its game workers (1 GB each),
-and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB). These are estimates.
+and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB), and the parts of `--check-processes`. These are estimates.
 
 The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
@@ -2240,7 +2252,7 @@ node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out --plan confi
 
 It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, each native run's start-up breakdown, and the full-audit cost run apart.
 
-**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. A native play also writes the phases of every generation: `wave` (until the slowest worker is done), `wave_first_worker` (until the first one is), `writing`, `stream`, `audit_floor`, `rescore`, `shadow` and `native_generation` (all of it); these may overlap, so their times do not add up. The training loop writes its own as process `loop` when the variable is set. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
+**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. A native play also writes the phases of every generation: `wave` (until the slowest worker is done), `wave_first_worker` (until the first one is), `writing`, `stream`, `audit_floor`, `rescore`, `shadow` and `native_generation` (all of it), with the shorter ones between them; these may overlap, so their times do not add up. Its last two lines for a generation are `generation_unnamed`, the time in which none of its phases ran, and `generation`, everything from the request to the last file. The training loop writes its own as process `loop` when the variable is set, with the same two lines at the end; `play_standing`, `play_session` and `play_stage` are the parts of its `play`. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
 
 > K1: warm ratio at or above the floor 10.000x (target 20.000x); amortised ratio at 200 generations at or above 9.500x; ceilings hold: pass.
 

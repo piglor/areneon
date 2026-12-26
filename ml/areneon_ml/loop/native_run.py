@@ -83,6 +83,10 @@ class NativeRun:
     #: (``--parallel-checks``) and not one after the other. Both must still pass before anything of
     #: the generation is kept, so it enters no hash.
     parallel_checks: bool = False
+    #: How many processes score the re-score's sample and how many threads replay the shadow
+    #: check's games beside each other (``--check-processes``). What is checked and what fails are
+    #: the same for any number, so it enters no hash.
+    check_processes: int = 1
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1
@@ -111,6 +115,8 @@ class NativeRequest:
     writers: int = DEFAULT_WRITERS
     sheet: bool = False
     units: int = 1
+    #: Only for the memory they take, as the writers.
+    check_processes: int = 1
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

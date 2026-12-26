@@ -156,14 +156,18 @@ meanwhile, and check afterwards that it is disconnected.
   `cold_decisions_per_core_hour` apart), `cpu_ms_per_decision`, `cpu_ms_per_game`,
   `games_per_hour`, `mean_busy_cores` and `warm_role_cpu_ms` (CPU per generation by process role).
 - `native_threads`: the native arm with 2 and with 6 engine threads on the same games, when the extra run was played.
-- `native_profile`: the settings file of the native arm and of the training loop (`config/native-play/colab-l4-v3.json`; the
+- `native_profile`: the settings file of the native arm and of the training loop (`config/native-play/colab-l4-v4.json`; the
   extra run has its own), and how this machine differs from the one it was made for. A difference is a warning.
 - `native_timers`: seconds per native generation of the audit's digests and of building the played sheet blocks again. That
   is only a part of what the opponent's sheet costs; this test does not measure the full cost.
 - `native_phases`: the mean seconds and GPU use of each phase of a warm native generation: `start`, `pool_load`, the games
   (`wave`, and in it `waiting_for_slowest_worker`, the time after the first worker was done), `writing`, `stream`,
-  `audit_floor`, `rescore` and `shadow` (the check against Showdown). `native_generation` is the whole play and `outside` what
-  the run took beyond it. Phases overlap, so they do not add up to the whole.
+  `audit_floor`, `rescore` and `shadow` (the check against Showdown), and the shorter ones beside them: `setup`, `reload` (the
+  service takes the new weights and checks them), `served_weights`, `read_standing`, `standing`, `start_helpers`, `plan`,
+  `route`, `rows_shadow`, `settle` (the ledger takes the shadow's answer), `drop_spool`, `files`, `close_helpers`,
+  `write_summary` and `close_workers`. `native_generation` is the play itself and `generation` everything the play process does
+  for a generation. The two with `_unnamed` are the part of each in which none of these phases ran, and `outside` is what the
+  run took beyond `generation`. Phases overlap, so they do not add up to the whole.
 - `bad_phase_lines`: lines of the phase log that could not be read. More than 0 means that a phase may be missing.
 - `learner`: the two training generations. `seconds` has each phase (`play`, `load`, `train`, `seal`, `write`) and, for the
   second one, the whole `wall` time and the `waiting` no phase covers. `audit` is the full audit of a run's first
@@ -176,6 +180,7 @@ meanwhile, and check afterwards that it is disconnected.
   `parallel_checks` says whether the training loop ran its two checks at once. To see what that saves, compare the second
   generation's `checks` in `play_phases` of a run with `PARALLEL_CHECKS = True` with `rescore` plus `shadow` of a run
   without it, on the same kind of GPU and processor. The runs of the pairs are played without it in both cases.
+  `check_processes` says into how many parts each of the two checks was divided (1: not divided).
 - `learner_micro_batch`: the decisions in a part of a minibatch. A result without this field was made with whole minibatches:
   its training seconds are not directly comparable, and its arms played with other weights.
 - `memory_check`: for each size of the parts, `allocated_mib` and `reserved_mib` at the largest minibatch, `others_mib` (what
@@ -183,11 +188,17 @@ meanwhile, and check afterwards that it is disconnected.
   counts every pass over a decision.
 - `regimes` and `policy_requests`, in each native run: the setting it was recorded with (`apart` or `together`) and the
   batches its workers sent in each generation.
+- `rescore`, in each native run, in `learner` and, for the extra run with more threads, in `more_threads_rescore`: what the
+  re-score of each generation saw. It scores a sample of the decisions again, one at a time. `decisions` are all of the
+  generation's, `sampled` those scored again, `differing` those that took another action, `max_prior_diff_ppm` the largest
+  difference of a probability and `bound_ppm` its limit, both in parts per million, and `ms` the time.
 - `sheets`, in each run: games per generation with open and with closed team sheets. Their processor time cannot be told
   apart, because one process plays both.
 - `machines`: processor, vCPUs, main memory in all and available at the start, GPU, driver; `runs`: every generation's counts and the machine's stolen time
   (`steal_permille`) and GPU use during the run (`gpu`: mean and highest percent, highest memory);
-  `void`: runs that were played again, with the reason.
+  `void`: runs that were played again, with the reason; `void_attempts`: of each generation of such a run, the attempts that
+  were played, whether a safety check of the games (`canary_failed`), the native host (`host_failed`) or the check against
+  Showdown (`shadow_differences`) failed, and why the run left native play (`left_native`).
 - `encoder_options`: what the network reads besides the public model's inputs.
 - `pins`: the commits of the native module, the native engine and Showdown, the ledger, and the engine table that was
   used.

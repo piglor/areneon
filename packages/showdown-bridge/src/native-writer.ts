@@ -16,7 +16,7 @@ import type { Engine } from "./engine.ts";
 import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
-import { type AuditDigest, auditNativeTensors, playedSheetsEqual, writeNativeRows } from "./native-rows.ts";
+import { type AuditDigest, auditNativeTensors, differingSheets, writeNativeRows } from "./native-rows.ts";
 import { startPhase } from "./phase-log.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { ChunkLimits } from "./chunked-file.ts";
@@ -26,10 +26,24 @@ import type { SheetCounts } from "./sheet-counts.ts";
 import { buildSheets, type EpisodeSheets, type SheetTask, sheetTask, type Spooled, spoolExamples, type TrainSetup } from "./training-loader.ts";
 import type { Player } from "./runner.ts";
 
+/** Where what was played differs from its recomputation: one seat of one game, by its place in the plan. No value that was compared. */
+export interface AuditDifference {
+  comparison: "sheet_block_hash" | "tensor_digest";
+  plan_index: number;
+  player: Player;
+  /** The decisions that differ, in play order; at least one. */
+  request_seqs: number[];
+}
+
+/** What a decision was played with differs from the recomputation. The attempt ends at the first seat found, so `seen` is not a count of all. */
 export class NativeAuditError extends Error {
   override name = "NativeAuditError";
-  constructor() {
-    super("what a decision was played with (its recorded tensor digest or opponent sheet hash) differs from the recomputation: the attempt fails");
+  readonly seen: AuditDifference;
+  constructor(seen: AuditDifference) {
+    const [first, ...more] = seen.request_seqs;
+    const what = seen.comparison === "tensor_digest" ? "tensor digest" : "opponent sheet hash";
+    super(`the ${what} of game ${String(seen.plan_index)}, ${seen.player}, request ${String(first)}${more.length === 0 ? "" : ` and ${String(more.length)} more`} differs from the recomputation: the attempt fails`);
+    this.seen = seen;
   }
 }
 
@@ -184,7 +198,8 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     }
     if (sheets !== undefined) {
       seat.sheet = sheets.counts;
-      if (options.sheet?.hashed === true && !(await playedSheetsEqual(record, player, observed, sheets.blocks))) throw new NativeAuditError();
+      const differing = options.sheet?.hashed === true ? await differingSheets(record, player, observed, sheets.blocks) : [];
+      if (differing.length > 0) throw new NativeAuditError({ comparison: "sheet_block_hash", plan_index: record.plan_index, player, request_seqs: differing });
     }
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
       await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
@@ -192,7 +207,7 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
       const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed, sheets?.blocks);
       audit.checked += result.checked;
-      if (result.mismatched.length > 0) throw new NativeAuditError();
+      if (result.mismatched.length > 0) throw new NativeAuditError({ comparison: "tensor_digest", plan_index: record.plan_index, player, request_seqs: result.mismatched });
     }
     if (options.train?.seat(sides[player]) === true) {
       const { setup } = options.train;

@@ -123,8 +123,8 @@ export {
   type SkipCause,
   skipCap,
 } from "./native-episode.ts";
-export { NativeAuditError, type NativeAttemptResult, type WrittenDecision, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
-export { type AuditDigest, type AuditExtras, type AuditSheet, auditNativeTensors, nativePlayRows, playedSheetsEqual, type TensorAudit, writeNativeRows } from "./native-rows.ts";
+export { type AuditDifference, NativeAuditError, type NativeAttemptResult, type WrittenDecision, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
+export { type AuditDigest, type AuditExtras, type AuditSheet, auditNativeTensors, differingSheets, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,
   type BattleClass,
@@ -933,4 +933,4 @@ export { loadSampleEngine } from "./sample-engine.ts";
 export { sampleFormat } from "./sample-format.ts";
 export { loadUnsupportedSet, readUnsupportedSet, restrictVocabulary, UNSUPPORTED_SET_FILE, UnsupportedSetError, type UnsupportedSet } from "./unsupported-set.ts";
 // Start-up phase marks of a process, read back by the M-C window's launcher (`team-dataset/src/throughput/startup.ts`).
-export { PHASE_LOG_ENV, phased, phasedAsync, recordPhase, recordStarted, startPhase } from "./phase-log.ts";
+export { PHASE_LOG_ENV, phased, phasedAsync, recordPhase, recordStarted, startPhase, startWhole } from "./phase-log.ts";

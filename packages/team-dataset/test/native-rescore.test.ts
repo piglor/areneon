@@ -430,6 +430,57 @@ describe("a generation scored again at batch 1", () => {
       expect(failed.closed).toBe(1);
     }
     expect((await rescoreAttempt({ ...bare, dir: out, worker: batch1(logOf(), "close-fails") })).max_prior_diff_ppm).toBe(0);
+    // The same sample in parts, each scored by a worker of its own.
+    const whole = logOf();
+    const alone = await rescoreAttempt({ ...bare, dir: out, worker: batch1(whole), clock: () => 7 });
+    const sent = (logs: Log[]): string[] => logs.flatMap((l) => l.queries.map((q) => JSON.stringify(q))).sort();
+    const parts = (count: number, modes: Partial<Record<number, Mode>> = {}, played = playedWith(0)) => {
+      const logs: Log[] = [];
+      const worker = (): RescoreWorker => {
+        const log = logOf();
+        logs.push(log);
+        return batch1(log, modes[logs.length - 1])();
+      };
+      return { logs, ended: rescoreAttempt({ ...bare, dir: out, processes: count, worker, played, clock: () => 7 }) };
+    };
+    for (const count of [1, 2, 3]) {
+      const { logs, ended } = parts(count);
+      expect(await ended).toEqual(alone);
+      expect(logs).toHaveLength(count);
+      expect(logs.every((l) => l.started === 1 && l.closed === 1 && l.queries.length >= Math.floor(alone.sampled / count))).toBe(true);
+      expect(sent(logs)).toEqual(sent([whole]));
+    }
+    // More workers than decisions: no worker without one.
+    const many = parts(alone.sampled + 5);
+    expect(await many.ended).toEqual(alone);
+    expect(many.logs).toHaveLength(alone.sampled);
+    // One decision played with other probabilities, or with none, fails the whole whichever part it falls to; another action is counted from every part.
+    const bound = loadRescoreBound().bound_ppm;
+    for (const part of [0, 1, 2]) {
+      const one = (change: (prior: number[]) => number[] | undefined): RescoreInput["played"] => (decisions) => {
+        const at = decisions.findIndex(({ query }, i) => i % 3 === part && query.candidates.length > 1);
+        expect(at).toBeGreaterThanOrEqual(0);
+        return new Map(decisions.flatMap(({ key, query }, i) => {
+          const prior = i === at ? change(priorOf(query)) : priorOf(query);
+          return prior === undefined ? [] : [[key, prior] as const];
+        }));
+      };
+      const moved = one(([a, b, ...rest]) => [(a as number) + bound + 1, (b as number) - bound - 1, ...rest]);
+      const far = (await parts(3, {}, moved).ended.catch((e: unknown) => e)) as NativeRescoreError;
+      expect(far.message).toMatch(/more than the reviewed bound/);
+      expect(far.seen).toMatchObject({ sampled: alone.sampled, max_prior_diff_ppm: bound + 1 });
+      await expect(parts(3, {}, one(() => undefined)).ended).rejects.toThrow(/has no played priors/);
+      const flipped = parts(3, { [part]: "flip" });
+      expect((await flipped.ended).differing).toBe(flipped.logs[part]?.queries.length);
+      // A worker that cannot start or dies fails the whole with the words one alone has, and every worker is closed.
+      for (const mode of ["start-fails", "ask-fails", "ask-fails-close-fails"] as const) {
+        const dead = parts(3, { [part]: mode });
+        const error = (await dead.ended.catch((e: unknown) => e)) as Error;
+        expect(error).toBeInstanceOf(NativeRescoreError);
+        expect(error.message).toMatch(/^the batch-1 worker could not score the sample \(Policy(Reply|Handshake)Error\)$/);
+        expect(dead.logs.map((l) => l.closed)).toEqual([1, 1, 1]);
+      }
+    }
     // Without a feature set no rows are read, and a temperature reaches the query.
     const log2 = logOf();
     const seen = await rescoreAttempt({ ...bare, temperature_ppm: 500_000, played: playedWith(0, 500_000), worker: batch1(log2), clock: () => 7 });

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -37,6 +37,7 @@ import { nativeWaveRefusals } from "./native-wave-eligible.ts";
 import { type WaveHost, waveBackend } from "./native-wave-host.ts";
 import { processWaveHost } from "./native-wave-process.ts";
 import { ringWaveHost } from "./native-wave-ring.ts";
+import { ReplayPool } from "./native-wave-pool.ts";
 import { runRingHost } from "./native-wave-run-ring.ts";
 import type { WaveSampling } from "./native-wave-request.ts";
 
@@ -311,17 +312,21 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
   // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
   if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number };
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
   const task = unitTaskOf(state);
+  const standingEnded = startPhase("play", "standing");
   const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
   const ledger = task !== undefined || state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
   const standing = task === undefined ? resumeStanding({ ...state, ledger }) : { ...task.standing, ledger };
+  standingEnded();
+  const hostsEnded = startPhase("play", "start_helpers");
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
   const command = (format: string = config.format_id): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format, threads: state.threads });
   const writers = state.writers ?? 2;
+  const checkProcesses = state.check_processes ?? 1;
   const wave = context.native_wave;
   // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
   const computed = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED, ...(wave.unit_threads === undefined ? {} : { total: wave.unit_threads }) });
@@ -360,6 +365,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
             yields: state.parallel_checks === true,
+            ...(checkProcesses === 1 ? {} : { replays: new ReplayPool(checkProcesses, { showdown_commit: engine.commit, backend_commit: backend.backend_commit, commands: Object.fromEntries(commandsOf(config, command)) }) }),
           });
     const sheet = sheetRouteData(config);
     const common = {
@@ -390,6 +396,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       // As many threads build sheet blocks as writers wait for them; a session keeps them for its later generations.
       ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(config, writers, generation) }),
     };
+    hostsEnded();
     const audited = auditedSeat(context.policy_id, context.routed_policy_id);
     // The two checkpoints this process plays with are those of the generation before.
     const pair = { of_generation: generation - 1, preview: context.pair.preview, battle: context.pair.battle };
@@ -410,17 +417,19 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: audited } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
-      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> }, parallel_checks: state.parallel_checks === true }),
+      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> }, parallel_checks: state.parallel_checks === true, check_processes: checkProcesses }),
       ...(shares === undefined ? {} : { shares }),
     });
     shares?.finish();
     return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters), ...(shares === undefined ? {} : { units: shares.reports }) } };
   } finally {
-    try {
-      await (host ?? waveHost)?.close();
-    } finally {
-      await auditPort?.close();
-    }
+    await phasedAsync("play", "close_helpers", async () => {
+      try {
+        await (host ?? waveHost)?.close();
+      } finally {
+        await auditPort?.close();
+      }
+    });
   }
 };
 

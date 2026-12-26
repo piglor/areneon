@@ -350,10 +350,10 @@ describe("play-generation --session", () => {
       );
       return { log, runner };
     };
-    const play = async (flags: string[], generations: number[], runner: unknown, script?: string) => {
+    const play = async (flags: string[], generations: number[], runner: unknown, script?: string, standing: object = {}) => {
       const root = mkdtempSync(join(dir, "lifetime-"));
       const state = join(root, "state.json");
-      writeFileSync(state, "{}");
+      writeFileSync(state, JSON.stringify(standing));
       const printed: string[] = [];
       const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, script, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
       return { code, root, printed };
@@ -366,6 +366,23 @@ describe("play-generation --session", () => {
       expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "play 2 g2", "close"]);
       expect(readFileSync(join(root, "g1", SERVED_WEIGHTS_FILE), "utf8")).toBe(`{"battle":{"id":"${B}","served_weights_digest":"${digest("2")}"},"format":"served-weights/1","preview":{"id":"${A}","served_weights_digest":"${digest("1")}"}}\n`);
       expect(readFileSync(join(root, "g2", SERVED_WEIGHTS_FILE), "utf8")).toContain(digest("3"));
+    }, 120_000);
+
+    it("names the parts of each native generation in the phase log, and a play unit's share is no generation", async () => {
+      const log = join(mkdtempSync(join(dir, "phases-")), "phases.jsonl");
+      vi.stubEnv("ARENEON_PHASE_LOG", log);
+      try {
+        const { runner } = kit();
+        expect((await play([], [1, 2], runner)).code).toBe(0);
+        const phases = readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase);
+        const one = ["setup", "reload", "served_weights", "read_standing", "write_summary", "close_workers", "generation_unnamed", "generation"];
+        expect(phases.filter((phase) => phase !== "start" && phase !== "pool_load")).toEqual([...one, ...one]);
+        writeFileSync(log, "");
+        expect((await play([], [1], runner, undefined, { unit: {} })).code).toBe(0);
+        expect(readFileSync(log, "utf8")).not.toContain('"generation"');
+      } finally {
+        vi.unstubAllEnvs();
+      }
     }, 120_000);
 
     it("starts a service for each generation with --service-lifetime play, as before, and writes no digest", async () => {

@@ -108,6 +108,14 @@ a GPU with 24 GB or more.
   sleep 60; tail -n 5 .tmp/trial/trial-control-small.log
   ```
 
+- [ ] Time one collapse check here, while nothing else runs. The real runs make one after every generation, on one CPU core beside the
+  play; the timed generation had one too, so its seconds include what the check takes from the play:
+
+  ```bash
+  { time OMP_NUM_THREADS=1 .venv/bin/python -m areneon_ml.inspector.checkpoint_health --run-dir .tmp/runs/trial-sheet \
+      --generation 2; } 2>&1 | tee .tmp/trial/collapse-check.txt
+  ```
+
 - [ ] Ask what the real runs would cost here, in each size that is open (768 or 2,304 games, 40 or 120 generations). 12 hours
   for setup, final matches and the campaign are added, which is a guess:
 
@@ -495,8 +503,8 @@ They are too heavy for the PC at home, so they are played here, before the machi
 
 - [ ] For the sheet experiment: `.venv/bin/python -m scripts.sheet_experiment report` says that every match may be played. A run that was
   stopped because its training or its games went wrong ends the comparison of all of them, also when somebody accepted that stop.
-  A collapsed network is such a stop. `CAUSE NOT KNOWN` means that a stop was accepted on another machine: read its cause in the
-  run's stored stops (`results/<run_key>/stops/` in the bucket) and judge it by the table of step 3 before a match is played.
+  A collapsed network is such a stop. `CAUSE NOT KNOWN` means that the file of an accepted stop does not name its cause, as after a
+  pull with an older checkout: read it in the run's stored stops (`results/<run_key>/stops/` in the bucket) and judge it by the table of step 3 before a match is played.
 - [ ] Every run reached generation `GENERATIONS`, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,

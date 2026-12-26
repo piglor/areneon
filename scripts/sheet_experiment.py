@@ -317,16 +317,18 @@ def write(
     return declaration
 
 
-def _not_checked(record: Mapping[str, Any], run: Path, rule: Mapping[str, Any]) -> str | None:
-    """Why the check made by hand does not settle this stop, or None when it does. An output that is there and was not accepted
-    settles nothing, but says why."""
+def _not_checked(
+    record: Mapping[str, Any], run: Path, rule: Mapping[str, Any], accepted: bool
+) -> str | None:
+    """Why the check made by hand does not settle this stop, or None when it does. The output is in the accepted stop; when it was
+    lost on the way to another machine, one made again beside the run is as good. A stop still open is not settled by it."""
     generation = int(record.get("generation", 0))
     path = collapse_check.output_file(run, generation)
     made = record.get("collapse_check") or run_status.read(path)
     if not made:
         return "no output of the check"
     return collapse_check.problem(made, run, generation, rule) or (
-        None if "collapse_check" in record else "the stop is not accepted yet"
+        None if accepted else "the stop is not accepted yet"
     )
 
 
@@ -354,9 +356,11 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
             + (f", stops: {', '.join(found)}" if found else "")
         )
         unsound += [f"{key} ({c})" for c in found if c in declared["stop_rule"]["causes"]]
-        for record in records:
+        for at, record in enumerate(records):
             if record.get("cause") == start_run.UNCHECKED:
-                why = _not_checked(record, runs / key, declared["collapse_rule"])
+                why = _not_checked(
+                    record, runs / key, declared["collapse_rule"], accepted=at < len(stops)
+                )
                 unchecked += [] if why is None else [f"{key} ({why})"]
         if any("cause" not in record for record in records):
             unknown.append(key)
@@ -370,7 +374,7 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
         )
     elif unknown:
         lines.append(
-            f"CAUSE NOT KNOWN: {', '.join(unknown)}. A stop was accepted on another machine: read its cause in the run's stored stops, and play no match before."
+            f"CAUSE NOT KNOWN: {', '.join(unknown)}. The file of an accepted stop does not name it: read it in the run's stored stops, and play no match before."
         )
     elif run_status.newest(runs / first) < alone:
         lines.append(f"Start no other run before {first} has reached generation {alone}.")

@@ -60,8 +60,12 @@ COLLAPSE_RULE = _load_collapse_rule()
 
 FORMAT = "learning-rate-pilot/3"
 DECLARATION = "config/experiments/learning-rate-pilot.json"
-#: The GPUs the pilot may be told to run on, each with the settings of its native play. Runs that are compared need the same.
-PROFILES = {"L4": st.NATIVE_PROFILE, "A100": "config/native-play/colab-a100-v1.json"}
+#: The GPUs the pilot may be told to run on, each with the settings of its native play. Runs that are compared need the same,
+#: so the L4 keeps the file the pilot was played with, whatever a new run takes.
+PROFILES = {
+    "L4": "config/native-play/colab-l4-v3.json",
+    "A100": "config/native-play/colab-a100-v1.json",
+}
 FILES = ".tmp/learning-rate-pilot"
 RUN_KEY = "rate-pilot"
 SEEDED = ("init_preview", "init_battle", "learner")
@@ -153,7 +157,7 @@ class Stage:
     #: are compared need the same number.
     micro_batch: int = st.LEARNER_MICRO_BATCH
     #: The settings of the native play, made for this machine's GPU.
-    profile: str = st.NATIVE_PROFILE
+    profile: str = PROFILES["L4"]
 
     def folder(self, run: Run) -> Path:
         """Where a run plays. Its name depends on everything that changes the networks, so that networks made with other
@@ -349,6 +353,7 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
         "alarms": [
             f"{role}: {a['check']}" for role in sorted(roles) for a in roles[role]["alarms"]
         ],
+        "rescore": st.rescore_figures(run_dir / "native" / f"g{generation:06d}.json"),
     } | {
         f"{role}_{name}": value
         for role in ("preview", "battle")
@@ -967,6 +972,8 @@ def block(
         "generations": [[row[name] for name in COLUMNS] for row in rows],
         # Those that did not end the run too: the experiment's own rule is set from these numbers.
         "alarms": {str(row["generation"]): row["alarms"] for row in rows if row["alarms"]},
+        # Nothing for a row that an earlier commit stored.
+        "rescore": {str(row["generation"]): row.get("rescore") for row in rows},
         "micro_batch": None if stage.cpu else stage.micro_batch,
         "native_profile": Path(stage.profile).stem,
         "memory_check": [] if smoke is None else smoke.memory(run.variant),
