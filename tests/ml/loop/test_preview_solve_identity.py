@@ -24,8 +24,8 @@ EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
 # Vectors shared with packages/showdown-bridge/test/preview-solve-config.test.ts, computed with
 # hashlib over the sorted-key compact JSON of these inputs.
-CONFIG_HASH = "c1e3aa77aed00f02a0c4bcac2ed792b53abea4db55fac690f65fa3df0bd8ba4a"
-IDENTITY_HASH = "c7992def712bac388b8126223fcb470fa9ebd45e5536aa13c7938a5e77d73875"
+CONFIG_HASH = "4dba0a82b22fd0a3b5e1cac9bf9c0c7623c6aba0a16f193fca71653d9df4350d"
+IDENTITY_HASH = "36001348ce78123e6bce42f82917c66847bb2230a31b0808b5260ca2dc68edb3"
 # The policy-id vectors take a solver identity as an opaque string and keep the one
 # they were computed with.
 ID_VECTOR_SOLVE = "89ae2b2359f6d1d272b03efc8d7959f9c0a2135d87ae4eefb48270b519caf932"

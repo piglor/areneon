@@ -1,7 +1,7 @@
 {
  "engine_data_sha256": "34e8b77bd3c16728781d81845dee38612ee62d2edec18b612d47747729e9ae31",
  "reducer_view_data_sha256": "445564f232265f4df83bb3260570f6d08b67ff7d16e2d32d1de34d5af3c7bbd4",
- "encoder_format": 4,
+ "encoder_format": 5,
  "config": {
   "volatile_buckets": 4,
   "condition_buckets": 4,
@@ -11,6 +11,6 @@
   "stat_scale": 500.0,
   "turn_scale": 100.0
  },
- "encoder_version": "enc4:2e31dd65d138588c553d5d42d831d547af48d249d16e9ca673a4b9fde38fe3d4",
+ "encoder_version": "enc5:3cef6ee9b91330249f2882bfb0f01422853734069d0b93e99d38b9a0d73a36c0",
  "attribute_digest": "321a43fb33c6831de599cbbdbf18a94e3fec19c80d2dea620ffd56e163882bc2"
 }

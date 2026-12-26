@@ -369,7 +369,7 @@ def test_an_unsupported_gender_is_refused() -> None:
 def test_the_encoder_version_carries_the_table_hash_and_every_feature_choice() -> None:
     version = encoder().version
     assert version == encoder_version(game(), TINY_ENCODER)
-    assert version.startswith("enc4:")
+    assert version.startswith("enc5:")
     assert len(version) < 128
     assert encoder_version(game(), replace(TINY_ENCODER, volatile_buckets=5)) != version
     assert encoder_version(game(), replace(TINY_ENCODER, max_moves=3)) != encoder_version(
@@ -435,7 +435,7 @@ def test_the_observation_kind_must_match_the_request_and_the_candidates() -> Non
 
 # The golden values: they pin the encoder's semantics. If one fails, the features changed: bump
 # ENCODER_FORMAT (and review the diff) if that was meant, then re-pin both.
-GOLDEN_VERSION = "enc4:2e31dd65d138588c553d5d42d831d547af48d249d16e9ca673a4b9fde38fe3d4"
+GOLDEN_VERSION = "enc5:3cef6ee9b91330249f2882bfb0f01422853734069d0b93e99d38b9a0d73a36c0"
 GOLDEN_TENSORS = "82bee563f834dfb8d17054a349548bd6f0772f6de7e83a2e1d4e12a0741f289f"
 GOLDEN_BOOSTED = "2542aa036be93254ab1854e29c0757e3dc2fda965a611ba336ceeaa96263933c"
 

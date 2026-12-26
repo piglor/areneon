@@ -24,7 +24,7 @@ const scratch = mkdtempSync(join(tmpdir(), "belief-features-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
-// Re-pinned for the held facts: a set keeps its item once it is used up, and what a Pokemon copied or was handed is none of it (belief/7; belief/8 moved the format string alone; the builder is
+// Re-pinned for the held facts: a set keeps its item once it is used up, and what a Pokemon copied or was handed is none of it (belief/7; belief/8 left these blocks as they are; the builder is
 // unchanged). Before that for hidden formes: a slot shown as Greninja may be the hidden Greninja-Bond (the engine's shown-species table); the belief identity moved
 // with it, so OPPONENT_SHEET_FORMAT does not. Before that, re-pinned for the mixture-r-v1 closed-sheet prior (the values follow the prior; the builder is unchanged). Earlier for M-D: the reader now takes the active regulation's volatile-copy table, so a Baton Pass or Shed Tail switch is read, not flagged.
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */

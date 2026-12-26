@@ -5,17 +5,17 @@
   "feature_set_hashes": {
     "probe-damage/1": "1133852f9c02650f8923ea3974c6dd6b53bbf88d3fda6ebd252a93c47ef5fcda",
     "probe-damage/2": "e8a155c3eeee75e9c4724d54edcbee2b462f26858b583eb531aead9cd7d91eba",
-    "probe-damage-belief/1": "536418657f0693e6022813bf4da62dc30149ac268e0edb60a5828d5cd7ebc3a5",
-    "probe-outcome/1": "5d51b0141152b415336ae71eccfb757d2942be77671ecc41a46da3168191ea65"
+    "probe-damage-belief/1": "b7ccbe275b1bebd54e79bb6a3dea680c0be5fcf0e42a97a4d21c88353c3fe1fe",
+    "probe-outcome/1": "9033362aca67bb7bacb3a4dda3af753ac7fd79296d98f472a31c9d740bef712e"
   },
   "opponent_identities": {
     "v1": "384478b8b62c93921079d045fc03809da2858e8b7fd5e3bfc18dabde0ffbdef5",
-    "v2": "b62c4693d0e1ff89d9a02531a498daaa6ff3aab86c4dbb8ddde29dab12ca9948",
+    "v2": "49c11d8725c1029ef385cc338e5dad7bc54ec9bb8fb660ac4e3b08a64573780e",
     "v3": "048e8fa552908ce8dbf3beabc663d9702df3328d81be4e20c81512217b5138d5",
     "v4": "d48566f5d6785369af9ac8ce9346f7c60665d953b7629873ecdb9a6c71683823",
-    "v5": "a017c6f163839fbd09c61146bedf516e7706e0f3b4d2b787c14988bd32f406c5",
-    "v6": "5e8360a25ee49674a76801a1724d2edfef9659b95a6d28b58054f2bd82afa385",
-    "v7": "e4b34c4c6cbc0103ec875a7345aba585a32eea4a5a23df4a43c87c896802b9c5"
+    "v5": "eb24ba19978f2c43f44c4e230fb1754b716c511e2ea2bd865381da3f0c660b54",
+    "v6": "61282fad7c19a5ae7a95ad6aeb69524526e8a94a47ed38bb05d4f2de8ab47cb2",
+    "v7": "f9d0def14d6038b66812ce84673ff31293dccf128cdde8807634d066e947089f"
   },
   "records": [
     {
@@ -46,13 +46,13 @@
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b07.json",
       "seat": "p1",
       "feature_set": "probe-damage-belief/1",
-      "feature_set_hash": "536418657f0693e6022813bf4da62dc30149ac268e0edb60a5828d5cd7ebc3a5",
+      "feature_set_hash": "b7ccbe275b1bebd54e79bb6a3dea680c0be5fcf0e42a97a4d21c88353c3fe1fe",
       "decisions": 14,
       "queries": 1216,
       "breakers_into_screens": 0,
       "queries_sha256": "3b5ad105bb238a901830831c6abcc7390d8bf1b522513e0c013a2d089f81eac0",
       "answers_sha256": "b24d828fc30bc17afec3a0d7ce9d909c8756ddcd497131cac7697e088fe94f67",
-      "features_sha256": "439e63d688bbc879dfe1796d05a0ca3a5725e2535ab6192239ad7b5a46ce0a4b"
+      "features_sha256": "b3597888013344ae7b1a6ffaa93f3354dedaed3098639cb84bd8b9367347282f"
     },
     {
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b07.json",
@@ -82,13 +82,13 @@
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b07.json",
       "seat": "p2",
       "feature_set": "probe-damage-belief/1",
-      "feature_set_hash": "536418657f0693e6022813bf4da62dc30149ac268e0edb60a5828d5cd7ebc3a5",
+      "feature_set_hash": "b7ccbe275b1bebd54e79bb6a3dea680c0be5fcf0e42a97a4d21c88353c3fe1fe",
       "decisions": 14,
       "queries": 1168,
       "breakers_into_screens": 0,
       "queries_sha256": "ee6820a48b6609caf95dd8fcef8f945049ee6fbe91f176c12f1ef89abfd1a429",
       "answers_sha256": "192ab4bc1b200956ef31d7263efc3250fcfc5eac2bab19f1b98140dff293126d",
-      "features_sha256": "3fa98b7ce75a226871a66b093f7af332c94cd4ce6b07f349cc55f2dfcebdabe4"
+      "features_sha256": "41cb01a573790b08077048e834f736d0f340530dafd7c37e2e39303124c4f1d8"
     },
     {
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b102.json",
@@ -118,13 +118,13 @@
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b102.json",
       "seat": "p1",
       "feature_set": "probe-damage-belief/1",
-      "feature_set_hash": "536418657f0693e6022813bf4da62dc30149ac268e0edb60a5828d5cd7ebc3a5",
+      "feature_set_hash": "b7ccbe275b1bebd54e79bb6a3dea680c0be5fcf0e42a97a4d21c88353c3fe1fe",
       "decisions": 21,
       "queries": 1936,
       "breakers_into_screens": 1,
       "queries_sha256": "0b102cc1f674f7e4c1dd44e1bcc34d2dbf63cb73dbd4181fdba873359fb27a18",
       "answers_sha256": "678124c4cf5feae957b0e23ebf051a375c6360ac283e006eb77a030866be6285",
-      "features_sha256": "a76eceb10d642776a64c8ae941527886de6959080412654f5ad609f4694b7c26"
+      "features_sha256": "961e12d22949a06f2868e074311d86cea1837598619c81e3b09739b2220e1baf"
     },
     {
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b102.json",
@@ -154,13 +154,13 @@
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b102.json",
       "seat": "p2",
       "feature_set": "probe-damage-belief/1",
-      "feature_set_hash": "536418657f0693e6022813bf4da62dc30149ac268e0edb60a5828d5cd7ebc3a5",
+      "feature_set_hash": "b7ccbe275b1bebd54e79bb6a3dea680c0be5fcf0e42a97a4d21c88353c3fe1fe",
       "decisions": 21,
       "queries": 1759,
       "breakers_into_screens": 0,
       "queries_sha256": "f93ea086cb8d4f8dea69a08520a958940a991814b804e59ad9a2aaf669dad7bc",
       "answers_sha256": "0047091f67afc8f0b83cb114bbd51e077938d2939604474661d3e604b4671d37",
-      "features_sha256": "92396d93b4714cd376cbf66fb69180beb8659478959b7ee012b5a2298c2c1381"
+      "features_sha256": "f4652d821af037e5bed39400d0de5767b0e90d66c2fc01919a819099fe88b3f5"
     },
     {
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b62.json",
@@ -190,13 +190,13 @@
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b62.json",
       "seat": "p1",
       "feature_set": "probe-damage-belief/1",
-      "feature_set_hash": "536418657f0693e6022813bf4da62dc30149ac268e0edb60a5828d5cd7ebc3a5",
+      "feature_set_hash": "b7ccbe275b1bebd54e79bb6a3dea680c0be5fcf0e42a97a4d21c88353c3fe1fe",
       "decisions": 22,
       "queries": 1299,
       "breakers_into_screens": 126,
       "queries_sha256": "ac19d1ae39c7bbd7b31991ca6a34b895803df35d9e841635134b60b44e4b53c6",
       "answers_sha256": "9a995b537833f31f253528d1b072418abffaa9f2049d7ec07b0a83f96e7bdfc2",
-      "features_sha256": "f7b214f8f65dc4ddb806a415e45e9bdeee9ccc16630779f392dcb26c44cbc477"
+      "features_sha256": "552727e32aa79d2b8da5948917cd6ac75748924b6928279179cef3baa67e3c6e"
     },
     {
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b62.json",
@@ -226,13 +226,13 @@
       "file": "fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/b62.json",
       "seat": "p2",
       "feature_set": "probe-damage-belief/1",
-      "feature_set_hash": "536418657f0693e6022813bf4da62dc30149ac268e0edb60a5828d5cd7ebc3a5",
+      "feature_set_hash": "b7ccbe275b1bebd54e79bb6a3dea680c0be5fcf0e42a97a4d21c88353c3fe1fe",
       "decisions": 26,
       "queries": 2192,
       "breakers_into_screens": 0,
       "queries_sha256": "de045d4965ce036bf39d5c2a1d46fee7e1b4048bcbfad1cc2fabbb22e664fbec",
       "answers_sha256": "dc66cf81b7e2fe1e8b9dd935c64d415e086652f9ee37922d9a6414545abc43f4",
-      "features_sha256": "1c9211dd21bb78f17093c321c2daf8a1ed26fe9f72bee7373fdac77948b10271"
+      "features_sha256": "9e8c526a4bf12c234d8d451ed333deb8e78a7d1e931c42c10f51f7ceff42f6b5"
     }
   ],
   "opponent_games": [

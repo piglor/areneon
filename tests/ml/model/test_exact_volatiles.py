@@ -438,7 +438,7 @@ def test_the_checkpoint_is_format_two_and_loads_only_under_the_option() -> None:
 
 # -- golden values -----------------------------------------------------------------------
 # Pinned like the encoder's: if one fails, the features changed. Review the diff, then re-pin.
-GOLDEN_VERSION = "enc4:45b24864ac8c7fbb38329de5295efb89211c673fd0da504612815095ed714c39"
+GOLDEN_VERSION = "enc5:c588ffd57673b5fb68e28c4e80f514519a54e3ef543b4c35c78bc637e62734f8"
 GOLDEN_BATTLE = "5bf376947b1a07b7cb3260d5531fcad720aa876356c6d1361355a1ab3014e659"
 GOLDEN_PLAYED = "cf869e74924e7c11969b982341dec73de48cc1c2691f9422fdf070b6e4a81491"
 

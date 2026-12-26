@@ -35,10 +35,10 @@ const inputs: SearchIdentityInputs = {
 };
 // Computed with Python (areneon_ml.loop.records), outside the TS code. Hidden formes moved the config hashes and identities (the v2 configs name the
 // belief identity with its shown-species part) and the identity once more with WORLD_BUILDER_FORMAT 3.
-const CONFIG_HASH = "e5a7f7e28c068b4ad6e058b66b81a237515ac8fd7f54d00a729037c280cd659b";
+const CONFIG_HASH = "e66597ae12fc3798f00b9b1c3150a15ad88214fc768f488a82b480514b2bb9d7";
 // Moved by #248's format bumps (WORLD_BUILDER_FORMAT 1 -> 2, world-facts/2 -> 3) and by #1282 (world-facts/3 -> 4); recomputed with Python hashlib over the
 // canonical JSON, sort_keys, separators (",", ":"), of the 13 inputs below with search_config_hash = CONFIG_HASH (world-facts/3 still gives 3508d46a...). #1287 moved it again with LEAF_FORMAT 2 (leaf_format 1 gave 17e58d7c...). The policy-id vectors below take a search hash as an opaque string, so they keep edd348bd....
-const SEARCH_HASH = "fcdfad0ebdd3ed781bcc47a23dcb2dfc9109bff044975b604bf4451bc03d91f6";
+const SEARCH_HASH = "171e9fecdb60f57e74ae82818b46031f974e312e8e62cfddb994f865767db55d";
 const ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9";
 
 describe("the committed SearchConfig", () => {
@@ -76,8 +76,8 @@ describe("the committed SearchConfig", () => {
 
 // The label search config of the search distillation (ADR-026 erratum E2 decision 2, SD-b). Hashes computed with Python hashlib over the canonical
 // JSON (sort_keys, separators (",", ":")) of the file and, for the identity, of the same 13 inputs as above with search_config_hash = LABEL_CONFIG_HASH.
-const LABEL_CONFIG_HASH = "1c12b89dfdc0eee07fdd27ec2f8f6feecb27de4055f63e4a03dda338a1f7c903";
-const LABEL_SEARCH_HASH = "f48ea477a0dc701a765fbfd57f56ff47bf64a1e5c70327d33e256e33b942efe9";
+const LABEL_CONFIG_HASH = "5377c7489333aab0d985a7faeac448108fa90ade6f5bcc93ebfe51ff9718732e";
+const LABEL_SEARCH_HASH = "d0818ed0d42baddc20cfa34a861a20a6e339fc776c461436ec4788f26087f533";
 
 describe("the label search config", () => {
   const label = loadSearchConfig(FORMAT, "rerank-1-label.v3.a2eddd7d");

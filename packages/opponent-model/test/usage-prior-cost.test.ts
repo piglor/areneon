@@ -20,10 +20,10 @@ const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", rea
  * first, a Mega form's ability that a reflected move showed now counts as shown (belief/6 read it from the `-ability` line alone). belief/8 (held-facts/2) moved all four by the format string alone.
  */
 const CASES: readonly (readonly [string, "p1" | "p2", number, string])[] = [
-  ["random/b00", "p1", 18, "0686a2b823bb44f8a4baa740fc171e7b828a02f4990cbc96bfb5282df5198062"],
-  ["baton-pass-volatiles", "p2", 14, "5c2ac39a86497058fc8da6b96893845ff4ab969c22cf3c7d1281bedfda8d1552"],
-  ["transform", "p2", 23, "2f0cdd83366bfc96f2e2e17fcf877202185fb7e43a544cc6526d58ab65a8062d"],
-  ["revival", "p1", 18, "45216e50c2e671929eec862cfd95970b9f4112696bef8118f3d6711d080e7b3a"],
+  ["random/b00", "p1", 18, "8bde3d0e3199319b47760f491d69e07105b05c5820a40686b756d249d955c290"],
+  ["baton-pass-volatiles", "p2", 14, "ce44f93a0e1d061dc91cece11d960a90ce3e63a6c54b33e31f7dd5e100124a2c"],
+  ["transform", "p2", 23, "cc2a7af4c943888613eca990332ac8c52471e8dfd9148647a7fef07b57cc33d8"],
+  ["revival", "p1", 18, "b779ba0e5ded392e6e731c0082aaf515341bbf6ddecbebd28c44d5239b29ba57"],
 ];
 
 describe("the belief under the usage prior on its slowest committed requests", () => {
