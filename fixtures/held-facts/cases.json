@@ -2777,6 +2777,45 @@
    ]
   },
   {
+   "id": "called-charge-after-another-called-move",
+   "says": "Magic Bounce calls another move between the called charge and its forbidden second turn: the charge is still no own move.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|move|p2a: Snorlax|Meteor Beam||[from] move: Copycat|[still]",
+      "|-prepare|p2a: Snorlax|Meteor Beam",
+      "|move|p1a: Persian|Screech|p2a: Snorlax",
+      "|move|p2a: Snorlax|Screech|p1a: Persian|[from] ability: Magic Bounce",
+      "|upkeep",
+      "|turn|2",
+      "|move|p2a: Snorlax|Meteor Beam||[still]",
+      "|-fail|p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "magicbounce",
+       "own_ability": "magicbounce",
+       "own_moves": [
+        "copycat"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "own-charge",
    "says": "A chosen charge is an own move.",
    "player": "p1",
