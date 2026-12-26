@@ -1021,11 +1021,11 @@
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/fling-p1.json",
-          "sha256": "ad1307df035af4bf9ebd73afeaace3a8ef40424ff7f15101291d2dd60c7a96d6"
+          "sha256": "df0b7fef53bfa52d1b31ba53e2c6a0a11a19efc7b3b057d6011eb1e3e099fce4"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/fling-p2.json",
-          "sha256": "141e605fcf73bba3fac52c276f522a7a583f760329393245e8cfc8be697810e5"
+          "sha256": "b8fb38fca500d7216415920ddc84da4478fb849cda9e5d84d2dc30fcb64e91d9"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/illusion-p1.json",
@@ -1033,7 +1033,7 @@
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/illusion-p2.json",
-          "sha256": "09a64c2ca357245fa0238e9a6fe6268f784d07729e3b13ef143c5b504640c513"
+          "sha256": "c643355bed9588ddf3dbc13daf9d0f25265dbbdba6c645a3017231bac3ddd06d"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/p1.json",
@@ -1045,19 +1045,19 @@
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b00-p1.json",
-          "sha256": "9d1e94162ab3db48d778a87046996b042ab409b46ab7859cfeda4c1122e1320b"
+          "sha256": "29d11413a42b3f4f4f5ff3326798e6de9ba30b18d5ea33516e477d9a8a4c14fd"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b00-p2.json",
-          "sha256": "5796df3a31d7ce1cc491b3e459660104452ece6fa19cb4745bac56c5fbb497cf"
+          "sha256": "ff7af01784cc210e082052432522d3e80c2249e88bf237e910b124eb7292bd70"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b01-p1.json",
-          "sha256": "55dbc387536a58605a3877c47dd9cdf6753adacd1b19c904566472aee1651625"
+          "sha256": "60745a6cbb215a7470170cd422b0e545648b01e101829718b85184d1152a395b"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b01-p2.json",
-          "sha256": "647fd118dcb72cd73e3b8bc0f317962e316eed986ce128978939c3d8038e6e0b"
+          "sha256": "b1b2b45a5f706eb3056f01948f8c7c4ba0331d6c0debec8b3d695038d7aef7a4"
         }
       ],
       "kind": "golden-reduced",
@@ -1085,11 +1085,11 @@
     }
   ],
   "crate_trees": {
-    "areneon-observe": "8c7a83263b3ed5d889ada7302ebe183809924783",
-    "areneon-observe-core": "f2efe072c840bea6c490694782c36dbdd15db354"
+    "areneon-observe": "cc08de32844fc9a256e8fe95131423c099c9caab",
+    "areneon-observe-core": "86c377674ef213dfc8c5aa92c8eb6705375f8357"
   },
   "encoder_versions": {
-    "harness-default": "enc3:184ccad77493d7927f7e726f5017f809fe1486c921a257e9ee7b301d1137190f"
+    "harness-default": "enc4:2e31dd65d138588c553d5d42d831d547af48d249d16e9ca673a4b9fde38fe3d4"
   },
   "feature_sets": [
     "probe-damage/1",

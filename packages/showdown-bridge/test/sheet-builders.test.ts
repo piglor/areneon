@@ -2,7 +2,7 @@
 // open-regime and closed-regime invariance with negative controls, A1/A2 equality, the type rule and a source scan.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { interpretChannel, type PublicState } from "@areneon/public-state";
+import { interpretChannel, type PublicState, setFactsSide } from "@areneon/public-state";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { SheetBuilder } from "../src/belief-features.ts";
 import { createRevealedOnlyBuilder } from "../src/sheet-sources.ts";
@@ -59,6 +59,8 @@ function requestPrefixes(file: RandomBattleFile, player: "p1" | "p2", regime: "o
 const open = loadOpenSheetCorpus();
 const closed = loadRandomCorpus().slice(0, 6);
 /** The reader's state at the end of a channel prefix. */
+/** The opponent's half of a prefix with what is known of its sets, as the builders of the closed regime are given it. */
+const foeAt = (player: "p1" | "p2", lines: readonly string[]) => setFactsSide(player, lines, stateAt(player, lines).opponent);
 function stateAt(player: "p1" | "p2", lines: readonly string[]): PublicState {
   const frames = interpretChannel(player, [...lines]).frames;
   return (frames[frames.length - 1] as { state: PublicState }).state;
@@ -192,7 +194,7 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
         const truth = battle.teams[other(player)];
         for (const channel of requestPrefixes(battle, player, "closed")) {
           const state = stateAt(channel.player, channel.lines);
-          const block = readOpponentSheet(revealedOnlySheet(state.opponent));
+          const block = readOpponentSheet(revealedOnlySheet(setFactsSide(channel.player, channel.lines, state.opponent)));
           expect(block.source).toEqual({ kind: "revealed-only", hash: REVEALED_ONLY_HASH });
           expect(block.slots).toHaveLength(state.opponent.roster.length);
           for (const [slotIndex, slot] of block.slots.entries()) {
@@ -231,7 +233,7 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
     const mine = { ...spec.channels.p1 };
     const theirs = { ...spec.channels.p1, lines: record.channels.p1 };
     const blockAt = (lines: readonly string[], n: number): string => {
-      return JSON.stringify(revealedOnlySheet(stateAt("p1", lines.slice(0, n)).opponent));
+      return JSON.stringify(revealedOnlySheet(foeAt("p1", lines.slice(0, n))));
     };
     let compared = 0;
     mine.lines.forEach((line, i) => {
@@ -241,7 +243,7 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
     });
     expect(compared).toBeGreaterThan(0);
     // A builder handed a real opponent field that the channel does not show gives another block.
-    const real = stateAt("p1", mine.lines.slice(0, mine.lines.findIndex((l) => l.startsWith("|request|")) + 1)).opponent;
+    const real = foeAt("p1", mine.lines.slice(0, mine.lines.findIndex((l) => l.startsWith("|request|")) + 1));
     const peeked = structuredClone(real);
     (peeked.roster[0] as { ability: string | null }).ability = toId((spec.teams.p2[0] as { ability: string }).ability);
     expect(JSON.stringify(revealedOnlySheet(peeked))).not.toBe(JSON.stringify(revealedOnlySheet(real)));
@@ -253,7 +255,7 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
       decisions: { seat: "p1" | "p2"; a1: { stream: number; length: number }; a2: { stream: number; length: number } }[];
     };
     const block = (lines: string[], seat: "p1" | "p2"): string => {
-      return JSON.stringify(revealedOnlySheet(stateAt(seat, lines).opponent));
+      return JSON.stringify(revealedOnlySheet(foeAt(seat, lines)));
     };
     expect(pairs.decisions.length).toBeGreaterThan(10);
     for (const d of pairs.decisions) {
@@ -265,14 +267,14 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
 
   it("builds from what the reader shows: a partial move list stays unknown, four revealed moves are revealed", () => {
     const base = { name: null, base_species: "x", species: null, volatiles: [] as string[], item_known: false, item: null, item_received: false, mega: false, mega_stone: null, ability: null, ability_received: false, moves_revealed: [] as string[] };
-    const sheet = revealedOnlySheet({ roster: [{ ...base, moves_revealed: ["a", "b", "c"] }, { ...base, moves_revealed: ["d", "c", "b", "a"], item_known: true, item: "ix", ability: "ab" }, { ...base, volatiles: ["transform"], moves_revealed: ["a", "b", "c", "d"] }, { ...base, mega: true, mega_stone: "stone" }] as never });
+    const sheet = revealedOnlySheet({ roster: [{ ...base, moves_revealed: ["a", "b", "c"] }, { ...base, moves_revealed: ["d", "c", "b", "a"], item_known: true, item: "ix", ability: "ab" }, { ...base, volatiles: ["transform"], moves_revealed: ["a", "b"] }, { ...base, mega: true, mega_stone: "stone" }] as never });
     expect(sheet.slots[0]?.moves.source).toBe("unknown");
     expect(sheet.slots[1]?.moves.entries.map((e) => e.id)).toEqual(["a", "b", "c", "d"]);
     expect(sheet.slots[1]?.item.entries[0]?.id).toBe("ix");
     expect(sheet.slots[2]?.moves.source).toBe("unknown");
     expect(sheet.slots[3]?.item.entries[0]?.id).toBe("stone");
-    // a fifth shown move (Struggle's) makes the list longer than four: unknown
-    expect(revealedOnlySheet({ roster: [{ ...base, moves_revealed: ["a", "b", "c", "d", "struggle"] }] as never }).slots[0]?.moves.source).toBe("unknown");
+    // more than four moves are no set's: unknown
+    expect(revealedOnlySheet({ roster: [{ ...base, moves_revealed: ["a", "b", "c", "d", "e"] }] as never }).slots[0]?.moves.source).toBe("unknown");
     // a Mega-Evolved Pokemon's ability is the Mega forme's: unknown unless the set's own ability was shown before the evolution
     const evolved = { ...base, mega: true, mega_stone: "stone", ability: "megaab" };
     expect(revealedOnlySheet({ roster: [evolved] as never }).slots[0]?.ability.source).toBe("unknown");
@@ -283,6 +285,37 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
     expect(revealedOnlySheet({ roster: [{ ...base, ability: "ab" }] as never }).slots[0]?.ability.entries[0]?.id).toBe("ab");
     // an empty roster is a block with no slot (the schema, not this builder, says six)
     expect(revealedOnlySheet({ roster: [] }).slots).toEqual([]);
+  });
+});
+
+describe("revealedOnlySheet states only what is the set's", () => {
+  const HEADER = ["|gametype|doubles", "|player|p1|A|", "|player|p2|B|", "|clearpoke", "|poke|p2|Snorlax, L50, M|"];
+  const SNORLAX = "|switch|p2a: Snorlax|Snorlax, L50, M|100/100";
+  const used = (move: string) => `|move|p2a: Snorlax|${move}|p1a: Persian`;
+  const after = (...lines: string[]) => revealedOnlySheet(foeAt("p1", [...HEADER, SNORLAX, ...lines])).slots[0];
+
+  it("Struggle is never one of four moves", () => {
+    const three = ["Body Slam", "Crunch", "Rest"].map(used);
+    expect(after(...three, used("Struggle"))?.moves.source).toBe("unknown");
+    expect(after(...three, used("Struggle"), used("Protect"))?.moves.entries.map((e) => e.id)).toEqual(["bodyslam", "crunch", "protect", "rest"]);
+  });
+
+  it("copied moves stay out after the copy has fainted", () => {
+    expect(after("|-transform|p2a: Snorlax|p1a: Persian", ...["Body Slam", "Crunch", "Rest", "Protect"].map(used), "|faint|p2a: Snorlax")?.moves.source).toBe("unknown");
+  });
+
+  it("an item stays the set's once it is used up, and a received one is not", () => {
+    expect(after("|-enditem|p2a: Snorlax|Sitrus Berry|[eat]")?.item.entries).toEqual([{ id: "sitrusberry", ppm: 1_000_000 }]);
+    expect(after("|-item|p2a: Snorlax|Leftovers|[from] move: Trick")?.item.source).toBe("unknown");
+  });
+
+  it("an ability that was handed over is none of the set's, and the one it replaced is", () => {
+    expect(after("|-activate|p1a: Persian|ability: Mummy|p2a: Snorlax|[ability] Thick Fat")?.ability.entries[0]?.id).toBe("thickfat");
+    expect(after("|-ability|p2a: Snorlax|Limber|[from] ability: Trace|[of] p1a: Persian")?.ability.source).toBe("unknown");
+  });
+
+  it("refuses a half that does not say what the sets hold", () => {
+    expect(() => revealedOnlySheet(stateAt("p1", [...HEADER, SNORLAX]).opponent)).toThrow(TypeError);
   });
 });
 
@@ -300,7 +333,7 @@ describe("revealedOnlySheet fails closed", () => {
         const run = interpretChannel("p1", [...channel.lines]);
         const state = (run.frames[run.frames.length - 1] as { state: PublicState }).state;
         if (run.flags.length > 0 || state.opponent.roster.some((m) => m.phantom === true)) continue;
-        expect(revealedOnlySheet(state.opponent, run.flags).slots).toHaveLength(state.opponent.roster.length);
+        expect(revealedOnlySheet(setFactsSide("p1", channel.lines, state.opponent), run.flags).slots).toHaveLength(state.opponent.roster.length);
       }
     }
   });
@@ -397,7 +430,7 @@ describe("engineSheetHashOf and sheetWithBrought", () => {
 
 describe("createRevealedOnlyBuilder and a Mega Evolution", () => {
   const mon = (change: object) => ({ name: null, base_species: "x", species: null, volatiles: [], item_known: false, item: null, item_received: false, mega: false, mega_stone: null, ability: null, ability_received: false, moves_revealed: [], ...change });
-  const input = (roster: object[]) => ({ request: {} as never, team: [], state: { opponent: { roster } } as never, flags: [] });
+  const input = (roster: object[]) => ({ request: {} as never, team: [], state: { opponent: { roster } } as never, believed: { roster } as never, flags: [] });
   const ability = (b: SheetBuilder, roster: object[]) => b.build(input(roster)).slots[0]?.ability;
 
   it("keeps the set's ability shown before the evolution and leaves a Mega forme's own ability unknown", () => {
@@ -408,9 +441,9 @@ describe("createRevealedOnlyBuilder and a Mega Evolution", () => {
     expect(ability(hidden, [mon({})])?.source).toBe("unknown");
     expect(ability(hidden, [mon({ ability: "megaab", mega: true, mega_stone: "stone" })])?.source).toBe("unknown");
   });
-  it("takes no ability that was received or copied before the evolution as the set's", () => {
+  it("takes no unknown ability before the evolution as the set's", () => {
     const b = createRevealedOnlyBuilder();
-    expect(ability(b, [mon({ ability: "mummy", ability_received: true })])?.source).toBe("unknown");
+    expect(ability(b, [mon({ ability: null, ability_received: true })])?.source).toBe("unknown");
     expect(ability(b, [mon({ ability: "megaab", mega: true, mega_stone: "stone" })])?.source).toBe("unknown");
     const swapped = createRevealedOnlyBuilder();
     ability(swapped, [mon({ ability: "static" })]);

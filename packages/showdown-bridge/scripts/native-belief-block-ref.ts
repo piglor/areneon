@@ -6,11 +6,12 @@
 // from the recorded table, and holds every block and every observation equal.
 //
 // Usage: node packages/showdown-bridge/scripts/native-belief-block-ref.ts [--check]
-//   writes fixtures/native-loop/belief-blocks.json, or with --check fails when the committed file is not what this run gives.
+//   writes fixtures/native-loop/belief-blocks.json and belief-blocks-states.json (the games in which items, abilities and moves are not the
+//   set's own), or with --check fails when a committed file is not what this run gives.
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { interpretChannel, shownSpecies } from "@areneon/public-state";
+import { interpretChannel, setFactsSide, shownSpecies } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import type { BeliefConfig } from "@areneon/schema/types/v1/belief-config.ts";
@@ -27,7 +28,8 @@ import type { TeamVocabulary as BridgeVocabulary } from "../src/team-vocabulary.
 import { createTrappingCheck, type TrapLevel, type TrappingCheckContext } from "../src/trapping-check.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const OUT = join(root, "fixtures/native-loop/belief-blocks.json");
+const OUT = "fixtures/native-loop/belief-blocks.json";
+const OUT_STATES = "fixtures/native-loop/belief-blocks-states.json";
 const BATTLES = 4;
 const active = JSON.parse(readFileSync(join(root, "config/regulation/active.json"), "utf8")) as { format_id: string };
 const FORMAT = active.format_id;
@@ -36,7 +38,7 @@ const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", 
 const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash, shown_species: shownSpecies(FORMAT) };
 const PRIOR_NAME = basename(closedSheetFiles(root, FORMAT).generator_prior_file);
 const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
-const CONFIG_NAME = "belief.v1.json";
+const CONFIG_NAME = "belief.v2.json";
 const config = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, CONFIG_NAME), "utf8")) as BeliefConfig;
 const BLOCK_HASH = "d".repeat(64);
 
@@ -45,6 +47,10 @@ interface TrapRecord {
   observed: readonly TrapLevel[];
   shows: Record<string, readonly TrapLevel[]>;
 }
+
+/** Games with a copied, a called or a disguised Pokemon's moves, a thrown item and abilities that change hands, by path. */
+const special = (name: string): string => `fixtures/showdown/${FORMAT}/${name}.json`;
+const STATES = ["fixtures/held-facts/copied-moves-battle.json", special("transform/battle"), special("illusion/battle"), special("fling/battle"), special("random/b22"), special("random/b26"), special("random/b28"), special("random/b36"), special("random/b39")];
 
 type Outcome = { line: number; sha256: string; refusal: string | null; trap: TrapRecord | null };
 
@@ -61,7 +67,7 @@ interface Sweep {
   shows: Record<string, readonly TrapLevel[]>;
 }
 
-const sweeps: Sweep[] = [];
+let sweeps: Sweep[] = [];
 
 const engine = loadEngine();
 const context: TrappingCheckContext = { engine, vocabulary: vocabulary as unknown as BridgeVocabulary, scenario_id: checkScenario(engine, loadMechanicsConfig(FORMAT)) };
@@ -84,7 +90,7 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
     const run = interpretChannel(player, lines.slice(0, line + 1));
     const frame = run.frames[run.frames.length - 1];
     if (frame === undefined || frame.kind !== "request") throw new Error("the channel does not end in a request");
-    const opponent = frame.state.opponent;
+    const opponent = setFactsSide(player, lines.slice(0, line + 1), frame.state.opponent);
     const request = JSON.parse(text.slice("|request|".length));
     const check = createTrappingCheck(context, { request, team: file.teams[player] as PokemonSet[], state: frame.state });
     const trap: TrapRecord | null = check === null ? null : { observed: check.observed, shows: {} };
@@ -111,24 +117,30 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
   return { player, outcomes };
 }
 
+const PLAYERS = ["p1", "p2"] as const;
+const head = { prior: PRIOR_NAME, config: CONFIG_NAME, block_hash: BLOCK_HASH };
+
 export function build(): unknown {
-  return {
-    prior: PRIOR_NAME,
-    config: CONFIG_NAME,
-    block_hash: BLOCK_HASH,
-    battles: loadRandomCorpus()
-      .slice(0, BATTLES)
-      .map((file) => ({ id: file.id, seats: (["p1", "p2"] as const).map((player) => reference(file, player)) })),
-    sweeps,
-  };
+  sweeps = [];
+  const battles = loadRandomCorpus()
+    .slice(0, BATTLES)
+    .map((file) => ({ id: file.id, seats: PLAYERS.map((player) => reference(file, player)) }));
+  return { ...head, battles, sweeps };
 }
 
-const text = `${JSON.stringify(build(), null, 1)}\n`;
-if (process.argv.includes("--check")) {
-  if (readFileSync(OUT, "utf8") !== text) {
-    process.stderr.write("fixtures/native-loop/belief-blocks.json is not what the belief gives: regenerate it\n");
+export function buildStates(): unknown {
+  const battles = STATES.map((path) => {
+    const file = JSON.parse(readFileSync(join(root, path), "utf8")) as RandomBattleFile;
+    return { id: file.id, path, seats: PLAYERS.filter((player) => file.channels[player] !== undefined).map((player) => reference(file, player)) };
+  });
+  return { ...head, battles };
+}
+
+for (const [out, made] of [[OUT, build()], [OUT_STATES, buildStates()]] as const) {
+  const text = `${JSON.stringify(made, null, 1)}\n`;
+  if (!process.argv.includes("--check")) writeFileSync(join(root, out), text);
+  else if (readFileSync(join(root, out), "utf8") !== text) {
+    process.stderr.write(`${out} is not what the belief gives: regenerate it\n`);
     process.exit(1);
   }
-} else {
-  writeFileSync(OUT, text);
 }

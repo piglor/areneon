@@ -41,7 +41,7 @@ use areneon_observe::encoder_driver::EncoderData;
 use areneon_observe::history_driver::Record;
 use areneon_observe::player_view::Regime;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
-use areneon_observe::reducer_driver::{feed_line, make_reducer};
+use areneon_observe::reducer_driver::{fail_record, feed_line, make_reducer};
 use areneon_observe_core::encoder::options::FeatureSetId;
 use areneon_observe_core::encoder::sha256::first4;
 use areneon_observe_core::encoder::sheet::Sheet;
@@ -49,7 +49,9 @@ use areneon_observe_core::encoder::{
     Candidate as EncCandidate, Chart, Config, Encoder, Input, Layout, MAX_ROWS, Out,
     Request as EncRequest, SLOTS,
 };
+use areneon_observe_core::held_facts::{HeldFact, HeldFacts};
 use areneon_observe_core::history::{HistoryData, SlotCondition};
+use areneon_observe_core::reducer::state::Mon;
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
 use serde_json::Value;
@@ -1332,6 +1334,8 @@ pub struct SeatRows {
     /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
     /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
     shown: Vec<String>,
+    /// What the lines say of the opposing Pokemon's sets, for the belief (`setFactsSide` of the reference).
+    held: Box<HeldFacts<'static>>,
     /// The seat's feature rows, for an encoder with a feature set.
     features: Option<SeatFeatures>,
 }
@@ -1428,6 +1432,10 @@ impl SeatRows {
             last: None,
             last_at: None,
             shown: Vec::new(),
+            // The belief knows the ability of each Mega form itself, so the tracker is given none: it tells what a line showed.
+            held: HeldFacts::new(player, &[])
+                .map(Box::new)
+                .map_err(|fail| reader_error(&fail_record(0, &fail, None)))?,
             features: encoder
                 .features
                 .as_ref()
@@ -1535,6 +1543,9 @@ impl SeatRows {
             feed_line(&mut self.reducer, &self.player, at, line)
                 .map_err(|record| reader_error(&record))?;
             self.note_preview(line);
+            self.held
+                .feed(line)
+                .map_err(|fail| reader_error(&fail_record(at, &fail, Some(line))))?;
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
                 self.last_at = Some(at);
@@ -1653,6 +1664,15 @@ impl SeatRows {
         Ok(block)
     }
 
+    /// What the lines say of an opposing Pokemon's set; an added entry (Illusion) has facts only on the field.
+    fn facts_of(&self, mon: &Mon) -> Option<HeldFact<'_>> {
+        if mon.phantom {
+            let shown = mon.active_slot.and_then(|at| self.held.at(at));
+            return shown.filter(|one| one.phantom);
+        }
+        self.held.named(mon.name.as_ref()?.as_str())
+    }
+
     /// The belief over the opponent half of the channel, with the engine-sent sheet as evidence when it has one, and the
     /// preview entries it was given.
     fn believe(
@@ -1676,7 +1696,7 @@ impl SeatRows {
             .as_slice()
             .iter()
             .map(|mon| {
-                let own_ability = !mon.ability_received
+                let own_ability = !self.facts_of(mon).is_some_and(|one| one.ability_borrowed)
                     && !mon.ability_suppressed
                     && !mon
                         .volatiles
@@ -1709,6 +1729,9 @@ impl SeatRows {
                 let text = |id: &Option<areneon_observe_core::reducer::text::Id>| {
                     id.as_ref().map(|i| i.as_str().to_owned())
                 };
+                let facts = self.facts_of(mon);
+                // The moves of its set: what a Transform copied is not among them. No set holds Struggle.
+                let moves = mon.moves_base.as_ref().unwrap_or(&mon.moves_revealed);
                 OpponentMon {
                     // The shown `|poke|` forme; an entry the preview did not list (an Illusion twin) is the forme it shows.
                     base_species: self
@@ -1723,25 +1746,22 @@ impl SeatRows {
                         settled: mon.brought == Some(true)
                             || mon.fainted
                             || mon.active_slot.is_some(),
-                        item: if mon.item_known && !mon.item_received {
-                            text(&mon.item)
-                        } else {
-                            None
-                        },
-                        ability: if mon.ability_received {
-                            None
-                        } else {
-                            text(&mon.ability)
-                        },
-                        moves: if transformed {
-                            Vec::new()
-                        } else {
-                            mon.moves_revealed
-                                .as_slice()
-                                .iter()
-                                .map(|m| m.as_str().to_owned())
-                                .collect()
-                        },
+                        item: facts.and_then(|one| one.own_item).map(str::to_owned),
+                        // Of a Mega Evolved Pokemon its form's, once shown.
+                        ability: facts
+                            .and_then(|one| match (mon.mega, one.ability_borrowed) {
+                                (false, _) => one.own_ability,
+                                (true, false) => one.ability,
+                                (true, true) => None,
+                            })
+                            .map(str::to_owned),
+                        moves: moves
+                            .as_slice()
+                            .iter()
+                            .map(|id| id.as_str())
+                            .filter(|id| *id != "struggle")
+                            .map(str::to_owned)
+                            .collect(),
                         transformed,
                         mega: mon.mega,
                         mega_stone: if mon.mega {

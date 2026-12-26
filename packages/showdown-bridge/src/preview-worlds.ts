@@ -3,7 +3,7 @@
 // (ADR-029 section 3). It reads only the seat's own view: the channel to its Team Preview request, its own team, and the draws of
 // the belief port, which are drawn from the reader's opponent half and nothing else.
 
-import { interpretChannel } from "@areneon/public-state";
+import { interpretChannel, setFactsSide } from "@areneon/public-state";
 import type { PublicFlag, PublicSide } from "@areneon/public-state";
 import type { WorldSetLike } from "./damage-aware-assumed-set.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
@@ -28,7 +28,7 @@ export function readPreviewChannel(seat: Player, channel: readonly string[]): { 
   const frame = run.frames.at(-1);
   const request = channel.findLast((line) => line.startsWith(REQUEST_PREFIX));
   if (frame === undefined || request === undefined) throw new Error("the Team Preview channel holds no line or no request");
-  return { opponent: frame.state.opponent, flags: run.flags, request: request.slice(REQUEST_PREFIX.length) };
+  return { opponent: setFactsSide(seat, channel, frame.state.opponent), flags: run.flags, request: request.slice(REQUEST_PREFIX.length) };
 }
 
 /**

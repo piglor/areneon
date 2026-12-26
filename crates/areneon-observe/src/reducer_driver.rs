@@ -522,7 +522,9 @@ fn reference_message(message: &str, raw: &str) -> String {
     out
 }
 
-fn fail_record(index: usize, fail: &Fail, raw: Option<&str>) -> Record {
+/// The record of a refusal of the core at `index`, for the line `raw` when there is one.
+#[must_use]
+pub fn fail_record(index: usize, fail: &Fail, raw: Option<&str>) -> Record {
     match *fail {
         Fail::Refuse(class, message) => {
             let message = match raw {
