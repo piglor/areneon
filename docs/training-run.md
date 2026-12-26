@@ -1636,7 +1636,8 @@ the run says on its error output which fields of `inference-env.json` changed, a
 others. But a generation played again gives equal bytes only in the environment it was played in: the dashboard says where the
 environment changed and which generations share one. So change the machine between two generations only when you need to, and not in a
 run that you compare with another one byte by byte. A run with `--native-units` above 1 does not go on: it stops before that
-generation is committed, and goes on when it is started on machines like the ones before.
+generation is committed, and goes on when it is started on machines like the ones before. Or play one generation with one unit in
+the new environment: after that the run may go on with several units there.
 
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in

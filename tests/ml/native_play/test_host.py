@@ -19,7 +19,7 @@ from areneon_ml.native_play.__main__ import main
 from areneon_ml.native_play.fake_host import FakeHost, FakeHostError, PoolQuerySource
 from areneon_ml.native_play.host import (
     AttemptFailed,
-    EnvironmentChanged,
+    EnvironmentNotChecked,
     NativeDriver,
     NullRegistrar,
     RinvFailed,
@@ -387,25 +387,6 @@ def test_r_inv_runs_again_when_the_fingerprint_changes(
     assert written["torch_version"] == "other"
 
 
-def test_a_changed_environment_is_refused_unless_accepted(tmp_path: Path) -> None:
-    drv = driver()
-    (tmp_path / "g1").mkdir()
-    document = drv.ensure_environment(tmp_path / "g1", pool(), checks=20, seed=1)
-    document["torch_version"] = "elsewhere"
-    (tmp_path / "old").mkdir()
-    committed = fp.write_fingerprint(tmp_path / "old", document)
-    (tmp_path / "g2").mkdir()
-    with pytest.raises(EnvironmentChanged):
-        drv.ensure_environment(
-            tmp_path / "g2", pool(), checks=20, seed=1, committed=Path(committed)
-        )
-    assert not (tmp_path / "g2" / fp.FINGERPRINT_FILE).exists()
-    accepted = drv.ensure_environment(
-        tmp_path / "g2", pool(), checks=20, seed=1, committed=Path(committed), accept_change=True
-    )
-    assert accepted["torch_version"] == torch.__version__
-
-
 def test_a_failed_r_inv_writes_nothing_and_stops_native_play(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -454,7 +435,7 @@ def test_the_host_smoke_command_runs_the_driver_twice_on_the_fake_host(
 
 def test_play_needs_the_environment_gate_by_default(tmp_path: Path) -> None:
     gated = NativeDriver(inference(), PoolQuerySource(queries()), NullRegistrar())
-    with pytest.raises(EnvironmentChanged, match="ensure_environment"):
+    with pytest.raises(EnvironmentNotChecked, match="ensure_environment"):
         gated.run_attempt(fake)
     assert gated.attempts == 0
     (tmp_path / "g").mkdir()
