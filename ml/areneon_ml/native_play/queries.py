@@ -9,10 +9,11 @@ so candidate counts, and the padding they need, vary without leaving the corpus.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import random
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,19 @@ def candidates_of(body: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"choice": order, "pending": number % 7 == 0} for number, order in enumerate(orders)]
 
 
+def all_candidates_of(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every distinct syntactic candidate of a request, without the cut of ``candidates_of``.
+
+    A battle request gives the whole product of its slots' options. Team Preview gives its 360
+    orders with and without the ``pending`` mark (which the encoder reads), so that its widest
+    graph, wider than any real Team Preview, can be filled as well.
+    """
+    if body.get("teamPreview"):
+        return [{"choice": o, "pending": mark} for mark in (False, True) for o in PREVIEW_ORDERS]
+    pairs = itertools.product(_slot_options(body, 0), _slot_options(body, 1))
+    return [{"choice": f"{a}, {b}", "pending": n % 7 == 0} for n, (a, b) in enumerate(pairs)]
+
+
 def request_points(lines: list[str]) -> Iterator[tuple[int, dict[str, Any]]]:
     for index, line in enumerate(lines):
         if line.startswith("|request|"):
@@ -78,10 +92,22 @@ def sample_views() -> list[dict[str, Any]]:
     return views
 
 
-def corpus_views(limit: int | None = None) -> list[dict[str, Any]]:
-    """One view per request of the seeded random-play corpus, both seats."""
-    views: list[dict[str, Any]] = []
-    for path in sorted((FORMAT_DIR / "random").glob("b*.json")):
+def _corpus_files() -> list[Path]:
+    return sorted((FORMAT_DIR / "random").glob("b*.json"))
+
+
+def corpus_digest() -> str:
+    """The SHA-256 of the corpus files' names and bytes: what ``graph_queries`` draws from."""
+    digest = hashlib.sha256()
+    for path in _corpus_files():
+        digest.update(path.name.encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _corpus_points() -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """Every request of the corpus, both seats: the player's own observation and the request."""
+    for path in _corpus_files():
         battle = json.loads(path.read_text(encoding="utf-8"))
         for player in ("p1", "p2"):
             lines = battle["channels"][player]["lines"]
@@ -93,10 +119,15 @@ def corpus_views(limit: int | None = None) -> list[dict[str, Any]]:
                     "log": lines[: index + 1],
                     "team": {"team": battle["teams"][player]},
                 }
-                views.append({"observation": observation, "candidates": candidates_of(body)})
-                if limit is not None and len(views) >= limit:
-                    return views
-    return views
+                yield observation, body
+
+
+def corpus_views(limit: int | None = None) -> list[dict[str, Any]]:
+    """One view per request of the seeded random-play corpus, both seats."""
+    return [
+        {"observation": observation, "candidates": candidates_of(body)}
+        for observation, body in itertools.islice(_corpus_points(), limit)
+    ]
 
 
 def sheet_probe(encoder: Encoder, state: BattleState) -> dict[str, Any]:
@@ -185,3 +216,54 @@ def encode_pool(
                 )
             )
     return pool
+
+
+GRAPH_QUERIES = 32  # how many ``graph_queries`` the checks make for each graph
+
+
+def graph_queries(
+    encoders: dict[str, Encoder], widths: Sequence[int], per_graph: int, seed: int
+) -> list[EncodedQuery]:
+    """``per_graph`` queries for every (role, width) graph, so that a check reaches all of them.
+
+    The corpus' own requests hold at most 81 battle candidates and 360 Team Preview orders, so
+    some graphs get no query from ``encode_pool``. Here each query is a request of the corpus with
+    a seeded selection of ``all_candidates_of`` whose size belongs to the graph: more than the
+    next narrower width, at most its own. Only the player's own view is read, as everywhere in
+    this module, and the candidates are a test input, not a legality claim. A request with more
+    Pokémon rows than both teams (an Illusion phantom) fits no graph and is passed over.
+    """
+    points: dict[str, list[tuple[dict[str, Any], list[dict[str, Any]]]]] = {}
+    for observation, body in _corpus_points():
+        if observation["kind"] in encoders:
+            points.setdefault(observation["kind"], []).append(
+                (observation, all_candidates_of(body))
+            )
+    rng = random.Random(seed)
+    found: list[EncodedQuery] = []
+    for role, encoder in sorted(encoders.items()):
+        for low, high in itertools.pairwise((0, *widths)):
+            able = [p for p in points.get(role, []) if len(p[1]) > low]
+            rng.shuffle(able)
+            made = 0
+            for observation, candidates in itertools.chain.from_iterable(
+                itertools.repeat(able, per_graph)
+            ):
+                size = rng.randint(low + 1, min(high, len(candidates)))
+                chosen = sorted(rng.sample(range(len(candidates)), size))
+                query = encode_view(
+                    encoder,
+                    {
+                        "observation": observation,
+                        "candidates": [candidates[n] for n in chosen],
+                    },
+                )
+                if query.mon_cat.shape[0] > 2 * encoder.config.max_team:
+                    continue
+                found.append(query)
+                made += 1
+                if made == per_graph:
+                    break
+            if made < per_graph:
+                raise ValueError(f"the corpus fills no {role} graph of {high} candidates")
+    return found

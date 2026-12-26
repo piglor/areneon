@@ -149,6 +149,7 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--learner-shared-parts` | in the learner, score a Battle minibatch's real candidates alone and compute each different slot action of a decision once. The function is the same, but the weights round differently, as with another micro-batch, and after a few hundred steps they are clearly different weights: compare two such runs by their playing strength. Not together with `--learner-cuda-graphs`. On an L4 an update took a third of the time (see "The learner's settings in one file" below). To measure it on your card, on a played generation, with nothing else using the card: `python scripts/learner_path_check.py --run-dir RUN --engine-data FILE --micro-batches 64,128,256`. Recorded as `learner_shared_parts` in `metrics/g*.json` | off |
 | `--switch-learner-path` | a run that goes on refuses to change `--learner-shared-parts`; this allows it. Do not use it in the middle of a run that you compare with another one | off |
 | `--early-load-workers N` | for a run with natively played games: `N` worker processes (start with 4) check and encode each finished game while others are still played, so the load phase finds it ready. The trajectories and every hash are the same. `metrics/g*.json` counts in `early_load` how many Episodes were ready and why the others were read as before, and the run prints one line a generation | off |
+| `--load-beside-checks` | with `--early-load-workers`: read the generation's stream while its games are still checked against Showdown and a sample of its decisions is scored again, instead of afterwards. Nothing is trained before both checks have passed: when one fails, what was read is dropped. If the generation is played again, or anything goes wrong with the early read, the load phase reads the whole stream itself: the early workers have ended by then, so that generation loads slower than without the option, with the same result. The trajectories and every hash are the same. The run's `early load` line says `loaded beside the checks` when it was used, and the phase `load_beside` in the file `ARENEON_PHASE_LOG` names is the time it took. Nobody has measured yet what it saves | off |
 | `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to 400 MB for each worker beside it | 4096 |
 | `--no-teacher-prefetch` | with `ppo.imitation`, fetch the teacher draw in the train phase instead of while the generation plays. By default the draw's first indices (a quarter more than the previous generation's K, from the learner's own seed) are read and encoded in forked workers during the play and found in memory by the update, which reads only a shortfall; every file is the same bytes either way. The prefetch holds that draw, for every member of a population, in memory from the play on and runs its workers beside the play | off |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
@@ -191,11 +192,13 @@ Measured on one L4 (12 CPUs), 384 games a generation, minibatches of 256, the le
 | without shared parts, the fastest setting (CUDA graphs, parts of 128) | 45.2 to 45.4 | 4,922 MiB | 12,658 MiB |
 
 In the training loop, without shared parts and in parts of 64, the train phase of the second generation took 43.7 to 44.2 s. Early loading cut the load phase
-from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. The training loop has not
-yet run with shared parts on a GPU.
+from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. With shared parts
+whole generations were timed on an L4 with 12 CPUs, six writers, the full tensor audit and networks that had learned nothing: 355 s for 1,536
+games, and 449 s for 2,304 games with both checks at once in three parts (`--parallel-checks --check-processes 3`). Without damage rows.
 
-**The memory beside the running inference service was not measured, only added up**: about 10,300 MiB for the service and 4,069 MiB
-for the learner of a card with 22,563 MiB. A larger generation fills more of the 4096 MB store, and wider decisions need more. So
+**Beside the running inference service it fits on an L4**, measured with the memory check below: decisions as wide as they can be and a
+full store took 7,427 MiB for the learner. With 10,288 MiB for the service at its fullest, 4,848 of the card's 22,563 MiB were left.
+That was without the damage rows. Damage rows need more. So
 before a long run, start the run's own command once through the memory check, with a run directory to throw away:
 
 ```bash
@@ -1564,6 +1567,9 @@ a resume included, is the full one.
   threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
   own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
   play with 2 writers, and so with 2 such threads and 2 audit processes.
+- **On an L4 with 12 CPUs** start a new run with `config/native-play/colab-l4-v4.json`, which has 3 writers. A warm generation of
+  768 games took 169.9 s with 3 and 189.1 s with 2; 4 and 6 were no faster. With 1,536 games the 3 writers were the limit
+  again (38 s of waiting), so measure more writers before a run with generations of that size. A run that has begun keeps its file.
 - **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
   files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
   configuration with another shadow rate or seed than the profile's, other values typed beside it, and
@@ -1578,10 +1584,19 @@ a resume included, is the full one.
 - **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
   a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
   anything of the generation is kept or trained on, and the result is the same. It is refused together with
-  `--native-units` above 1, where each unit checks its own games. It is off by default, because nobody has measured yet
-  how much the two slow each other down. To measure it, name a file in `ARENEON_PHASE_LOG` and compare the
+  `--native-units` above 1, where each unit checks its own games. It is off by default. On an L4 with
+  12 CPUs, together with `--check-processes 3`, it saved about 37 s of a generation of 1,536 games (318 s, not 355). To measure it elsewhere, name a file in `ARENEON_PHASE_LOG` and compare the
   phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
   and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+- **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
+  Showdown beside each other, and N processes share the sampled decisions that are scored again. The same games and
+  decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
+  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
+  It is 1 by default. Only 3 was measured on an L4, together with `--parallel-checks` (above); for others compare the phases
+  `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
+  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
+  The memory guard counts it.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
@@ -1601,7 +1616,7 @@ Before anything plays, the run checks what the command names: the game worker mu
 (`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
 must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
 The memory guard also counts what the generation starts beside its game processes: the service (4 GB) and its game workers (1 GB each),
-and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB). These are estimates.
+and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB), and the parts of `--check-processes`. These are estimates.
 
 The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
@@ -1617,6 +1632,16 @@ driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 d
 the profile has writers. A start on another
 commit costs five of them, unless only tests or documents changed. So does a start on another processor model, GPU or driver. Restart a run when you need to, not as a routine.
 
+**Going on with another machine.** A run goes on by itself when its next start is on another GPU, driver, library version or
+processor. The new machine first has to pass the row-invariance check, or nothing is played. After the first generation there,
+the run says on its error output which fields of `inference-env.json` changed, and that generation holds one more file,
+`environment-change.json`, with the generation it was compared with and those fields. Its games are as valid for training as the
+others. But a generation played again gives equal bytes only in the environment it was played in: the dashboard says where the
+environment changed and which generations share one. So change the machine between two generations only when you need to, and not in a
+run that you compare with another one byte by byte. A run with `--native-units` above 1 does not go on: it stops before that
+generation is committed, and goes on when it is started on machines like the ones before. Or play one generation with one unit in
+the new environment: after that the run may go on with several units there.
+
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
 full again. Stop the run first, update, then start it again.
@@ -1631,9 +1656,10 @@ all kill the process tree (the process, everything below it, and anything it sta
 the process's stderr). That generation is void: its `.g000NNN.partial` directory is discarded the next time a
 driver starts, and nothing of it is committed. Start the driver again to resume: it plays from the last
 committed generation with a new session. Nothing is carried over from the dead session; every in-process
-cache and every inference service starts from nothing, so the first checkpoint reload served by a resumed
-run takes the full row-invariance gate because the process restarted (`reload_gate` runs the full R-inv on the first reload after a start,
-whatever the dead service had gated).
+cache and every inference service starts from nothing. So the new service runs the full row-invariance checks itself,
+at its start or at its first checkpoint reload, whatever the dead service had checked. They run at the start, and the
+first reload does not repeat them for the same weights in the same environment. When the start took a stored result
+(`--rinv-cache`), they run at the first reload.
 
 ## 10. The C1/C6 sources registry (provenance)
 
@@ -2240,7 +2266,7 @@ node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out --plan confi
 
 It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, each native run's start-up breakdown, and the full-audit cost run apart.
 
-**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. A native play also writes the phases of every generation: `wave` (until the slowest worker is done), `wave_first_worker` (until the first one is), `writing`, `stream`, `audit_floor`, `rescore`, `shadow` and `native_generation` (all of it); these may overlap, so their times do not add up. The training loop writes its own as process `loop` when the variable is set. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
+**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. A native play also writes the phases of every generation: `wave` (until the slowest worker is done), `wave_first_worker` (until the first one is), `writing`, `stream`, `audit_floor`, `rescore`, `shadow` and `native_generation` (all of it), with the shorter ones between them; these may overlap, so their times do not add up. Its last two lines for a generation are `generation_unnamed`, the time in which none of its phases ran, and `generation`, everything from the request to the last file. The training loop writes its own as process `loop` when the variable is set, with the same two lines at the end; `play_standing`, `play_session` and `play_stage` are the parts of its `play`. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
 
 > K1: warm ratio at or above the floor 10.000x (target 20.000x); amortised ratio at 200 generations at or above 9.500x; ceilings hold: pass.
 

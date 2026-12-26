@@ -161,6 +161,8 @@ from areneon_ml.report.situational_run import situational_generation
 
 #: The most routed Showdown game processes a native wave run budgets (ADR-032 section 1).
 MAX_ROUTED = 8
+#: The most parts each check after the games is divided into.
+MAX_CHECK_PROCESSES = 8
 EXIT_REFUSED = 3
 EXIT_PLAY = 4
 #: ``run`` only: a fault that is not a refusal of the config, so another try may pass.
@@ -318,7 +320,16 @@ def _add_run(commands: Any) -> None:
         action="store_true",
         help="with --native-wave: after each generation's games, run the check against Showdown "
         "and the re-score of a sample of decisions at the same time, not one after the other "
-        "(operational; both must still pass before anything trains; not measured yet)",
+        "(operational; both must still pass before anything trains)",
+    )
+    run.add_argument(
+        "--check-processes",
+        type=int,
+        default=1,
+        help="with --native-wave: how many threads replay the games of the check against Showdown "
+        "beside each other, and how many processes score the sample of decisions again "
+        f"(1 to {MAX_CHECK_PROCESSES}; default 1; operational; the same games and decisions are "
+        "checked and the same things fail; each further one takes memory)",
     )
     run.add_argument(
         "--native-workers",
@@ -412,6 +423,13 @@ def _add_run(commands: Any) -> None:
         "so that the load phase finds them ready (default: off; for a run with natively played "
         "games; operational: the trajectories and every hash are the same; metrics/g*.json "
         "counts what was used and why the rest was not)",
+    )
+    run.add_argument(
+        "--load-beside-checks",
+        action="store_true",
+        help="with --early-load-workers: read the generation's stream while its games are still "
+        "checked against Showdown and its decisions scored again, not after (operational: nothing "
+        "trains before both have passed, and every hash is the same; not measured yet)",
     )
     run.add_argument(
         "--early-load-mb",
@@ -1267,6 +1285,11 @@ def _check_units(args: argparse.Namespace) -> None:
             "--parallel-checks is for a run with one play unit: with --native-units above 1 each "
             "unit checks its own games"
         )
+    if args.native_units > 1 and args.check_processes > 1:
+        raise ConfigRefusedError(
+            "--check-processes is for a run with one play unit: with --native-units above 1 each "
+            "unit checks its own games"
+        )
     if args.native_units > 1 and (args.native_workers is None or args.per_generation_process):
         raise ConfigRefusedError(
             "--native-units is for a run on the inference service (--native-workers) that keeps "
@@ -1293,6 +1316,12 @@ def _check_native_wave(
         raise ConfigRefusedError("--native-routed is for a --native-wave run")
     if args.parallel_checks and not args.native_wave:
         raise ConfigRefusedError("--parallel-checks is for a --native-wave run")
+    if not 1 <= args.check_processes <= MAX_CHECK_PROCESSES:
+        raise ConfigRefusedError(
+            f"--check-processes is a whole number from 1 to {MAX_CHECK_PROCESSES}"
+        )
+    if args.check_processes > 1 and not args.native_wave:
+        raise ConfigRefusedError("--check-processes is for a --native-wave run")
     if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
         raise ConfigRefusedError(f"--native-routed is a whole number from 0 to {MAX_ROUTED}")
     for name, value, most in (
@@ -1354,6 +1383,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
     for flag, given in (
         ("--profile", args.profile),
         ("--early-load-workers", args.early_load_workers),
+        ("--load-beside-checks", args.load_beside_checks),
         ("--learner-shared-parts", args.learner_shared_parts),
         ("--switch-learner-path", args.switch_learner_path),
         ("--keep-records", args.keep_records),
@@ -1368,6 +1398,7 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.learner_shared_parts = args.learner_shared_parts
     loop.switch_learner_path = args.switch_learner_path
     loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
+    loop.load_beside_checks = args.load_beside_checks
 
 
 def _learner_profile(args: argparse.Namespace) -> None:
@@ -1399,6 +1430,8 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
             "--early-load-workers: the run config declares no native battle backend, and only "
             "natively played games are written while others are still played"
         )
+    if args.load_beside_checks and not args.early_load_workers:
+        raise ConfigRefusedError("--load-beside-checks needs --early-load-workers")
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
@@ -1449,6 +1482,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             args.switch_native_profile,
             _start_of(profile),
             parallel_checks=args.parallel_checks,
+            check_processes=args.check_processes,
             units=args.native_units,
         )
     else:

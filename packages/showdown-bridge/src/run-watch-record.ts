@@ -41,6 +41,7 @@ export function readRunWatchRecord(value: unknown): RunWatchRecord {
     fail("the plateau results must be of ascending generations, none after the last match");
   }
   if (record.stop !== undefined && record.stop.used_seconds > record.used_seconds) fail("a stop cannot have used more seconds than the run");
+  if (record.accepted_stop_sha256 !== undefined && (record.sequence === 0 || record.stops_accepted === 0)) fail("only a record that accepts a stop names its file");
   if ((record.sequence === 0) !== (record.previous_record_hash === undefined)) fail("record 0 names no record before it and every other record names one");
   return record;
 }
@@ -60,6 +61,7 @@ export function checkFollows(last: RunWatchRecord, next: RunWatchRecord, lastHas
   if (next.used_seconds < last.used_seconds || next.judged_generation < last.judged_generation || next.stops_accepted < last.stops_accepted) fail("the seconds, the judged generation and the accepted stops never go down");
   const accepted = next.stops_accepted - last.stops_accepted;
   if (accepted > (last.stop === undefined ? 0 : 1)) fail("only a stop that is there can be accepted, once");
+  if (accepted === 0 && next.accepted_stop_sha256 !== undefined) fail("only a record that accepts a stop names its file");
   const kept = last.stop !== undefined && next.stop !== undefined && same(next.stop, last.stop);
   if (last.stop !== undefined && accepted === 0 && !kept) fail("a stop leaves only when it has been accepted");
   if (accepted === 1 && kept) fail("an accepted stop is no longer in force");

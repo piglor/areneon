@@ -20,6 +20,7 @@
 // counted in `memo.belief` (decisions and fallbacks by code, which the generation and progress records already carry); a defect of the
 // run throws. Pure and deterministic: the input is a `PlayerChannel`, the player's own team and the candidate strings; the
 // belief takes the reader's opponent half and the reader's flags and nothing else, so no opponent secret can enter.
+import { setFactsSide } from "@areneon/public-state";
 import type { TrainingExample } from "@areneon/schema/types/v1/training-example.ts";
 import type { Candidate } from "./choices.ts";
 import { type CandidateFeatures2, buildArrays, type CostTrace, type ArrayContext } from "./candidate-features-2.ts";
@@ -78,11 +79,11 @@ export function candidateFeatures3G(
 ): Gen<CandidateFeatures3> {
   const setup = configs.belief_threats;
   if (setup === undefined) throw new DamageAwareError("probe-damage/3 needs the belief threats port");
-  return buildArrays(engine, configs, channel, team, candidates, memo, trace, FEATURE_SET_3, (context) => beliefThreatRows(engine, configs, setup, memo, context), { belief_threats: [] as BeliefThreatRow[] } as { belief_threats: BeliefThreatRow[]; belief_threats_refused?: BeliefRefusal });
+  return buildArrays(engine, configs, channel, team, candidates, memo, trace, FEATURE_SET_3, (context) => beliefThreatRows(engine, configs, setup, memo, context, channel), { belief_threats: [] as BeliefThreatRow[] } as { belief_threats: BeliefThreatRow[]; belief_threats_refused?: BeliefRefusal });
 }
 
-function* beliefThreatRows(engine: Engine, configs: FeatureConfigs, setup: BeliefThreatsSetup, memo: FeatureMemo, { view, state, entries, variants, asMega, foes, threats, flags }: ArrayContext): Gen<{ belief_threats: BeliefThreatRow[]; belief_threats_refused?: BeliefRefusal }> {
-  const answer = setup.port.moveInclusions({ opponent: state.opponent, flags });
+function* beliefThreatRows(engine: Engine, configs: FeatureConfigs, setup: BeliefThreatsSetup, memo: FeatureMemo, { view, state, entries, variants, asMega, foes, threats, flags }: ArrayContext, channel: PlayerChannel): Gen<{ belief_threats: BeliefThreatRow[]; belief_threats_refused?: BeliefRefusal }> {
+  const answer = setup.port.moveInclusions({ opponent: setFactsSide(channel.player, channel.lines, state.opponent), flags });
   // Counted like the belief-world set's requests, so the share of refused decisions can be read per game (`feature_belief`).
   const counts = (memo.belief ??= emptyBeliefCounts());
   counts.decisions += 1;

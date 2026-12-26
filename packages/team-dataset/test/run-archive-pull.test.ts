@@ -106,6 +106,23 @@ describe("pulling a run", () => {
     expect(added).toEqual([indexKey(RUN_KEY, 2), watchKey(RUN_KEY, 1)]);
   });
 
+  it("carries the accepted stops to the new machine, and a third one gets the same from there", async () => {
+    const { dir, store } = await pushed(2);
+    const record = JSON.parse(stopRecord()) as object;
+    put(`${dir}.watch`, "accepted-stop-1.json", JSON.stringify({ ...record, collapse_check: { spread: 0.25 } }));
+    put(`${dir}.watch`, "accepted-stop-2.json", stopRecord());
+    await push(store, dir);
+    const accepted = (at: string): string[] => [1, 2].map((n) => readFileSync(join(`${at}.watch`, `accepted-stop-${n}.json`), "utf8"));
+    await pull(store, { toGoOn: true });
+    expect(accepted(out)[0]).toBe(accepted(dir)[0]);
+    expect(JSON.parse(accepted(out)[1] as string)).toEqual(record);
+    put(`${out}.watch`, "watch.json", watchState({ judged_generation: 2, used_seconds: 90 }));
+    await push(store, out);
+    const third = join(root, "third", "run");
+    await pull(store, { out: third });
+    expect(accepted(third)).toEqual(accepted(out));
+  });
+
   it("carries a stop to the new machine, and refuses records of the watchdog that are missing or do not hold together", async () => {
     const { dir, store } = await pushed(2);
     put(`${dir}.watch`, "stop.json", stopRecord());

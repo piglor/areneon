@@ -1,0 +1,6 @@
+{
+  "format": "node-flags/1",
+  "flags": ["--no-wasm-code-gc"],
+  "why": "V8 in Node 24 can free the code of a WebAssembly module twice when threads start and end, and then the whole process dies with SIGTRAP or SIGSEGV (https://github.com/nodejs/node/issues/66366). Node reads TypeScript with such a module, in every thread. With this flag V8 never frees that code.",
+  "until": "The pinned Node release has the V8 fix 9b8ca54d5a. No Node 24 release up to 24.24.0 has it; 26 has."
+}

@@ -16,6 +16,7 @@ import pytest
 import torch
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_ml import phase_log
 from areneon_ml.loop import layout, native_run
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
 from areneon_ml.loop.driver import LearnerMemoryError
@@ -130,6 +131,21 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     ]
 
 
+def test_the_phase_log_divides_each_generation_and_says_what_no_phase_covers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "phases.jsonl"
+    monkeypatch.setenv(phase_log.ENV, str(log))
+    loop(tmp_path / "run", NativePlayer()).run(1)
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [row["phase"] for row in rows if row["process"] == "loop"] == [
+        *("write", "seal", "metrics", "generation_unnamed", "generation"),
+        *("start_loaders", "play_standing", "play_session", "play_stage", "play", "load"),
+        *("train", "write", "write", "seal", "metrics", "record_native", "end_loaders"),
+        *("generation_unnamed", "generation"),
+    ]
+
+
 def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     tmp_path: Path,
 ) -> None:
@@ -149,6 +165,16 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     made.native = NativeRun({}, {}, wave=True, parallel_checks=True)
     made.run(1)
     assert beside.states[0]["parallel_checks"] is True
+    # Each check has one part unless the run asks for more.
+    assert "check_processes" not in player.states[0]
+    split = NativePlayer()
+    made = make_loop(tmp_path / "split", player=split)
+    made.native = NativeRun({}, {}, wave=True, check_processes=3)
+    made.run(1)
+    assert split.states[0]["check_processes"] == 3
+    asked = split.requests[0].native
+    assert asked is not None
+    assert asked.check_processes == 3
 
 
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
@@ -185,6 +211,36 @@ def test_a_move_to_showdown_is_said_with_the_hosts_own_words(
     assert "since generation 2" in said[at]
     assert "the native engine's host crashed, hung or answered something invalid" in said[at]
     assert said[at + 1] == "the service ended"
+
+
+def test_a_move_to_showdown_names_the_decision_that_differed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Halted(NativePlayer):
+        def play(self, request: PlayRequest) -> None:
+            super().play(request)
+            native = request.native
+            assert native is not None
+            summary = layout.read_json(native.summary_path)
+            mode = {"kind": "mode", "cause": "canary_failure", "backend_mode": "showdown"}
+            summary["events"] = [next_event([], 1, **mode)]
+            summary["audit_failures"] = [
+                {
+                    "attempt": 1,
+                    "comparison": "sheet_block_hash",
+                    "plan_index": 7,
+                    "player": "p2",
+                    "request_seqs": [4, 6],
+                }
+            ]
+            layout.write_json(native.summary_path, summary)
+
+    loop(tmp_path, Halted()).run(1)
+    said = [line for line in capsys.readouterr().err.splitlines() if line]
+    at = next(i for i, line in enumerate(said) if "the run plays on Showdown" in line)
+    assert said[at + 1] == (
+        "generation 1, attempt 1: the opponent sheet hash of game 7, p2, differs at requests 4, 6"
+    )
 
 
 def test_the_routed_id_is_a_valid_policy_id_other_than_the_pairs() -> None:

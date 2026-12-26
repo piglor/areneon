@@ -142,6 +142,7 @@ def player(tmp_path: Path, script: str, **extra: object) -> NodePlayer:
     return NodePlayer(
         repo=tmp_path,
         node=sys.executable,
+        node_flags=(),  # Python stands in for Node
         worker_python="/venv/python",
         run_dir=tmp_path / "run",
         config_path=tmp_path / "run" / "run-config.json",
@@ -434,6 +435,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     )
     player._guard(1, native)
     player._guard(1, replace(native, sheet=False))
+    player._guard(1, replace(native, check_processes=3))
     player._guard(1, NativeRequest(tmp_path, tmp_path, "policy:x"))
     player._guard(1, replace(native, units=2))
     player._guard(1)
@@ -443,6 +445,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     assert seen == [
         guard.NativePlay(3, 4, 4),
         guard.NativePlay(3, 0, 4),
+        guard.NativePlay(3, 4, 4, check_processes=3),
         guard.NativePlay(),
         guard.NativePlay(3, 4, 4, units=2, unit_policy_workers=1),
         None,
@@ -463,6 +466,24 @@ def test_every_play_unit_is_counted_with_its_own_process() -> None:
     up = guard.NativePlay(None, 0, 2, units=2, unit_policy_workers=4, units_up=True)
     assert list(up.parts) == ["2 times 2 audit processes", "2 times 4 policy workers"]
     assert up.parts["2 times 4 policy workers"] == 8 * guard.DEFAULT_POLICY_WORKER_BYTES
+
+
+def test_the_parts_of_the_checks_are_counted_beside_the_one_worker_of_any_run() -> None:
+    assert guard.NativePlay(check_processes=1).parts == {}
+    three = guard.NativePlay(check_processes=3).parts
+    assert three == {
+        "the 3 parts of the checks after the games": 3 * guard.REPLAY_THREAD_BYTES
+        + 2 * guard.DEFAULT_POLICY_WORKER_BYTES
+    }
+
+
+def test_the_early_load_and_the_parts_of_the_checks_are_counted_at_once() -> None:
+    """With ``--load-beside-checks`` both run after the games: the sum holds the two together."""
+    early = guard.NativePlay(early_load_workers=4, early_load_mb=4096).parts
+    checks = guard.NativePlay(check_processes=3).parts
+    both = guard.NativePlay(early_load_workers=4, early_load_mb=4096, check_processes=3).parts
+    assert both == {**early, **checks}
+    assert len(both) == 2
 
 
 def test_the_early_load_workers_and_their_limit_are_counted(tmp_path: Path) -> None:

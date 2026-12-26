@@ -122,7 +122,7 @@ jobs:
         # `cases` is a pattern of test names. Every case is in exactly one part (tests/scripts/test_native_service_loop_workflow.py).
         include:
           - part: same bytes
-            cases: plays native games in every generation|gives the bytes of the run|plays nothing with a program
+            cases: plays native games in every generation|gives the bytes of the run|two checks after the games|plays nothing with a program
           - part: stops and starts
             cases: gives the same bytes after a kill|goes on when its play is moved|moves to Showdown when the run
           - part: sheets

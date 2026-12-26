@@ -19,6 +19,31 @@ const cpuMs = (): number => {
   return Math.floor((user + system) / 1000);
 };
 
+interface Clocks {
+  cpu: number;
+  wall: number;
+}
+const clocks = (): Clocks => ({ cpu: cpuMs(), wall: performance.now() });
+
+/** What the phases of this process have covered so far: a time in which several of them run counts once. */
+const covered = { open: new Set<symbol>(), since: { cpu: 0, wall: 0 }, cpu: 0, wall: 0 };
+
+function coveredUntil(now: Clocks): Clocks {
+  const running = covered.open.size > 0;
+  return { cpu: covered.cpu + (running ? now.cpu - covered.since.cpu : 0), wall: covered.wall + (running ? now.wall - covered.since.wall : 0) };
+}
+
+/** Counts the time from here until the call it returns (the first one) as covered by a phase. */
+function cover(now: Clocks): (now: Clocks) => void {
+  const mine = Symbol("phase");
+  if (covered.open.size === 0) covered.since = now;
+  covered.open.add(mine);
+  return (then) => {
+    const until = coveredUntil(then);
+    if (covered.open.delete(mine) && covered.open.size === 0) Object.assign(covered, until);
+  };
+}
+
 /** Append one phase line (nothing when the log is off). */
 export function recordPhase(processName: string, phase: string, cpu: number, wall: number, env: NodeJS.ProcessEnv = process.env): void {
   const path = pathOf(env);
@@ -33,13 +58,11 @@ export function recordPhase(processName: string, phase: string, cpu: number, wal
 
 /** Run `fn` as phase `phase` of `processName` (the line is written even when it throws); exactly `fn()` when the log is off. */
 export function phased<T>(processName: string, phase: string, fn: () => T, env: NodeJS.ProcessEnv = process.env): T {
-  if (pathOf(env) === undefined) return fn();
-  const cpu = cpuMs();
-  const wall = performance.now();
+  const end = startPhase(processName, phase, env);
   try {
     return fn();
   } finally {
-    recordPhase(processName, phase, cpuMs() - cpu, performance.now() - wall, env);
+    end();
   }
 }
 
@@ -49,13 +72,37 @@ export function phased<T>(processName: string, phase: string, fn: () => T, env: 
  */
 export function startPhase(processName: string, phase: string, env: NodeJS.ProcessEnv = process.env): () => void {
   if (pathOf(env) === undefined) return () => undefined;
-  const cpu = cpuMs();
-  const wall = performance.now();
+  const began = clocks();
+  const uncover = cover(began);
   let ended = false;
   return () => {
     if (ended) return;
     ended = true;
-    recordPhase(processName, phase, cpuMs() - cpu, performance.now() - wall, env);
+    const now = clocks();
+    uncover(now);
+    recordPhase(processName, phase, now.cpu - began.cpu, now.wall - began.wall, env);
+  };
+}
+
+/**
+ * Start `name`, a stretch of work that phases divide; the call it returns ends it, once, and writes two lines: `<name>_unnamed`, the part of it in which no phase
+ * ran, and `name`, all of it. It is no phase itself. A phase that an earlier failure left open counts for nothing in it. A no-op when the log is off.
+ */
+export function startWhole(processName: string, name: string, env: NodeJS.ProcessEnv = process.env): () => void {
+  if (pathOf(env) === undefined) return () => undefined;
+  const began = clocks();
+  Object.assign(covered, coveredUntil(began));
+  covered.open.clear();
+  const before = coveredUntil(began);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    const now = clocks();
+    const named = coveredUntil(now);
+    const whole = { cpu: now.cpu - began.cpu, wall: now.wall - began.wall };
+    recordPhase(processName, `${name}_unnamed`, whole.cpu - (named.cpu - before.cpu), whole.wall - (named.wall - before.wall), env);
+    recordPhase(processName, name, whole.cpu, whole.wall, env);
   };
 }
 

@@ -101,7 +101,7 @@ def test_run_prints_one_canonical_line_and_builds_the_node_player_from_its_flags
     assert kwargs["run_dir"] == (tmp_path / "r").resolve()
     assert kwargs["config_path"] == (tmp_path / "r").resolve() / "run-config.json"
     assert kwargs["engine_data"] == DATA.resolve()
-    assert kwargs["encoder_version"].startswith("enc3:")
+    assert kwargs["encoder_version"].startswith("enc5:")
     assert kwargs["play_script"] == "packages/showdown-bridge/scripts/play-generation.ts"
     assert (kwargs["policy_workers"], kwargs["game_processes"]) == (1, 1)
 
@@ -659,6 +659,57 @@ def test_parallel_checks_are_asked_for_and_only_with_the_native_wave(
     assert [native.parallel_checks for native in made] == [False, True]
 
 
+def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    with_ledger = ("--backend-ledger", str(ledger))
+    for number, (flags, said) in enumerate(
+        [
+            (("--check-processes", "2"), "--check-processes is for a --native-wave run"),
+            (("--native-wave", "--check-processes", "0"), "a whole number from 1 to 8"),
+            (("--native-wave", "--check-processes", "9"), "a whole number from 1 to 8"),
+        ]
+    ):
+        assert main(run(config, tmp_path / f"no{number}", 1, *with_ledger, *flags)) != 0
+        assert said in capsys.readouterr().err
+    assert built == []
+    made: list[NativeRun] = []
+    real = NativeRun
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(real(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    main(run(config, tmp_path / "r1", 1, *with_ledger, "--native-wave"))
+    main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--check-processes", "3"))
+    assert [native.check_processes for native in made] == [1, 3]
+
+
+def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    wave = ("--backend-ledger", str(ledger), "--native-wave")
+    assert main(run(config, tmp_path / "no", 1, *wave, "--load-beside-checks")) != 0
+    assert "--load-beside-checks needs --early-load-workers" in capsys.readouterr().err
+    assert built == []
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.load_beside_checks)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    early = ("--early-load-workers", "2")
+    for number, more in enumerate([(), ("--load-beside-checks",)]):
+        assert main(run(config, tmp_path / f"r{number}", 1, *wave, *early, *more)) != 0
+    assert asked == [False, True]
+
+
 def test_a_native_wave_run_refused_by_the_predicate_never_builds_a_player(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -772,6 +823,11 @@ def test_the_units_and_the_parallel_checks_are_not_taken_for_each_other(
             ("--native-wave", "--native-workers=3", "--native-units=2", "--parallel-checks"),
             ON_CPU,
             "--parallel-checks is for a run with one play unit",
+        ),
+        (
+            ("--native-wave", "--native-workers=3", "--native-units=2", "--check-processes=2"),
+            ON_CPU,
+            "--check-processes is for a run with one play unit",
         ),
         (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
     ],

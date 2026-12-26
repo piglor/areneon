@@ -31,7 +31,7 @@ import { claimsPrefix, evaluationsPrefix, indexesPrefix, indexKey, openRun, pars
 import { evaluationPath, storedEvaluations } from "./run-archive-evaluation.ts";
 import { confirmedBy, storedIndex, writePushState } from "./run-archive-push.ts";
 import { EVENT_LOG, runFiles } from "./run-archive-records.ts";
-import { noteWatched, storedWatch, writeWatch } from "./run-archive-watch.ts";
+import { noteWatched, storedAcceptedStops, storedChain, writeWatch } from "./run-archive-watch.ts";
 
 export interface PullReceipt {
   readonly format: "run-pull/1";
@@ -260,7 +260,8 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   if (evaluations.some((index) => index.run_config_hash !== configHash)) throw new RunArchiveError("evaluation_invalid");
   // Every index is of this run and config by now, so what they knew of the watch records can be held against those.
   const known = Math.max(-1, ...chain.indexes.map((index) => index.newest_watch_sequence ?? -1));
-  const watch = await storedWatch(store, runKey, configHash, known < 0 ? null : known);
+  const watched = await storedChain(store, runKey, configHash, known < 0 ? null : known);
+  const watch = watched.at(-1) ?? null;
   if (watch === null && input.readOnly !== true) throw new RunArchiveError("watch_missing");
   const count = wanted(chain.indexes, input);
   const [indexes, hashes] = [chain.indexes.slice(0, count), chain.hashes.slice(0, count)];
@@ -303,9 +304,10 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
     onDisk(() => mkdirSync(results));
     for (const index of evaluations) await unpackFiles(store, index, results, () => true);
     const generations = await Promise.all(indexes.map(confirmedBy));
+    const accepted = await storedAcceptedStops(store, watched);
     onDisk(() => {
       writeFileSync(join(beside, "receipt.json"), `${JSON.stringify(receipt)}\n`, { flush: true });
-      writeWatch(join(scratch, "watch"), input.readOnly === true ? null : watch);
+      writeWatch(join(scratch, "watch"), input.readOnly === true ? null : watch, accepted);
       // The watchdog's state first: the run never stands there without its hours and its stop.
       renameSync(join(scratch, "watch"), `${out}.watch`);
       if (watch !== null) noteWatched(out, watch);

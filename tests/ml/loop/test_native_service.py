@@ -27,6 +27,7 @@ from areneon_ml.loop.native_service import (
 )
 from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
 from areneon_ml.native_play.service import parse_args
+from areneon_ml.node_flags import NODE_FLAGS
 
 from tests.ml.learner.support import tiny_config
 
@@ -70,8 +71,11 @@ def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.Mon
     monkeypatch.setenv(SERVICE_COMMAND, json.dumps(RUN["service_command"]))
     asked = native(workers=RUN["native_workers"], threads=RUN["native_threads"])
     request = PlayRequest(1, "policy:a", "p", "b", Path("out"), asked)
-    node, script, *arguments = player()._session_command(request)
-    assert (node, script) == ("node", f"/repo/{EXPECTED['play_script']}")
+    node, *command = player()._session_command(request)
+    assert node == "node"
+    assert command[: len(NODE_FLAGS)] == [*NODE_FLAGS]
+    script, *arguments = command[len(NODE_FLAGS) :]
+    assert script == f"/repo/{EXPECTED['play_script']}"
     assert arguments == EXPECTED["arguments"]
     # Every variable the loop adds or changes, so one that only this side sets is found.
     before = {SERVICE_COMMAND: json.dumps(RUN["service_command"], indent=1), "PATH": "/bin"}
@@ -220,7 +224,7 @@ def test_the_play_writes_the_sheet_file_and_starts_the_service_with_it(
     node.chmod(0o755)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    made = replace(player(), node=str(node), run_dir=run_dir)
+    made = replace(player(), node=str(node), node_flags=(), run_dir=run_dir)
     monkeypatch.setenv(SERVICE_COMMAND, json.dumps(GOOD))
     out = run_dir / "native" / "sheet-config.json"
 

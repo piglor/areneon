@@ -526,7 +526,7 @@ jobs:
           export ARENEON_NINJASK_PYTHON=python3
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
-          pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts --coverage.enabled=false
+          pnpm exec vitest run packages/native-engine-bridge packages/team-dataset/test/native-campaign-cli.test.ts packages/team-dataset/test/native-engine-arm.test.ts packages/team-dataset/test/native-wave-pool.python.test.ts --coverage.enabled=false
       - name: the extension's PyO3 is the fork's own pin (version requirement, stable-ABI feature, locked version and checksums)
         run: python3 crates/areneon-loop-py/smoke/check_lock.py vendor/ninjask
       - name: native loop Python host extension, fmt, clippy with the producer rule of 1593 and its tests on the real engine (ADR-032 L3b)

@@ -208,11 +208,13 @@ for g in (3, 4):
     for line in lines:
         print(line, file=log, flush=True)
         if json.loads(line)["phase"] == "native_generation":
+            print(line.replace("native_generation", "generation"), file=log, flush=True)
             break
     played = work / f"play/g{g}"
     (played / "episodes").mkdir(parents=True)
     (played / "episodes/a.json").write_text(f"game of {g}")
     (played / "league-run.json").write_text("{}")
+    (work / f"play/summary-g{g}.json").write_text(json.dumps({"rescore": {"sampled": g}}))
     (played / "inference-env.json").write_bytes((real / "inference-env.json").read_bytes())
     time.sleep(0.7)
 if mode == "unreadable":
@@ -232,8 +234,8 @@ def make_unit(tmp_path: Path) -> Callable[..., tu.Unit]:
     launcher = tmp_path / "launcher.py"
     launcher.write_text(LAUNCHER.replace("REAL", repr(str(REAL))))
     _trained(tmp_path / "source")
-    (tmp_path / st.NATIVE_PROFILE).parent.mkdir(parents=True)
-    (tmp_path / st.NATIVE_PROFILE).write_text((ROOT / st.NATIVE_PROFILE).read_text())
+    (tmp_path / tu.PROFILE).parent.mkdir(parents=True)
+    (tmp_path / tu.PROFILE).write_text((ROOT / tu.PROFILE).read_text())
     (tmp_path / "config/regulation").mkdir(parents=True)
     for name in ("active.json", "engine-data.json"):
         (tmp_path / "config/regulation" / name).write_text(
@@ -299,6 +301,7 @@ def test_two_units_play_at_the_same_time_each_with_its_own_processors_and_cache(
         assert unit["full_check_seconds"] == 0 and unit["full_check_of_the_run_seconds"] == 0.3
         assert _like(_unit("x", 1, 1.0), unit) == [], "the invented units below have the real form"
         assert unit["check"]["passed"] is True and unit["check"]["batching"] == "mixed"
+        assert unit["rescore"] == [{"sampled": 3}, {"sampled": 4}]
         assert unit["episodes"].keys() == {"g3", "g4"} and unit["role_cpu_ms"]["service"] == 13900
     assert not any(unit.work.exists() for unit in units), "the games are deleted once they are read"
     for unit in units:
@@ -317,16 +320,16 @@ def test_the_check_of_each_new_pair_of_checkpoints_stays_in_the_generations_time
         (unit.work / f"play/g{generation}/inference-env.json").write_bytes(
             (REAL / "inference-env.json").read_bytes()
         )
-    marks = [("play", "native_generation", 0.0, 10.0), ("service", "gate_rinv", 10.0, 13.0)]
-    marks += [("service", "gate_cross", 13.0, 15.0), ("play", "native_generation", 10.0, 90.0)]
+    marks = [("play", "generation", 0.0, 10.0), ("service", "gate_rinv", 10.0, 13.0)]
+    marks += [("service", "gate_cross", 13.0, 15.0), ("play", "generation", 10.0, 90.0)]
     watch.spans = [st.Span(*mark) for mark in marks]
     found = tu.read_unit(unit, watch, tu.PlayThread(unit.stage.ctx.config), 0)
     assert found["full_check_seconds"] == found["full_check_of_the_run_seconds"] == 3
     assert found["settings"] == "colab-l4-v3"
     assert found["all_phases"] == {
-        "cold": {"play/native_generation": 10.0},
+        "cold": {"play/generation": 10.0},
         "warm": {
-            "play/native_generation": 80.0,
+            "play/generation": 80.0,
             "service/gate_cross": 2.0,
             "service/gate_rinv": 3.0,
         },
@@ -354,6 +357,9 @@ def test_a_unit_that_fails_says_why(
 ) -> None:
     done = tu.play_units([make_unit("single", mode)])
     assert says in done["void"] and done["void"].startswith("single: ")
+    if mode in ("routed", "short"):
+        none = {"aborted": False, "attempts": [], "left_native": []}
+        assert done["units"][0]["attempts"] == [{"generation": g, **none} for g in ("g3", "g4")]
 
 
 def test_a_failing_unit_stops_the_other_one(make_unit: Callable[..., tu.Unit]) -> None:
