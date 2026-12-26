@@ -27,6 +27,7 @@
 //   - A line that shows one: it is in force; it is the Pokemon's own, or its Mega form's, unless the one in force is borrowed.
 //   - A line that hands one over: the one in force is borrowed until the Pokemon leaves the field or Mega Evolves. The line may name the one
 //     it replaces.
+//   - The ability it gave up may show its effect once more in the same action (Poison Touch after Mummy): that says nothing of the one in force.
 //   - Transform borrows the copied Pokemon's ability: known only if that one is an opposing Pokemon too.
 //   - A Mega Evolution puts the form's ability in force.
 // Moves
@@ -101,6 +102,8 @@ interface Entry {
   ate: string | null;
   ability: string | null;
   borrowed: boolean;
+  /** The ability it gave up last, and in which action: its effect may still be shown after the line that replaced it. */
+  gave: { action: number; ability: string | null } | null;
   evolved: boolean;
   /** The Mega form's ability. */
   form: string | null;
@@ -140,7 +143,7 @@ interface Occupant {
   changes: Said[];
 }
 
-const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: null, chewing: false, ended: null, ate: null, ability: null, borrowed: false, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, ownMoves: [], fainted: false });
+const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: null, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, ownMoves: [], fainted: false });
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const REF = /^(p[12])([a-c])?: (.*)$/;
@@ -268,6 +271,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         entry.ate = change.item;
         return;
       case "shows":
+        if (entry.borrowed && entry.gave?.action === change.action && entry.gave.ability === change.ability) return;
         entry.ability = change.ability;
         if (entry.borrowed) return;
         if (entry.evolved) entry.form = change.ability;
@@ -275,6 +279,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         return;
       case "borrows":
         if (!entry.borrowed && change.replaced !== null) apply(entry, { do: "shows", ability: change.replaced, action: change.action });
+        entry.gave = { action: change.action, ability: change.replaced ?? entry.ability };
         entry.borrowed = true;
         entry.ability = change.ability;
         return;
