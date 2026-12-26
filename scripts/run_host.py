@@ -35,6 +35,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -90,22 +91,28 @@ Sleep = Callable[[float], None]
 def _absent(error: OSError) -> bool:
     """Whether the site answered that the file is not there; any other failure may pass."""
     if isinstance(error, urllib.error.HTTPError):
-        passing = (HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUESTS)
-        return error.code < HTTPStatus.INTERNAL_SERVER_ERROR and error.code not in passing
+        return error.code in (HTTPStatus.NOT_FOUND, HTTPStatus.GONE)
     return isinstance(getattr(error, "reason", error), FileNotFoundError)
 
 
 def patiently[T](download: Callable[[], T], sleep: Sleep) -> T:
-    """The download, tried again while its failure may pass."""
-    for _ in range(TRIES - 1):
+    """The download, tried again while its failure may pass. It fails with an OSError only."""
+
+    def once() -> T:
         try:
             return download()
+        except HTTPException as error:
+            raise ConnectionError("a download broke off") from error
+
+    for _ in range(TRIES - 1):
+        try:
+            return once()
         except OSError as error:
             if _absent(error):
                 raise
         print("run-host: a download failed, trying again", file=sys.stderr)
         sleep(PAUSE_S)
-    return download()
+    return once()
 
 
 def release_refusal(error: OSError, code: str, rule: str) -> Refused:

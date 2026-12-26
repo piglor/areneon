@@ -15,6 +15,7 @@ import urllib.request
 from collections.abc import Sequence
 from dataclasses import replace
 from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any
 
@@ -331,6 +332,10 @@ class Host:
         return rh.main(args, root=self.root, seams=self.seams)
 
 
+def failure(url: str, code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(url, code, "x", Message(), None)
+
+
 @pytest.fixture
 def host(tmp_path: Path) -> Host:
     return Host(tmp_path)
@@ -402,16 +407,17 @@ def test_a_commit_without_a_published_module_stops_before_any_install(
     assert (host.steps, host.pauses) == ([], [])
 
 
-@pytest.mark.parametrize("code", [429, 503])
+@pytest.mark.parametrize("error", [403, 429, 503, IncompleteRead(b"x"), ConnectionResetError()])
 def test_a_site_that_fails_for_a_moment_is_asked_again(
-    host: Host, monkeypatch: pytest.MonkeyPatch, code: int
+    host: Host, monkeypatch: pytest.MonkeyPatch, error: Any
 ) -> None:
-    left = [code, code]
+    left = [error, error]
     urlopen = urllib.request.urlopen
 
     def flaky(url: str, timeout: float) -> Any:
         if left:
-            raise urllib.error.HTTPError(url, left.pop(), "x", Message(), None)
+            error = left.pop()
+            raise failure(url, error) if isinstance(error, int) else error
         return urlopen(url, timeout=timeout)
 
     monkeypatch.setattr(urllib.request, "urlopen", flaky)
@@ -419,14 +425,31 @@ def test_a_site_that_fails_for_a_moment_is_asked_again(
     assert host.pauses == [rh.PAUSE_S] * 2
 
 
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_release_that_is_not_there_is_refused_at_once(
+    host: Host, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    def gone(url: str, timeout: float) -> Any:
+        raise failure(url, code)
+
+    monkeypatch.setattr(urllib.request, "urlopen", gone)
+    assert "module_release_missing" in refusal(host, capsys)
+    assert host.pauses == []
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), 403, IncompleteRead(b"x")])
 @pytest.mark.parametrize("args", [(), ("--ready", "--ledger", LEDGER)])
 def test_a_site_that_stays_away_does_not_read_as_a_missing_release(
-    host: Host, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, args: Any
+    host: Host,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    args: Any,
+    error: Any,
 ) -> None:
     def away(url: str, timeout: float) -> Any:
         if args and "native-battle-ledger" not in url:
             return io.BytesIO(host.manifest.read_bytes())
-        raise urllib.error.URLError(TimeoutError())
+        raise failure(url, error) if isinstance(error, int) else error
 
     monkeypatch.setattr(urllib.request, "urlopen", away)
     assert host.main(*args) == 1
