@@ -50,6 +50,10 @@ export interface RunWatchRecord {
    * How many stops have been accepted so far, each to let the run go on. It is what the run's machine claims (somebody renamed the stop's file there), not a proof that the owner did. It goes up by one only together with the stop it accepts leaving the record, or another stop taking its place.
    */
   stops_accepted: number;
+  /**
+   * SHA-256 of the file of the stop that this record accepts, when that file also holds the output of a check made by hand; the file is stored under this name. Absent otherwise, and in every later record.
+   */
+  accepted_stop_sha256?: string;
   stop?: Stop;
 }
 /**

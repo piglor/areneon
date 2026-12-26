@@ -246,6 +246,8 @@ describe("a generation played with the native backend", () => {
     expect(run.summary.committed_attempt).toBe(2);
     expect(run.summary.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "canary_failure"]]);
     expect(run.standing.mode).toBe("showdown");
+    // The summary keeps what differed: the voided attempt's files are gone, so nothing else says it.
+    expect(run.summary.audit_failures).toEqual([{ attempt: 1, comparison: "tensor_digest", plan_index: expect.any(Number), player: expect.stringMatching(/^p[12]$/), request_seqs: expect.arrayContaining([expect.any(Number)]) }]);
     const record = JSON.parse(readFileSync(join(out, "league-run.json"), "utf8")) as { native: Record<string, number> };
     expect(record.native.native_games).toBe(0);
     expect(existsSync(join(out, "attempts"))).toBe(false);
