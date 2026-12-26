@@ -59,7 +59,7 @@ export type FeatureSetId = typeof FEATURE_SET | "probe-damage/2" | typeof FEATUR
  */
 export const FEATURE_SET_4 = "probe-damage/4";
 /** How the state on the field is priced (`shown-state.ts`, the steps before the damage, `RowSides.hit_steps`, and the terrain in play, `RowSides.terrain_in_play`). A change of the rule is another format, so another `feature_set_hash`. */
-export const SHOWN_STATE_FORMAT = "shown-state/3";
+export const SHOWN_STATE_FORMAT = "shown-state/4";
 /**
  * `probe-damage-sheet/1` (`candidate-features-sheet.ts`): `probe-damage/4`'s rows with an opposing active's set read from the opponent's
  * engine-sent sheet in an open-sheet game, and exactly `probe-damage/4`'s rows in a closed one.

@@ -18,7 +18,7 @@ import type { SpeedCheck, SpeedCounts } from "./speed.ts";
 import type { TrappingCheck } from "./trapping.ts";
 
 /** Bumped when the filter changes how it computes a value (as `adapter_format` is for the probe). */
-export const BELIEF_FORMAT = "belief/6";
+export const BELIEF_FORMAT = "belief/7";
 
 /**
  * The part of the pinned engine's `TeamVocabulary` the filter reads. A `TeamVocabulary` is one;
@@ -51,6 +51,7 @@ export interface BeliefInput {
   readonly vocabulary: BeliefVocabulary;
   readonly config: BeliefConfig;
   /** The opponent half of the shared reader's state at the request (`PublicState.opponent`). */
+  /** The reader's opponent half with what is known of the sets (`setFactsSide` of the public-state package). */
   readonly opponent: PublicSide;
   /**
    * The lines the reader flagged in this channel. Any flagged line makes the belief refuse

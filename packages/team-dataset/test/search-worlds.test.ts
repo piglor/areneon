@@ -111,7 +111,7 @@ describe("the belief's own refusals", () => {
   it("are returned by code, and an error that is not the model's is thrown", () => {
     const port = portOf("generator-matched");
     const c = decisions.find((d) => d.input.flags.length > 0) as (typeof decisions)[number];
-    expect(port.open({ opponent: c.input.state.opponent, flags: c.input.flags })).toEqual({ kind: "refused", code: "reader_flagged" });
+    expect(port.open({ opponent: c.input.believed, flags: c.input.flags })).toEqual({ kind: "refused", code: "reader_flagged" });
     expect(() => port.open({ opponent: {} as PublicSide, flags: [] })).toThrow();
   });
 });
@@ -125,9 +125,9 @@ describe("the draw by index", () => {
     // the port uses the real legality; compare on a stream where no set is illegal, i.e. redraws are 0 in both, and equal worlds
     const c = decisions.find((d) => d.input.state.opponent.roster.length === 6 && d.input.flags.length === 0) as (typeof decisions)[number];
     const stream = streamOf("equal");
-    const direct = belief({ prior, vocabulary: view, config: beliefConfig, opponent: c.input.state.opponent, flags: c.input.flags });
+    const direct = belief({ prior, vocabulary: view, config: beliefConfig, opponent: c.input.believed, flags: c.input.flags });
     const sampled = model.sampleWorlds(direct, stream, 12);
-    const opened = portOf("generator-matched").open({ opponent: c.input.state.opponent, flags: c.input.flags });
+    const opened = portOf("generator-matched").open({ opponent: c.input.believed, flags: c.input.flags });
     if (opened.kind !== "source") throw new Error("the belief refused");
     let same = 0;
     for (const w of sampled.worlds) {

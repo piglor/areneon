@@ -14,6 +14,7 @@ import torch
 from areneon_ml.model import encoder as module
 from areneon_ml.model.candidates import UnsupportedCandidate
 from areneon_ml.model.encoder import (
+    ENCODER_FORMAT,
     EncodedQuery,
     Encoder,
     EncodingError,
@@ -28,6 +29,7 @@ from areneon_ml.reducer import (
     ReducerError,
     SideState,
 )
+from areneon_ml.reducer.held_facts import HELD_FACTS_FORMAT
 
 from .support import (
     A2_DIR,
@@ -367,7 +369,7 @@ def test_an_unsupported_gender_is_refused() -> None:
 def test_the_encoder_version_carries_the_table_hash_and_every_feature_choice() -> None:
     version = encoder().version
     assert version == encoder_version(game(), TINY_ENCODER)
-    assert version.startswith("enc3:")
+    assert version.startswith("enc4:")
     assert len(version) < 128
     assert encoder_version(game(), replace(TINY_ENCODER, volatile_buckets=5)) != version
     assert encoder_version(game(), replace(TINY_ENCODER, max_moves=3)) != encoder_version(
@@ -433,7 +435,7 @@ def test_the_observation_kind_must_match_the_request_and_the_candidates() -> Non
 
 # The golden values: they pin the encoder's semantics. If one fails, the features changed: bump
 # ENCODER_FORMAT (and review the diff) if that was meant, then re-pin both.
-GOLDEN_VERSION = "enc3:184ccad77493d7927f7e726f5017f809fe1486c921a257e9ee7b301d1137190f"
+GOLDEN_VERSION = "enc4:2e31dd65d138588c553d5d42d831d547af48d249d16e9ca673a4b9fde38fe3d4"
 GOLDEN_TENSORS = "82bee563f834dfb8d17054a349548bd6f0772f6de7e83a2e1d4e12a0741f289f"
 GOLDEN_BOOSTED = "2542aa036be93254ab1854e29c0757e3dc2fda965a611ba336ceeaa96263933c"
 
@@ -455,6 +457,12 @@ def boosted_query() -> dict[str, Any]:
     foe = next(line for line in log if line.startswith("|switch|p2a:")).split("|")[2]
     log[-1:-1] = [f"|-boost|{foe}|atk|2", f"|-unboost|{own}|spe|3", "|-weather|SunnyDay"]
     return query
+
+
+def test_the_encoder_format_moves_with_the_format_of_the_held_facts() -> None:
+    """The encoder version does not hash the held facts' format, which decides an opponent's item
+    and ability features: when it moves, move ENCODER_FORMAT too and pin the new pair here."""
+    assert (ENCODER_FORMAT, HELD_FACTS_FORMAT) == (4, "held-facts/1")
 
 
 def test_the_encoder_version_and_the_tensors_of_a_fixed_query_are_pinned() -> None:

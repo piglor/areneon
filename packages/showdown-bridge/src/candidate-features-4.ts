@@ -17,7 +17,7 @@ import type { Engine, PokemonSet } from "./engine.ts";
 import type { PlayerChannel } from "./observation.ts";
 import { driveSync, type Gen, pure } from "./probe-batch.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
-import { abilityToDeclare, battleForm, foeAbility, givenAbility, type ShownAbility, type UnpricedCause, unpricedState } from "./shown-state.ts";
+import { abilityToDeclare, battleForm, givenAbility, heldFactsNow, shownFoe, type ShownFoe, type UnpricedCause, unpricedState } from "./shown-state.ts";
 
 export type CandidateFeatures4 = Omit<CandidateFeatures, "feature_set"> & { feature_set: typeof FEATURE_SET_4 };
 
@@ -65,24 +65,25 @@ export function ownNow(engine: Engine, formatId: string, view: DamageView, state
 
 /** `probe-damage/1`'s assumed sets on the Pokemon as they are now. An ability it gained and has no more is not taken for its own. */
 export const assumedFoesG = (engine: Engine, formatId: string, view: DamageView, state: PublicState, channel: PlayerChannel): Gen<Foe[]> =>
-  foesNowG(engine, formatId, view, state, channel, (mon, _index, shown) => {
+  foesNowG(engine, formatId, view, state, channel, ({ mon, inForce, own }) => {
     const form = battleForm(engine, formatId, mon);
-    return view.assumedForG({ ...mon, ...(form === null ? {} : { species: form }), ability: shown.inForce ?? shown.own }, state);
+    return view.assumedForG({ ...mon, ...(form === null ? {} : { species: form }), ability: inForce ?? own }, state);
   });
 
 /**
  * The living opposing actives in the order of their positions, each with the set `setOf` gives it (called for a Pokemon that can have a number), or
  * marked with why it has none. Like `probe-damage/1`, it leaves out a Pokemon that is no target: not seen yet, or without hit points.
  */
-export function* foesNowG(engine: Engine, formatId: string, view: DamageView, state: PublicState, channel: PlayerChannel, setOf: (mon: PublicMon, index: number, shown: ShownAbility) => Gen<AssumedSet | UnpricedCause>): Gen<Foe[]> {
+export function* foesNowG(engine: Engine, formatId: string, view: DamageView, state: PublicState, channel: PlayerChannel, setOf: (shown: ShownFoe, index: number) => Gen<AssumedSet | UnpricedCause>): Gen<Foe[]> {
   const out: Foe[] = [];
   const letters = Object.keys(state.opponent.slots).sort();
+  const facts = heldFactsNow(engine, formatId, channel.player, channel.lines);
   for (const [position, letter] of letters.entries()) {
     const index = state.opponent.slots[letter];
     const mon = index === null || index === undefined ? undefined : state.opponent.roster[index];
     if (mon === undefined || mon.fainted) continue;
-    const shown = foeAbility(channel.lines, channel.player, mon);
-    const found = unpricedState(mon) ?? (yield* setOf(mon, index as number, shown));
+    const shown = shownFoe(facts, mon);
+    const found = unpricedState(mon) ?? (yield* setOf(shown, index as number));
     if (typeof found === "string") {
       // A row into it reads its location and this cause, nothing else (`damageRowsG`), so the parts a set would give are absent.
       if (mon.hp_num !== null && mon.hp_num > 0) out.push({ mon, loc: position + 1, unpriced: found } as Foe);

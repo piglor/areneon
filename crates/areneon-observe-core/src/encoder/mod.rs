@@ -1994,6 +1994,7 @@ mod tests {
             shed_tail_copies: None,
             stall_moves: None,
             ally_side_moves: &[],
+            form_abilities: &[],
             history: None,
         };
         let built = Encoder::new(&vocab, forced, &[], &[], None);
@@ -2017,6 +2018,7 @@ mod tests {
             shed_tail_copies: None,
             stall_moves: None,
             ally_side_moves: &[],
+            form_abilities: &[],
             history: None,
         };
         let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
@@ -2260,6 +2262,7 @@ mod tests {
             shed_tail_copies: None,
             stall_moves: None,
             ally_side_moves: &[],
+            form_abilities: &[],
             history: None,
         }
     }
