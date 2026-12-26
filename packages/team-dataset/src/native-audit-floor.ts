@@ -5,7 +5,7 @@
 // every run of it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { auditNativeTensors, decisionObservations, episodeSheets, type NativeAttemptResult, NativeAuditError, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeWriterOptions, readEpisode, type TrainingPool, type WrittenSeat, type SheetSetup } from "@areneon/showdown-bridge";
+import { auditDump, auditNativeTensors, decisionObservations, differencesSeen, dumpTensors, episodeSheets, type NativeAttemptResult, NativeAuditError, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeWriterOptions, readEpisode, type TrainingPool, type WrittenSeat, type SheetSetup } from "@areneon/showdown-bridge";
 
 /** The decisions a sampled audit compares at least, of `eligible` auditable ones. */
 export const auditFloor = (eligible: number): number => Math.min(eligible, Math.max(Math.ceil(eligible / 20), 1024));
@@ -63,7 +63,13 @@ export async function auditToFloor(input: AuditFloorInput): Promise<AuditFloorSe
     if (sheets !== undefined) sheetMs += performance.now() - began;
     const result = await auditNativeTensors({ decisions: input.recorded.get(plan_index) } as unknown as NativeGameRecord, seat.player, episode, input.digest, observed, sheets?.blocks);
     checked += result.checked;
-    if (result.mismatched.length > 0) throw new NativeAuditError({ comparison: "tensor_digest", plan_index, player: seat.player, request_seqs: result.mismatched });
+    if (result.mismatched.length > 0) {
+      const dir = auditDump();
+      if (dir === undefined) throw new NativeAuditError({ comparison: "tensor_digest", plan_index, player: seat.player, request_seqs: result.mismatched });
+      const record = { plan_index, attempt: 0, ledger_hash: "audit-floor", seed: "", decisions: input.recorded.get(plan_index) } as unknown as NativeGameRecord;
+      await dumpTensors({ dir, record, player: seat.player, episode, observations: observed, blocks: sheets?.blocks }, input.digest, result.mismatched);
+    }
   }
+  if (auditDump() !== undefined && differencesSeen() > 0) throw new Error(`audit diagnosis: ${String(differencesSeen())} played inputs differ from their recomputation`);
   return { eligible, required, sampled, checked, sheet_ms: sheetMs };
 }

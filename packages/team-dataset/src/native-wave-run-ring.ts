@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { startPhase } from "@areneon/showdown-bridge";
+import { dumpRequest, startPhase } from "@areneon/showdown-bridge";
 import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, type WaveRequest } from "./native-wave-host.ts";
 import { mergedDone, RUN_ID, SERVICE_STDIO_BASE, STDERR_TAIL } from "./native-wave-ring.ts";
 import { splitWaveRequest } from "./native-wave-request.ts";
@@ -317,6 +317,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         try {
           // A plan with fewer games than the run has workers is dealt to the first ones, a game each; the others are asked nothing and wait for the next wave.
           const shares = splitWaveRequest(request, Math.max(1, Math.min(options.workers, request.entries.length)));
+          dumpRequest(shares, running.directory);
           for (const lines of running.workers) {
             if (lines.buffered > 0) throw new RunHostError("protocol", "a worker spoke before it was asked");
             if (lines.ended) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));

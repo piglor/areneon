@@ -1,0 +1,1182 @@
+[
+{
+"dir": "final-Doodle",
+"plan": 140,
+"player": "p1",
+"seq": 16,
+"lines": 217,
+"shown": "009c8114fa50cad826ea10c249e19938cf11cb91dc90b1b8cbb979c8ef7ed86c",
+"refused": "9fe706e2f929a288dad0107961a3c0288ccc78d679876047510339f99d6e2add",
+"what": "a revealed move is not on the engine-sent sheet"
+},
+{
+"dir": "final-Doodle",
+"plan": 140,
+"player": "p1",
+"seq": 17,
+"lines": 229,
+"shown": "28185ae40c7780881fd3f19b57c8f4a8dc5c91f92f6ec91f180a5cdd61fccccd",
+"refused": "9fe706e2f929a288dad0107961a3c0288ccc78d679876047510339f99d6e2add",
+"what": "a revealed move is not on the engine-sent sheet"
+},
+{
+"dir": "final-Doodle",
+"plan": 140,
+"player": "p1",
+"seq": 18,
+"lines": 242,
+"shown": "f5932570f91ac239e9bcbb81081ffa87750a7e197662e814e27477ecb65dc7a7",
+"refused": "9fe706e2f929a288dad0107961a3c0288ccc78d679876047510339f99d6e2add",
+"what": "a revealed move is not on the engine-sent sheet"
+},
+{
+"dir": "final-Doodle",
+"plan": 140,
+"player": "p1",
+"seq": 19,
+"lines": 254,
+"shown": "2369310737a1420b8c2c36de323f55ce56cece6323eea8cf569a217e45da8ba8",
+"refused": "9fe706e2f929a288dad0107961a3c0288ccc78d679876047510339f99d6e2add",
+"what": "a revealed move is not on the engine-sent sheet"
+},
+{
+"dir": "final-Doodle",
+"plan": 140,
+"player": "p1",
+"seq": 20,
+"lines": 269,
+"shown": "5b1e313f7a696c3c4dd2b163c4b0e13fea426330b63ef26bc75b85b33c7e7690",
+"refused": "9fe706e2f929a288dad0107961a3c0288ccc78d679876047510339f99d6e2add",
+"what": "a revealed move is not on the engine-sent sheet"
+},
+{
+"dir": "final-Doodle",
+"plan": 168,
+"player": "p1",
+"seq": 5,
+"lines": 78,
+"shown": "6e03bfef616d3ef44dd4c5345c60a065e5142fd04fad8d6dfa08d6f54844f4f2",
+"refused": "0c3ba861fe50c6c3c4f831f828e12b0eacec693ff9d13dad1fef1cfb072d26ad",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-Doodle",
+"plan": 168,
+"player": "p1",
+"seq": 8,
+"lines": 99,
+"shown": "355677bb474339fa29dddbdfd7adcc9e666fe56f053c638b28cc640014d3b256",
+"refused": "0c3ba861fe50c6c3c4f831f828e12b0eacec693ff9d13dad1fef1cfb072d26ad",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-Mummy",
+"plan": 23,
+"player": "p1",
+"seq": 9,
+"lines": 123,
+"shown": "c5abe5eabbb6450dacc34fcfebceaabc6b5614eea5a65f951f83d6fa91846591",
+"refused": "64a001d86ce83eb82d26afcaae6ca2029b56de7893a5d0fd021bb257e3b6818a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-Mummy",
+"plan": 26,
+"player": "p1",
+"seq": 20,
+"lines": 262,
+"shown": "3b6c2e12e527286d9d639e42c028575395598d06d56d60c88384917eda366157",
+"refused": "64a001d86ce83eb82d26afcaae6ca2029b56de7893a5d0fd021bb257e3b6818a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-Mummy",
+"plan": 117,
+"player": "p1",
+"seq": 12,
+"lines": 154,
+"shown": "780a5d7219206f427a0aa0a749845e73f1e0c14f607ba48dc3ef5e703e7415f0",
+"refused": "3762542206f94a65186fb140f189022624995229e44250217aa798430b0c4feb",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-Mummy",
+"plan": 239,
+"player": "p1",
+"seq": 9,
+"lines": 115,
+"shown": "4675a3c5224505379531cafcf71c82dbd9712bd75fe49776f29ca16f1abd3f09",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-Mummy",
+"plan": 239,
+"player": "p1",
+"seq": 11,
+"lines": 134,
+"shown": "b2e2601b497a7a6fc5abe2d97ebd0a3407b8bd31621381584b1aeb566d55c798",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-Mummy",
+"plan": 239,
+"player": "p1",
+"seq": 13,
+"lines": 151,
+"shown": "ad800783d0d6fc27825edb4d66cd59e6e7ce3b578de90f43006d63ef295bbfb4",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 10,
+"player": "p1",
+"seq": 22,
+"lines": 286,
+"shown": "e7fc525cb14c7ac233591b08114946f796e36055543f44076922b7ab862f12da",
+"refused": "e98dca455e8070665048e58b207ebbd751f2a88868840a17bd61ac5e9657e1e1",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 11,
+"player": "p2",
+"seq": 13,
+"lines": 183,
+"shown": "4a305c986b6c25bae764f3f1641de1312616e650f758172b306b991d39a579a8",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 11,
+"player": "p2",
+"seq": 14,
+"lines": 201,
+"shown": "be55db2f52e74309e0f5eed53a10c795c63c9817e0b71ff280b880aa79c3d402",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 6,
+"lines": 104,
+"shown": "3612f58630c9012972ac89963656afbca6fa5efaf1b8ca13a574b2bc83b8addd",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 7,
+"lines": 122,
+"shown": "568ac10eb19f676aba2dfafe8a5e2c7688c5e84c1e039a45f1b3e7037609bf06",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 9,
+"lines": 138,
+"shown": "4a2925705924128b8ff7036e7d9da9922dcb71801d67baa4e6a07c110426553d",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 11,
+"lines": 153,
+"shown": "fb37bdc7bfd7b92f36f63d77a1fe7e1fc6b5f6c0662d331fdcfd02d0a39a9f74",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 12,
+"lines": 171,
+"shown": "a5995352d9fbbb08d1b425bd5a358989365f75b62aaabf1b34c97732d1cd5a5d",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 13,
+"lines": 187,
+"shown": "d4f47cab5858edc38e8f997275dfdebdf0791410ab6bcdcb18ec1590331867f3",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 14,
+"lines": 201,
+"shown": "ae0df3c5078e972c786e2d1f1da94f1e7cfde5c9c51c8115ee765a9b7136fdab",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 15,
+"lines": 217,
+"shown": "c1dab56feac1fed845a385533cfa73d40e68d3570f2014a5821fd7c74af55b20",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 16,
+"lines": 233,
+"shown": "50e1b330280e5b77345e71afa98f4adb1a6992bf4a0195704603a3384190e103",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 12,
+"player": "p2",
+"seq": 18,
+"lines": 250,
+"shown": "b20e518ae9b631630d4ffaeaceed7164d4d80ec17d35f7b9f0a9cf75052ea3cc",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 25,
+"player": "p1",
+"seq": 15,
+"lines": 162,
+"shown": "8a17aba1e6c7f07ebc49062360df6db8c2e4a15fe011a884bcd1f5d27225eb29",
+"refused": "c773f888a0c31cadee078ba02ef8bc93f0d891561c1f837c184ce024f8089722",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 27,
+"player": "p2",
+"seq": 12,
+"lines": 172,
+"shown": "478eb5b2f91519bbb07ba783231225b17a3fba48cddbdc754fa344b989162cbb",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 29,
+"player": "p1",
+"seq": 21,
+"lines": 279,
+"shown": "3f4741b5c555d10f19fd361f0422d68139c084b0cc1b47b9e082ab6270ba9199",
+"refused": "886280156f56358c219cbe7f739be220d366cf8ec665b7f9fc23c0fe4291fa57",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 29,
+"player": "p1",
+"seq": 22,
+"lines": 290,
+"shown": "9bb8c581374159ba8c77f7fc820437b0ac8a748a2d45c6fa4eb6a946f249b796",
+"refused": "886280156f56358c219cbe7f739be220d366cf8ec665b7f9fc23c0fe4291fa57",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 29,
+"player": "p1",
+"seq": 23,
+"lines": 302,
+"shown": "4534f65f33a2e41a7693e3abb0680a7e7c2c97848d5c663aea2885c2dc8c0c71",
+"refused": "886280156f56358c219cbe7f739be220d366cf8ec665b7f9fc23c0fe4291fa57",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 44,
+"player": "p1",
+"seq": 15,
+"lines": 231,
+"shown": "9a8bc841650d0dfbff23e084c80ef153446a8ffdeec3a007309bf2cb7e7394e6",
+"refused": "6c3d1aa69b18e8853324758e3b67d4444901f05aa143eb3f081ceac18631a4a2",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 44,
+"player": "p1",
+"seq": 17,
+"lines": 251,
+"shown": "4d1f88e91e6e9bf208d4b58f593532a6daa9cafe243a91d80dfbbb9dbb7f2f18",
+"refused": "6c3d1aa69b18e8853324758e3b67d4444901f05aa143eb3f081ceac18631a4a2",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 48,
+"player": "p2",
+"seq": 24,
+"lines": 245,
+"shown": "b4368fa78c6b9164a090805fe178f575d07629838d66a48bafb86d3a3ee970a8",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 60,
+"player": "p1",
+"seq": 6,
+"lines": 78,
+"shown": "4cd3298aec91c319ce47ea13cbc9bf09a42e58b9e392d54c06eb4e13532bd797",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 60,
+"player": "p1",
+"seq": 15,
+"lines": 216,
+"shown": "934040489258ccb0357dc74ece5f788e155d8357f00ee8f0369b16935a152c39",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 60,
+"player": "p2",
+"seq": 11,
+"lines": 158,
+"shown": "1afde59f715e6c493ae3756f68d9f545ea4d653060015daaf1d179c5c366cbc3",
+"refused": "e98dca455e8070665048e58b207ebbd751f2a88868840a17bd61ac5e9657e1e1",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 76,
+"player": "p2",
+"seq": 15,
+"lines": 217,
+"shown": "a1ec992555af4383f39385b0fc82a1d02cc9f7104fc9610998084f6ab388daac",
+"refused": "c773f888a0c31cadee078ba02ef8bc93f0d891561c1f837c184ce024f8089722",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 77,
+"player": "p1",
+"seq": 14,
+"lines": 195,
+"shown": "8f672a73ee56e9b268cad4ed04e95313a18f217c828fdecc37d00cc3e3565954",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 77,
+"player": "p1",
+"seq": 15,
+"lines": 208,
+"shown": "c31dfa98b3da95c2bc91891ce257d4a24f337511a84727d1d5b3076a2bca77bc",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 77,
+"player": "p1",
+"seq": 21,
+"lines": 282,
+"shown": "a620e852535130345d9fce9991e42ff8153cc5fa3fe3df5e0044a85bbf00434c",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 86,
+"player": "p2",
+"seq": 21,
+"lines": 300,
+"shown": "db99d8d81e515899e5ae1a1e1bb2128daf0f62996d1f7a347891361f6867c93f",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 86,
+"player": "p2",
+"seq": 22,
+"lines": 317,
+"shown": "e0a080d9c8e96d4fd69fdedbe8eb9c45df519ba83f7a5f422e157177798728b7",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 96,
+"player": "p1",
+"seq": 3,
+"lines": 55,
+"shown": "f0f9258b7e2861335d0e3b9556cbd444d4a9f2c4e1ddecbdbd83f81299f7343b",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 96,
+"player": "p1",
+"seq": 4,
+"lines": 68,
+"shown": "bd716e02fac0847943be80c1b9c8ef1a5f68f630c8f41564bcd2b0d99d8eb141",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 96,
+"player": "p1",
+"seq": 5,
+"lines": 82,
+"shown": "fe0053ebd8f4de9a59cb96c85f6fbb1ea02e9b15f31d090daac90273766045e9",
+"refused": "e9ecf0424c49a9a9b93e180fc235688b6f61e795d3fd1bb3064fb811b3217170",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 115,
+"player": "p1",
+"seq": 5,
+"lines": 77,
+"shown": "b5f97b52d1ecc2f5181dad86b61a6357e2b76402bb9e9f3ac44f9dc8c5ef8819",
+"refused": "2c68f2d734a20d3ba03565f2ab23ef8afe51c173bf18c408b3edc2c037a54c5b",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 5,
+"lines": 78,
+"shown": "a9f68c92b86faca777e0ef81b9cd196fa7af9958867ca6ddb5494942513619ec",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 6,
+"lines": 95,
+"shown": "d0bce6944e347222b9a1f08c982e5707cce5bd2e28be2a89a6be83c7afec8491",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 8,
+"lines": 115,
+"shown": "59be5797792d88cbbb62c6cc6a099d45a9952b80c5f7280a9e1d6fe7a09f33e6",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 9,
+"lines": 130,
+"shown": "47265ac4daa87ffed32c9993b21ddcee08ba873bc2861c9912c97f8a138eb152",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 11,
+"lines": 146,
+"shown": "0f22e0d69ee90b0cd28bc2ff44fa90e33ffcaed98aa94c0ba9d7fb2aa8c72cbb",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 12,
+"lines": 160,
+"shown": "87a46e0b367a8097069939366928944514331741b77d2369007e4b0925ba8566",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 13,
+"lines": 175,
+"shown": "10fb2fe655b47107def6c2d8aa69ed37221982b4361428c5a42c6e1f126e4556",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 14,
+"lines": 187,
+"shown": "dcc4e6d407cbb12d3a8d4395e58f6984f644a3c2e6150fbbf05182674663cbb7",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 15,
+"lines": 202,
+"shown": "f468b69e616edef2cc8b9931223fae11582d237b4ff6716353533c8c5bfeec08",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 127,
+"player": "p1",
+"seq": 16,
+"lines": 216,
+"shown": "dfcd44970bdbf8c1c8d1916b7fdc59970a833a230f4514a9abca8e185a317a09",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 129,
+"player": "p1",
+"seq": 7,
+"lines": 116,
+"shown": "f21cac606b232c3ca2bd2432b20ed9d7d7cee17694598a51489371f7acdbd602",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 129,
+"player": "p1",
+"seq": 9,
+"lines": 134,
+"shown": "f31c292c2a003a52b97b4dfe02aa78313bc575a716800febaa13432426ed3922",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 152,
+"player": "p1",
+"seq": 21,
+"lines": 273,
+"shown": "7b2d6f25347d7183a9025cdcaf08d929841ff7435db7b28401a6b5f6af41f8a0",
+"refused": "7a45596211b16c7065e212f0903658314b310084005bf3111e0a34e69ec5f930",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 152,
+"player": "p1",
+"seq": 22,
+"lines": 287,
+"shown": "efecbef0d6c87298f79bf0ff7771fd5380dd1664b46452751e0312bbcb97ccde",
+"refused": "7a45596211b16c7065e212f0903658314b310084005bf3111e0a34e69ec5f930",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 152,
+"player": "p1",
+"seq": 26,
+"lines": 345,
+"shown": "12ddd978d9d31999cd19e627c271a2925447ef05d7e05ad9e4ac6c0d4e5a0c66",
+"refused": "7a45596211b16c7065e212f0903658314b310084005bf3111e0a34e69ec5f930",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 152,
+"player": "p1",
+"seq": 27,
+"lines": 359,
+"shown": "7328a900ee76f4e38176840af5c27610a931c9a85a1a75f3d76bd07f74fa1a4c",
+"refused": "7a45596211b16c7065e212f0903658314b310084005bf3111e0a34e69ec5f930",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 200,
+"player": "p1",
+"seq": 9,
+"lines": 114,
+"shown": "511101c32306ced4eaa590070877a90f84425eef21cd34d4972b989b5bd14216",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 200,
+"player": "p1",
+"seq": 10,
+"lines": 126,
+"shown": "fddae2680c98c398dd13156d29b25821873a96214f6cbe68b7fedd763a4219b5",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 15,
+"lines": 218,
+"shown": "9d1720e95412b2b9008fa7002dbffc4fccbc53075d262fda25916a4229228c68",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 16,
+"lines": 229,
+"shown": "315dc4d9492870230c19a9a0c857bbbd4ff3894f647e7dbad1204437280ff973",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 17,
+"lines": 239,
+"shown": "08e99942c7b75aba59fe8dbc80749d38c9427e770d3c926d8fc10ae8df2689bb",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 18,
+"lines": 251,
+"shown": "f480bf63907a90123975e2277850e2fba946e2ff2118192b19df636980dc6ab4",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 20,
+"lines": 271,
+"shown": "6ecca33cc8e224041fd1f0516adf65ce68b4eebe441b19ecfb14af31f90b3946",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 21,
+"lines": 282,
+"shown": "3a43fbb618448be1944296f890a4204cc19db6d6db309b8b8191276c872ec525",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 22,
+"lines": 292,
+"shown": "9cb5f15c37a241227f2e9efef75c076b7491053e672a9545d0273e7aa6e9d42a",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 23,
+"lines": 306,
+"shown": "d868c4c3ed28dee5f3c321f3e631b8daf80a8df75746cb3462e94b3caae94d13",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 25,
+"lines": 320,
+"shown": "6233c1ab1ad0c2fa6ee889e38645f38dfbc94d238639fe9ce7d6717443390bbd",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 26,
+"lines": 331,
+"shown": "9e46bd769c572033189f81d47d3c9f7289485b80efa3a5fc412110c47be9d7f2",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 27,
+"lines": 341,
+"shown": "0ee7077d0686d61159b4dab115c36443277e37663a58d802dc573d261a2036dc",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 204,
+"player": "p2",
+"seq": 28,
+"lines": 356,
+"shown": "f23f9603e4ed3c18dee981a5f293deda0e8d7ffd74656bf38e18787642683397",
+"refused": "54eb106fdecd583d14c8a3f188729dcaa4c5a4bc3d03cb188a54bcdee4b6d744",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 218,
+"player": "p2",
+"seq": 11,
+"lines": 142,
+"shown": "178141f6201012b2dce719e4d8fa19782e94fbdc2b39dc11335f1db035925588",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 218,
+"player": "p2",
+"seq": 12,
+"lines": 158,
+"shown": "953475f82d8e24ada3f168012ff421bfb4ab70430d9547d6291175707eaa377c",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 218,
+"player": "p2",
+"seq": 14,
+"lines": 177,
+"shown": "174b13d03f22ec15e524cc337bc51bd18f195660019af7592128aa5facdb4b4f",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 219,
+"player": "p1",
+"seq": 4,
+"lines": 66,
+"shown": "1033e6afc065e9960f47a5debb7e45f415e1a26da5db23264d3349f07b8d88bd",
+"refused": "afdb84798e9a991ce8dcbc0bf152803f1b2c981df7ed7a688aeda39561864444",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 244,
+"player": "p2",
+"seq": 8,
+"lines": 110,
+"shown": "ad9c7836d344b45879f0c7aa10ab430bca0ab04cc4d4df721ba3c9834abc1aca",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 244,
+"player": "p2",
+"seq": 9,
+"lines": 122,
+"shown": "65ed37f4cebe19a9c3370a9461d13a921af52a85ac43d710465bc8c6b63e30aa",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 245,
+"player": "p2",
+"seq": 10,
+"lines": 126,
+"shown": "54b1d53e815545c50be9ff62bb87f9126eadae8c40228d51329bf8d8192390a0",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 245,
+"player": "p2",
+"seq": 11,
+"lines": 140,
+"shown": "169a96753844d0f5ed038ff33e732bd52781d0bae0e0a18ada51198754c6ec22",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 245,
+"player": "p2",
+"seq": 12,
+"lines": 153,
+"shown": "6091ce4a184e1964051c25815b85b4207a3889d640b9bf3578b5904c05fa6163",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 245,
+"player": "p2",
+"seq": 13,
+"lines": 167,
+"shown": "818f9e29cf91c4d60484df211b30f735e97020435b4f80e77200b8830419401f",
+"refused": "44c34b1d6af2beba5ac369df3c9a530c716d78bae6b31ff6a2dde1e7c8db8eef",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 247,
+"player": "p2",
+"seq": 5,
+"lines": 72,
+"shown": "b9a86ba05d4ed1db4ec75482ed3c012aa775170ad4bf70d49b6d0c4b55be095f",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 247,
+"player": "p2",
+"seq": 6,
+"lines": 88,
+"shown": "fc5a924c6e4ca89981251df40c7c2e1b4983b74fe2b54887cbe05fc35763dd77",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-SkillSwap",
+"plan": 247,
+"player": "p2",
+"seq": 7,
+"lines": 102,
+"shown": "1f83802a4d996e636ec53287cce1a595b6390cd4dbc6897816c98c81fa2855c3",
+"refused": "6e7462ad4c1ad370f9c53ffddf59af325d8a542474485eda1e1f6f9c22d1f39a",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-WorrySeed",
+"plan": 62,
+"player": "p1",
+"seq": 3,
+"lines": 50,
+"shown": "0d0332abe551d7aa2bc82ca1f19fd6e70ef60c0de6fcde9806d7dd25cc10a72a",
+"refused": "c773f888a0c31cadee078ba02ef8bc93f0d891561c1f837c184ce024f8089722",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-WorrySeed",
+"plan": 62,
+"player": "p1",
+"seq": 4,
+"lines": 66,
+"shown": "6ca117fbd1258abe38a68be1b10b98e8d1099c347c1d8fcad1d2910d3179c714",
+"refused": "c773f888a0c31cadee078ba02ef8bc93f0d891561c1f837c184ce024f8089722",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-WorrySeed",
+"plan": 62,
+"player": "p1",
+"seq": 5,
+"lines": 82,
+"shown": "add068b26e1a785e7c8aa02ac1d0a7ec4809fc84fe2fb35f36ed75bd57d0acbf",
+"refused": "c773f888a0c31cadee078ba02ef8bc93f0d891561c1f837c184ce024f8089722",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-WorrySeed",
+"plan": 92,
+"player": "p2",
+"seq": 11,
+"lines": 144,
+"shown": "9551a4ca40bcb600a78623309331ea582b2e4010b7c59d9d603de1c1d443b82c",
+"refused": "c773f888a0c31cadee078ba02ef8bc93f0d891561c1f837c184ce024f8089722",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-WorrySeed",
+"plan": 141,
+"player": "p1",
+"seq": 6,
+"lines": 84,
+"shown": "5b6751d062a4d3b7b83936096ab7dcf8d29b970c455576a4a2e91a2763c02cf8",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-WorrySeed",
+"plan": 141,
+"player": "p1",
+"seq": 7,
+"lines": 99,
+"shown": "e5944ea9f9c58fd27cc9957e5c501aa5e085b4028fc894abf383d80a0c3446c5",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-WorrySeed",
+"plan": 141,
+"player": "p1",
+"seq": 8,
+"lines": 113,
+"shown": "dd3c2650818d30a24f1f0c271e61fae3642ce0081f33b0d66f51db037a000177",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-plain-1",
+"plan": 169,
+"player": "p2",
+"seq": 9,
+"lines": 136,
+"shown": "e46baf6a25077acc80eacbb74eea5f3df210e83785f3f1749e2dded128ef700b",
+"refused": "15af5f9dd52d463e047b0551e172443c2e868ba0b5acf65a70e19afcf4cfc136",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-plain-1",
+"plan": 169,
+"player": "p2",
+"seq": 10,
+"lines": 149,
+"shown": "20ce9463173979d19d99e6540d6710330ec15c5f71e684b0e761b29f77e88df6",
+"refused": "15af5f9dd52d463e047b0551e172443c2e868ba0b5acf65a70e19afcf4cfc136",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-plain-1",
+"plan": 169,
+"player": "p2",
+"seq": 11,
+"lines": 161,
+"shown": "fae170b8a686090e2c203ca33fbe26be7694e8ddc6591cc9f2b705a546ea53c2",
+"refused": "15af5f9dd52d463e047b0551e172443c2e868ba0b5acf65a70e19afcf4cfc136",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-plain-1",
+"plan": 169,
+"player": "p2",
+"seq": 12,
+"lines": 173,
+"shown": "cb2a829826c03cf4232160082ef20ea18ad0ff7e14d58362ee1ea79811b18787",
+"refused": "15af5f9dd52d463e047b0551e172443c2e868ba0b5acf65a70e19afcf4cfc136",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-plain-1",
+"plan": 169,
+"player": "p2",
+"seq": 13,
+"lines": 183,
+"shown": "3ddc8b8c798692c5651d734eb698f21362ce7dc035b88a78ca7c11f51ef998bf",
+"refused": "15af5f9dd52d463e047b0551e172443c2e868ba0b5acf65a70e19afcf4cfc136",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-plain-1",
+"plan": 169,
+"player": "p2",
+"seq": 14,
+"lines": 197,
+"shown": "d019d7a0e861b843e4cd7c61ea1458e8ffabc6df282844dcb160d01a3cb9e8e4",
+"refused": "15af5f9dd52d463e047b0551e172443c2e868ba0b5acf65a70e19afcf4cfc136",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-plain-4",
+"plan": 75,
+"player": "p1",
+"seq": 13,
+"lines": 182,
+"shown": "76b51e3094d759038ff8ca2b2f04617e40b75fbb01848a684a2909897d7b0add",
+"refused": "e98dca455e8070665048e58b207ebbd751f2a88868840a17bd61ac5e9657e1e1",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-plain-4",
+"plan": 75,
+"player": "p1",
+"seq": 15,
+"lines": 200,
+"shown": "84e6bad8e4af0d2d600e894ef5c92dfb1efb4af9187f1d3a639da421244f498d",
+"refused": "e98dca455e8070665048e58b207ebbd751f2a88868840a17bd61ac5e9657e1e1",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 20,
+"player": "p1",
+"seq": 9,
+"lines": 126,
+"shown": "670f49282c281830ef38525b16a430503c5596a5710ff0bed82ffb9efdb6806d",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 20,
+"player": "p1",
+"seq": 10,
+"lines": 142,
+"shown": "2f8ccfa80f26942a836c34b49f0828d75ccf5672ac94f26d2d2f3462cb146af1",
+"refused": "762d9252a8959c8935c02b10c333eba4636229ba5a461341b3264d4f0f0c67e8",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 129,
+"player": "p2",
+"seq": 10,
+"lines": 153,
+"shown": "f0811f0997d7d08ffc2ea068bd8a6a20a9f98d487d43f928817c29c411680c72",
+"refused": "300cb70cccaddec47461297f17f9d6d8852194e6e135d0dd5abe3b18cf427f46",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 129,
+"player": "p2",
+"seq": 14,
+"lines": 218,
+"shown": "e0ef211ecfaab35e8452213961781aebace7a85431b7ce31dca1868c5a6c5058",
+"refused": "300cb70cccaddec47461297f17f9d6d8852194e6e135d0dd5abe3b18cf427f46",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 167,
+"player": "p1",
+"seq": 13,
+"lines": 168,
+"shown": "b2bc86f0c35951ddfaafd75f140b0c0d57b3a2e108377b067ae8c00dcfce7681",
+"refused": "efb718651cd63da2d9366393717e282e53fdb6888522b477d0a3c2789ae5158f",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 167,
+"player": "p1",
+"seq": 14,
+"lines": 186,
+"shown": "af8d1a76310a4578178823bf032a8f14bb8632f9a7bc550cbe0d06150a1b964d",
+"refused": "efb718651cd63da2d9366393717e282e53fdb6888522b477d0a3c2789ae5158f",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 167,
+"player": "p1",
+"seq": 15,
+"lines": 204,
+"shown": "e0dfd90d94942aa7890e21510d36c83b524c10222a92de8b40303fb7ccd539df",
+"refused": "efb718651cd63da2d9366393717e282e53fdb6888522b477d0a3c2789ae5158f",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 167,
+"player": "p1",
+"seq": 16,
+"lines": 219,
+"shown": "1b9e56d61a2ed8ff433aebc844bcd9fc5405f764fbd099673098333249bc6184",
+"refused": "efb718651cd63da2d9366393717e282e53fdb6888522b477d0a3c2789ae5158f",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 167,
+"player": "p1",
+"seq": 17,
+"lines": 223,
+"shown": "08e3b6ee562afe4f5e575e69c801421e573d834b7851e1f6e14e7703b3278c4a",
+"refused": "efb718651cd63da2d9366393717e282e53fdb6888522b477d0a3c2789ae5158f",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-GastroAcid",
+"plan": 167,
+"player": "p1",
+"seq": 18,
+"lines": 238,
+"shown": "f9ffad08043c4b28542d128f14ae4e279552e45e66fd2b6093a6d93db460e93d",
+"refused": "efb718651cd63da2d9366393717e282e53fdb6888522b477d0a3c2789ae5158f",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-SimpleBeam",
+"plan": 70,
+"player": "p1",
+"seq": 6,
+"lines": 87,
+"shown": "f51a32eefa7fcba322694503d32e3b0010fee89ce129e0a8f5bc9cf5806821a4",
+"refused": "3762542206f94a65186fb140f189022624995229e44250217aa798430b0c4feb",
+"what": "the evidence leaves no forme of the slot with a positive weight"
+},
+{
+"dir": "final-plain-9",
+"plan": 282,
+"player": "p1",
+"seq": 12,
+"lines": 162,
+"shown": "d239a3a23c6442bdb78381a56f4a11e7eb9ab32bf8a292b12b17cd5f69755c4d",
+"refused": "08fa71b41c438fa22882d11f584483743c7527ac7f18262690ed50b54cea797d",
+"what": "a revealed item differs from the engine-sent sheet"
+},
+{
+"dir": "final-plain-9",
+"plan": 282,
+"player": "p1",
+"seq": 13,
+"lines": 167,
+"shown": "2584e1108911a0058a2d6925274af264c39d887ef2012235aa483cd9c9b49fa7",
+"refused": "08fa71b41c438fa22882d11f584483743c7527ac7f18262690ed50b54cea797d",
+"what": "a revealed item differs from the engine-sent sheet"
+}
+]
