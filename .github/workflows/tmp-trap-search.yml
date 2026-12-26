@@ -4,6 +4,7 @@ on:
     branches: [spike/1598-trap-v2]
 permissions:
   contents: read
+  actions: read
 env:
   # Shard counts. The matrices below list the same shards, and the merge jobs fail if one is missing.
   PYTHON_SHARDS: "8"
@@ -57,38 +58,16 @@ jobs:
           pinned=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
           echo "built $built, pinned $pinned"
           test "$built" = "$pinned"
-      - name: the dataset train-md-v1, from the release, checked before it is read
-        id: data
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          dl="$RUNNER_TEMP/dataset-download"
-          mkdir -p "$dl"
-          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-md-v1.tar.gz --pattern SHA256SUMS
-          echo "$DATASET_TARBALL_SHA256  train-md-v1.tar.gz" > "$dl/pinned.sha256"
-          (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
-          tar -tzf "$dl/train-md-v1.tar.gz" | grep -Ev '^train-md-v1/?$|^train-md-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
-          tar -tvzf "$dl/train-md-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
-          out="$RUNNER_TEMP/dataset"
-          mkdir -p "$out"
-          tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
-          [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
-          echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
-      - name: the reference, four processes side by side
-        env:
-          DATASET: ${{ steps.data.outputs.dir }}
-          PART: ${{ matrix.part }}
-        run: |
-          set -euo pipefail
-          mkdir -p out && pids=()
-          for k in 0 1 2 3; do
-            REF_OUT="$PWD/out/ref-$k.json" SWEEP=1 node --max-old-space-size=3500 packages/team-dataset/scripts/spike-trap-ref.ts $((PART * 4 + k)) 12 100000 2400 > out/ref-$k.log 2>&1 & pids+=($!)
-          done
-          for p in "${pids[@]}"; do wait "$p" || { tail -n 20 out/*.log; exit 1; }; done
-          grep -h "^END" out/ref-*.log
+      - name: the reference that run 51915076746 made, with its played battles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trap-2
+          path: .
+          run-id: 51915076746
+          github-token: ${{ github.token }}
+      - run: |
+          rm -f out/*.log && gunzip out/ref-*.json.gz
+          test "$(ls out/ref-*.json | wc -l)" = 4
       - name: the engine's answers and blocks against it, then with one planted wrong answer
         env:
           ARENEON_REQUIRE_NINJASK: "1"
@@ -99,12 +78,14 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data" ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt" CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
           one() { cp "$1" fixtures/native-loop/belief-blocks.json; cargo test --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --test trap_on_ninjask ninjask_answers -- --nocapture > "$2" 2>&1; }
           bad=0
-          if one fixtures/native-loop/spike-4545-corrected-v1.json out/game-v1.log; then echo "spike-4545 with belief.v1, corrected blocks: EQUAL"; else echo "spike-4545 with belief.v1, corrected blocks: DIFFERENT"; grep -m12 "game-4545\|mismatches over" out/game-v1.log | cut -c1-300; bad=1; fi
+          if one fixtures/native-loop/spike-4545-corrected-v1.json out/game-v1.log; then echo "spike-4545 with belief.v1, corrected blocks: EQUAL"; grep "^COMPARED" out/game-v1.log; else echo "spike-4545 with belief.v1, corrected blocks: DIFFERENT"; grep -m12 "game-4545\|mismatches over" out/game-v1.log | cut -c1-300; bad=1; fi
           node -e 'const r=JSON.parse(require("fs").readFileSync("out/ref-1.json"));console.log("spike-4545 is in the belief.v2 part 1:",r.config,r.battles.some(b=>b.id==="spike-4545"))'
+          none() { grep -q '^COMPARED\|mismatches over' "$1" || { echo "NOTHING WAS COMPARED in $1"; bad=1; }; }
+          none out/game-v1.log
           for form in fixed; do
             for k in 0 1 2 3; do
               log=out/test-$form-$k.log
-              if one out/ref-$k.json $log; then echo "$form part $k EQUAL"; grep "^TIMES" $log; else
+              if one out/ref-$k.json $log; then echo "$form part $k EQUAL"; grep "^COMPARED\|^SCENES\|^TIMES" $log; else
                 [ "$form" = fixed ] && bad=1
                 echo "$form part $k DIFFERENT: $(grep -m1 -o '[0-9]* mismatches over.*' $log)"
                 echo "  blocks that differ: $(grep -c 'the block differs' $log), not served: $(grep -c 'the block is not served' $log), observations: $(grep -c 'the observation differs' $log), answers: $(grep -c ': Showdown ' $log)"
@@ -115,8 +96,9 @@ jobs:
               fi
             done
           done
+          for k in 0 1 2 3; do none out/test-fixed-$k.log; done
           node -e 'const fs=require("fs"),r=JSON.parse(fs.readFileSync("out/ref-0.json"));r.battles=r.battles.slice(0,20);const o=r.battles.flatMap(b=>b.seats.flatMap(s=>s.outcomes)).find(o=>o.trap);const k=Object.keys(o.trap.shows)[0];o.trap.shows[k]=o.trap.shows[k].map(x=>x===2?0:2);fs.writeFileSync("out/planted.json",JSON.stringify(r))'
-          if one out/planted.json out/planted.log; then echo "the planted answer was not seen"; bad=1; else grep -m1 -A3 "mismatches over" out/planted.log | cut -c1-300; grep -q "^1 mismatches over\|: 1 mismatches\|1 mismatches over" out/planted.log || bad=1; fi
+          if one out/planted.json out/planted.log; then echo "the planted answer was not seen"; bad=1; else none out/planted.log; grep -m1 -A3 "mismatches over" out/planted.log | cut -c1-300; grep -q "^1 mismatches over\|: 1 mismatches\|1 mismatches over" out/planted.log || bad=1; fi
           test "$bad" = 0
       - if: always()
         run: rm -f out/planted.json; gzip -f out/ref-*.json || true
