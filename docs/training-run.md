@@ -1643,9 +1643,10 @@ all kill the process tree (the process, everything below it, and anything it sta
 the process's stderr). That generation is void: its `.g000NNN.partial` directory is discarded the next time a
 driver starts, and nothing of it is committed. Start the driver again to resume: it plays from the last
 committed generation with a new session. Nothing is carried over from the dead session; every in-process
-cache and every inference service starts from nothing, so the first checkpoint reload served by a resumed
-run takes the full row-invariance gate because the process restarted (`reload_gate` runs the full R-inv on the first reload after a start,
-whatever the dead service had gated).
+cache and every inference service starts from nothing. So the new service runs the full row-invariance checks itself,
+at its start or at its first checkpoint reload, whatever the dead service had checked. They run at the start, and the
+first reload does not repeat them for the same weights in the same environment. When the start took a stored result
+(`--rinv-cache`), they run at the first reload.
 
 ## 10. The C1/C6 sources registry (provenance)
 
