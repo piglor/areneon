@@ -98,6 +98,8 @@ class RunLimits:
     forfeit_ppm: int
     #: The generations whose networks are checked for a collapse.
     collapse_generations: tuple[int, ...]
+    #: In how many of them in a row a network has an alarm before the run is stopped.
+    collapse_alarms_in_a_row: int
     disk_used_permille: int
     #: Committed generations that may wait for their copy in the results bucket.
     max_unpushed_generations: int
@@ -128,6 +130,10 @@ _NUMBERS = (
 )
 
 
+#: May be left out, which is 1: the first alarm stops the run.
+IN_A_ROW = "collapse_alarms_in_a_row"
+
+
 def _whole(value: object, least: int = 1) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
@@ -141,7 +147,7 @@ def read_limits(path: Path) -> RunLimits:
     keys = {"format", "run_key", "collapse_generations", *_NUMBERS}
     if (
         not isinstance(raw, dict)
-        or set(raw) != keys
+        or set(raw) - {IN_A_ROW} != keys
         or raw["format"] != FORMAT
         or not isinstance(raw["run_key"], str)
         or not all(_whole(raw[name]) for name in _NUMBERS)
@@ -149,11 +155,16 @@ def read_limits(path: Path) -> RunLimits:
         or not raw["collapse_generations"]
         or not all(_whole(g) for g in raw["collapse_generations"])
         or raw["plateau_games"] % 2  # every team pair is played from both seats
+        or not _whole(raw.get(IN_A_ROW, 1))
     ):
         raise PreflightError(["limits_invalid"])
+    checked, in_a_row = raw["collapse_generations"], raw.get(IN_A_ROW, 1)
+    if in_a_row > 1 and checked != list(range(checked[0], checked[0] + len(checked))):
+        raise PreflightError(["limits_invalid"])  # "in a row" needs every generation between
     return RunLimits(
         run_key=raw["run_key"],
-        collapse_generations=tuple(raw["collapse_generations"]),
+        collapse_generations=tuple(checked),
+        collapse_alarms_in_a_row=in_a_row,
         hash=sha256_hex(jcs(raw)),
         **{name: raw[name] for name in _NUMBERS},
     )

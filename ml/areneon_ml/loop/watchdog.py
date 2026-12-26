@@ -13,7 +13,8 @@ first of these:
 * ``calibration``: the declared generation took too long against the prediction, or
   ``calibration_unchecked``: that one and the next have no metrics to tell by;
 * ``collapse``: a fresh run's network has collapsed (:mod:`..inspector.checkpoint_health`; a
-  warm-started run is only noted), or ``collapse_unchecked``: the check could not be made;
+  warm-started run is only noted), by the rule of :mod:`areneon_ml.loop.collapse_rule` for its
+  alarms, or ``collapse_unchecked``: the check could not be made;
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
   several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU), or
   ``plateau_unchecked``: two of those matches in a row gave no score;
@@ -84,6 +85,7 @@ from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
 from areneon_ml.loop import layout, tether
 from areneon_ml.loop.backend_events import OnShowdown, known_events, on_showdown
+from areneon_ml.loop.collapse_rule import collapsed
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.left_behind import Started, match_mark, named
 from areneon_ml.loop.metrics import metrics_path
@@ -169,6 +171,8 @@ class Judge:
     calibrated: bool = False
     missed: int = 0
     notes: list[str] = field(default_factory=list)
+    #: The alarms of the generations checked in this start.
+    alarms: dict[int, list[str]] = field(default_factory=dict)
 
     def newest(self) -> int:
         """The newest committed generation, 0 before there is one."""
@@ -233,6 +237,25 @@ class Judge:
         return "calibration" if slow else None
 
     def _collapse(self, generation: int) -> str | None:
+        """What the alarms say (:mod:`areneon_ml.loop.collapse_rule`). After a new start the alarms
+        of the generations before are not known any more: those that matter are checked again."""
+        checked, in_a_row = self.limits.collapse_generations, self.limits.collapse_alarms_in_a_row
+        first, last = min(checked), max(checked)
+        rows: list[dict[str, Any]] = []
+        for g in range(generation, max(first, generation - in_a_row + 1) - 1, -1):
+            if g not in self.alarms and (unchecked := self._check(g)) is not None:
+                return unchecked
+            rows.insert(0, {"generation": g, "alarms": self.alarms[g]})
+            if not self.alarms[g]:
+                break
+        why = collapsed(rows, in_a_row, last)
+        if self.alarms[generation]:
+            said = why or f"an alarm, no stop ({', '.join(self.alarms[generation])})"
+            self.notes.append(f"generation {generation}: {said}")
+        return None if why is None else "collapse"
+
+    def _check(self, generation: int) -> str | None:
+        """Note the alarms of a generation; the cause of a stop if the check cannot be made."""
         try:
             report = self.check(self.run_dir, generation)
         except (HealthError, RuntimeError, *UNREADABLE) as exc:
@@ -240,7 +263,10 @@ class Judge:
             self.notes.append(f"generation {generation}: {why}")
             return "collapse_unchecked"
         self.notes.extend(report.text().splitlines())
-        return "collapse" if report.exit_code else None
+        # A warm-started run is only noted.
+        found = report.alarms if report.exit_code else ()
+        self.alarms[generation] = [f"{alarm.role}: {alarm.check}" for alarm in found]
+        return None
 
 
 def unpushed_generations(run_dir: Path, newest: int) -> int:
@@ -414,9 +440,11 @@ class Watch:
         for then nobody has looked whether the bucket still holds what the push state says."""
         if self.pruner is None or push_silence(self.judge.run_dir, time.time()) is not None:
             return
-        # A generation not judged yet, or that a plateau match reads, stays whole.
+        # A generation not judged yet, one the collapse check may look back at, or one that a
+        # plateau match reads, stays whole.
+        judged = self.judge.done + 2 - self.judge.limits.collapse_alarms_in_a_row
         try:
-            freed = self.pruner.step(newest, min(self.judge.done + 1, self.plateau.needed))
+            freed = self.pruner.step(newest, min(judged, self.plateau.needed))
         except (PruneError, OSError) as exc:
             why = exc if isinstance(exc, PruneError) else f"a file could not be deleted ({exc})"
             self.say(f"watchdog: pruning is over: {why}")

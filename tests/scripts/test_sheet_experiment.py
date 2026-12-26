@@ -6,16 +6,18 @@ import json
 import re
 import shlex
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.inspector.checkpoint_health import Thresholds
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout, run_limits
 from areneon_ml.model.encoder import ENCODER_FORMAT
 from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
-from scripts import native_profile, run_host, start_run, trial
+from scripts import learning_rate_pilot, native_profile, run_host, start_run, trial
 from scripts import sheet_experiment as se
 from tests.scripts.test_trial import ledger_form
 
@@ -139,16 +141,29 @@ def test_one_seed_gives_the_two_runs_of_that_seed(
     assert "every match may be played" in capsys.readouterr().out
 
 
-def test_no_run_starts_while_the_collapse_rule_is_provisional(
+def test_the_collapse_rule_is_the_pilots_and_stands_in_the_declaration(root: Path) -> None:
+    configs, said = written(root)
+    rule = said["collapse_rule"]
+    pilot = json.loads((ROOT / learning_rate_pilot.DECLARATION).read_text())["stops"]
+    assert (rule["status"], rule["source"]) == (start_run.DECIDED, learning_rate_pilot.DECLARATION)
+    assert (rule["alarms_in_a_row"], rule["last_generation"]) == (pilot["alarms_in_a_row"], 40)
+    assert rule["thresholds"] == asdict(Thresholds())
+    for key in configs:
+        found = json.loads((root / se.FILES / f"limits-{key}.json").read_text())
+        assert found["collapse_generations"] == list(range(1, 41))
+        assert found["collapse_alarms_in_a_row"] == pilot["alarms_in_a_row"]
+        assert (found["clip_ppm"], found["kl_ppm"]) == (pilot["clip_ppm"], pilot["kl_ppm"])
+
+
+def test_a_run_starts_only_as_declared_and_under_a_decided_rule(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    configs, said = written(root)
-    assert said["collapse_rule"]["status"] == "provisional"
-    assert "before the experiment's first game" in said["collapse_rule"]["open_until"]
-    assert not set(said["collapse_rule"]["causes"]) & set(said["stop_rule"]["causes"])
+    configs, _ = written(root)
     for config in configs.values():
-        with pytest.raises(start_run.Refused, match="collapse rule is provisional"):
-            start_run.check_experiment(root, config)
+        start_run.check_experiment(root, config)
+        other = config | {"ppo": config["ppo"] | {"epochs": 3}}
+        with pytest.raises(start_run.Refused, match="not the one the declaration records"):
+            start_run.check_experiment(root, other)
     for free in (*trial.RUNS, "rehearsal"):
         start_run.check_experiment(root, {"seeds": {"run_key": free}})
     with pytest.raises(start_run.Refused, match="without this run"):
@@ -156,18 +171,13 @@ def test_no_run_starts_while_the_collapse_rule_is_provisional(
     (root / se.FILES).rename(root / "elsewhere")
     with pytest.raises(start_run.Refused, match="needs its declaration"):
         start_run.check_experiment(root, configs["sheet-experiment-control-a"])
-    monkeypatch.setitem(se.COLLAPSE_RULE, "status", start_run.DECIDED)
+    monkeypatch.setitem(se.COLLAPSE_RULE, "status", "provisional")
     for config in written(root)[0].values():
-        start_run.check_experiment(root, config)
-        other = config | {"ppo": config["ppo"] | {"epochs": 3}}
-        with pytest.raises(start_run.Refused, match="not the one the declaration records"):
-            start_run.check_experiment(root, other)
+        with pytest.raises(start_run.Refused, match="collapse rule is provisional"):
+            start_run.check_experiment(root, config)
 
 
-def test_the_start_check_accepts_every_run_once_the_collapse_rule_is_set(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(se.COLLAPSE_RULE, "status", start_run.DECIDED)
+def test_the_start_check_accepts_every_run(root: Path) -> None:
     configs, _ = written(root)
     form, header = ledger_form()
     probe = run_host.check_probe_ledger(ROOT, form, header).relative_to(ROOT)
@@ -295,10 +305,11 @@ def played(root: Path, key: str, generation: int, *causes: str, accepted: bool =
             ("collapse",),
             False,
             1,
-            "STOPPED, TO BE JUDGED: sheet-experiment-control-b (collapse)",
+            "THE COMPARISON IS OVER: sheet-experiment-control-b (collapse)",
         ),
-        (40, ("collapse_unchecked",), True, 1, "JUDGED: sheet-experiment-control-b (collapse_unch"),
-        (40, ("collapse", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
+        (40, ("collapse",), True, 1, "OVER: sheet-experiment-control-b (collapse)"),
+        (3, ("collapse_unchecked",), False, 1, "NOT CHECKED: sheet-experiment-control-b."),
+        (40, ("collapse_unchecked",), True, 0, "every match may be played"),
         (40, ("disk", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
     ],
 )
@@ -319,7 +330,7 @@ def test_the_report_says_whether_the_comparison_holds(  # noqa: PLR0913, PLR0917
 def test_every_cause_that_ends_the_comparison_is_one_the_watchdog_knows() -> None:
     loop = ROOT / "ml/areneon_ml/loop"
     known = "".join((loop / name).read_text() for name in ("watchdog.py", "health.py"))
-    assert all(f'"{cause}"' in known for cause in (*se.UNSOUND, *se.COLLAPSE_RULE["causes"]))
+    assert all(f'"{cause}"' in known for cause in (*se.UNSOUND, se.UNCHECKED))
 
 
 def test_a_repeated_experiment_has_other_names_and_so_other_games(root: Path) -> None:
@@ -428,9 +439,6 @@ def test_one_run_goes_first_until_the_rate_is_at_its_height(
     assert "never its strength" in said["order"]["rule"]
     # The rate's last value is used from the update after `generations` on.
     assert configs[first]["ppo"]["learning_rate_schedule"]["generations"] + 1 < alone
-    for key in configs:
-        limits = json.loads((root / se.FILES / f"limits-{key}.json").read_text())
-        assert limits["collapse_generations"] == [1, 12]
     played(root, first, 11)
     assert se.main(["report"], root=root) == 1
     wait = f"Start no other run before {first} has reached generation 12."
@@ -441,6 +449,6 @@ def test_one_run_goes_first_until_the_rate_is_at_its_height(
     assert "holds so far" in capsys.readouterr().out.splitlines()[-1]
 
 
-def test_a_run_shorter_than_that_is_checked_at_its_end() -> None:
-    assert se.limits("k", 1, 8)["collapse_generations"] == [1, 8]
-    assert se.limits("k", 1, 1)["collapse_generations"] == [1]
+def test_every_generation_is_checked_also_in_a_shorter_run() -> None:
+    assert se.limits("k", 1, 3, 2)["collapse_generations"] == [1, 2, 3]
+    assert se.limits("k", 1, 1, 2)["collapse_generations"] == [1]

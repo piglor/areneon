@@ -215,9 +215,19 @@ bucket until you decide.
   `--judged-generation` and `--open-only` too: they are chosen before the start, never after a look at results. A run may use
   1.25 times the hours that the trial's speed predicts, and no run is stopped for a plateau.
 
-  **A start of these runs is refused for now**: the declaration says that the rule for a stop of the collapse check is provisional.
-  It is set in `COLLAPSE_RULE` of `scripts/sheet_experiment.py`, in a reviewed change, when the learning-rate pilot has been read. Then
-  write the files again, with another `--out` or without the old folder. The start check reads the declaration, so the machine needs it too (step 4).
+  **What stops one of these runs, and what is only reported.** The declaration holds the rule, and the start check reads it, so the
+  machine needs that file too (step 4). Files written before the rule was decided are refused: write them again with another `--out`.
+
+  | Stops the run and ends the comparison | Only reported |
+  | --- | --- |
+  | The same network, Preview or Battle, has an alarm of the collapse check in two generations in a row, or one at the last generation | Any other alarm of that check, for example one at generation 1 only: it stands in `watchdog.log` |
+  | A number of a network or of the training that is not finite | |
+  | The Battle network's clip fraction above 60%, or its KL above 0.2, in three generations in a row | Values below that, or above it for one or two generations, and Preview's values at any height: they stand in each generation's `train-report.json` |
+  | More than 2% forfeits in a generation, or a generation whose files cannot be read | |
+
+  Stops for the hours, the disk, the results push or the speed end that run only; it can go on when their cause is dealt with, except after
+  its hours are used up. When the collapse check could not be made (`collapse_unchecked`), make it by hand
+  (`docs/checkpoint-health.md`) and judge it by the same rule before you accept the stop.
 
   All the configs say `"experiment_arm": true`. Leave it so:
 
@@ -328,8 +338,9 @@ bucket until you decide.
 - [ ] For the sheet experiment: **the control run with seed A goes first and alone, up to generation 12**, whatever the learning rate.
   A rising rate reaches its last value in generation 11, and the trial did not get that far. For this run put 12 in place of
   `<GENERATIONS>` in the start and in the push below. When it has ended, `.venv/bin/python -m scripts.sheet_experiment report` must not
-  say that the comparison is over, that a stop is to be judged or that no other run may start. Then start it and its push again with the real `<GENERATIONS>`: it
-  goes on from generation 12, and the other runs follow. **Look only at the safety stops then: play no match and compare no
+  say that the comparison is over, that a run was not checked or that no other run may start. Then start it and its push again with the real `<GENERATIONS>`: it
+  goes on from generation 12, and the other runs follow. If `watchdog.log` has an alarm of the collapse check at generation 12, start the
+  others only when generation 13 is judged. **Look only at the safety stops then: play no match and compare no
   strength**, for the rule of the experiment allows one look, at the end.
 - [ ] Check the start, then start it. It goes on when the ssh link drops:
 
@@ -481,7 +492,7 @@ They are too heavy for the PC at home, so they are played here, before the machi
 
 - [ ] For the sheet experiment: `.venv/bin/python -m scripts.sheet_experiment report` says that every match may be played. A run that was
   stopped because its training or its games went wrong ends the comparison of all of them, also when somebody accepted that stop.
-  A stop of the collapse check is judged first, by the rule in the declaration.
+  A collapsed network is such a stop.
 - [ ] Every run reached generation `GENERATIONS`, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,
