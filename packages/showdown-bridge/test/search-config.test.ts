@@ -35,10 +35,10 @@ const inputs: SearchIdentityInputs = {
 };
 // Computed with Python (areneon_ml.loop.records), outside the TS code. Hidden formes moved the config hashes and identities (the v2 configs name the
 // belief identity with its shown-species part) and the identity once more with WORLD_BUILDER_FORMAT 3.
-const CONFIG_HASH = "9cda2242e28bf82cba2fd347ed3cf01d9bb95c930c8f99e39982c9741dec0776";
+const CONFIG_HASH = "e5a7f7e28c068b4ad6e058b66b81a237515ac8fd7f54d00a729037c280cd659b";
 // Moved by #248's format bumps (WORLD_BUILDER_FORMAT 1 -> 2, world-facts/2 -> 3) and by #1282 (world-facts/3 -> 4); recomputed with Python hashlib over the
 // canonical JSON, sort_keys, separators (",", ":"), of the 13 inputs below with search_config_hash = CONFIG_HASH (world-facts/3 still gives 3508d46a...). #1287 moved it again with LEAF_FORMAT 2 (leaf_format 1 gave 17e58d7c...). The policy-id vectors below take a search hash as an opaque string, so they keep edd348bd....
-const SEARCH_HASH = "948ff7efb37bc14975c11caff592a3457ae020fb14edaae7e3dd13136de0b880";
+const SEARCH_HASH = "fcdfad0ebdd3ed781bcc47a23dcb2dfc9109bff044975b604bf4451bc03d91f6";
 const ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9";
 
 describe("the committed SearchConfig", () => {
@@ -80,7 +80,7 @@ const LABEL_CONFIG_HASH = "333765cbe97fd30354df788fa0f87d1bedaa1c5fc9565481c05b5
 const LABEL_SEARCH_HASH = "12400489cebbc7fa56c9fa23d20e71252083e49700906115ad8eb00477145d38";
 
 describe("the label search config", () => {
-  const label = loadSearchConfig(FORMAT, "rerank-1-label.v2.a2eddd7d");
+  const label = loadSearchConfig(FORMAT, "rerank-1-label.v3.a2eddd7d");
 
   it("is S0's search except the slot-cover set, 4 worlds, 2 replies and 2 valid worlds, with its own pinned hash and identity", () => {
     expect(label).toMatchObject({ top_k_rule: "slot-cover", k_max: 16, worlds: { n: 4, redraws: 4 }, replies: { max_damage_ppm: 500000, uniform_draws: 1 }, min_valid_worlds: 2, leaf: { kind: "value-head" } });

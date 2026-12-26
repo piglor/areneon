@@ -126,7 +126,18 @@ impl TrapProbe for Declining {
 
 #[test]
 fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
-    let reference = read("fixtures/native-loop/belief-blocks.json");
+    holds_every_block("fixtures/native-loop/belief-blocks.json");
+}
+
+/// Games in which a foe copies or is called another's move, is disguised, throws its item or is handed an ability: what the belief is
+/// told of the set comes from the held facts.
+#[test]
+fn every_block_is_equal_where_items_abilities_and_moves_are_not_the_sets_own() {
+    holds_every_block("fixtures/native-loop/belief-blocks-states.json");
+}
+
+fn holds_every_block(path: &str) {
+    let reference = read(path);
     let setup = setup(&reference);
     // One for all games, as a run has: what it holds of one game changes no block of another.
     let belief = SheetBelief::new(setup);
@@ -137,9 +148,14 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
     let (mut served, mut probed, mut declined, mut refused) = (0, 0, 0, 0);
     let mut declined_probe = 0;
     for battle in reference["battles"].as_array().unwrap() {
-        let file = read(&format!(
-            "fixtures/showdown/{format}/random/{}.json",
-            battle["id"].as_str().unwrap()
+        let file = read(&battle["path"].as_str().map_or_else(
+            || {
+                format!(
+                    "fixtures/showdown/{format}/random/{}.json",
+                    battle["id"].as_str().unwrap()
+                )
+            },
+            str::to_owned,
         ));
         for seat in battle["seats"].as_array().unwrap() {
             let player = seat["player"].as_str().unwrap();

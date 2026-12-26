@@ -9,7 +9,7 @@ import { type BeliefInput, belief, opponentSheet } from "../src/index.ts";
 import { DIR, ROOT, realVocabulary } from "./real.ts";
 
 const read = <T>(...path: string[]): T => JSON.parse(readFileSync(join(...path), "utf8")) as T;
-const battle = read<{ player: "p1"; lines: string[] }>(ROOT, "fixtures", "held-facts", "copied-moves-battle.json");
+const battle = { player: "p1" as const, lines: read<{ channels: { p1: { lines: string[] } } }>(ROOT, "fixtures", "held-facts", "copied-moves-battle.json").channels.p1.lines };
 const configs = join(ROOT, "config", "opponent-model", DIR.split("/").at(-1) as string);
 const prior = read<UsagePrior>(configs, "generator-matched.mixture-r-v1.a2eddd7d.json");
 const requests = battle.lines.flatMap((line, index) => (line.startsWith("|request|{") ? [index] : []));

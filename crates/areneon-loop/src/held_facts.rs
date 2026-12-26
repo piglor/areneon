@@ -76,6 +76,8 @@ struct Entry {
     ate: Option<String>,
     ability: Option<String>,
     borrowed: bool,
+    /// The action it gave an ability up in, and that ability: its effect may still be shown after the line that replaced it.
+    gave: Option<(u32, Option<String>)>,
     evolved: bool,
     form: Option<String>,
     species: Option<String>,
@@ -299,11 +301,19 @@ impl Entry {
                 self.own_item.get_or_insert_with(|| item.clone());
             }
             Change::Ate(item) => self.ate = Some(item.clone()),
-            Change::Shows(ability) => self.shows(ability),
+            Change::Shows(ability) => {
+                let given_up = self.gave.as_ref().is_some_and(|(action, gave)| {
+                    *action == now && gave.as_deref() == Some(ability.as_str())
+                });
+                if !(self.borrowed && given_up) {
+                    self.shows(ability);
+                }
+            }
             Change::Borrows { ability, replaced } => {
                 if let (false, Some(replaced)) = (self.borrowed, replaced) {
                     self.shows(replaced);
                 }
+                self.gave = Some((now, replaced.clone().or_else(|| self.ability.clone())));
                 self.borrowed = true;
                 self.ability.clone_from(ability);
             }
