@@ -19,6 +19,7 @@ use areneon_loop_py::core::{EncoderSetup, Setup};
 use areneon_loop_py::features_config::feature_serving;
 use member::root;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const HASH: &str = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0";
 /// The clock ticks of `/proc` in a second, the same on every Linux this runs on.
@@ -108,7 +109,11 @@ fn main() {
         .build()
         .expect("the host")
         .skipping();
-        let records = run_with_policy(&mut host, &mut NullPolicy).expect("the games");
+        let mut records = run_with_policy(&mut host, &mut NullPolicy).expect("the games");
+        records.sort_by_key(|r| r.plan_index);
+        let whole = Sha256::digest(format!("{records:?}").as_bytes());
+        let hash: String = whole.iter().map(|b| format!("{b:02x}")).collect();
+        println!("  records {hash}");
         let skipped = host.skipped().len();
         (
             records.iter().map(|r| r.decisions.len()).sum::<usize>(),
