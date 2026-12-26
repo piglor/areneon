@@ -317,6 +317,19 @@ def write(
     return declaration
 
 
+def _not_checked(record: Mapping[str, Any], run: Path, rule: Mapping[str, Any]) -> str | None:
+    """Why the check made by hand does not settle this stop, or None when it does. An output that is there and was not accepted
+    settles nothing, but says why."""
+    generation = int(record.get("generation", 0))
+    path = collapse_check.output_file(run, generation)
+    made = record.get("collapse_check") or run_status.read(path)
+    if not made:
+        return "no output of the check"
+    return collapse_check.problem(made, run, generation, rule) or (
+        None if "collapse_check" in record else "the stop is not accepted yet"
+    )
+
+
 def report(out: Path, runs: Path) -> tuple[list[str], bool]:
     """One line for each run, then whether the matches may be played."""
     declared = start_run.read(out / DECLARATION, "the declaration")
@@ -341,17 +354,10 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
             + (f", stops: {', '.join(found)}" if found else "")
         )
         unsound += [f"{key} ({c})" for c in found if c in declared["stop_rule"]["causes"]]
-        if any(
-            record.get("cause") == start_run.UNCHECKED
-            and collapse_check.problem(
-                record.get("collapse_check"),
-                runs / key,
-                record.get("generation", 0),
-                declared["collapse_rule"],
-            )
-            for record in records
-        ):
-            unchecked.append(key)
+        for record in records:
+            if record.get("cause") == start_run.UNCHECKED:
+                why = _not_checked(record, runs / key, declared["collapse_rule"])
+                unchecked += [] if why is None else [f"{key} ({why})"]
         if any("cause" not in record for record in records):
             unknown.append(key)
     if unsound:
@@ -360,7 +366,7 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
         )
     elif unchecked:
         lines.append(
-            f"NOT CHECKED: {', '.join(unchecked)}. Make the collapse check by hand (docs/rented-run.md) and accept the stop with its output; until then play no match and start no other run."
+            f"NOT CHECKED: {', '.join(unchecked)}. Make the collapse check by hand (docs/rented-run.md) and accept the stop with its output; until then play no match and start no other run. If the reason is a collapse, or numbers that are not finite, the comparison is over."
         )
     elif unknown:
         lines.append(

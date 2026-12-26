@@ -309,8 +309,20 @@ def played(root: Path, key: str, generation: int, *causes: str, accepted: bool =
             "THE COMPARISON IS OVER: sheet-experiment-control-b (collapse)",
         ),
         (40, ("collapse",), True, 1, "OVER: sheet-experiment-control-b (collapse)"),
-        (3, ("collapse_unchecked",), False, 1, "NOT CHECKED: sheet-experiment-control-b."),
-        (40, ("collapse_unchecked",), True, 1, "NOT CHECKED: sheet-experiment-control-b."),
+        (
+            3,
+            ("collapse_unchecked",),
+            False,
+            1,
+            "NOT CHECKED: sheet-experiment-control-b (no output of the check).",
+        ),
+        (
+            40,
+            ("collapse_unchecked",),
+            True,
+            1,
+            "NOT CHECKED: sheet-experiment-control-b (no output of the check).",
+        ),
         (40, ("disk", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
     ],
 )
@@ -350,7 +362,19 @@ def test_a_check_made_by_hand_lets_the_comparison_go_on(
     for bad in (record, {k: v for k, v in record.items() if k != "collapse_check"}):
         stop.write_text(json.dumps(bad))
         assert se.main(["report"], root=root) == 1
-        assert f"NOT CHECKED: {keys[0]}." in capsys.readouterr().out.splitlines()[-1]
+        assert f"NOT CHECKED: {keys[0]} (" in capsys.readouterr().out.splitlines()[-1]
+    # Not accepted: the report says what the check found.
+    stop.rename(folder / "stop.json")
+    kept = folder / "collapse-check-g000040.json"
+    for alarms, why in (
+        ({40: ("battle", "value_sd")}, "collapse at the last"),
+        ({}, "not accepted"),
+    ):
+        kept.write_text(json.dumps(output(run, 40, alarms)))
+        assert se.main(["report"], root=root) == 1
+        assert f"NOT CHECKED: {keys[0]} ({why}" in capsys.readouterr().out.replace(
+            "the stop is ", ""
+        )
 
 
 def test_a_stop_accepted_on_another_machine_is_not_taken_for_a_harmless_one(

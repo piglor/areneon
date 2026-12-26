@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
+import shlex
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector import collapse_check as cc
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
 from areneon_ml.inspector.checkpoint_health import Thresholds as Limits
@@ -143,6 +145,14 @@ def test_the_command_checks_the_real_networks_and_writes_what_they_were(
     assert cc.main(words) == 2
     assert "cannot be read" in capsys.readouterr().err
     assert not cc.output_file(run, 1).exists()
+
+
+def test_the_command_that_is_printed_runs_in_any_shell(tmp_path: Path) -> None:
+    folder, words = cc.command(tmp_path / "a run", 7).split(" && ")
+    assert shlex.split(folder) == ["cd", str(REPO)]
+    python, _, module, *rest = shlex.split(words)
+    assert (python, module) == (".venv/bin/python", cc.__name__)
+    assert rest == ["--run-dir", str(tmp_path / "a run"), "--generation", "7"]
 
 
 def test_a_checkpoint_that_is_not_what_its_name_says_is_not_checked(tmp_path: Path) -> None:

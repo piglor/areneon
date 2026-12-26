@@ -199,9 +199,7 @@ def _checked_by_hand(root: Path, run_dir: Path, stop: Mapping[str, Any]) -> dict
     rule = read(root / EXPERIMENT, "the declaration")["collapse_rule"]
     path = collapse_check.output_file(run_dir, generation)
     if not path.exists():
-        raise Refused(
-            f"make the check first: python -m {collapse_check.__name__} --run-dir {run_dir} --generation {generation}"
-        )
+        raise Refused(f"make the check first: {collapse_check.command(run_dir, generation)}")
     made = read(path, "the output of the collapse check")
     if (why := collapse_check.problem(made, run_dir, generation, rule)) is not None:
         raise Refused(f"the stop stays: {why}")

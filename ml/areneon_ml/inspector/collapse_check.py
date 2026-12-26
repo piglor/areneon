@@ -1,6 +1,6 @@
 """The collapse check made by hand, when the watchdog could not make it (``collapse_unchecked``).
 
-    python -m areneon_ml.inspector.collapse_check --run-dir RUN --generation N
+    .venv/bin/python -m areneon_ml.inspector.collapse_check --run-dir RUN --generation N
 
 It makes the check of :mod:`areneon_ml.inspector.checkpoint_health` with the watchdog's thresholds
 and sample, and writes its figures with the SHA-256 of both checkpoints beside the run, in
@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import (
     EXIT_ERROR,
     EXIT_OK,
@@ -40,6 +42,13 @@ Check = Callable[[Path, int], Report]
 def output_file(run_dir: Path, generation: int) -> Path:
     name = f"collapse-check-{layout.generation_name(generation)}.json"
     return run_dir.with_name(f"{run_dir.name}.watch") / name
+
+
+def command(run_dir: Path, generation: int) -> str:
+    """The whole command of the check, to paste into any shell of this machine."""
+    words = [".venv/bin/python", "-m", "areneon_ml.inspector.collapse_check"]
+    words += ["--run-dir", str(run_dir.resolve()), "--generation", str(generation)]
+    return f"cd {shlex.quote(str(REPO))} && {shlex.join(words)}"
 
 
 def _run_key(run_dir: Path) -> str:

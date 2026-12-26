@@ -509,7 +509,7 @@ def test_a_stop_says_the_command_that_accepts_it(tmp_path: Path) -> None:
         assert not any("collapse_check" in line for line in said)
     said = []
     watchdog.say_stopped(run, watchdog.Stop("collapse_unchecked", 7), "the command", said.append)
-    words = f"python -m {collapse_check.__name__} --run-dir {run} --generation 7"
+    words = collapse_check.command(run, 7)
     assert said[1] == f"watchdog: make the check by hand first: {words}"
     assert "the command" in said[2]
 

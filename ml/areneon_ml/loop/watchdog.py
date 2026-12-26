@@ -82,6 +82,7 @@ from typing import Any
 import torch
 
 from areneon_ml.checkpoint.rebind import REPO
+from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
 from areneon_ml.loop import layout, tether
 from areneon_ml.loop.backend_events import OnShowdown, known_events, on_showdown
@@ -520,8 +521,7 @@ def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None
         say(f"watchdog: {FINAL[stop.cause]}")
     else:
         if stop.cause == "collapse_unchecked":
-            check = "python -m areneon_ml.inspector.collapse_check"
-            words = f"{check} --run-dir {run_dir} --generation {stop.generation}"
+            words = collapse_check.command(run_dir, stop.generation)
             say(f"watchdog: make the check by hand first: {words}")
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
     # A run that is with another machine has nothing here to be taken off.
