@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, loadEngine, PHASE_LOG_ENV, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -107,7 +107,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   /** The most processes of its two checks the persistent run had at one time. */
   let wholeChecks: CheckProcesses;
 
-  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config, guard: readonly string[] = ["--no-memory-guard"]): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config, guard: readonly string[] = ["--no-memory-guard"], env: NodeJS.ProcessEnv = {}): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
       python as string,
       [
@@ -117,7 +117,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
         ...guard, ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
-      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
+      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache`, ...env }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
     );
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => (stderr = `${stderr}${chunk.toString()}`.slice(-8000)));
@@ -284,15 +284,19 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     }
   }, 1_800_000);
 
-  it("loads beside the two checks after the games, to the same bytes, with the memory guard on", async () => {
+  it("loads beside the two checks after the games and checks the next pair early, to the same bytes, with the memory guard on", async () => {
     const beside = join(dir, "load-beside");
     // Whole checks, not the parts of the case above: with both, the guard's sum is above the free memory of the smaller of CI's runners.
     // One early load worker with a small budget of its own reads the training data while the checks run; the guard counts it too.
     const early = ["--early-load-workers", "1", "--early-load-mb", "64", "--load-beside-checks"];
-    const { code, stderr } = await start(beside, ["--native-workers", "1", "--parallel-checks", ...early], service, GENERATIONS, config, []).ended;
+    const { code, stderr } = await start(beside, ["--native-workers", "1", "--parallel-checks", "--early-start-check", ...early], service, GENERATIONS, config, [], { [PHASE_LOG_ENV]: `${beside}-phases` }).ended;
     expect(code, stderr).toBe(0);
     sameRun(beside, 1);
     expect(serviceStarts(beside)).toHaveLength(1);
+    // The pair of every generation but the first was loaded and checked ahead of it, once, on the one service; nothing is sent after the last.
+    const phases = readFileSync(`${beside}-phases`, "utf8").split("\n").filter((line) => line !== "").map((line) => (JSON.parse(line) as { phase: string }).phase);
+    expect(phases.filter((phase) => phase === "reload_ahead")).toHaveLength(GENERATIONS - 1);
+    expect(gates(beside)).toEqual(gates(persistent));
     for (const g of [1, 2, 3]) {
       // Episodes were ready before the load began, and the stream was read while the checks ran.
       const { early_load } = json<{ early_load: { used: number } }>(beside, "metrics", `${gen(g)}.json`);

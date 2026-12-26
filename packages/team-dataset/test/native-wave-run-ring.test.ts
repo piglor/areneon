@@ -297,6 +297,18 @@ describe("runRingHost", () => {
     await gone(died);
   });
 
+  it("says that its service ended after a reload it had passed, before a wave is asked for: nothing was in play", async () => {
+    const m = made("");
+    expect(() => m.host.check()).not.toThrow(); // it has not started one yet
+    await m.host.begin({ generation: 1, ...pair(1) });
+    expect(() => m.host.check()).not.toThrow();
+    process.kill(m.pids[0] as number, "SIGKILL");
+    await vi.waitFor(() => expect(() => m.host.check()).toThrow(RunHostError));
+    expect(m.host.lost_in_play).toBe(false);
+    expect((await codeOf(Promise.resolve().then(() => m.host.check()))).code).toMatch(/service_died|worker_died/);
+    await gone(m);
+  });
+
   it("carries the service's stderr tail in the error when the service writes a traceback and exits 1", async () => {
     // The service writes its traceback a moment after its control channel ends. The drain is long, so the test waits for stderr to close, not for a margin of time.
     const m = made("traceback-die-at-1", 3, { stderr_drain_ms: 60_000 });
