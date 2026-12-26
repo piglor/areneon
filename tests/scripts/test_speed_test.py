@@ -761,7 +761,8 @@ def test_a_failed_attempt_is_told_by_its_rule_and_never_by_a_game(tmp_path: Path
     }
     assert "a-game" not in json.dumps(seen) and "words" not in json.dumps(seen)
     assert st.attempts_seen(failed_summary(tmp_path, aborted=True))["aborted"] is True
-    for broken in ({"attempts": [1]}, {"events": [{}]}, {"shadow": 3}):
+    wrong: list[dict[str, Any]] = [{"attempts": [1]}, {"events": [{}]}, {"shadow": 3}]
+    for broken in wrong:
         assert "unreadable" in st.attempts_seen(failed_summary(tmp_path, **broken))
     (tmp_path / "summary-g4.json").write_text("half a li")
     found = st.attempts_seen(tmp_path / "summary-g4.json")
