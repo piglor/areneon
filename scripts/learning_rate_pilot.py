@@ -353,6 +353,7 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
         "alarms": [
             f"{role}: {a['check']}" for role in sorted(roles) for a in roles[role]["alarms"]
         ],
+        "rescore": st.rescore_figures(run_dir / "native" / f"g{generation:06d}.json"),
     } | {
         f"{role}_{name}": value
         for role in ("preview", "battle")
@@ -971,6 +972,8 @@ def block(
         "generations": [[row[name] for name in COLUMNS] for row in rows],
         # Those that did not end the run too: the experiment's own rule is set from these numbers.
         "alarms": {str(row["generation"]): row["alarms"] for row in rows if row["alarms"]},
+        # Nothing for a row that an earlier commit stored.
+        "rescore": {str(row["generation"]): row.get("rescore") for row in rows},
         "micro_batch": None if stage.cpu else stage.micro_batch,
         "native_profile": Path(stage.profile).stem,
         "memory_check": [] if smoke is None else smoke.memory(run.variant),
