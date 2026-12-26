@@ -13,11 +13,13 @@ import sys
 import textwrap
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from areneon_ml.checkpoint.rebind import REPO
+from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
 from areneon_ml.loop import layout, prune, watchdog
 from areneon_ml.loop.left_behind import Started
@@ -30,6 +32,12 @@ from tests.ml.inspector.test_checkpoint_health import write_run
 from tests.ml.loop.test_run_limits import CONFIG, limits, write
 
 GOOD = {"battle": {"clip_fraction": 0.1, "approx_kl": 0.01}, "preview": {"clip_fraction": 0.9}}
+
+
+def alarmed(*found: str) -> Report:
+    """A fresh run's report with these alarms, each as ``role: check``."""
+    named = [Alarm(role, check, "collapsed") for role, check in (a.split(": ") for a in found)]
+    return Report(1, 0, False, (RoleReport("both", 2, 0.1, None, 0.1, None, None, tuple(named)),))
 
 
 def report_of(*, alarm: bool = False, warm: bool = False) -> Report:
@@ -151,6 +159,64 @@ def test_a_collapsed_fresh_run_stops_at_generation_one(tmp_path: Path) -> None:
     commit(tmp_path / "run", 2)
     found.judge()
     assert seen == [1]
+
+
+FLAT, VALUE, BATTLE = "preview: state_spread", "preview: value_sd", "battle: value_sd"
+#: The learning-rate pilot's rule, for a run whose last checked generation is the fourth.
+TWICE = {"collapse_generations": [1, 2, 3, 4], "collapse_alarms_in_a_row": 2}
+
+
+@pytest.mark.parametrize(
+    ("said", "stopped"),
+    [
+        ([[FLAT], [], [], []], None),  # one alarm at generation 1 only: the run goes on
+        ([[FLAT], [FLAT]], 2),
+        ([[FLAT], [VALUE]], 2),  # any of the same network's alarms
+        ([[BATTLE], [BATTLE]], 2),  # both networks are looked at
+        ([[FLAT], [BATTLE], [FLAT], []], None),  # not the same network
+        ([[FLAT], [], [FLAT], []], None),  # not in a row
+        ([[], [], [], [FLAT]], 4),  # at the last one, one is enough
+        ([[], [], [], [BATTLE]], 4),
+        ([["battle: non_finite"]], 1),
+    ],
+)
+@pytest.mark.parametrize("restarted", [False, True])
+def test_two_alarms_in_a_row_or_one_at_the_end_stop_the_run(
+    tmp_path: Path, said: list[list[str]], stopped: int | None, restarted: bool
+) -> None:
+    def check(run: Path, generation: int) -> Report:
+        return alarmed(*said[generation - 1])
+
+    found = judge(tmp_path, check, **TWICE)
+    for generation in range(1, len(said) + 1):
+        if restarted:  # a new watchdog knows no more than which generation was judged
+            found = replace(judge(tmp_path, check, **TWICE), done=generation - 1)
+        commit(tmp_path / "run", generation)
+        stop = found.judge()
+        want = watchdog.Stop("collapse", generation) if generation == stopped else None
+        assert stop == want, generation
+        reported = any(f"generation {generation}: " in note for note in found.notes)
+        assert reported is bool(said[generation - 1])
+
+
+def test_the_generations_to_check_may_stand_in_any_order(tmp_path: Path) -> None:
+    found = judge(tmp_path, lambda run, g: alarmed(FLAT), collapse_generations=[3, 1])
+    commit(tmp_path / "run", 1)
+    assert found.judge() == watchdog.Stop("collapse", 1)
+
+
+def test_an_alarm_whose_generation_before_cannot_be_checked_any_more_is_a_stop(
+    tmp_path: Path,
+) -> None:
+    def check(run: Path, generation: int) -> Report:
+        if generation == 1:
+            raise HealthError("its stream was pruned")
+        return alarmed(FLAT)
+
+    found = replace(judge(tmp_path, check, **TWICE), done=1)
+    commit(tmp_path / "run", 1)
+    commit(tmp_path / "run", 2)
+    assert found.judge() == watchdog.Stop("collapse_unchecked", 2)
 
 
 @pytest.mark.parametrize("collapsed", [True, False])
@@ -440,6 +506,12 @@ def test_a_stop_says_the_command_that_accepts_it(tmp_path: Path) -> None:
         said: list[str] = []
         watchdog.say_stopped(run, watchdog.Stop(cause, 1), "the command", said.append)
         assert any("the command" in line for line in said) == wanted
+        assert not any("collapse_check" in line for line in said)
+    said = []
+    watchdog.say_stopped(run, watchdog.Stop("collapse_unchecked", 7), "the command", said.append)
+    words = collapse_check.command(run, 7)
+    assert said[1] == f"watchdog: make the check by hand first: {words}"
+    assert "the command" in said[2]
 
 
 def test_the_disk_share_is_read(tmp_path: Path) -> None:
@@ -740,6 +812,9 @@ def test_old_bulk_files_go_only_once_the_bucket_holds_them(tmp_path: Path) -> No
     push_state(tmp_path, 4)
     # The match of generation 3 is on, against generation 2; nothing it reads changes meanwhile.
     assert left(limits=many | {"plateau_every": 1}, matches=2) == [2, 3, 4]
+    metrics_path(run, 4).unlink()  # the newest is not judged yet: an alarm there looks back at 3
+    twice = {"collapse_generations": [1, 2, 3, 4], "collapse_alarms_in_a_row": 2}
+    assert left(limits=many | twice) == [3, 4]
     assert left(limits=many) == [4]  # the newest stays
 
 

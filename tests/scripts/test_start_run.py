@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.inspector import collapse_check
 from areneon_ml.loop import native_service, watchdog
 from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import run_host, run_status
 from scripts import start_run as sr
+from tests.ml.inspector.test_collapse_check import RULE, committed, output
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = ACTIVE_FORMAT
@@ -219,6 +221,41 @@ def test_a_stop_is_accepted_only_after_the_watchdog_and_only_by_a_start_that_can
     assert (folder / "stop.json").exists()
     assert accept(root, 1, "--config", config, "--native-play", "a-card") == 7
     assert not (folder / "stop.json").exists()
+
+
+def test_a_check_that_was_not_made_is_accepted_only_with_its_own_output(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped(root)
+    run = committed(root / "x")
+    run.rename(root / "a")
+    open_stop = {"format": "run-stop/1", "cause": "collapse_unchecked", "generation": 3}
+    write(folder / "stop.json", open_stop)
+    write(root / sr.EXPERIMENT, {"collapse_rule": RULE})
+    assert accept(root, 1) == 2
+    said = capsys.readouterr().err
+    assert "make the check first" in said
+    assert "areneon_ml.inspector.collapse_check" in said
+    kept = collapse_check.output_file(root / "a", 3)
+    pair: dict[int, tuple[str, str]] = {g: ("preview", "value_sd") for g in (2, 3)}
+    for bad, why in ((output(root / "a", 2), "does not end"), (output(root / "a", 3, pair), "row")):
+        write(kept, bad)
+        assert accept(root, 1) == 2
+        assert why in capsys.readouterr().err
+        assert json.loads((folder / "stop.json").read_text()) == open_stop
+    good = output(root / "a", 3)
+    write(kept, good)
+    assert accept(root, 1) == 0
+    accepted = json.loads((folder / "accepted-stop-1.json").read_text())
+    assert accepted == open_stop | {"collapse_check": good}
+    assert not (folder / "stop.json").exists()
+
+
+def test_only_a_run_of_the_experiment_needs_that_output(root: Path) -> None:
+    folder = stopped(root)
+    write(root / "a/run-config.json", {"seeds": {"run_key": "another-run"}})
+    write(folder / "stop.json", {"cause": "collapse_unchecked", "generation": 3})
+    assert accept(root, 1) == 0
 
 
 @pytest.mark.parametrize("words", [[], ["--accept-stop", "1"]])

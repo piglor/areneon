@@ -19,6 +19,7 @@ Synthetic data only.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -34,6 +35,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from scripts import native_profile as base
@@ -41,6 +43,20 @@ from scripts import speed_test as st
 from scripts import start_run
 
 Refused = base.Refused
+
+
+def _load_collapse_rule() -> ModuleType:
+    """`collapse_rule.py` of the training loop, by its path: its package is not installed yet when this is imported."""
+    path = Path(__file__).resolve().parents[1] / "ml/areneon_ml/loop/collapse_rule.py"
+    spec = importlib.util.spec_from_file_location("areneon_collapse_rule", path)
+    if spec is None or spec.loader is None:
+        raise Refused("the collapse rule cannot be loaded")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+COLLAPSE_RULE = _load_collapse_rule()
 
 FORMAT = "learning-rate-pilot/3"
 DECLARATION = "config/experiments/learning-rate-pilot.json"
@@ -53,8 +69,6 @@ SEEDED = ("init_preview", "init_battle", "learner")
 STARTS = 3
 #: The health check's exit codes that come with a report: no alarm, or an alarm.
 CHECKED = (0, 1)
-#: The check whose alarm ends a run at once.
-NOT_FINITE = ": non_finite"
 #: Games of one pair of teams, one from each seat; a pair's score is 0 to 4 half-games.
 SEATS, HALVES = 2, 4
 #: How a game can end for the network that is evaluated. A forfeit is in no other number.
@@ -349,20 +363,11 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
 
 
 def collapsed(declaration: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
-    """Why a run is out for its networks. One alarm alone does not end it: the same network has to have one again in the
-    next generation, or to have it at the last one. A network with numbers that are not finite is out at once."""
-    streak: dict[str, int] = {}
-    for row in rows:
-        alarmed = {alarm.split(":")[0] for alarm in row["alarms"]}
-        streak = {role: streak.get(role, 0) + 1 for role in alarmed}
-        at = f"generation {row['generation']} ({', '.join(row['alarms'])})"
-        if any(alarm.endswith(NOT_FINITE) for alarm in row["alarms"]):
-            return f"not finite at {at}"
-        if any(n >= declaration["stops"]["alarms_in_a_row"] for n in streak.values()):
-            return f"collapse, in a row up to {at}"
-        if alarmed and row["generation"] == declaration["generations"]:
-            return f"collapse at the last {at}"
-    return None
+    """Why a run is out for its networks: the rule is the watchdog's own, with the declared numbers."""
+    found: str | None = COLLAPSE_RULE.collapsed(
+        rows, declaration["stops"]["alarms_in_a_row"], declaration["generations"]
+    )
+    return found
 
 
 def ruled_out(declaration: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
