@@ -105,7 +105,8 @@ def _record_ns(
     now: tuple[int, int],
     env: Mapping[str, str] | None,
 ) -> None:
-    record(process, name, *((n - b) // NS_PER_MS for b, n in zip(began, now, strict=True)), env)
+    cpu_ms, wall_ms = ((n - b) // NS_PER_MS for b, n in zip(began, now, strict=True))
+    record(process, name, cpu_ms, wall_ms, env)
 
 
 @contextmanager
