@@ -1,0 +1,8 @@
+{
+  "format": "start-settings/1",
+  "basis": "For one L4 with 12 CPUs. Three writers (colab-l4-v4) are measured there, and so is that a whole minibatch of 256 fits beside the inference service with the learner's shared parts. A whole generation with these settings has not been timed: the trial does that. The two checks after the games stay one after the other, and in one part each, until a session on an L4 has measured the other ways. Other settings go into a new file.",
+  "start_settings": {
+    "--native-play": "colab-l4-v4",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json"
+  }
+}

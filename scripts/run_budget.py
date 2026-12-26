@@ -9,6 +9,10 @@ the experiment's declaration, and `scripts/start_run.py` asks here before it sta
 * A run starts only when the hours it may still take fit into what is left. When the machine is dear, the money is used up
   before the hours: then the money counts.
 * The experiment's first run plays alone up to the declared generation.
+* While a run has an open stop, no other one starts or goes on.
+
+It sees the runs of this machine only. Two machines at the same time do not know of each other: all runs of the experiment
+are played on one machine, or on one after the other.
 
 It can end no rental. Only the owner can, by deleting the machine.
 """
@@ -93,8 +97,11 @@ def standing(root: Path, declared: Mapping[str, Any], booted: float | None) -> S
     before = _elsewhere(root)
     if before is None:
         before = 0.0 if trial["id"] == here.id else float(trial["hours"])
-    allowed = min(float(budget["hours"]), budget["usd"] / budget["price"])
-    return Standing(allowed, before, here.since, budget["price"], budget["warn_permille"])
+    price = budget["price"]
+    # What the trial's machine cost more for each hour (or less) than this one does.
+    more = float(trial["hours"]) * (float(trial.get("price", price)) - price)
+    allowed = min(float(budget["hours"]), (budget["usd"] - more) / price)
+    return Standing(allowed, before, here.since, price, budget["warn_permille"])
 
 
 def _came_from_elsewhere(root: Path, declared: Mapping[str, Any]) -> str | None:
@@ -107,6 +114,9 @@ def _came_from_elsewhere(root: Path, declared: Mapping[str, Any]) -> str | None:
 
 
 def _alone(declared: Mapping[str, Any], key: str, runs: Path) -> None:
+    for other in declared["run_config_hashes"]:
+        if other != key and (runs / f"{other}.watch/stop.json").exists():
+            raise OverBudget(f"{other} has an open stop: deal with it before another run plays")
     first, alone = declared["order"]["first"], declared["order"]["alone_up_to"]
     # A run with generations began when the first allowed it, perhaps on another machine.
     if key == first or run_status.newest(runs / key) > 0:
@@ -115,8 +125,6 @@ def _alone(declared: Mapping[str, Any], key: str, runs: Path) -> None:
         raise OverBudget(
             f"{first} plays alone up to generation {alone}: start no other run before. If it was played on another machine, pull it here first"
         )
-    if (runs / f"{first}.watch/stop.json").exists():
-        raise OverBudget(f"{first} has an open stop: deal with it before another run starts")
 
 
 def check_start(
@@ -136,7 +144,7 @@ def check_start(
         )
     _alone(declared, key, run_dir.parent)
     most = declared["max_hours"][key]
-    if run_status.read(limits).get("max_hours") != most:
+    if run_status.read(limits) != declared["limits"][key]:
         raise OverBudget("--limits is not the limits file that was written with the declaration")
     state = run_status.read(run_dir.with_name(f"{run_dir.name}.watch") / "watch.json")
     needs = max(0.0, most - float(state.get("used_seconds", 0)) / 3600)
