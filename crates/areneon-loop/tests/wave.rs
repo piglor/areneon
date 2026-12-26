@@ -1059,7 +1059,7 @@ fn the_played_priors_are_left_for_each_policy_decision_and_change_nothing_else()
     assert!(leaving.stats.policy_decisions <= 512);
     let text = String::from_utf8(out.bytes.lock().unwrap().clone()).unwrap();
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/1"}"#));
+    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/2"}"#));
     let written: Vec<serde_json::Value> = lines
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();

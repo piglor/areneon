@@ -82,7 +82,7 @@ describe.skipIf(!available)("the inference service with Rust workers against the
       const priors = readdirSync(join(own, "rescore-priors"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".jsonl"));
       expect(priors.length).toBeGreaterThanOrEqual(1);
       expect(priors.length).toBeLessThanOrEqual(workers);
-      for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
+      for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/2"}');
     }
     // The service holds its rings as anonymous descriptors, so none ever has a name in /dev/shm; the driver's temporary directory are gone after the attempts.
     expect(runIds).toHaveLength(2);

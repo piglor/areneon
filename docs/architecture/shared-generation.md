@@ -86,7 +86,7 @@ A reader looks at one record alone.
 | `tensor-digests.jsonl` | `tensor-digests/1` | The recorded digests of the native games, so that more of them can be audited later. |
 | `written-seats.jsonl` | `written-seats/1` | The native games' seats as their writers kept them: each decision's request and policy, and the counts of the opponent sheet. |
 | `shadow-evidence.jsonl` | `shadow-evidence/1` | Each replayed game's comparison: counts by entity, the first difference, and the replay with forced draws. |
-| `rescore-priors/` | `native-priors/1` (kind `report`) | The probabilities the host answered with for a sample of the decisions, when it leaves them. |
+| `rescore-priors/` | `native-priors/2` (kind `report`) | The probabilities the host answered with for a sample of the decisions, when it leaves them: more than the re-score takes, which is 1% of the decisions (at least 256) and at least 32 from each inference graph used. |
 | `features/` | `play-rows/1` (kind `report`) | The rows the seats played with, for a run that reads candidate features or an opponent sheet. |
 
 It returns the lists of games, the audit counts and the shadow comparison, with the forced replay of each differing game. It decides nothing about the generation. The cap on skipped games is counted over the whole plan, so a share stops only when its own skips already exceed the generation's cap.

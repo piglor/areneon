@@ -134,7 +134,7 @@ fn a_host_with_a_priors_directory_leaves_its_played_priors_and_changes_no_record
     assert!(files.next().is_none(), "one file for the one host");
     let text = std::fs::read_to_string(file).unwrap();
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/1"}"#));
+    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/2"}"#));
     let decisions = stats_pairs(host.stats())
         .iter()
         .find(|(n, _)| *n == "policy_decisions")
