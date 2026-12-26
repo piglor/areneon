@@ -59,7 +59,7 @@ use sha2::{Digest, Sha256};
 
 use crate::engine::Request;
 use crate::features::{FeatureError, FeatureServing, SeatFeatures};
-use crate::observed::on_big_stack;
+use crate::observed::{on_big_stack, state_json};
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
@@ -1352,21 +1352,21 @@ pub struct SeatRows {
     shown: Vec<String>,
     /// The seat's feature rows, for an encoder with a feature set.
     features: Option<SeatFeatures>,
-    /// What the shared reader is given ([`shared_reader`]).
+    /// What the shared reader is given ([`shared_state`]).
     public: &'static PublicData<'static>,
 }
 
-/// The bridge's shared reader over a seat's own channel, in its native port. The trapping check decides from this reader's state which
+/// The state of the bridge's shared reader over a seat's own channel, made by its native port. The trapping check decides from this reader's state which
 /// requests and which own Pokemon it judges, so what that reader keeps longer than the battle does (a terrain another one replaced, a
 /// volatile that ends under another name than it started) decides here as well.
 ///
 /// The reader is large (its capacities are fixed), so no seat keeps one: it is made for a question that needs it and reads the whole
 /// channel, as the TypeScript check's caller does.
-fn shared_reader(
+fn shared_state(
     player: &str,
     data: &'static PublicData<'static>,
     lines: &[String],
-) -> Result<Box<PublicReader<'static>>, BlockError> {
+) -> Result<Value, BlockError> {
     // a large value before it is boxed, and a worker of the loop has a small stack
     let mut reader =
         on_big_stack(|| PublicReader::new(usize::from(player == "p2"), data).map(Box::new))
@@ -1385,7 +1385,12 @@ fn shared_reader(
         };
         fed.map_err(|_| BlockError::Unserved("a capacity of the shared reader was exceeded"))?;
     }
-    Ok(reader)
+    state_json(&reader)
+        .map_err(|_| BlockError::Unserved("the shared reader's state could not be written"))
+}
+
+fn is_empty(list: &Value) -> bool {
+    list.as_array().is_some_and(Vec::is_empty)
 }
 
 fn feature_error(error: &FeatureError) -> EncodeError {
@@ -1863,20 +1868,20 @@ impl SeatRows {
         if self.trap_input_of(None).is_none() {
             return Ok(None);
         }
-        let shown = shared_reader(&self.player, self.public, self.channel.lines())?;
+        let shown = shared_state(&self.player, self.public, self.channel.lines())?;
         Ok(self.trap_input_of(Some(&shown)))
     }
 
     /// [`SeatRows::trap_input`] from the state of the shared reader; without one, as if that state held nothing that keeps the check
     /// from judging: every own active then counts that counts with any state, and maybe more.
-    fn trap_input_of(&self, shown: Option<&PublicReader<'_>>) -> Option<TrapInput> {
+    fn trap_input_of(&self, shown: Option<&Value>) -> Option<TrapInput> {
         if !self.is_move_request() {
             return None;
         }
         let request: Value =
             serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
         // A terrain is a field condition here (the reader is not given the terrain ids).
-        if shown.is_some_and(PublicReader::field_shown) {
+        if shown.is_some_and(|state| !is_empty(&state["field_conditions"])) {
             return None;
         }
         let side = request.get("side")?;
@@ -1946,7 +1951,12 @@ impl SeatRows {
                 continue;
             }
             let name = shown_name(entry)?;
-            if shown.is_some_and(|state| !state.own_is_plain(&name)) {
+            if shown.is_some_and(|state| {
+                let own = state["own"]["roster"]
+                    .as_array()
+                    .and_then(|roster| roster.iter().find(|mon| mon["name"] == name.as_str()));
+                !own.is_some_and(|mon| mon["fainted"] == false && is_empty(&mon["volatiles"]))
+            }) {
                 continue;
             }
             indices.push(index);
