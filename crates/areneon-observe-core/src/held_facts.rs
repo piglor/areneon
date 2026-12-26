@@ -95,6 +95,8 @@ struct Entry {
     ate: Option<Id>,
     ability: Option<Id>,
     borrowed: bool,
+    /// The ability it gave up last, and in which action: its effect may still be shown after the line that replaced it.
+    gave: Option<(u32, Option<Id>)>,
     evolved: bool,
     /// The Mega form's ability.
     form: Option<Id>,
@@ -310,11 +312,16 @@ impl Entry {
             Change::Faint => self.fainted = true,
             Change::Revive => self.fainted = false,
             Change::Species(species) => self.species = Some(species),
-            Change::Shows(ability) => self.shows(Some(ability)),
+            Change::Shows(ability) => {
+                if !(self.borrowed && self.gave == Some((said.action, Some(ability)))) {
+                    self.shows(Some(ability));
+                }
+            }
             Change::Borrows { ability, replaced } => {
                 if !self.borrowed && replaced.is_some() {
                     self.shows(replaced);
                 }
+                self.gave = Some((said.action, replaced.or(self.ability)));
                 self.borrowed = true;
                 self.shows(ability);
             }
