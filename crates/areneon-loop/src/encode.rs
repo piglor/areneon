@@ -244,13 +244,16 @@ fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
 }
 
 fn leak_vocab(v: &Vocab<'_>) -> &'static Vocab<'static> {
-    let species: Vec<(&'static str, &'static str)> = v
-        .species
-        .iter()
-        .map(|(id, base)| (leak_str(id), leak_str(base)))
-        .collect();
+    let pairs = |list: &[(&str, &str)]| -> &'static [(&'static str, &'static str)] {
+        Box::leak(
+            list.iter()
+                .map(|(id, other)| (leak_str(id), leak_str(other)))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        )
+    };
     Box::leak(Box::new(Vocab {
-        species: Box::leak(species.into_boxed_slice()),
+        species: pairs(v.species),
         moves: leak_list(v.moves),
         items: leak_list(v.items),
         abilities: leak_list(v.abilities),
@@ -263,6 +266,7 @@ fn leak_vocab(v: &Vocab<'_>) -> &'static Vocab<'static> {
         shed_tail_copies: leak_some(v.shed_tail_copies),
         stall_moves: leak_some(v.stall_moves),
         ally_side_moves: leak_list(v.ally_side_moves),
+        form_abilities: pairs(v.form_abilities),
         history: v.history.map(leak_history),
     }))
 }

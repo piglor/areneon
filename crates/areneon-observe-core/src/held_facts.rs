@@ -12,6 +12,7 @@
 //! capacity refusal, never a truncation.
 
 #![allow(
+    clippy::result_large_err,
     clippy::struct_excessive_bools,
     clippy::large_stack_arrays,
     clippy::large_types_passed_by_value
@@ -957,10 +958,12 @@ impl<'a> HeldFacts<'a> {
 
     fn nth(&self, at: usize) -> Option<HeldFact<'_>> {
         let one = self.named.get(at)?;
-        let position = self
-            .occupant_of(at)
-            .and_then(|place| self.field.get(place))
-            .map(|occupant| occupant.letter);
+        // Of two positions (only lines no battle prints put one entry on both), the first by letter.
+        let on_field = self.field.as_slice().iter();
+        let position = on_field
+            .filter(|occupant| occupant.named == Some(at))
+            .map(|occupant| occupant.letter)
+            .min();
         Some(fact(&one.name, &one.entry, position, false))
     }
 

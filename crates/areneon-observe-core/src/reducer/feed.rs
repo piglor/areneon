@@ -8,6 +8,7 @@ use core::fmt::Write;
 use crate::capacity::{DERIVED, MOVES, ROSTER, VOLATILES};
 use crate::error::Field;
 use crate::fixed::{FixedStr, FixedVec};
+use crate::held_facts::HeldFacts;
 use crate::history::{FactsError, HistoryReader};
 use crate::json::{JsonWriter, WriteError};
 
@@ -145,6 +146,8 @@ pub struct Reducer<'a> {
     state: State,
     sides: [Side; 2],
     history: Option<HistoryReader<'a>>,
+    /// What each opposing Pokemon holds and which ability is in force on it.
+    held: HeldFacts<'a>,
     preview_own: u32,
     shown: [[Option<Name>; POSITIONS]; 2],
     disguise: [[Option<Disguise>; POSITIONS]; 2],
@@ -277,6 +280,7 @@ impl<'a> Reducer<'a> {
                 Side::new(if seat == 0 { "p2" } else { "p1" }),
             ],
             history,
+            held: HeldFacts::new(player, vocab.form_abilities)?,
             preview_own: 0,
             shown: [[None; POSITIONS]; 2],
             disguise: [[None; POSITIONS]; 2],
@@ -673,11 +677,54 @@ impl<'a> Reducer<'a> {
         if kind == "item" {
             let item = vocab.item(name)?;
             let mon = self.mon_mut(r)?;
-            mon.item = Some(item);
-            mon.item_known = true;
+            if mon.own {
+                mon.item = Some(item);
+                mon.item_known = true;
+            }
         } else if kind == "ability" {
             let ability = vocab.ability(name)?;
-            self.mon_mut(r)?.ability = Some(ability);
+            self.own_ability(r, Some(ability))?;
+        }
+        Ok(())
+    }
+
+    /// `_own_ability`: an own Pokemon's ability as a line says it, until the next request states it. An opponent's
+    /// comes from the held facts.
+    fn own_ability(&mut self, r: MonRef, ability: Option<Id>) -> Res {
+        let mon = self.mon_mut(r)?;
+        if mon.own {
+            mon.ability = ability;
+        }
+        Ok(())
+    }
+
+    /// `_show_held`: the opposing roster gets the facts of the tracker, by position on the field and by name on the
+    /// bench. An added entry (Illusion) off the field keeps what it had.
+    fn show_held(&mut self) -> Res {
+        let vocab = self.vocab;
+        for index in 0..self.side(1)?.roster.len() {
+            let letter = self
+                .side(1)?
+                .slots
+                .iter()
+                .position(|slot| *slot == Some(index));
+            let mon = self.mon((1, index))?;
+            let held = match (letter, &mon.name) {
+                (Some(letter), _) => self.held.at(letter),
+                (None, Some(name)) if !mon.phantom => self.held.named(name.as_str()),
+                _ => None,
+            };
+            let Some(held) = held else {
+                continue;
+            };
+            let item = held.item.map(|id| vocab.item(id)).transpose()?;
+            let ability = held.ability.map(|id| vocab.ability(id)).transpose()?;
+            let (known, lost) = (held.item_known, held.item_lost);
+            let mon = self.mon_mut((1, index))?;
+            mon.item = item;
+            mon.item_known = known;
+            mon.item_lost = lost;
+            mon.ability = ability;
         }
         Ok(())
     }
@@ -702,7 +749,12 @@ impl<'a> Reducer<'a> {
         if let Some(history) = self.history.as_mut() {
             history.feed(raw);
         }
-        self.dispatch(&p)
+        self.dispatch(&p)?;
+        self.held.feed(raw)?;
+        if self.held.take_changed() {
+            self.show_held()?;
+        }
+        Ok(())
     }
 
     /// `feed` of a `|request|` line, with its body parsed by the driver (or the refusal the driver found in it).
@@ -1772,13 +1824,17 @@ impl<'a> Reducer<'a> {
             before.item_lost,
             before.item_received,
         ) {
-            mon.item = shown.item;
-            mon.item_known = shown.item_known;
-            mon.item_lost = shown.item_lost;
+            if mon.own {
+                mon.item = shown.item;
+                mon.item_known = shown.item_known;
+                mon.item_lost = shown.item_lost;
+            }
             mon.item_received = shown.item_received;
         }
         if (shown.ability, shown.ability_received) != (before.ability, before.ability_received) {
-            mon.ability = shown.ability;
+            if mon.own {
+                mon.ability = shown.ability;
+            }
             mon.ability_received = shown.ability_received;
         }
         if shown.mega != before.mega {
@@ -1961,8 +2017,8 @@ impl<'a> Reducer<'a> {
             mon.level = Some(details.level);
             mon.gender = gender;
             mon.shiny = details.shiny;
-            mon.ability = Some(ability);
         }
+        self.own_ability(r, Some(ability))?;
         if let Some(slot) = self.shown.get_mut(s).and_then(|row| row.get_mut(letter)) {
             *slot = Some(named);
         }
@@ -2121,10 +2177,10 @@ impl<'a> Reducer<'a> {
         p.arity(1, Some(4))?;
         if p.argc() > 1 && to_id(p.arg(1))?.as_str() == "moveskillswap" {
             let r = self.mon_of(p.arg(0))?;
-            self.mon_mut(r)?.ability = None;
+            self.own_ability(r, None)?;
             if let Some(holder) = p.tag("of") {
                 let other = self.mon_of(holder)?;
-                self.mon_mut(other)?.ability = None;
+                self.own_ability(other, None)?;
             }
         }
         Ok(())
@@ -2638,7 +2694,7 @@ impl<'a> Reducer<'a> {
             None
         };
         let mon = self.mon_mut(r)?;
-        if ability {
+        if ability && mon.own {
             mon.ability = Some(found);
         }
         add_id(&mut mon.volatiles, Field::Volatiles, found)?;
@@ -2712,9 +2768,11 @@ impl<'a> Reducer<'a> {
         let r = self.mon_of(p.arg(0))?;
         let item = self.vocab.item(p.arg(1))?;
         let mon = self.mon_mut(r)?;
-        mon.item = Some(item);
-        mon.item_known = true;
-        mon.item_lost = false;
+        if mon.own {
+            mon.item = Some(item);
+            mon.item_known = true;
+            mon.item_lost = false;
+        }
         // An item that came from elsewhere is not the Pokemon's own: a `[from]` other than Frisk, which shows the target's own item.
         if let Some(origin) = p.tag("from")
             && to_id(origin)?.as_str() != "abilityfrisk"
@@ -2725,7 +2783,7 @@ impl<'a> Reducer<'a> {
             if to_id(p.tag("from").unwrap_or(""))?.as_str() == "abilityfrisk" {
                 let frisker = self.mon_of(holder)?;
                 let ability = self.vocab.ability("Frisk")?;
-                self.mon_mut(frisker)?.ability = Some(ability);
+                self.own_ability(frisker, Some(ability))?;
             }
         }
         Ok(())
@@ -2738,9 +2796,11 @@ impl<'a> Reducer<'a> {
             self.vocab.item(p.arg(1))?;
         }
         let mon = self.mon_mut(r)?;
-        mon.item = None;
-        mon.item_known = true;
-        mon.item_lost = true;
+        if mon.own {
+            mon.item = None;
+            mon.item_known = true;
+            mon.item_lost = true;
+        }
         Ok(())
     }
 
@@ -2752,7 +2812,9 @@ impl<'a> Reducer<'a> {
         let r = self.mon_of(p.arg(0))?;
         let ability = self.vocab.ability(p.arg(1))?;
         let mon = self.mon_mut(r)?;
-        mon.ability = Some(ability);
+        if mon.own {
+            mon.ability = Some(ability);
+        }
         mon.ability_suppressed = false;
         // An ability a move or another ability gave or copied is not the Pokemon's own.
         if p.tag("from").is_some() || p.tag("of").is_some() {
@@ -2761,7 +2823,7 @@ impl<'a> Reducer<'a> {
         if let (Some(source), Some(holder)) = (p.tag("from"), p.tag("of")) {
             if matches!(to_id(source)?.as_str(), "abilitytrace" | "moveroleplay") {
                 let other = self.mon_of(holder)?;
-                self.mon_mut(other)?.ability = Some(ability);
+                self.own_ability(other, Some(ability))?;
             }
         }
         Ok(())
@@ -2971,6 +3033,7 @@ mod tests {
             shed_tail_copies: Some(leak(vec!["substitute"])),
             stall_moves: Some(leak(stall)),
             ally_side_moves: leak(ally),
+            form_abilities: &[],
             history: history.then_some(&HISTORY),
         }
     }

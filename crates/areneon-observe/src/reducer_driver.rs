@@ -343,6 +343,7 @@ pub struct OwnedVocab {
     types: Vec<String>,
     conditions: Option<Vec<String>>,
     ally_side: Vec<String>,
+    form_abilities: Vec<(String, String)>,
     history: OwnedData,
 }
 
@@ -362,6 +363,29 @@ fn ids(engine: &Value, key: &str) -> Result<Vec<String>, String> {
         .collect::<Result<Vec<_>, _>>()?;
     out.sort_unstable();
     out.dedup();
+    Ok(out)
+}
+
+/// The formes that have exactly one ability, with it, sorted by form (`Vocabulary.form_abilities`).
+fn form_abilities(engine: &Value) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    let species = engine.get("species").and_then(Value::as_array);
+    for entry in species.into_iter().flatten() {
+        let abilities = entry
+            .get("abilities")
+            .and_then(Value::as_array)
+            .ok_or("engine data: a species entry has no list of abilities")?;
+        let (id, base) = (entry.get("id"), entry.get("base_species"));
+        if let (Some(id), [only]) = (id.and_then(Value::as_str), abilities.as_slice())
+            && base.and_then(Value::as_str) != Some(id)
+        {
+            let ability = only
+                .as_str()
+                .ok_or("engine data: an ability of a species is not text")?;
+            out.push((id.to_owned(), ability.to_owned()));
+        }
+    }
+    out.sort_unstable();
     Ok(out)
 }
 
@@ -427,6 +451,7 @@ impl OwnedVocab {
                 None
             },
             ally_side,
+            form_abilities: form_abilities(engine)?,
             history: OwnedData::new(history)?,
         })
     }
@@ -450,6 +475,11 @@ impl OwnedVocab {
                 refs(&self.terrains),
                 refs(&self.types),
             );
+            let forms: Vec<(&str, &str)> = self
+                .form_abilities
+                .iter()
+                .map(|(a, b)| (a.as_str(), b.as_str()))
+                .collect();
             let conditions = self.conditions.as_deref().map(refs);
             let ally = refs(&self.ally_side);
             let not_copied = sorted_refs(data.volatile_not_copied);
@@ -469,6 +499,7 @@ impl OwnedVocab {
                 shed_tail_copies: Some(&shed),
                 stall_moves: Some(&stall),
                 ally_side_moves: &ally,
+                form_abilities: &forms,
                 history: Some(data),
             };
             f(&vocab)
