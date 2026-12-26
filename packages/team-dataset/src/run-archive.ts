@@ -6,6 +6,7 @@
 //   watch/000003.json           a RunWatchRecord: the hours used and the stop, if any
 //   evaluations/progress-000000.json   what an evaluation of the run left beside it, in parts as well
 //   stops/000003.json           the same record a second time, when it is the first with its stop
+//   stops/<sha256>.json         the file of an accepted stop that holds the output of a check made by hand
 //
 // This module holds what the machine that writes and the one that reads share:
 // the keys, the layout given to the object store client (these keys and nothing
@@ -124,6 +125,8 @@ const HASH = /^[0-9a-f]{64}$/;
 const WATCH_NAME = /^[0-9]{6}\.json$/;
 /** The roots beside a run whose evaluations are kept: `<run>.progress`, `<run>.progress-<word>`, `<run>.plateau` and `<run>.campaign`. */
 export const EVALUATION_ROOT = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)$/;
+/** An accepted stop's own file, beside the records of the stops. */
+const ACCEPTED_NAME = /^[0-9a-f]{64}\.json$/;
 const EVALUATION_NAME = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)-[0-9]{6}\.json$/;
 const INDEX_NAME = /^g[0-9]{6}\.json$/;
 
@@ -139,6 +142,7 @@ export const evaluationsPrefix = (runKey: string): string => `${resultsPrefix(ru
 export const evaluationKey = (runKey: string, root: string, sequence: number): string => `${evaluationsPrefix(runKey)}${root}-${String(sequence).padStart(6, "0")}.json`;
 export const stopsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}stops/`;
 export const stopKey = (runKey: string, sequence: number): string => `${stopsPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
+export const acceptedStopKey = (runKey: string, hash: string): string => `${stopsPrefix(runKey)}${hash}.json`;
 export const partKey = (runKey: string, hash: string): string => `${partsPrefix(runKey)}${hash}`;
 export const indexKey = (runKey: string, generation: number): string => `${indexesPrefix(runKey)}${generationName(generation)}.json`;
 export const claimsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}claims/`;
@@ -157,6 +161,7 @@ export function runArchiveLayout(runKey: string): ObjectLayout {
   return {
     allowsKey: (key) =>
       [watch, stops, claims].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
+      (key.startsWith(stops) && ACCEPTED_NAME.test(key.slice(stops.length))) ||
       (key.startsWith(evaluations) && EVALUATION_NAME.test(key.slice(evaluations.length))) ||
       (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
     allowsListPrefix: (prefix) => [parts, indexes, watch, stops, claims, evaluations].includes(prefix),

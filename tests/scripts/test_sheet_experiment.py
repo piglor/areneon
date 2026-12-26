@@ -363,9 +363,15 @@ def test_a_check_made_by_hand_lets_the_comparison_go_on(
         stop.write_text(json.dumps(bad))
         assert se.main(["report"], root=root) == 1
         assert f"NOT CHECKED: {keys[0]} (" in capsys.readouterr().out.splitlines()[-1]
+    # The output was lost on the way to this machine: made again beside the run, it counts.
+    kept = folder / "collapse-check-g000040.json"
+    kept.write_text(json.dumps(output(run, 40)))
+    assert se.main(["report"], root=root) == 0
+    kept.write_text(json.dumps(output(run, 40, {40: ("battle", "value_sd")})))
+    assert se.main(["report"], root=root) == 1
+    capsys.readouterr()
     # Not accepted: the report says what the check found.
     stop.rename(folder / "stop.json")
-    kept = folder / "collapse-check-g000040.json"
     for alarms, why in (
         ({40: ("battle", "value_sd")}, "collapse at the last"),
         ({}, "not accepted"),

@@ -385,7 +385,7 @@ def gpu_memory(csv: Path) -> dict[str, int]:
 
 
 def loop_reached(log: Path) -> dict[str, Any]:
-    """How far a training loop came, from its phase log: the generation it was in and the last phase it wrote. A phase
+    """How far a training loop came, from its phase log: the generation it was in and the last step it wrote. A step
     that fails is written too, so after a failure in a phase this is the one."""
     try:
         text = log.read_text()
@@ -395,7 +395,8 @@ def loop_reached(log: Path) -> dict[str, Any]:
     for line in text.splitlines():
         with suppress(ValueError, KeyError, TypeError):
             row = json.loads(line)
-            phases += [row["phase"]] if row["process"] == "loop" else []
+            step = row["process"] == "loop" and row["phase"] in LOOP_STEPS
+            phases += [row["phase"]] if step else []
     whole = phases.count("seal")
     return {
         "generation": whole + (phases[-1:] != ["seal"]),
@@ -705,9 +706,12 @@ GPU_SAMPLER = (
     *("--format=csv,noheader,nounits", "-lms", "500"),
 )
 PHASE_LOG_ENV = "ARENEON_PHASE_LOG"
-#: The processes whose phases are read, and the phase that ends a generation of each.
-PLAY_PHASES = ("play", "native_generation")
-LOOP_PHASES = ("loop", "seal")
+#: The processes whose phases are read, and the last line each writes for a generation: the whole of it. The line before,
+#: `generation_unnamed`, is the part of it in which none of its phases ran.
+PLAY_PHASES = ("play", "generation")
+LOOP_PHASES = ("loop", "generation")
+#: The phases of the training loop a run's metrics have too; its other lines are parts of these or stand between them.
+LOOP_STEPS = ("play", "load", "train", "learn", "write", "seal")
 #: The parts of the training loop's load phase: seconds added up over its worker processes, not time on the clock.
 LOAD_PARTS = ("load", "encode")
 
@@ -891,6 +895,8 @@ class Stage:
     #: The training loop runs a generation's check against Showdown and its re-score at the same time (`checks` in
     #: `play_phases`), not one after the other. The arms of the pairs are played by the launcher and do not know it.
     parallel_checks: bool = False
+    #: How many parts each of the two checks is divided into in the training loop.
+    check_processes: int = 1
 
 
 def make_stage(
@@ -902,6 +908,7 @@ def make_stage(
     *,
     cpu: bool = False,
     parallel_checks: bool = False,
+    check_processes: int = 1,
     run: Callable[..., str] = base.shell,
 ) -> Stage:
     """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
@@ -939,7 +946,13 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan, held=not cpu, parallel_checks=parallel_checks)
+    return Stage(
+        ctx,
+        plan,
+        held=not cpu,
+        parallel_checks=parallel_checks,
+        check_processes=check_processes,
+    )
 
 
 def checkpoint_step(stage: Stage) -> base.Step:
@@ -957,6 +970,8 @@ def checkpoint_step(stage: Stage) -> base.Step:
     if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
     extra += ["--parallel-checks"] if stage.parallel_checks else []
+    if stage.check_processes > 1:
+        extra += ["--check-processes", str(stage.check_processes)]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
     # both flags together.
     argv = [argument for argument in step.argv if argument != "--unaudited-experiment"]
@@ -1028,6 +1043,7 @@ def train(
             "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
             "play_phases": watch.generations(PLAY_PHASES),
             "parallel_checks": stage.parallel_checks,
+            "check_processes": stage.check_processes,
             "load_seconds": [
                 {part: cost["seconds"] for part, cost in parts.items()}
                 for parts in watch.generations(LOAD_PARTS)

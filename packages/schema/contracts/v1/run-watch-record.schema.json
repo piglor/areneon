@@ -84,6 +84,11 @@
       "minimum": 0,
       "maximum": 999
     },
+    "accepted_stop_sha256": {
+      "description": "SHA-256 of the file of the stop that this record accepts, when that file also holds the output of a check made by hand; the file is stored under this name. Absent otherwise, and in every later record.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "stop": {
       "$ref": "#/$defs/Stop"
     }

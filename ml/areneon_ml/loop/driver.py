@@ -480,11 +480,13 @@ class Loop:
             )
             self._revoke_difference(self.native, newest.generation if newest else 0)
         if newest is None:
-            self._frozen = self._initial()
+            with phase_log.whole("loop", "generation"):
+                self._frozen = self._initial()
         else:
             self._frozen = self._resume(newest)
         while self._frozen.generation < generations:
-            self._frozen = self._generation(self._frozen, result)
+            with phase_log.whole("loop", "generation"):
+                self._frozen = self._generation(self._frozen, result)
             result.generations.append(self._frozen)
         return result
 
@@ -659,12 +661,14 @@ class Loop:
             )
         early = None
         try:
-            early = self._early_load(previous.generation + 1)
+            with phase_log.phase("loop", "start_loaders"):
+                early = self._early_load(previous.generation + 1)
             return self._play_and_train(previous, result, pending, early)
         finally:
-            if early is not None:
-                early.close()
-            teacher_prefetch.finish(teacher, pending)
+            with phase_log.phase("loop", "end_loaders"):
+                if early is not None:
+                    early.close()
+                teacher_prefetch.finish(teacher, pending)
 
     def _label_options(self) -> dict[str, Any]:
         """What the config asks the loader to read beside the tensors."""
@@ -836,18 +840,20 @@ class Loop:
     def _play_generation(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
         """Play the generation into ``work``; a native run's summary, staged, else None."""
         generation = previous.generation + 1
-        request = self._native_request(generation, pair, previous.generation)
+        with phase_log.phase("loop", "play_standing"):
+            request = self._native_request(generation, pair, previous.generation)
         try:
-            self.player.play(
-                PlayRequest(
-                    generation,
-                    pair,
-                    previous.checkpoints["preview"],
-                    previous.checkpoints["battle"],
-                    work,
-                    request,
+            with phase_log.phase("loop", "play_session"):
+                self.player.play(
+                    PlayRequest(
+                        generation,
+                        pair,
+                        previous.checkpoints["preview"],
+                        previous.checkpoints["battle"],
+                        work,
+                        request,
+                    )
                 )
-            )
         except Exception as play_error:
             # A generation that did not commit still leaves its events: a canary halt must survive.
             if request is not None:
@@ -858,7 +864,8 @@ class Loop:
                     # The play's own failure is what the operator must see.
                     raise play_error from recovery
             raise
-        return self._stage_native(work, request)
+        with phase_log.phase("loop", "play_stage"):
+            return self._stage_native(work, request)
 
     def _revoke_difference(self, native: NativeRun, last_committed: int) -> None:
         """After a difference in the check with the run's own model: revoke what was active in it
@@ -907,6 +914,8 @@ class Loop:
             standing["writers"] = self.native.profile.writers
         if self.native.parallel_checks:
             standing["parallel_checks"] = True
+        if self.native.check_processes > 1:
+            standing["check_processes"] = self.native.check_processes
         if self.native.programs is not None:
             before = self._programs
             try:
@@ -934,6 +943,7 @@ class Loop:
             standing.get("writers", DEFAULT_WRITERS),
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
             self.native.units,
+            self.native.check_processes,
         )
 
     def _say_checkout_changed(self, when: str) -> None:
@@ -948,7 +958,7 @@ class Loop:
 
     def _say_on_showdown(self, summary: dict[str, Any]) -> None:
         """A generation that moved the run to Showdown says so, with the native host's own words
-        when it was the host that failed."""
+        when it was the host that failed, and the decision when an audited one differed."""
         moved = any(
             event["kind"] == "mode" and event["backend_mode"] == "showdown"
             for event in summary["events"]
@@ -957,6 +967,15 @@ class Loop:
         if found is None:
             return
         words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
+        for seen in summary.get("audit_failures", []):
+            what = (
+                "tensor digest" if seen["comparison"] == "tensor_digest" else "opponent sheet hash"
+            )
+            requests = ", ".join(str(seq) for seq in seen["request_seqs"][:10])
+            words += (
+                f"\ngeneration {found.generation}, attempt {seen['attempt']}: the {what} of game "
+                f"{seen['plan_index']}, {seen['player']}, differs at requests {requests}"
+            )
         sys.stderr.write(f"areneon loop: WARNING: {found.text()}{words}\n")
         sys.stderr.flush()
 
@@ -994,7 +1013,8 @@ class Loop:
         (audit cost and attempts: outside every hash) and drop the scratch files."""
         if summary is None:
             return frozen
-        append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
+        with phase_log.phase("loop", "record_native"):
+            append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
         self._say_on_showdown(summary)
         directory = summary_dir(self.run_dir)
         if self._programs is not None:
@@ -1226,30 +1246,31 @@ class Loop:
                 },
             )
         self._on_stage(generation, "committed")
-        write_metrics(
-            self.run_dir,
-            build_metrics(
-                self.config,
-                generation,
-                timing.phase_ms,
-                timing.counts,
-                Peaks(
-                    timing.peak_memory,
-                    timing.peak_reserved,
-                    {**timing.play_rss, "driver": self.rss_source()},
-                    timing.profile,
-                    timing.divergence,
-                    self.learner_micro_batch,
-                    timing.inference_device,
-                    timing.tensor_audit,
-                    timing.sheet_blocks,
-                    timing.device_memory_at_end,
-                    timing.passes,
-                    timing.early_load,
-                    self.learner_shared_parts,
+        with phase_log.phase("loop", "metrics"):
+            write_metrics(
+                self.run_dir,
+                build_metrics(
+                    self.config,
+                    generation,
+                    timing.phase_ms,
+                    timing.counts,
+                    Peaks(
+                        timing.peak_memory,
+                        timing.peak_reserved,
+                        {**timing.play_rss, "driver": self.rss_source()},
+                        timing.profile,
+                        timing.divergence,
+                        self.learner_micro_batch,
+                        timing.inference_device,
+                        timing.tensor_audit,
+                        timing.sheet_blocks,
+                        timing.device_memory_at_end,
+                        timing.passes,
+                        timing.early_load,
+                        self.learner_shared_parts,
+                    ),
                 ),
-            ),
-        )
+            )
         return Frozen(
             generation,
             checkpoints,

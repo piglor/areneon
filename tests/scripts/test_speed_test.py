@@ -540,6 +540,12 @@ def test_the_two_checks_of_a_generation_run_at_once_only_when_asked(tmp_path: Pa
         assert st.checkpoint_step(asked).argv.count("--parallel-checks") == 1
 
 
+def test_the_checks_of_a_generation_are_divided_only_when_asked(tmp_path: Path) -> None:
+    assert "--check-processes" not in st.checkpoint_step(stage(tmp_path)).argv
+    argv = st.checkpoint_step(replace(stage(tmp_path), check_processes=3)).argv
+    assert argv[argv.index("--check-processes") + 1] == "3"
+
+
 def test_the_training_loop_is_never_started_as_an_unaudited_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -673,7 +679,7 @@ args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 work = pathlib.Path(args["--work-dir"])
 work.mkdir(parents=True, exist_ok=True)
 with (work / "phases.jsonl").open("w") as log:
-    for phase in ("wave", "native_generation") * 2:
+    for phase in ("wave", "generation") * 2:
         log.write(json.dumps({"cpu_ms": 1, "phase": phase, "process": "play", "wall_ms": 2000}) + "\\n")
 out = pathlib.Path(args["--out"]) / args["--run-id"]
 out.mkdir(parents=True, exist_ok=True)
@@ -714,7 +720,7 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert 0 <= done["steal_permille"] <= 1000
     assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
     assert done["policy_requests"] == [300, 400]
-    assert [list(g) for g in done["phases"]] == [["wave", "native_generation"]] * 2
+    assert [list(g) for g in done["phases"]] == [["wave", "generation"]] * 2
     assert done["phases"][1]["wave"]["seconds"] == 2.0 and done["bad_phase_lines"] == 0
 
 
@@ -1065,9 +1071,9 @@ def test_the_phases_of_a_generation_have_their_seconds_and_the_gpus_use() -> Non
         st.Span("play", "wave_first_worker", 0, 60),
         st.Span("play", "wave", 0, 100),
         st.Span("play", "writing", 90, 130),
-        st.Span("play", "native_generation", 0, 140),
+        st.Span("play", "generation", 0, 140),
         st.Span("play", "wave", 200, 210),
-        st.Span("play", "native_generation", 200, 220),
+        st.Span("play", "generation", 200, 220),
         st.Span("play", "wave", 300, 310),  # a generation that never ended
     ]
     gpu = [(10.0, 80), (70.0, 40), (95.0, 0), (120.0, 10), (215.0, 7)]
@@ -1076,10 +1082,10 @@ def test_the_phases_of_a_generation_have_their_seconds_and_the_gpus_use() -> Non
         "wave": {"seconds": 100, "gpu_percent": 40},
         "waiting_for_slowest_worker": {"seconds": 40, "gpu_percent": 20},
         "writing": {"seconds": 40, "gpu_percent": 5},
-        "native_generation": {"seconds": 140, "gpu_percent": 32},
+        "generation": {"seconds": 140, "gpu_percent": 32},
     }
     assert second["wave"] == {"seconds": 10, "gpu_percent": None}
-    assert second["native_generation"]["gpu_percent"] == 7
+    assert second["generation"]["gpu_percent"] == 7
     assert "waiting_for_slowest_worker" not in second
 
 
@@ -1101,9 +1107,7 @@ def test_the_phase_log_is_read_while_it_grows(
     )
     log = tmp_path / "phases.jsonl"
     log.write_text("an earlier run's\n")
-    line = json.dumps(
-        {"cpu_ms": 1, "phase": "native_generation", "process": "play", "wall_ms": 300}
-    )
+    line = json.dumps({"cpu_ms": 1, "phase": "generation", "process": "play", "wall_ms": 300})
     with st.PhaseWatch(log, tmp_path / "gpu.csv", (sys.executable, "-c", script)) as watch:
         time.sleep(0.6)
         with log.open("a") as handle:
@@ -1116,17 +1120,17 @@ def test_the_phase_log_is_read_while_it_grows(
         time.sleep(0.2)
         assert len(watch.spans) == 1 and watch.bad_lines == 3
     [generation] = watch.generations(st.PLAY_PHASES)
-    assert generation == {"native_generation": {"seconds": 0.3, "gpu_percent": 50}}
+    assert generation == {"generation": {"seconds": 0.3, "gpu_percent": 50}}
 
 
 def test_the_training_loop_is_watched_phase_by_phase(tmp_path: Path) -> None:
     made = stage(tmp_path)
 
     def loop(step: base.Step) -> str:
-        rows = [("loop", "write"), ("loop", "seal")]  # the untrained pair
-        rows += [("play", "wave"), ("play", "native_generation")]
+        rows = [("loop", "write"), ("loop", "seal"), ("loop", "generation")]  # the untrained pair
+        rows += [("play", "wave"), ("play", "native_generation"), ("play", "generation")]
         rows += [("loop", "play"), ("load", "validate"), ("load", "encode")]
-        rows += [("loop", "train"), ("loop", "seal")]
+        rows += [("loop", "train"), ("loop", "seal"), ("loop", "metrics"), ("loop", "generation")]
         with Path(step.env[st.PHASE_LOG_ENV]).open("a") as log:
             for process, phase in rows:
                 row = {"cpu_ms": 1, "phase": phase, "process": process, "wall_ms": 1000}
@@ -1135,17 +1139,21 @@ def test_the_training_loop_is_watched_phase_by_phase(tmp_path: Path) -> None:
 
     facts = st.train(made, loop)
     assert facts["generations"] == []
-    assert [list(g) for g in facts["phases"]] == [["play", "train", "seal"]]
-    assert [list(g) for g in facts["play_phases"]] == [["wave", "native_generation"]]
+    assert [list(g) for g in facts["phases"]] == [
+        ["play", "train", "seal", "metrics", "generation"]
+    ]
+    assert [list(g) for g in facts["play_phases"]] == [["wave", "native_generation", "generation"]]
     assert facts["load_seconds"] == [{"validate": 1.0, "encode": 1.0}]
     assert facts["parallel_checks"] is False
     assert st.train(replace(made, parallel_checks=True), loop)["parallel_checks"] is True
+    assert facts["check_processes"] == 1
+    assert st.train(replace(made, check_processes=3), loop)["check_processes"] == 3
 
 
 def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
     def phases(wave: float, gpu: int | None) -> dict[str, dict[str, Any]]:
         whole = {"seconds": 150.0, "gpu_percent": gpu}
-        return {"wave": {"seconds": wave, "gpu_percent": gpu}, "native_generation": whole}
+        return {"wave": {"seconds": wave, "gpu_percent": gpu}, "generation": whole}
 
     one = {"record": native(), "phases": [phases(999, 1), phases(100, 60)]}
     two = {"record": native(), "phases": [phases(999, 1), phases(50, None)]}
@@ -1153,7 +1161,7 @@ def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
     found = st.native_phases([one, two, lost_a_line, {"record": native()}])
     assert found == {
         "wave": {"seconds": 75.0, "gpu_percent": 60},
-        "native_generation": {"seconds": 150.0, "gpu_percent": 60},
+        "generation": {"seconds": 150.0, "gpu_percent": 60},
         "outside": {"seconds": 50.0, "gpu_percent": None},
     }
     assert st.native_phases([{"record": native()}]) is None
@@ -1509,6 +1517,8 @@ def phase_log(path: Path, *phases: str) -> None:
         ((), 1, None),
         (("play", "load", "train"), 1, "train"),
         (("play", "load", "train", "write", "seal"), 1, "seal"),
+        (("play", "train", "seal", "metrics", "generation_unnamed", "generation"), 1, "seal"),
+        (("play_standing", "play_session", "play", "end_loaders", "generation"), 1, "play"),
         (("play", "load", "train", "write", "seal", "play", "load"), 2, "load"),
     ],
 )

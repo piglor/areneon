@@ -52,6 +52,10 @@ SERVICE_WORKER_BYTES = 1 * GIB
 #: sheet blocks, and a process that audits the tensors. Seen once each on one machine, so estimates.
 SHEET_THREAD_BYTES = GIB // 2
 AUDIT_PROCESS_BYTES = GIB // 4
+#: A thread that replays the shadow check's games (``--check-processes``), with its own copy of the
+#: pinned engine and a native battle server. An estimate: such threads took 0.2 to 0.35 GiB each on
+#: a laptop, and the server 0.04 GiB.
+REPLAY_THREAD_BYTES = GIB // 2
 MEMINFO = Path("/proc/meminfo")
 
 
@@ -77,6 +81,8 @@ class NativePlay:
     units: int = 1
     unit_policy_workers: int = 0
     units_up: bool = False
+    #: The parts of the two checks after the games (``--check-processes``); 1: no more processes.
+    check_processes: int = 1
 
     @property
     def parts(self) -> dict[str, int]:
@@ -92,6 +98,12 @@ class NativePlay:
             )
             if not self.units_up:
                 found[f"{self.units} play units"] = self.units * DEFAULT_GAME_PROCESS_BYTES
+        if self.check_processes > 1:
+            # One batch-1 worker scores the sample in any run: only the others are more.
+            found[f"the {self.check_processes} parts of the checks after the games"] = (
+                REPLAY_THREAD_BYTES * self.check_processes
+                + DEFAULT_POLICY_WORKER_BYTES * (self.check_processes - 1)
+            )
         if self.early_load_workers > 0:
             found[f"{self.early_load_workers} early load workers and what they hold"] = (
                 WORKER_MB * self.early_load_workers + self.early_load_mb

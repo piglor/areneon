@@ -447,6 +447,9 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
   choices again on the native engine in natural mode, with the plan entry's seed, the pool's two teams and the same guarded loop (`playBackendGame`) that the
   non-wave native host uses. Its start output and merged step outputs are the game's steps. An unsampled game is never replayed; asking for the steps of a game that was
   not replayed is a `WaveHostError`.
+- With `check_processes` above 1 the replays of the sampled games run in that many worker threads (`native-wave-pool.ts`), each with its own copy of the pinned Showdown and its own native
+  server; `playNativeGeneration` names the games ahead (`NativeBackend.ahead`), and the shadow awaits and compares them in the sample's order in the play process, as without threads. A thread
+  that fails or ends fails every game that waits, so the attempt fails. The re-score's sample is dealt out to as many batch-1 workers, and the number of decisions they scored must be the sample's.
 - The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
   `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).
@@ -475,7 +478,8 @@ On the wave path it is always on; the other native paths record no digest (`tens
   observation with another key, so even a caller that tried could not hand it an opponent's team. An error names a rule, never a value of the query.
 - **Comparison and fail closed.** The comparison is `auditNativeTensors` (unchanged): each audited decision's recorded digest against the recomputed one. A mismatch is a
   `NativeAuditError`: the attempt's files are removed, nothing of it reaches a stream, and the generation takes the existing canary path (backend mode `showdown`, replayed on
-  Showdown). A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
+  Showdown). The error names the comparison (`tensor_digest` or `sheet_block_hash`), the game's place in the plan, the seat and the decisions that differ, never a value;
+  `native/g<N>.json` keeps it in `audit_failures` and the training loop says it on stderr. It is the first seat found, not a count of all. A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
   the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt. The run metrics carry it when the audit was on, with `checked` 0 when every game went to Showdown.
 - **A full audit that checks nothing fails closed.** If native games were played in `full` mode and no decision was compared (no seat accepted, no decision recorded),
   `NativeAuditEmptyError` ends the generation and the attempt's files are removed. `auditNativeTensors` also refuses a record holding a decision the Episode has no observation

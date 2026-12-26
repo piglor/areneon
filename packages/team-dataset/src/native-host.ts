@@ -18,6 +18,8 @@ export interface NativeBackend {
   has(id: string): boolean;
   steps(id: string): readonly BattleStepOutput[];
   replay(id: string): Promise<BattleTrace | typeof REFERENCE_LIMIT>;
+  /** The games the shadow check will ask `replay` for: a backend with threads for it starts on them now. Without it, or for a game not named, `replay` does the work. */
+  ahead?(ids: readonly string[]): void;
   forced(id: string): Promise<ForcedOutcome>;
   /** The counts of a game's native damage-aware seat, once the attempt's play has ended (the wave host reports them in its done line); absent for a backend that seats none. */
   seat_counts?(game: number): Readonly<Record<string, number>> | undefined;

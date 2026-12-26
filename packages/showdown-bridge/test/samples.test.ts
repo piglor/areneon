@@ -668,6 +668,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/run-input-manifest/reader-invalid/path-space.json",
       "v1/run-input-manifest/reader-invalid/path-trailing-slash.json",
       "v1/run-input-manifest/reader-invalid/paths-differ-by-case.json",
+      "v1/run-watch-record/reader-invalid/file-of-no-accepted-stop.json",
       "v1/run-watch-record/reader-invalid/first-with-previous.json",
       "v1/run-watch-record/reader-invalid/later-without-previous.json",
       "v1/run-watch-record/reader-invalid/result-after-the-last-match.json",
