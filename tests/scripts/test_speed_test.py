@@ -725,6 +725,49 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert done["phases"][1]["wave"]["seconds"] == 2.0 and done["bad_phase_lines"] == 0
 
 
+def failed_summary(directory: Path, **change: Any) -> Path:
+    """What the play script leaves of a generation whose first attempt failed the audit."""
+    path = directory / "summary-g4.json"
+    first = {"attempt": 1, "canary_failed": True, "classes": [{"game": "a-game"}]}
+    second = {"attempt": 2, "canary_failed": False, "classes": []}
+    summary = {
+        "attempts": [
+            first | {"decision": {"kind": "rerun", "attempt": 2}},
+            second | {"decision": {"kind": "commit"}},
+        ],
+        "events": [
+            {"kind": "mode", "cause": "canary_failure", "backend_mode": "showdown"},
+            {"kind": "taint", "cause": "ledger_revoked"},
+        ],
+        "shadow": [{"attempt": 2, "differences": [{"battle_id": "a-game"}]}],
+        "host_failures": [{"attempt": 1, "message": "words of the host"}],
+    }
+    path.write_text(json.dumps(summary | change))
+    return path
+
+
+def test_a_failed_attempt_is_told_by_its_rule_and_never_by_a_game(tmp_path: Path) -> None:
+    seen = st.attempts_seen(failed_summary(tmp_path))
+    clean = {"host_failed": False, "shadow_differences": 0}
+    assert seen == {
+        "generation": "g4",
+        "aborted": False,
+        "attempts": [
+            {"attempt": 1, "then": "rerun", "canary_failed": True, **clean},
+            {"attempt": 2, "then": "commit", "canary_failed": False, **clean}
+            | {"shadow_differences": 1},
+        ],
+        "left_native": ["canary_failure"],
+    }
+    assert "a-game" not in json.dumps(seen) and "words" not in json.dumps(seen)
+    assert st.attempts_seen(failed_summary(tmp_path, aborted=True))["aborted"] is True
+    for broken in ({"attempts": [1]}, {"events": [{}]}, {"shadow": 3}):
+        assert "unreadable" in st.attempts_seen(failed_summary(tmp_path, **broken))
+    (tmp_path / "summary-g4.json").write_text("half a li")
+    found = st.attempts_seen(tmp_path / "summary-g4.json")
+    assert found == {"generation": "g4", "unreadable": "JSONDecodeError"}
+
+
 def test_a_smoke_with_no_gpu_is_not_held_to_the_settings_file(tmp_path: Path) -> None:
     made = stage(tmp_path, cpu=True)
     command = json.loads(made.ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
@@ -754,6 +797,8 @@ def test_the_native_arm_is_played_with_both_sheet_regimes_apart_or_together(tmp_
 def test_a_failed_launcher_call_or_a_broken_rule_is_void(tmp_path: Path) -> None:
     void = launch(tmp_path / "a", "void")
     assert void["void"] == "a rule" and void["profile"] == {"name": "p"}
+    none = {"aborted": False, "attempts": [], "left_native": []}
+    assert void["attempts"] == [{"generation": "g9", **none}, {"generation": "g10", **none}]
     assert re.search(
         rf"launched native-wave 2 --native-profile \S+{st.NATIVE_PROFILE} --skip-generations 2",
         void["tail"],

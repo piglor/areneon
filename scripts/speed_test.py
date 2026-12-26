@@ -1173,6 +1173,35 @@ def rescore_figures(summary: Path) -> dict[str, int] | None:
     return {key: value for key, value in seen.items() if type(value) is int} or None
 
 
+def attempts_seen(summary: Path) -> dict[str, Any]:
+    """Why a native generation was not committed at its first attempt, from its summary: the attempts that failed and by
+    which check, and why the run left native play (`left_native`). Names of rules and counts only: what the host said of
+    a failure and which games differed are left out."""
+    try:
+        read = read_json(summary)
+        shadow = {seen["attempt"]: len(seen["differences"]) for seen in read.get("shadow") or []}
+        return {
+            "generation": summary.stem.removeprefix("summary-"),
+            "aborted": read.get("aborted") is True,
+            "attempts": [
+                {
+                    "attempt": one["attempt"],
+                    "then": one["decision"]["kind"],
+                    "canary_failed": one["canary_failed"],
+                    "host_failed": one.get("host_failed", False),
+                    "shadow_differences": shadow.get(one["attempt"], 0),
+                }
+                for one in read.get("attempts") or []
+            ],
+            "left_native": [e["cause"] for e in read.get("events") or [] if e["kind"] == "mode"],
+        }
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+        return {
+            "generation": summary.stem.removeprefix("summary-"),
+            "unreadable": type(error).__name__,
+        }
+
+
 def policy_requests(work: Path) -> list[int]:
     """How many batches of rows the workers sent to the inference service in each native generation."""
     waves = [read_json(path).get("wave", {}) for path in native_summaries(work)]
@@ -1221,6 +1250,7 @@ def run_arm(
     stolen1, total1 = cpu_ticks(Path("/proc/stat").read_text())
     sheets, requests = games_by_sheet(work), policy_requests(work)
     rescored = [rescore_figures(path) for path in native_summaries(work)]
+    attempts = [attempts_seen(path) for path in native_summaries(work)]
     with suppress(OSError):  # only a run that left none has nothing to keep
         shutil.copyfile(work / "phases.jsonl", out / "phases.jsonl")
     shutil.rmtree(work, ignore_errors=True)
@@ -1246,6 +1276,8 @@ def run_arm(
         reason = read_json(void)["reason"] if void.is_file() else "the launcher left no record"
         result["void"] = str(reason)[:600]
         result["tail"] = log.read_text(errors="replace")[-1500:]
+    if "void" in result:
+        result["attempts"] = attempts
     return result
 
 
@@ -1798,6 +1830,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "machines": {n.removeprefix("machine-"): store.load(n) for n in saved["machine"]},
         "learner": {n.removeprefix("learner-"): store.load(n) for n in saved["learner"]},
         "void": {n: (store.load(n) or {}).get("void") for n in saved["void"]},
+        "void_attempts": {n: (store.load(n) or {}).get("attempts", []) for n in saved["void"]},
     }
 
 

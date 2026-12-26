@@ -191,7 +191,9 @@ meanwhile, and check afterwards that it is disconnected.
   apart, because one process plays both.
 - `machines`: processor, vCPUs, main memory in all and available at the start, GPU, driver; `runs`: every generation's counts and the machine's stolen time
   (`steal_permille`) and GPU use during the run (`gpu`: mean and highest percent, highest memory);
-  `void`: runs that were played again, with the reason.
+  `void`: runs that were played again, with the reason; `void_attempts`: of each generation of such a run, the attempts that
+  were played, whether a safety check of the games (`canary_failed`), the native host (`host_failed`) or the check against
+  Showdown (`shadow_differences`) failed, and why the run left native play (`left_native`).
 - `encoder_options`: what the network reads besides the public model's inputs.
 - `pins`: the commits of the native module, the native engine and Showdown, the ledger, and the engine table that was
   used.

@@ -356,6 +356,9 @@ def test_a_unit_that_fails_says_why(
 ) -> None:
     done = tu.play_units([make_unit("single", mode)])
     assert says in done["void"] and done["void"].startswith("single: ")
+    if mode in ("routed", "short"):
+        none = {"aborted": False, "attempts": [], "left_native": []}
+        assert done["units"][0]["attempts"] == [{"generation": g, **none} for g in ("g3", "g4")]
 
 
 def test_a_failing_unit_stops_the_other_one(make_unit: Callable[..., tu.Unit]) -> None:
