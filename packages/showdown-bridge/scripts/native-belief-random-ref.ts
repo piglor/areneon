@@ -167,11 +167,14 @@ function group({ format, prior: priorName, cases, seed, ties = false }: Group): 
         count("ability shown");
       }
       const story = below(100);
-      if (story < 25) [m.item, m.item_known] = [item, true];
-      else if (story < 35) Object.assign(m, { item_known: true, item_lost: true });
-      else if (story < 42) Object.assign(m, { item: pick(vocabulary.items), item_known: true, item_lost: true, item_received: true });
+      // The half says what the set holds: an item that is gone was still its own, and one it got is not.
+      if (story < 35) [m.item, m.item_known] = [item, true];
+      else if (story < 42) pick(vocabulary.items);
       if (story < 42) count(story < 25 ? "item shown" : story < 35 ? "item used up or knocked off" : "item received");
-      if (chance(4)) [m.ability, m.ability_received] = [pick(vocabulary.roster).abilities[0], true];
+      if (chance(4)) {
+        pick(vocabulary.roster);
+        [m.ability, m.ability_received] = [null, true];
+      }
       if (chance(4)) m.ability_suppressed = true;
       if (chance(3)) m.volatiles = ["transform"];
     });

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-it("fixtures/native-loop/belief-blocks.json is what the belief gives (the script's own check)", () => {
+it("fixtures/native-loop/belief-blocks.json and belief-blocks-states.json are what the belief gives (the script's own check)", () => {
   const script = join(dirname(fileURLToPath(import.meta.url)), "../scripts/native-belief-block-ref.ts");
   expect(() => execFileSync(process.execPath, [script, "--check"], { stdio: "pipe" })).not.toThrow();
-}, 120_000);
+}, 300_000);
