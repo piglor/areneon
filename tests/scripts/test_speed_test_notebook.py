@@ -21,6 +21,8 @@ from typing import Any
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from areneon_ml.loop import memory_guard
+from areneon_ml.loop.native_run import DEFAULT_WRITERS
 
 from scripts import native_profile as np
 from scripts import speed_test as st
@@ -97,10 +99,24 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
         "USE_DRIVE",
         "MAX_HOURS",
         "PARALLEL_CHECKS",
+        "CHECK_PROCESSES",
         "DISCONNECT_AT_END",
     }
     assert values["REPO"] == "piglor/areneon" and values["SMOKE_ONLY"] is False
-    assert values["PARALLEL_CHECKS"] is False
+    assert values["PARALLEL_CHECKS"] is False and values["CHECK_PROCESSES"] == 1
+
+
+def test_both_switches_of_the_checks_reach_the_smoke_and_the_training_loop() -> None:
+    calls = [
+        {word.arg: ast.unparse(word.value) for word in node.keywords}
+        for source in _code()
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "st.make_stage"
+    ]
+    assert len(calls) == 2
+    for call in calls:
+        assert call["parallel_checks"] == "PARALLEL_CHECKS"
+        assert call["check_processes"] == "CHECK_PROCESSES"
 
 
 def test_the_helpers_are_the_only_project_imports_and_come_after_the_fetch() -> None:
@@ -371,6 +387,7 @@ def test_the_block_says_why_the_training_loop_failed_and_the_logs_outlive_the_cl
         "to_play": True,
         "SMOKE_ONLY": False,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "COMMIT": "c",
         "DEADLINE": float("inf"),
@@ -475,6 +492,7 @@ def _run_last_cell(tmp: Path, colab: Colab, **changed: Any) -> None:
         "result": {},
         "SMOKE_ONLY": False,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "failures": [],
         "plan": json.loads((ROOT / st.PLAN).read_text()),
@@ -666,6 +684,7 @@ def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
         "machine": {"vcpus": 12, "ram_gib": 50, "ram_available_gib": 48, "disk_free_gib": 90},
         "SMOKE_ONLY": False,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "HERE": tmp,
         "runtime": colab,
@@ -836,6 +855,7 @@ def test_a_wrong_commit_is_a_plain_sentence_and_nothing_runs_from_it(
         "HERE": tmp_path,
         "runtime": colab,
         "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "end": colab.unassign,
         "threading": types.SimpleNamespace(Timer=colab.timer),
@@ -895,14 +915,49 @@ def test_the_runner_can_replace_a_setting_of_a_module_the_notebook_imports(tmp_p
         sys.modules.pop("a_module", None)
 
 
-def test_the_smokes_smaller_profile_changes_only_the_workers_of_the_training_loop() -> None:
+def test_the_smokes_smaller_profile_is_one_worker_with_a_thread_that_the_stage_accepts() -> None:
     text = WORKFLOW.read_text()
-    assert (
-        "jq '.native_workers = 2' \"$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json\"" in text
-    )
+    changes = "jq '.native_workers = 1 | .native_threads = 1'"
+    assert f'{changes} "$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json"' in text
+    smaller = json.loads((ROOT / st.NATIVE_PROFILE).read_text())
+    smaller |= {"native_workers": 1, "native_threads": 1}
+    st.check_threads(smaller, json.loads((ROOT / st.MORE_THREADS_PROFILE).read_text()))
     assert text.count('st.NATIVE_PROFILE="\\"$RUNNER_TEMP/runner-profile.json\\""') == 3
     assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v4.json"
     assert "no-memory-guard" not in text + NOTEBOOK.read_text()
+
+
+@pytest.mark.parametrize(
+    ("workflow", "sheets"),
+    [("speed-test-smoke", True), ("two-units-smoke", True), ("learning-rate-pilot-smoke", False)],
+)
+def test_the_loop_of_every_smoke_fits_the_runner_by_the_loops_own_guard(
+    workflow: str, sheets: bool, tmp_path: Path
+) -> None:
+    """13,197 MB is the least a loop has found on the smaller
+    of the two kinds of runner. The pilot reads no sheet."""
+    text = (WORKFLOW.parent / f"{workflow}.yml").read_text()
+    made = re.search(
+        r"jq '\.native_workers = (\d+) \| \.native_threads = 1' .*runner-profile", text
+    )
+    workers = int(made[1]) if made else 3  # the settings files' own
+    parts = max([1, *map(int, re.findall(r"CHECK_PROCESSES=(\d+)", text))])
+    play = memory_guard.NativePlay(
+        service_workers=workers,
+        sheet_threads=DEFAULT_WRITERS if sheets else 0,
+        audit_processes=DEFAULT_WRITERS,
+        check_processes=parts,
+    )
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemAvailable: {(13197 - 300) * 1024} kB\n")
+    memory_guard.check(
+        game_processes=1,
+        policy_workers=1,
+        members=1,
+        metrics_dir=tmp_path,
+        meminfo=meminfo,
+        native=play,
+    )
 
 
 def test_the_workflow_runs_the_notebook_three_times_and_starts_for_every_file_it_reads() -> None:

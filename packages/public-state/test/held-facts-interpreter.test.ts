@@ -157,7 +157,7 @@ describe("the held facts against the shared reader's item and ability", () => {
       "Skill Swap": 3,
       "a borrowed ability ends on the bench": 12,
     });
-  });
+  }, 120_000); // every committed channel, by both readers
 
   it("each kind is one of the shared cases", () => {
     const cases = new Set((readJson(join(ROOT, "fixtures", "held-facts", "cases.json")).cases as { id: string }[]).map((one) => one.id));
@@ -168,5 +168,5 @@ describe("the held facts against the shared reader's item and ability", () => {
     const some = channels.slice(0, 20);
     expect(compare(some, (fact) => (fact.item_lost ? { ...fact, item_lost: false } : fact)).unexplained.length).toBeGreaterThan(0);
     expect(compare(some, (fact) => (fact.ability === null ? fact : { ...fact, ability: "stall" })).unexplained.length).toBeGreaterThan(0);
-  });
+  }, 120_000);
 });
