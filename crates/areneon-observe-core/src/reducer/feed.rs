@@ -2261,14 +2261,18 @@ impl<'a> Reducer<'a> {
     /// (`[still]`), as the first turn of a chosen charge has: it says nothing if that move was
     /// called since the Pokemon entered or last chose one, whatever else was called in between (Magic Bounce).
     fn reveal_move(&mut self, r: MonRef, move_id: Id, p: &Parsed<'_>) -> Res {
+        let place = self.vocab.moves.binary_search(&move_id.as_str());
+        let Some(place) = place.ok().and_then(|at| u16::try_from(at).ok()) else {
+            return index_error();
+        };
         let mon = self.mon_mut(r)?;
         if p.tag("from").is_some() {
-            if !mon.own && !mon.called.as_slice().contains(&move_id) {
-                push(&mut mon.called, Field::Moves, move_id)?;
+            if !mon.own && !mon.called.as_slice().contains(&place) {
+                push(&mut mon.called, Field::Moves, place)?;
             }
             return Ok(());
         }
-        if p.tag("still").is_some() && mon.called.as_slice().contains(&move_id) {
+        if p.tag("still").is_some() && mon.called.as_slice().contains(&place) {
             return Ok(());
         }
         if move_id.as_str() != STRUGGLE {
