@@ -60,10 +60,9 @@ class HeldFact:
 
 
 @dataclass(frozen=True, slots=True)
-class _Early:
-    """What was said of an item in the running action, before a line that hands it over."""
+class _Act:
+    """An item that acted in an action, which a line may still say was handed over before."""
 
-    action: int
     item: str | None
     ended: bool
     nothing: bool  # it was known to hold nothing before
@@ -81,7 +80,8 @@ class _Entry:
     # In an item swap, before the line that says what it got: what is said of its item in between is
     # said of the received one.
     swapping: bool = False
-    early: _Early | None = None
+    # The items that acted, and in which action.
+    early: tuple[int, tuple[_Act, ...]] = (0, ())
     chewing: bool = False  # the next item that ends is a berry eaten again
     # The last item that ended, and the last one it ate that was not in its hands (another's, or one
     # eaten again): their effect lines come after.
@@ -90,7 +90,7 @@ class _Entry:
     ability: str | None = None
     borrowed: bool = False
     # The ability it gave up last, and in which action: its effect may still be shown after the line
-    # that replaced it.
+    # that replaced it. Where it is not known which one, it may be any that is shown in that action.
     gave: tuple[int, str | None] | None = None
     evolved: bool = False
     form: str | None = None  # the Mega form's ability
@@ -204,7 +204,12 @@ class HeldFacts:
             given_up = entry.ability if change.replaced is None else change.replaced
             entry.gave = (change.action, given_up)
             entry.borrowed = True
-        elif entry.borrowed and entry.gave == (change.action, change.value):
+        elif (
+            entry.borrowed
+            and entry.gave is not None
+            and entry.gave[0] == change.action
+            and entry.gave[1] in (None, change.value)
+        ):
             return
         entry.ability = change.value
         if entry.borrowed:
@@ -218,8 +223,11 @@ class HeldFacts:
         match change.do:
             case "holds":
                 self._holds(entry, change)
-            case "ends":
+            case "ends":  # used up or destroyed
                 self._ends(entry, change)
+            case "loses":  # another Pokemon has it now
+                self._held_first(entry, change.value)
+                entry.item, entry.known, entry.lost = None, True, True
             case "gets":
                 self._gets(entry, change)
             case "swaps":
@@ -237,14 +245,31 @@ class HeldFacts:
         if entry.own_item is None:
             entry.own_item = item
 
+    def _held_first(self, entry: _Entry, item: str | None) -> None:
+        """An item it is seen to have had before any other: what its set was built with."""
+        if not entry.known and not entry.received and item:
+            self._built_with(entry, item)
+
+    @staticmethod
+    def _take_act(entry: _Entry, item: str | None, action: int) -> _Act | None:
+        """Take the item's act in this action out of the list, now of this action."""
+        acts = entry.early[1] if entry.early[0] == action else ()
+        entry.early = (action, tuple(one for one in acts if one.item != item))
+        return next((one for one in acts if one.item == item), None)
+
+    def _acts(self, entry: _Entry, change: _Change, *, ended: bool) -> None:
+        """Note that an item acted, with what is known before it."""
+        act = _Act(change.value, ended, entry.known and entry.item is None, entry.own_item)
+        entry.early = (change.action, (*entry.early[1], act))
+
     def _holds(self, entry: _Entry, change: _Change) -> None:
         item = change.value
-        used_up = entry.known and entry.item is None and entry.ended == item
-        if change.effect and (entry.ate == item or used_up):
+        other = entry.known and entry.item != item
+        if change.effect and (entry.ate == item or (other and entry.ended == item)):
             return
-        nothing = entry.known and entry.item is None
-        entry.early = _Early(change.action, item, False, nothing, entry.own_item)
-        if entry.known and entry.item != item:
+        self._take_act(entry, item, change.action)
+        self._acts(entry, change, ended=False)
+        if other:
             # It holds something no line gave it: where it came from is not known.
             entry.received = True
         entry.item, entry.known, entry.lost = item, True, False
@@ -259,24 +284,18 @@ class HeldFacts:
         if entry.item is not None and item and entry.item != item:
             entry.ate = item
             return
-        entry.early = (
-            _Early(change.action, item, True, entry.known, entry.own_item)
-            if entry.item is None
-            else None
-        )
-        if not entry.known and not entry.received and item:
-            self._built_with(entry, item)
+        self._take_act(entry, item, change.action)
+        if entry.item is None:
+            self._acts(entry, change, ended=True)
+        self._held_first(entry, item)
         entry.item, entry.known, entry.lost = None, True, True
         if item:
             entry.ended = item
 
-    @staticmethod
-    def _gets(entry: _Entry, change: _Change) -> None:
+    def _gets(self, entry: _Entry, change: _Change) -> None:
         """An item handed over by another Pokemon, which may have acted before the line says so."""
-        early = entry.early
-        if early is not None and (early.action != change.action or early.item != change.value):
-            early = None
-        entry.early, entry.received = None, True
+        early = self._take_act(entry, change.value, change.action)
+        entry.received = True
         if change.by == "swap" and entry.swapping:
             entry.swapping = False
             if entry.known:
@@ -286,12 +305,16 @@ class HeldFacts:
         if early is not None and change.by == "theft":
             entry.own_item = early.own_item
             if early.ended:
-                # It held nothing before, so the stolen one is used up; or its own was used up in
-                # the same move, and it holds the stolen one.
-                if not early.nothing:
-                    entry.item, entry.known, entry.lost = None, False, False
+                # Only empty hands steal. It held nothing before, or holds another item since: the
+                # stolen one is used up. Else its own may have been used up in the same move, and it
+                # holds the stolen one.
+                if not early.nothing and entry.item is None:
+                    entry.known, entry.lost = False, False
                 return
-        entry.item, entry.known, entry.lost, entry.ended = change.value, True, False, None
+        entry.item, entry.known, entry.lost = change.value, True, False
+        if change.by != "symbiosis":
+            # Symbiosis answers a used item, whose effect may be shown after it.
+            entry.ended = None
 
     # -- who a reference names -------------------------------------------------------------------
 
@@ -409,7 +432,7 @@ class HeldFacts:
                 self._say(other[0], _Change("had", item))
             self._say(line.who, _Change("gets", item, by="swap"))
             return
-        self._say(line.of, _Change("ends", item))
+        self._say(line.of, _Change("loses", item))
         by = "return" if line.of is None else "theft"
         self._say(line.who, _Change("gets", item, by=by))
 
@@ -489,17 +512,25 @@ class HeldFacts:
                 self._ability(line)
                 self._item(line)
             case "-enditem":
-                if _to_id(line.source or "") == "movefling":
-                    self._flying = False
-                self._say(line.who, _Change("ends", _to_id(line.arg(1))))
-                if line.source == "stealeat":
-                    self._say(line.of, _Change("ate", _to_id(line.arg(1))))
+                self._end_item(line)
             case "-transform":
                 self._ability(line)
                 copied = self._entry(line.arg(1))
                 self._say(line.who, _Change("borrows", None if copied is None else copied.ability))
             case _:
                 self._effect(line)
+
+    def _end_item(self, line: _Line) -> None:
+        if "[weaken]" in line.parts:
+            # The effect of a berry whose end an earlier line has told; the partner may have handed
+            # over another one since.
+            return
+        if _to_id(line.source or "") == "movefling":
+            self._flying = False
+        item = _to_id(line.arg(1))
+        self._say(line.who, _Change("loses" if "[silent]" in line.parts else "ends", item))
+        if line.source == "stealeat":
+            self._say(line.of, _Change("ate", item))
 
     def _effect(self, line: _Line) -> None:
         if line.kind == "-heal":
@@ -514,7 +545,7 @@ class HeldFacts:
                 self._say(line.who, _Change("swaps"))
                 self._say(line.of, _Change("swaps"))
             if cause == "abilitysymbiosis" and line.arg(2):
-                self._say(line.who, _Change("ends", _to_id(line.arg(2))))
+                self._say(line.who, _Change("loses", _to_id(line.arg(2))))
                 self._say(line.of, _Change("gets", _to_id(line.arg(2)), by="symbiosis"))
         self._item_effect(line)
         self._ability(line)
