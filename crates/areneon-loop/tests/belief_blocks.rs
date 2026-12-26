@@ -148,14 +148,27 @@ fn played(battle: &Value, format: &str) -> Value {
     if battle.get("channels").is_some() {
         return battle.clone();
     }
+    if let Some(path) = battle["path"].as_str() {
+        return read(path);
+    }
     let id = battle["id"].as_str().unwrap();
     read(&format!("fixtures/showdown/{format}/random/{id}.json"))
 }
 
 #[test]
 fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
-    let reference = reference();
-    let setup = setup(&reference);
+    holds_every_block(&reference());
+}
+
+/// Games in which a foe copies or is called another's move, is disguised, throws its item or is handed an ability: what the belief is
+/// told of the set comes from the held facts.
+#[test]
+fn every_block_is_equal_where_items_abilities_and_moves_are_not_the_sets_own() {
+    holds_every_block(&read("fixtures/native-loop/belief-blocks-states.json"));
+}
+
+fn holds_every_block(reference: &Value) {
+    let setup = setup(reference);
     // One for all games, as a run has: what it holds of one game changes no block of another.
     let belief = SheetBelief::new(setup);
     let active = read("config/regulation/active.json");

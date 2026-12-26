@@ -6,7 +6,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { interpretChannel, toId } from "@areneon/public-state";
+import { interpretChannel, setFactsSide, toId } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { belief } from "../src/index.ts";
 import type { DisguiseAssignment, OpponentBelief } from "../src/index.ts";
@@ -50,7 +50,7 @@ function check(lines: readonly string[], seat: "p1" | "p2", window: readonly [nu
   for (const frame of run.frames) {
     if (frame.index < 0 || frame.state.opponent.roster.length !== 6) continue;
     const ids = frame.state.opponent.roster.map((m) => m.base_species);
-    const b = belief({ prior: uniformPrior(ids), vocabulary: realVocabulary, config: hiding, opponent: frame.state.opponent, flags: [] });
+    const b = belief({ prior: uniformPrior(ids), vocabulary: realVocabulary, config: hiding, opponent: setFactsSide(seat, lines.slice(0, frame.index + 1), frame.state.opponent), flags: [] });
     seenBeliefs.push({ index: frame.index, belief: b });
     const inWindow = frame.index >= window[0] && frame.index < window[1];
     const truth = b.assignments.filter((a) => holds(a, team));

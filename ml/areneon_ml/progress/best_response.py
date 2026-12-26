@@ -37,6 +37,7 @@ from areneon_ml.loop.play import PlayError
 from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.node_flags import NODE_FLAGS
 from areneon_ml.progress import evaluation_key as ekey
 from areneon_ml.progress.eval_dataset import EvalDataset
 from areneon_ml.progress.looks import Look, append_look, looks_path
@@ -341,7 +342,7 @@ class BestResponseRequest:
 def _run_node(node: str, repo: Path, args: list[str]) -> str:
     try:
         done = subprocess.run(
-            [node, str(repo / SCRIPT), *args],
+            [node, *NODE_FLAGS, str(repo / SCRIPT), *args],
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,

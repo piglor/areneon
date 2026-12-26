@@ -20,7 +20,7 @@
 // holds no opponent team, omniscient log, hidden verdict or seed (`runner.ts`); the probe takes only
 // a query read from declared sets and state.
 
-import { createInterpreter, type PublicFlag, type PublicInterpreter, type PublicMon, type PublicState, readerSha256, type WorldFacts, type WorldFactsData, WorldFactsReader } from "@areneon/public-state";
+import { createInterpreter, createSetFacts, type SetFactsReader, type PublicFlag, type PublicInterpreter, type PublicMon, type PublicState, readerSha256, type WorldFacts, type WorldFactsData, WorldFactsReader } from "@areneon/public-state";
 import { actorRule, NoCandidateError } from "./actor-rule.ts";
 import { candidateFeatures2 } from "./candidate-features-2.ts";
 import { candidateFeaturesOutcome, declarerOf } from "./candidate-features-outcome.ts";
@@ -250,6 +250,8 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
   const belief: BeliefCounts | null = v2 === null ? null : { worlds: v2.assumed_set.worlds, decisions: 0, worlds_sampled: 0, redraws: 0, contradicted_worlds: 0, no_consistent_world: 0, refusals: {} };
   // This game's reader, fed each request's new lines only.
   let reader: PublicInterpreter | null = null;
+  // What the same lines say of the opponent's sets, for the belief.
+  let sets: SetFactsReader | null = null;
   let seat: Player | null = null;
   let fed = 0;
   // Every line this game's reader flagged, in channel order (the belief refuses while any is on record).
@@ -594,7 +596,7 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
     counted.decisions += 1;
     let sampled;
     try {
-      sampled = port.sample({ opponent: state.opponent, flags, stream: worldsStream(request), n: counted.worlds });
+      sampled = port.sample({ opponent: (sets as SetFactsReader).side(state.opponent), flags, stream: worldsStream(request), n: counted.worlds });
     } catch (error) {
       const code = refusalCode(error);
       if (code === null || BELIEF_DEFECTS.has(code)) throw error;
@@ -644,12 +646,14 @@ export function damageAwareActor(options: DamageAwareOptions): DamageAwareActor 
       if (!PLAYERS.includes(context.player)) throw new DamageAwareError("the context names no player");
       seat = context.player;
       reader = createInterpreter({ player: context.player });
+      if (worlds !== undefined) sets = createSetFacts(context.player);
     }
     if (context.player !== seat || context.channel.length < fed) throw new DamageAwareError("an actor plays one seat of one game: create a new one per game");
     let flagged = false;
     for (let index = fed; index < context.channel.length; index++) {
       const line = context.channel[index] as string;
       const reason = reader.feed(line).flagged;
+      sets?.feed(line);
       if (reason !== null) {
         flagged = true;
         flagList.push({ index, line, reason });

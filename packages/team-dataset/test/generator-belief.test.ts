@@ -44,7 +44,7 @@ describe("the belief on generator teams", () => {
         const where = `${game.id} ${point.seat} request ${point.request}`;
         let b;
         try {
-          b = belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: point.state.opponent, flags: point.flags });
+          b = belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: point.believed, flags: point.flags });
         } catch (e) {
           if (e instanceof BeliefError) throw new Error(`${where}: ${e.code} (${e.message})`, { cause: e });
           throw e;

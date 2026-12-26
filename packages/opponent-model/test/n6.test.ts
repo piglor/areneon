@@ -39,22 +39,25 @@ describe("Trick and Switcheroo (item swaps)", () => {
 });
 
 describe("Knock Off and berry consumption (item loss)", () => {
-  it("a knocked-off item leaves the reader with no item: the belief is as wide as without the line, and the true item stays possible", () => {
+  it("a knocked-off item was the set's: it is the one item possible, though the Pokemon holds none now", () => {
     const b = at(["|-enditem|p2a: Alp|Ix|[from] move: Knock Off|[of] p1a: Foe"]);
-    expect(possible(b, "alpha", "ix")).toBe(true);
-    expect(possible(b, "alpha", "iy")).toBe(true);
-    expect(text(b.slots)).toBe(text(bare.slots));
+    expect(items(b)).toEqual([{ id: "ix", p: { num: 1n, den: 1n } }]);
   });
 
-  it("a berry eaten is gone from the reader too; an item revealed first and then consumed keeps the true set possible", () => {
-    const b = at(["|-heal|p2a: Alp|100/100|[from] item: Iy", "|-enditem|p2a: Alp|Iy|[eat]"]);
-    expect(possible(b, "alpha", "iy")).toBe(true);
+  it("a berry eaten was the set's, whether its effect is shown before or after it ends", () => {
+    const [heal, end] = ["|-heal|p2a: Alp|100/100|[from] item: Iy", "|-enditem|p2a: Alp|Iy|[eat]"];
+    for (const lines of [[heal, end], [end, heal], [end]]) expect(items(at(lines))).toEqual([{ id: "iy", p: { num: 1n, den: 1n } }]);
+  });
+
+  it("an item that was handed over and then lost stays no evidence", () => {
+    const b = at(["|-item|p2a: Alp|Iy|[from] move: Trick", "|-enditem|p2a: Alp|Iy|[from] move: Knock Off|[of] p1a: Foe"]);
     expect(possible(b, "alpha", "ix")).toBe(true);
   });
 
-  it("an item lost is still never no evidence against the others: gamma, not in play, keeps its own list", () => {
+  it("no two Pokemon of a team hold the same item, so gamma cannot hold the one alpha lost", () => {
     const b = at(["|-enditem|p2a: Alp|Ix|[from] move: Knock Off|[of] p1a: Foe"]);
-    expect(items(b, "gamma")).toEqual(items(bare, "gamma"));
+    expect(items(bare, "gamma").some((one) => one.id === "ix")).toBe(true);
+    expect(items(b, "gamma")).toEqual(items(bare, "gamma").filter((one) => one.id !== "ix").map((one) => ({ id: one.id, p: expect.anything() as never })));
   });
 });
 

@@ -5,6 +5,7 @@ import { ProcfsError } from "../../src/throughput/procfs.ts";
 import { join } from "node:path";
 import { readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
+import { NODE_FLAGS } from "../../src/node-flags.ts";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
 import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, PROFILE_FILE, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionHandle, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
@@ -172,7 +173,8 @@ describe("the native run", () => {
     const s = setup("native-wave", String(expected.run.native_threads));
     const io = s.io();
     await runGenerationLauncher(s.argv(), io);
-    const first = s.log()[0] as { argv: string[]; env: Record<string, string> };
+    const first = s.log()[0] as { argv: string[]; node: string[]; env: Record<string, string> };
+    expect(first.node).toEqual(NODE_FLAGS);
     const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["/ids", "<audit-python>"], ["enc1:abc", "<encoder-version>"]]);
     const named = (list: string[]): string[] => list.map((item) => names.get(item) ?? item);
     expect(named(first.argv)).toEqual(expected.arguments);

@@ -14,7 +14,15 @@ import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.run_limits import read_limits
 
-from scripts import learning_rate_pilot, native_profile, run_budget, run_host, start_run
+from scripts import (
+    learning_rate_pilot,
+    native_profile,
+    run_budget,
+    run_host,
+    run_status,
+    start_run,
+    start_settings,
+)
 from scripts import trial as tr
 from tests.scripts.test_run_budget import LIMITS, write
 
@@ -42,6 +50,15 @@ def root(tmp_path: Path) -> Path:
     installed.write_text(json.dumps({"node_bin": "/n", "native": native}))
     write(tmp_path / run_budget.BUDGET, LIMITS)
     return tmp_path
+
+
+def settled(root: Path) -> dict[str, Any]:
+    """The start settings, as `prepare` keeps them for the runs."""
+    found = start_settings.on_record(ROOT, start_settings.L4)
+    path = root / tr.FILES / tr.SETTINGS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({start_settings.FIELD: found}))
+    return found
 
 
 def fill(argv: Sequence[str], **_: object) -> str:
@@ -162,6 +179,9 @@ def test_prepare_prints_the_configs(
 
 def timed(root: Path, key: str, seconds: int, rate: dict[str, Any] = STEADY) -> None:
     """The large run of this kind and the small one: 100 s are fixed, the rest goes by the games."""
+    for run in (key, f"{key}-small"):
+        tr.started_file(root, run).parent.mkdir(parents=True, exist_ok=True)
+        tr.started_file(root, run).write_text(json.dumps(settled(root)))
     one(root, key, seconds, 2304, rate)
     one(root, f"{key}-small", 100 + (seconds - 100) // 3, 768, rate)
 
@@ -201,6 +221,8 @@ def test_the_result_is_the_cost_of_every_size(
     # Which limits it was judged by, and none of their amounts: the result is sent around.
     assert found["limits_hash"] == run_budget.read_budget(root).hash
     assert not {"money", "most_hours"} & set(found)
+    assert found["own_money"] is True  # not the sum of those limits
+    assert answer(root, capsys)[1]["own_money"] is False
     assert [[one[name] for name in names] for one in found["sizes"]] == [
         ["768x40", False, 26.3, 13.14],
         ["2304x40", False, 50.0, 25.0],
@@ -208,6 +230,7 @@ def test_the_result_is_the_cost_of_every_size(
     ]
     assert found["machine"] is None  # nobody set this one up
     assert found["learning_rate"] == "steady"
+    assert found["start_settings"] == start_settings.on_record(ROOT, start_settings.L4)
     assert found["runs"][tr.SHEET]["phase_seconds"] == {"play": 600, "train": 400}
     assert found["runs"][tr.SHEET]["routed_games"] == 3
 
@@ -236,8 +259,8 @@ def test_the_verdict_is_for_every_declared_seed(
     )
 
 
-def test_the_result_names_the_machine_and_its_hours(
-    root: Path, capsys: pytest.CaptureFixture[str]
+def test_the_result_counts_the_hours_of_the_trials_machine_at_their_price(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     timed(root, tr.SHEET, 1000)
     timed(root, tr.CONTROL, 800)
@@ -245,9 +268,13 @@ def test_the_result_names_the_machine_and_its_hours(
     made.parent.mkdir()
     made.touch()
     os.utime(made, (time.time() - 7200, time.time() - 7200))
-    _, found = answer(root, capsys)
-    assert found["machine"]["id"] == int(made.stat().st_mtime)
-    assert found["machine"]["hours"] >= 2
+    monkeypatch.setattr(run_status, "boot_time", lambda: None)
+    _, found = answer(root, capsys, "--trial-price", "3")
+    assert found["machine"] == {"id": int(made.stat().st_mtime), "hours": 2.0, "price": 3}
+    # 50 hours at 0.5 USD, as without a machine, and the trial's own two at 3 USD.
+    assert [(one["hours"], one["cost"]) for one in found["sizes"]] == [(52.0, 31.0)]
+    assert answer(root, capsys)[1]["machine"]["price"] == 0.5
+    assert answer(root, capsys, "--trial-price", "3", "--money", "30.9")[0] == 1
 
 
 @pytest.mark.parametrize("other", [{"epochs": 2}, learning_rate_pilot.rate(ROOT, "rising")])
@@ -346,13 +373,162 @@ def test_start_gives_the_prepared_files_and_the_fixed_settings(
     monkeypatch.setattr(start_run, "main", main)
     assert tr.main(["start", key], root=root) == 7
     (words,) = given
-    options = dict(zip(words[:-1:2], words[1::2], strict=True))
-    assert words[-1] == "--profile"
-    assert (options["--generations"], options["--learner-micro-batch"]) == ("2", "256")
+    settings = start_settings.words(settled(root))
+    assert words[-len(settings) - 1 :] == ["--profile", *settings]
+    assert "--learner-micro-batch" not in words  # parts of 256 without shared parts do not fit
+    fixed = words[: -len(settings) - 1]
+    options = dict(zip(fixed[::2], fixed[1::2], strict=True)) | {settings[0]: settings[1]}
+    assert options["--generations"] == "2"
     assert (ROOT / "config/native-play" / f"{options['--native-play']}.json").is_file()
     assert (root / options["--config"]).is_file()
     assert (root / options["--limits"]).is_file()
     assert root / options["--run-dir"] == root / ".tmp/runs" / key
+
+
+def test_a_trial_keeps_the_settings_it_was_prepared_with(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = {"--native-play": "colab-l4-v3", "--learner-micro-batch": "64"}
+    file = root / "other.json"
+    file.write_text(json.dumps({"format": start_settings.FORMAT, start_settings.FIELD: other}))
+    paths = tr.prepare(
+        root, (2304, 768), 2, learning_rate="steady", settings=file, fetch=fetch, run=fill
+    )
+    assert len(paths) == 4
+    given: list[list[str]] = []
+    monkeypatch.setattr(start_run, "main", lambda words, **_: given.append(words))
+    monkeypatch.chdir(root)
+    tr.main(["start", tr.SHEET], root=root)
+    assert given[0][-4:] == ["--native-play", "colab-l4-v3", "--learner-micro-batch", "64"]
+    (root / tr.FILES / tr.SETTINGS).unlink()
+    for words in (["start", tr.SHEET], ["result"]):
+        assert tr.main(words, root=root) == 1
+        assert "prepare" in capsys.readouterr().err
+    assert len(given) == 1
+
+
+def test_times_of_other_settings_are_not_given_out_as_those_of_the_prepared_ones(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(start_run, "main", lambda *_, **__: 0)
+    monkeypatch.chdir(root)
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 1000)
+    assert answer(root, capsys, "--money", "99")[0] == 0
+    # Prepared again with others: neither the old times count nor does a played run go on with them.
+    other = {start_settings.FIELD: {"--native-play": "colab-l4-v3"}}
+    (root / tr.FILES / tr.SETTINGS).write_text(json.dumps(other))
+    for words in (["result"], ["start", tr.SHEET]):
+        (root / ".tmp/runs" / tr.SHEET / "generations/g000001").mkdir(parents=True, exist_ok=True)
+        assert tr.main(words, root=root) == 1
+        said = capsys.readouterr().err
+        assert f"{tr.SHEET} was played with other settings" in said
+        assert f"move .tmp/runs/{tr.SHEET}* away" in said
+    # Also in its first generation: the start after a stop must not give its times to the new ones.
+    (root / ".tmp/runs" / tr.SHEET / "generations/g000001").rmdir()
+    assert tr.main(["start", tr.SHEET], root=root) == 1
+    assert json.loads(tr.started_file(root, tr.SHEET).read_text()) != other[start_settings.FIELD]
+    # Moved away, it starts with the new ones, and they are written down.
+    (root / ".tmp/runs" / tr.SHEET).rename(root / "away")
+    assert tr.main(["start", tr.SHEET], root=root) == 0
+    assert json.loads(tr.started_file(root, tr.SHEET).read_text()) == other[start_settings.FIELD]
+    (root / "away").rename(root / ".tmp/runs" / tr.SHEET)
+    tr.started_file(root, tr.SHEET).unlink()
+    assert tr.main(["result"], root=root) == 1
+    assert "was played with other settings" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("needs", "others", "fits", "code", "said"),
+    [
+        (7427, 8017, True, 0, "4848 MiB are left"),
+        (7427, 13_089, True, 1, "2047 MiB are left"),
+        (7427, 13_088, True, 0, "2048 MiB are left"),
+        (7427, 8017, False, 1, "did not fit"),
+    ],
+)
+def test_the_memory_is_measured_with_the_trials_own_start(  # noqa: PLR0913, PLR0917
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    needs: int,
+    others: int,
+    fits: bool,
+    code: int,
+    said: str,
+) -> None:
+    prepared(root)
+    monkeypatch.chdir(root)
+    key = f"{tr.SHEET}-small"
+    old = root / tr.FILES / "memory-check/generations"
+    old.mkdir(parents=True)
+    ran: list[tuple[list[str], Any]] = []
+
+    def main(words: list[str], *, root: Path, start: Callable[..., int]) -> int:
+        named = dict(zip(words[:8:2], words[1:8:2], strict=True))
+        assert named["--config"] == f"{tr.FILES}/{key}.json"
+        return start(["/gpu/python", *start_run.WATCHDOG, *words, "--keep-records"], {"A": "b"})
+
+    def run(argv: list[str], **more: Any) -> Any:
+        assert not old.exists()  # a run of before would train nothing
+        ran.append((argv, more))
+        size = {"allocated_mib": needs, "others_mib": others, "total_mib": 22_563}
+        sizes = [{"micro_batch": 128, "fits": True}, {"micro_batch": 256, "fits": fits} | size]
+        Path(argv[2]).write_text(json.dumps(sizes))
+        return type("Done", (), {"returncode": 0})
+
+    monkeypatch.setattr(start_run, "main", main)
+    monkeypatch.setattr("scripts.trial.subprocess.run", run)
+    assert tr.main(["memory"], root=root) == code
+    assert said in "".join(capsys.readouterr())
+    ((argv, more),) = ran
+    assert argv[:2] == ["/gpu/python", "scripts/learner_memory_check.py"]
+    assert argv[3] == "run"
+    assert "--limits" not in argv  # the watchdog's; the loop would refuse it
+    assert not set(start_run.WATCHDOG) & set(argv)
+    options = dict(zip(argv[4:10:2], argv[5:10:2], strict=True))
+    assert options["--run-dir"] == f"{tr.FILES}/memory-check"
+    assert options["--generations"] == "1"
+    assert argv[-1] == "--keep-records"
+    assert (more["env"], more["cwd"]) == ({"A": "b"}, root)
+
+
+def test_a_memory_check_that_does_not_end_is_no_answer(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prepared(root)
+    monkeypatch.chdir(root)
+    (root / tr.FILES / "memory.json").write_text('[{"micro_batch": 256}]')  # of before
+    for code in (2, 1, 0):
+        monkeypatch.setattr(start_run, "main", lambda *_, code=code, **__: code)
+        assert tr.main(["memory"], root=root) == 1
+        assert "the memory check did not end" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("settings", "size"),
+    [
+        ({"--learner-profile": "config/learner/colab-l4-shared-v1.json"}, 256),
+        ({"--learner-micro-batch": "64"}, 64),
+        ({}, 256),
+    ],
+)
+def test_the_memory_check_reads_the_part_the_runs_train_in(
+    settings: dict[str, Any], size: int
+) -> None:
+    assert tr.part_size(ROOT, settings) == size
+
+
+def test_a_part_size_the_memory_check_does_not_measure_is_refused_before_it_plays(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prepared(root)
+    monkeypatch.chdir(root)
+    other = {start_settings.FIELD: {"--native-play": "x", "--learner-micro-batch": "32"}}
+    (root / tr.FILES / tr.SETTINGS).write_text(json.dumps(other))
+    monkeypatch.setattr(start_run, "main", lambda *_, **__: pytest.fail("it played"))
+    assert tr.main(["memory"], root=root) == 1
+    assert "parts of 64, 128 or 256" in capsys.readouterr().err
 
 
 def test_the_trials_page_leaves_only_the_rate_and_the_address_open() -> None:

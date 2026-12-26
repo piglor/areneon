@@ -35,6 +35,7 @@ from areneon_ml.loop.native_service import (
     service_command,
     sheet_flags,
 )
+from areneon_ml.node_flags import NODE_FLAGS
 
 if TYPE_CHECKING:  # play_session imports this module; it is imported where it is used
     from areneon_ml.loop.play_session import PlaySession, SessionGeneration
@@ -160,6 +161,8 @@ class NodePlayer:
     #: team pool peaks at about 860 MB without it and about 590 MB with 640 (#1069). Operational:
     #: the generation's files do not depend on it. ``None`` leaves Node's default.
     node_heap_mb: int | None = None
+    #: What every Node process of the run is started with, before the script. Operational.
+    node_flags: tuple[str, ...] = NODE_FLAGS
     #: Bound on policy-worker start-ups in flight across all game processes
     #: (``--max-concurrent-starts``, #1394); ``None`` leaves the play script's own default (2).
     #: Operational: the generation's files do not depend on it.
@@ -229,7 +232,7 @@ class NodePlayer:
         env: Mapping[str, str] | None = None,
     ) -> str:
         cap = () if heap_mb is None else (f"--max-old-space-size={heap_mb}",)
-        command = [self.node, *cap, str(self.repo / script), *args]
+        command = [self.node, *self.node_flags, *cap, str(self.repo / script), *args]
         try:
             # Same process group as the driver, so killing the driver's group still ends it.
             child = subprocess.Popen(
@@ -475,6 +478,7 @@ class NodePlayer:
         cap = () if self.node_heap_mb is None else (f"--max-old-space-size={self.node_heap_mb}",)
         return [
             self.node,
+            *self.node_flags,
             *cap,
             str(self.repo / self.play_script),
             "--session",
@@ -489,6 +493,12 @@ class NodePlayer:
             *(("--batch-seam",) if self.batch_seam else ()),
             *self._starts(),
         ]
+
+    def reload(self, generation: int, preview: str, battle: str) -> None:
+        """Ask the run's play session, if one is up, to make its service ready for the next
+        generation (``PlaySession.reload``)."""
+        if self.slot.session is not None:
+            self.slot.session.reload(generation, preview, battle)
 
     def close(self) -> None:
         """End the run's play session, if one was started (the driver calls it when the run
