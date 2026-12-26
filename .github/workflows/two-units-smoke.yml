@@ -1,9 +1,9 @@
 name: two-units-smoke
 
-# REHEARSAL ONLY, never merged: the notebook's copy for another card with its three added cells, on a runner with no GPU. It measures nothing.
+# REHEARSAL ONLY, never merged: the notebook's copy for whole rounds with its two added cells, on a runner with no GPU. It measures nothing.
 on:
   push:
-    branches: [1904-g4-rehearsal]
+    branches: [1904-l4-rounds-rehearsal]
 
 permissions:
   contents: read
@@ -27,12 +27,12 @@ jobs:
           # this runner has not the memory for the 3 workers of the L4's settings
           jq '.native_workers = 1 | .native_threads = 1' config/native-play/colab-l4-v4.json > "$RUNNER_TEMP/runner-profile.json"
           cd "$RUNNER_TEMP/runtime"
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" "$GITHUB_WORKSPACE/rehearsal/g4.json" \
+          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" "$GITHUB_WORKSPACE/rehearsal/l4.json" \
             SMOKE_ONLY=true "st.NATIVE_PROFILE=\"$RUNNER_TEMP/runner-profile.json\"" 2>&1 | tee smoke.log
-          grep -F 'G4-RESULT:' smoke.log | tail -1 | cut -d' ' -f2- > g4.json
-          jq -e '[.play[]] | length == 2 and all(.[]; .measured.decisions > 0 and .measured.cpu_percent > 0)' g4.json
-          jq -e '[.rounds[]] | length == 3 and all(.[]; .measured.seconds.wall > 0 and .measured.play_phases.checks.seconds > 0 and .calculated.games_an_hour > 0)' g4.json
-          jq -e '[.rounds[].measured | .learner == [256, true] and .cpu_percent > 0 and .least_available_mib > 0] | all' g4.json
+          grep -F 'L4-ROUNDS:' smoke.log | tail -1 | cut -d' ' -f2- > l4.json
+          jq -e '[.rounds[]] | length == 4 and all(.[]; .measured.wall > 0 and .measured.checks > 0 and .calculated.games_an_hour > 0)' l4.json
+          jq -e '[.rounds[].measured | .learner == [256, true] and .cpu_percent > 0 and .least_available_mib > 0] | all' l4.json
+          jq -e '.checks.same_games == true and .left_out == {}' l4.json
           test -z "$(sudo find . -path '*speed-test-two-units-*' -name '*.safetensors')"
       - name: what the parts said, when a step failed
         if: failure()
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: g4-rehearsal
+          name: l4-rehearsal
           path: ${{ runner.temp }}/runtime/two-units-results
           if-no-files-found: error
           retention-days: 7
