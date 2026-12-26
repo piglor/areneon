@@ -59,6 +59,7 @@ from areneon_ml.loop.backend_events import (
     reconcile_run,
     stage_events,
 )
+from areneon_ml.loop.environment_change import find_change
 from areneon_ml.loop.kept_records import keep_records
 from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
 from areneon_ml.loop.league import (
@@ -865,7 +866,7 @@ class Loop:
                     raise play_error from recovery
             raise
         with phase_log.phase("loop", "play_stage"):
-            return self._stage_native(work, request)
+            return self._stage_native(generation, work, request)
 
     def _revoke_difference(self, native: NativeRun, last_committed: int) -> None:
         """After a difference in the check with the run's own model: revoke what was active in it
@@ -956,6 +957,33 @@ class Loop:
         )
         sys.stderr.flush()
 
+    def _note_environment(self, generation: int, work: Path, request: NativeRequest) -> None:
+        """A run goes on in another inference environment, but says so and records it with the
+        generation. One whose generations are divided over several play units does not go on:
+        their shares have equal bytes only in one environment."""
+        found = find_change(self.run_dir, generation, work)
+        if found is None:
+            return
+        change, words = found
+        if request.units > 1:
+            raise LoopError(
+                f"generation {generation} was played in another environment than generation "
+                f"{change.after_generation}: {', '.join(change.fields)} differ, and a run with "
+                f"{request.units} play units keeps one environment. Nothing of the generation is "
+                "committed. Start the run again on machines like the ones before."
+            )
+        audited = self.native is not None and self.native.programs is not None
+        sys.stderr.write(
+            f"areneon loop: WARNING: generation {generation} was played in another environment "
+            f"than generation {change.after_generation}: {words}. The run goes on: the "
+            "row-invariance check passed in the new environment"
+            + (", and the tensor audit is full for five generations" if audited else "")
+            + ". Playing a generation again gives equal bytes only in the environment it was "
+            "played in.\n"
+        )
+        sys.stderr.flush()
+        change.write(work)
+
     def _say_on_showdown(self, summary: dict[str, Any]) -> None:
         """A generation that moved the run to Showdown says so, with the native host's own words
         when it was the host that failed, and the decision when an audited one differed."""
@@ -979,7 +1007,9 @@ class Loop:
         sys.stderr.write(f"areneon loop: WARNING: {found.text()}{words}\n")
         sys.stderr.flush()
 
-    def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:
+    def _stage_native(
+        self, generation: int, work: Path, request: NativeRequest | None
+    ) -> dict[str, Any] | None:
         """Read what the play script says it did, and stage the generation's part of it: the
         whole event chain so far (the contract's reader needs a chain from seq 0) and the native
         entities a later revocation taints. Both are part of the generation, so hashed with it."""
@@ -994,6 +1024,7 @@ class Loop:
         )
         if self._changed_during_play:
             self._say_checkout_changed("while a generation played")
+        self._note_environment(generation, work, request)
         summary = layout.read_json(request.summary_path)
         assert_run_lock_held(self.run_dir)
         chain = [*read_run_log(self.run_dir), *summary["events"]]

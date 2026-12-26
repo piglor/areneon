@@ -9,6 +9,9 @@ It fills in what the machine and the run config already say, and then becomes th
 * for a run with a native engine, the inference service's command (`ARENEON_WAVE_SERVICE_COMMAND`) and the settings file
   `config/native-play/NAME.json`.
 
+A run of the sheet experiment starts only when its hours fit into what is left of the experiment's budget, and no other
+one before the first has reached its generation (`scripts/run_budget.py`).
+
 After a stop, `--accept-stop N --run-dir DIR` accepts the run's stop number N: its record is kept beside the run under
 another name, and with `--config` the run goes on. The watchdog's log and `scripts/run_status.py` print the whole command.
 A later stop has another number, so a command that is used again accepts nothing new.
@@ -26,12 +29,13 @@ import os
 import re
 import shlex
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 
-from scripts import run_host, run_status
+from scripts import run_budget, run_host, run_status
 
 ROOT = Path(__file__).resolve().parent.parent
 #: Which version of the engine-data table each format uses; a checkout without the record has version 1 of each.
@@ -42,7 +46,7 @@ GO_ON = "ARENEON_GO_ON"
 
 
 #: The declaration of the sheet experiment (`scripts/sheet_experiment.py`), and how its runs' keys end.
-EXPERIMENT = ".tmp/sheet-experiment/declaration.json"
+EXPERIMENT = run_budget.DECLARATION
 EXPERIMENT_RUN = re.compile(r"-(sheet|control)-[ab]$")
 #: What its collapse rule says of itself once it is set.
 DECIDED = "declared"
@@ -166,6 +170,25 @@ def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) 
     return Command([*argv, *rest], env)
 
 
+def check_budget(root: Path, config: Path, limits: Path | None, run_dir: Path | None) -> str | None:
+    """Whether the hours of this run fit into the experiment's; what the watchdog is told, None for any other run."""
+    run_key = str(read(config, "the run config").get("seeds", {}).get("run_key"))
+    if not EXPERIMENT_RUN.search(run_key):
+        return None
+    if limits is None or run_dir is None:
+        raise Refused("a run of the sheet experiment needs --limits and --run-dir")
+    declared = read(root / EXPERIMENT, "the declaration")
+    where = (limits.resolve(), run_dir.resolve())
+    try:
+        said, words = run_budget.check_start(
+            root, declared, run_key, *where, time.time(), run_status.boot_time()
+        )
+    except run_budget.OverBudget as exc:
+        raise Refused(str(exc)) from None
+    print(f"start-run: {said}", file=sys.stderr, flush=True)
+    return words
+
+
 def unit_name(cgroup: str) -> str | None:
     """The systemd unit of a process, from its `/proc/<pid>/cgroup`."""
     last = cgroup.strip().rpartition("/")[2]
@@ -265,6 +288,8 @@ def main(
         if args.config is not None:  # first: a start that is refused accepts nothing
             config = args.config.resolve()
             found = command(root, config, args.profile, [*named, *rest])
+            if (words := check_budget(root, config, args.limits, args.run_dir)) is not None:
+                found.env[run_budget.ENV] = words
         if args.accept_stop is not None:
             done = accept_stop(root, args.run_dir.resolve(), args.accept_stop)
             print(f"start-run: {done}", file=sys.stderr, flush=True)
@@ -275,8 +300,8 @@ def main(
         return 0
     if args.run_dir is not None:
         play = [] if args.profile is None else ["--native-play", args.profile]
-        words = ["--config", str(config), *play, *named, *rest]
-        found.env[GO_ON] = go_on(root, args.run_dir.resolve(), words)
+        again = ["--config", str(config), *play, *named, *rest]
+        found.env[GO_ON] = go_on(root, args.run_dir.resolve(), again)
     print(f"start-run: {shlex.join(found.argv)}", file=sys.stderr, flush=True)
     os.chdir(root)
     return start(found.argv, {**os.environ, **found.env})

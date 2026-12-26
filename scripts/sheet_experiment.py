@@ -18,6 +18,10 @@ needs another `--out`.
 One run goes first and alone, up to generation 12, whatever the learning rate: its safety stops see the full rate at the
 full size before the others cost anything. Its strength is not looked at then.
 
+The hours and the money of the whole experiment have a limit, in a private file of the owner (`scripts/run_budget.py`). `write`
+refuses a trial result over it, and one above the mark at which the owner is asked again, unless the yes is recorded:
+`--owner-agreed USD WHERE`. `scripts/run_budget.py` says how the hours count; `elsewhere --hours H` adds those of earlier machines.
+
 `report`, on the machine of the runs, says whether the comparison still holds: a run that was stopped because its training
 or its games went wrong ends it for all of them, also when that stop was accepted. A collapsed network is such a cause, by
 the learning-rate pilot's rule (`COLLAPSE_RULE`); a single alarm before the last generation is only reported.
@@ -44,7 +48,15 @@ from areneon_ml.inspector.checkpoint_health import Thresholds
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.model.encoder import ENCODER_FORMAT
 
-from scripts import learning_rate_pilot, native_profile, run_host, run_status, start_run, trial
+from scripts import (
+    learning_rate_pilot,
+    native_profile,
+    run_budget,
+    run_host,
+    run_status,
+    start_run,
+    trial,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ".tmp/sheet-experiment"
@@ -197,6 +209,58 @@ def limits(key: str, each: int, generations: int, alarms_in_a_row: int) -> dict[
     }
 
 
+def budget_of(
+    root: Path,
+    timed: Mapping[str, Any],
+    games: int,
+    generations: int,
+    *,
+    seeds: int,
+    agreed: tuple[float, str] | None,
+) -> dict[str, Any]:
+    """What the experiment may use and is expected to cost, for the declaration; refused when the owner has to be asked."""
+    try:
+        budget = run_budget.read_budget(root)
+    except run_budget.OverBudget as exc:
+        raise Refused(str(exc)) from None
+    try:
+        price, on_top = float(timed["price"]), float(timed["hours_on_top"])
+        hours, usd = trial.cost(
+            timed["runs"], games, generations, seeds=seeds, on_top=on_top, price=price
+        )
+    except (KeyError, TypeError, ValueError):
+        raise Refused("--trial-result is not what `scripts.trial result` prints") from None
+    if (machine := timed.get("machine")) is None:
+        raise Refused(
+            "--trial-result does not say how long the trial's machine ran: ask for it on that machine"
+        )
+    said = f"at the trial's speed the experiment takes {hours:.1f} h and costs {usd:.2f} USD"
+    if hours > budget.hours:
+        raise Refused(f"{said}: over the hours of the budget")
+    if usd > budget.usd:
+        raise Refused(f"{said}: over the budget")
+    if agreed is None and usd > budget.ask_above_usd:
+        raise Refused(
+            f"{said}: above the sum at which the owner is asked again; record the yes with --owner-agreed USD WHERE"
+        )
+    if agreed is not None:
+        if usd <= budget.ask_above_usd:
+            raise Refused("--owner-agreed is only for a cost above the sum at which they are asked")
+        if usd > agreed[0]:
+            raise Refused(f"{said}: more than the owner agreed to")
+        if not agreed[1].strip():
+            raise Refused("--owner-agreed names where the owner's yes is written down")
+    return {
+        # The limits themselves are private, and a declaration is not.
+        "limits_hash": budget.hash,
+        "price": price,
+        "expected_hours": round(hours, 1),
+        "expected_usd": round(usd, 2),
+        "owner_agreed": None if agreed is None else {"where": agreed[1]},
+        "trial_machine": machine,
+    }
+
+
 def write(
     root: Path,
     out: Path,
@@ -209,6 +273,7 @@ def write(
     learning_rate: str,
     judged: int | None = None,
     open_only: int | None = None,
+    agreed: tuple[float, str] | None = None,
     name: str = NAME,
     node: str = "node",
     run: Callable[..., str] = native_profile.shell,
@@ -233,6 +298,7 @@ def write(
         raise Refused("--seeds takes one seed or two")
     if len(seeds) > 1 and abs(seeds[0] - seeds[1]) < len(SEEDED):
         raise Refused(f"the two seeds are at least {len(SEEDED)} apart: each gives that many")
+    budget = budget_of(root, timed, games, generations, seeds=len(seeds), agreed=agreed)
     if (found := versions(root, template["format_id"])) != VERSIONS:
         raise Refused(f"the experiment is declared with {VERSIONS}, this checkout has {found}")
     if teams["training"]["dataset_hash"] != native_profile.DATASET_HASH:
@@ -280,6 +346,7 @@ def write(
             "seeds": numbers,
             "predicted_seconds_per_generation": each,
             "max_hours": {key: bound["max_hours"] for key, bound in bounds.items()},
+            "budget": budget,
             "order": {
                 "first": run_key(FIRST_ARM, FIRST_SEED, name),
                 "alone_up_to": min(FIRST_GENERATIONS, generations),
@@ -387,6 +454,13 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
     return lines, ready and not (unsound or unchecked or unknown)
 
 
+def _hours(text: str) -> float:
+    value = float(text)
+    if not 0 <= value < math.inf:
+        raise argparse.ArgumentTypeError("a number from 0")
+    return value
+
+
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.sheet_experiment", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -414,12 +488,29 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         "--learning-rate", required=True, help="the winner of the learning-rate pilot, by its name"
     )
     make.add_argument("--name", default=NAME, help="of the experiment; another when it is repeated")
+    make.add_argument(
+        "--owner-agreed",
+        nargs=2,
+        metavar=("USD", "WHERE"),
+        help="the owner's yes to a cost above the mark of the budget: up to how much, and where it is written down",
+    )
+    spent = commands.add_parser(
+        "elsewhere", help="write down the hours of the machines before this one"
+    )
+    spent.add_argument("--hours", type=_hours, required=True, help="all of them, the trial's too")
     told = commands.add_parser("report", help="whether the comparison still holds")
     told.add_argument("--runs", type=Path, default=Path(".tmp/runs"))
     for command in (make, told):
         command.add_argument("--out", type=Path, default=Path(FILES))
     args = parser.parse_args(argv)
+    if args.command == "elsewhere":
+        run_budget.write_elsewhere(root, args.hours)
+        print(f"{args.hours:g} h on other machines count towards the experiment's budget")
+        return 0
     try:
+        agreed = None
+        if args.command == "write" and args.owner_agreed is not None:
+            agreed = (_hours(args.owner_agreed[0]), args.owner_agreed[1])
         if args.command == "report":
             lines, ready = report(root / args.out, root / args.runs)
             print("\n".join(lines))
@@ -435,6 +526,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
             judged=args.judged_generation,
             open_only=args.open_only,
             learning_rate=args.learning_rate,
+            agreed=agreed,
             name=args.name,
         )
     except (

@@ -58,6 +58,7 @@ def cross(**changes: Any) -> str:
         "pool_identity": "pool",
         "buckets": make_buckets((16, 32), 4),
         "checks": 200,
+        "graph_checks": {"battle": 25, "preview": 12},
         "seed": 1,
     }
     args.update(changes)
@@ -72,6 +73,7 @@ def test_the_cross_key_is_stable_and_never_an_rinv_key() -> None:
 def test_the_cross_key_covers_each_input() -> None:
     changed = {
         cross(checks=201),
+        cross(graph_checks={"battle": 25, "preview": 13}),
         cross(seed=2),
         cross(pool_identity="other"),
         cross(buckets=make_buckets((16, 32), 8)),
@@ -79,7 +81,7 @@ def test_the_cross_key_covers_each_input() -> None:
         cross(base=fp.fingerprint("c" * 64, fp.r_inv_entry(False, 0, "0" * 64))),
     }
     assert cross() not in changed
-    assert len(changed) == 6
+    assert len(changed) == 7
 
 
 def test_the_keys_take_no_weights() -> None:
@@ -111,12 +113,12 @@ def test_a_cross_pass_is_found_only_under_its_key(tmp_path: Path) -> None:
     [
         "not json",
         "[]",
-        '{"format": "cross-cache/2"}',
+        '{"format": "cross-cache/3"}',
         '{"format": "x", "key": "K", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/2", "key": "other", "checks": 200, "passed": true}',
-        '{"format": "cross-cache/2", "key": "K", "checks": 200, "passed": false}',
-        '{"format": "cross-cache/2", "key": "K", "checks": 0, "passed": true}',
-        '{"format": "cross-cache/2", "key": "K", "checks": true, "passed": true}',
+        '{"format": "cross-cache/3", "key": "other", "checks": 200, "passed": true}',
+        '{"format": "cross-cache/3", "key": "K", "checks": 200, "passed": false}',
+        '{"format": "cross-cache/3", "key": "K", "checks": 0, "passed": true}',
+        '{"format": "cross-cache/3", "key": "K", "checks": true, "passed": true}',
     ],
 )
 def test_a_damaged_or_failed_cross_entry_is_a_miss(tmp_path: Path, body: str) -> None:
@@ -180,7 +182,7 @@ def test_the_key_covers_the_graph_configuration() -> None:
 
 
 def test_the_cache_formats_are_bumped_so_old_entries_are_never_read(tmp_path: Path) -> None:
-    assert (sc.CACHE_FORMAT, sc.CROSS_FORMAT) == ("rinv-cache/3", "cross-cache/2")
+    assert (sc.CACHE_FORMAT, sc.CROSS_FORMAT) == ("rinv-cache/3", "cross-cache/3")
     cache = make_cache(tmp_path)
     cache.store(key(), PASSED, REPORT.as_dict())
     cache.store_cross(cross(), 200)
@@ -188,11 +190,11 @@ def test_the_cache_formats_are_bumped_so_old_entries_are_never_read(tmp_path: Pa
     assert cache.lookup_cross(cross())
     for path, old in (
         (cache.directory / f"{key()}.json", "rinv-cache/2"),
-        (cache.directory / f"cross-{cross()}.json", "cross-cache/1"),
+        (cache.directory / f"cross-{cross()}.json", "cross-cache/2"),
     ):
         current = path.read_text(encoding="utf-8")
         path.write_text(
-            current.replace("rinv-cache/3", old).replace("cross-cache/2", old), encoding="utf-8"
+            current.replace("rinv-cache/3", old).replace("cross-cache/3", old), encoding="utf-8"
         )
     assert cache.lookup(key()) is None
     assert not cache.lookup_cross(cross())
