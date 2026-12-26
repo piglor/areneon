@@ -1772,6 +1772,41 @@
    ]
   },
   {
+   "id": "replaced-ability-acts-last",
+   "says": "Mummy replaces an ability whose effect is shown after it in the same move; the one in force stays Mummy.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Cofagrigus|Cofagrigus, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Sneasler|Sneasler, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Sneasler|Dire Claw|p1a: Cofagrigus",
+      "|-damage|p1a: Cofagrigus|52/100",
+      "|-activate|p1a: Cofagrigus|ability: Mummy|p2a: Sneasler|[ability] Poison Touch",
+      "|-status|p1a: Cofagrigus|psn|[from] ability: Poison Touch|[of] p2a: Sneasler"
+     ],
+     "foes": [
+      {
+       "name": "Sneasler",
+       "position": "a",
+       "ability": "mummy",
+       "own_ability": "poisontouch",
+       "ability_borrowed": true,
+       "own_moves": [
+        "direclaw"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "borrowed-shows-itself",
    "says": "A borrowed ability that acts is still not the own one.",
    "player": "p1",
