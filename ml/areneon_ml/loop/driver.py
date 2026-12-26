@@ -47,7 +47,7 @@ from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
-from areneon_ml.loop import layout, teacher_prefetch
+from areneon_ml.loop import layout, refused_games, teacher_prefetch
 from areneon_ml.loop.audit_schedule import Programs, audit_setting
 from areneon_ml.loop.backend_events import (
     append_committed,
@@ -1280,6 +1280,10 @@ class Loop:
                 },
             )
         self._on_stage(generation, "committed")
+        for line in refused_games.alerts(
+            layout.generation_dir(self.run_dir, generation), generation
+        ):
+            print(line, file=sys.stderr, flush=True)
         with phase_log.phase("loop", "metrics"):
             write_metrics(
                 self.run_dir,

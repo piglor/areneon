@@ -252,6 +252,28 @@ def test_a_move_to_showdown_names_the_decision_that_differed(
     )
 
 
+def test_each_kept_record_of_a_refused_game_is_said_after_the_commit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Refusing(NativePlayer):
+        def play(self, request: PlayRequest) -> None:
+            super().play(request)
+            for game, attempt, cause in ((12, 1, "refused_choice"), (7, 2, "candidate_list")):
+                at = [{"player": "p2", "turn": 8, "request_seq": 10}]
+                record = {"cause": cause, "attempt": attempt, "game": game, "at": at}
+                folder = request.out_dir / layout.REFUSED_GAMES
+                folder.mkdir(exist_ok=True)
+                (folder / f"game-{game}-ab.json").write_text(json.dumps(record))
+
+    loop(tmp_path / "run", Refusing()).run(1)
+    said = [line for line in capsys.readouterr().err.splitlines() if "ALERT" in line]
+    where = "p2, turn 8, request 10: kept as refused-games/game-"
+    assert said == [
+        f"ALERT native play: refused_choice in generation 1, attempt 1, game 12, {where}12-ab.json",
+        f"ALERT native play: candidate_list in generation 1, attempt 2, game 7, {where}7-ab.json",
+    ]
+
+
 def test_the_routed_id_is_a_valid_policy_id_other_than_the_pairs() -> None:
     pair = "policy:" + "c" * 64
     routed = routed_policy_id_of(pair)

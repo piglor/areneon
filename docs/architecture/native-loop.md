@@ -563,7 +563,7 @@ hashes, the generation and the attempt. Showdown's list is null when Showdown do
   pruning never removes them.
 - It has `data_class: "synthetic"`, and a game is only kept when both teams are known to be synthetic. It holds both teams, so nothing that a policy reads may read it. Messages name the
   cause and the place, never a value.
-- The run writes one line that starts with `ALERT native play:` to its log for each record.
+- After the commit of the generation the run writes one line that starts with `ALERT native play:` to its log for each record.
 
 **Playing one again.** With the environment of a native run (`ARENEON_NINJASK_PYTHON`, `ARENEON_NINJASK_PYTHONPATH`, `ARENEON_NINJASK_DATA`):
 

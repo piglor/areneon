@@ -56,6 +56,20 @@ def count(generation_dir: Path) -> Counted:
     return Counted(len(games.get(WRONG_LIST, ())), len(games.get(REFUSED_CHOICE, ())))
 
 
+def alerts(generation_dir: Path, generation: int) -> list[str]:
+    """One line for each place in the records of a generation: the cause and where it was. The play
+    process says the same, but what it says is only kept when it fails."""
+    records = [(_object(p), p.name) for p in (generation_dir / REFUSED_GAMES).glob("*.json")]
+    records.sort(key=lambda one: (one[0]["attempt"], one[0]["game"], one[1]))
+    return [
+        f"ALERT native play: {record['cause']} in generation {generation}, attempt "
+        f"{record['attempt']}, game {record['game']}, {at['player']}, turn {at['turn']}, request "
+        f"{at['request_seq']}: kept as {REFUSED_GAMES}/{name}"
+        for record, name in records
+        for at in record["at"]
+    ]
+
+
 def total(counts: Iterable[Counted]) -> Counted:
     found = list(counts)
     return Counted(sum(c.wrong_list for c in found), sum(c.refused_choice for c in found))
