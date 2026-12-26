@@ -43,7 +43,16 @@ FILES = start_run.PRODUCTION_FILES
 VERSIONS = ("encoder_format", "engine_data")
 KEYS = {
     *("format", "format_id", "run_key", "template", "learning_rate", "minibatch_size"),
-    *("feature_sets", "closed_share_ppm", *VERSIONS, "arm", "ledger", "experiment_arm", "games"),
+    *(
+        "feature_sets",
+        "closed_share_ppm",
+        "excluded_abilities",
+        *VERSIONS,
+        "arm",
+        "ledger",
+        "experiment_arm",
+        "games",
+    ),
     *("generations", "open_only_generations", "seed", "seconds_per_generation"),
     *("start_settings", "open"),
 }
@@ -101,6 +110,9 @@ def expected(name: str, value: Any) -> str | None:
             and all(one is True or (isinstance(one, str) and one != "") for one in value.values())
         )
         rule = f"an object from an option of the start to its text, or to true for an option without one; {PLAY} is needed"
+    elif name == "excluded_abilities":
+        good = isinstance(value, list) and all(isinstance(one, str) and one for one in value)
+        rule = "a list of names"
     elif name == "open":
         good = isinstance(value, list) and all(
             isinstance(one, dict) and set(one) == OPEN_KEYS for one in value
@@ -150,6 +162,8 @@ def run_config(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
         raise Refused("the declared feature set is not the experiment's")
     if config["ppo"]["minibatch_size"] != declared["minibatch_size"]:
         raise Refused("the declared minibatch is not the template's")
+    if config["generation"]["excluded_abilities"] != declared["excluded_abilities"]:
+        raise Refused("the declared abilities left out are not the template's")
     sheets = config.get("sheet_regimes", {"closed_share_ppm": declared["closed_share_ppm"]})
     if sheets["closed_share_ppm"] != declared["closed_share_ppm"]:
         raise Refused("the declared closed share is not the template's")

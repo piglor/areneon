@@ -81,6 +81,9 @@ def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
     assert declared["closed_share_ppm"] == 500_000
     assert declared["feature_sets"] == {arm: trial.ROWS[kind] for arm, kind in se.ARMS.items()}
     assert declared["template"] == trial.TEMPLATE
+    # A disguised Pokemon that leaves unseen keeps what it did under the name it showed.
+    teams = json.loads((ROOT / se.TEAMS).read_text())
+    assert declared["excluded_abilities"] == teams["excluded_abilities"] == ["Illusion"]
 
 
 @pytest.mark.parametrize("arm", ["sheet", "control"])
@@ -95,6 +98,7 @@ def test_a_closed_declaration_gives_e1s_config_under_its_own_name(root: Path, ar
     same["team_dataset"]["path"] = ".tmp/inputs/md-production-1/dataset"
     assert config == json.loads(json.dumps(same).replace(trial.PLACEHOLDER, "a" * 64))
     assert config["ppo"]["learning_rate_micro"] == 30
+    assert config["generation"]["excluded_abilities"] == ["Illusion"]
     assert ("sheet_regimes" in config) == (arm == "sheet")
     if arm == "sheet":
         assert config["sheet_regimes"]["open_format"] == ACTIVE_OPEN_FORMAT
@@ -120,6 +124,8 @@ def test_a_run_that_is_no_experiment_needs_a_full_ledger(root: Path) -> None:
         ({"extra": 1}, "not a production-run/1"),
         ({"minibatch_size": 128}, "minibatch"),
         ({"closed_share_ppm": 1}, "closed share"),
+        ({"excluded_abilities": []}, "abilities left out"),
+        ({"excluded_abilities": ["Imposter"]}, "abilities left out"),
         ({"arm": "both"}, "arm is one of"),
         ({"feature_sets": {"sheet": "probe-damage/1", "control": "probe-damage/1"}}, "feature"),
         ({"learning_rate": "fast"}, "learning rate is one of"),
@@ -158,6 +164,9 @@ def test_a_declaration_that_is_not_whole_or_not_true_here_is_refused(
         ({"start_settings": {"--native-play": True}}, "start_settings is an object"),
         ({"start_settings": {"--native-play": "x", "--load-processes": 4}}, "start_settings is an"),
         ({"start_settings": {"--native-play": "x", "--parallel-checks": False}}, "start_settings"),
+        ({"excluded_abilities": "Illusion"}, "excluded_abilities is a list of names"),
+        ({"excluded_abilities": None}, "excluded_abilities is a list of names"),
+        ({"excluded_abilities": [1]}, "excluded_abilities is a list of names"),
         ({"open": None}, "open is a list"),
         ({"open": ["arm"]}, "open is a list"),
     ],

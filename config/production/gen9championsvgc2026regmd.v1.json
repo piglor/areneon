@@ -10,6 +10,7 @@
     "control": "probe-damage/4"
   },
   "closed_share_ppm": 500000,
+  "excluded_abilities": ["Illusion"],
   "encoder_format": 4,
   "engine_data": 2,
   "arm": null,
