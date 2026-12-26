@@ -60,6 +60,28 @@ VOLATILE_RECORDS = {
 }
 
 
+#: The digest of every record of the corpus, for a configuration without history facts: an opposing
+#: Pokemon's item and ability are the held facts since the record was made, so both encoders give
+#: other values than the record's, and still the same as each other on every record. Measured on
+#: the committed corpus; every table gives the same digest for a configuration.
+HELD_FACTS_DIGESTS = {
+    "harness": "8a0e5bd86d5f9dab24c13600ec3a4499ee71c898d5c5433b356d0051276e48de",
+    "matchup-target-recent": "8f607b7a4a92fcccffee1867a09b2069f7b0f2144b0ecada5c0b01bdabea72e8",
+    "outcome": "be59e4b97933295dc7e384da44d294546e910ab73b606e983b568497e443fb17",
+    "damage-1": "41319721e183f1041b461875987d08b4b46a29f7275da7c62311eb3f80d5e611",
+    "damage-2": "25277bcb42e934675c85f0b9598657066bace69fcd968e67d5a30a167004cf8c",
+}
+
+
+def with_held_facts(record: dict[str, Any], name: str) -> dict[str, Any]:
+    """The record with the digest of ``name`` under the held facts; the rest is the record's."""
+    moved: dict[str, Any] = json.loads(json.dumps(record))
+    (entry,) = [e for e in moved["verification"]["option_sets"] if e["name"] == name]
+    for part in entry["versions"]:
+        part["corpus_digest"] = HELD_FACTS_DIGESTS[name]
+    return moved
+
+
 def holds_history_facts(name: str) -> bool:
     (spec,) = [c for c in verify.configs() if c.name == name]
     return is_set(spec.config.options, HISTORY_FACTS)
@@ -72,10 +94,11 @@ def check(table: str, name: str) -> None:
     records differ in ``SUBSTITUTE_COLUMNS`` and ``VOLATILE_RECORDS`` in ``VOLATILE_COLUMNS``,
     none of them a revival; the record's own
     differences, jobs, records and old version are measured as declared, and the tables and the
-    game data are as before. A configuration without history facts equals the record exactly."""
+    game data are as before. A configuration without history facts equals the record in all but its
+    digest, which is the one of ``HELD_FACTS_DIGESTS``."""
     record = committed()
     if HISTORY_FACTS_FORMAT == verify.NEW_FORMAT or not holds_history_facts(name):
-        assert verify.part_problems(record, table, name) == []
+        assert verify.part_problems(with_held_facts(record, name), table, name) == []
         return
     old_table = json.loads(verify.table_file(table, True).read_bytes())
     new_table = json.loads(verify.table_file(table, False).read_bytes())
