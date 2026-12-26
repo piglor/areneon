@@ -1352,50 +1352,40 @@ pub struct SeatRows {
     shown: Vec<String>,
     /// The seat's feature rows, for an encoder with a feature set.
     features: Option<SeatFeatures>,
-    /// What the trapping check reads the channel with, over `public`; none before the first question.
-    shared: Mutex<Option<SharedReader>>,
+    /// What the shared reader is given ([`shared_reader`]).
     public: &'static PublicData<'static>,
 }
 
-/// The bridge's shared reader over a seat's own channel, in its native port, and how many lines it has taken. The trapping check
-/// decides from this reader's state which requests and which own Pokemon it judges, so what that reader keeps longer than the
-/// battle does (a terrain another one replaced, a volatile that ends under another name than it started) decides here as well.
-struct SharedReader {
-    reader: Box<PublicReader<'static>>,
-    fed: usize,
-}
-
-impl SharedReader {
-    fn new(seat: usize, data: &'static PublicData<'static>) -> Result<Self, BlockError> {
-        // a large value before it is boxed, and a worker of the loop has a small stack
-        on_big_stack(|| PublicReader::new(seat, data).map(Box::new))
+/// The bridge's shared reader over a seat's own channel, in its native port. The trapping check decides from this reader's state which
+/// requests and which own Pokemon it judges, so what that reader keeps longer than the battle does (a terrain another one replaced, a
+/// volatile that ends under another name than it started) decides here as well.
+///
+/// The reader is large (its capacities are fixed), so no seat keeps one: it is made for a question that needs it and reads the whole
+/// channel, as the TypeScript check's caller does.
+fn shared_reader(
+    player: &str,
+    data: &'static PublicData<'static>,
+    lines: &[String],
+) -> Result<Box<PublicReader<'static>>, BlockError> {
+    // a large value before it is boxed, and a worker of the loop has a small stack
+    let mut reader =
+        on_big_stack(|| PublicReader::new(usize::from(player == "p2"), data).map(Box::new))
             .ok()
             .and_then(Result::ok)
-            .map(|reader| Self { reader, fed: 0 })
-            .ok_or(BlockError::Unserved("the shared reader could not be built"))
-    }
-
-    /// Take the lines of `lines` past those already fed.
-    fn sync(&mut self, player: &str, lines: &[String]) -> Result<(), BlockError> {
-        for line in lines.iter().skip(self.fed) {
-            // A team sheet is the sheet layer's, not the reader's: the bridge gives its reader an inert line in its place.
-            if line.starts_with(SHOWTEAM) {
-                self.fed += 1;
-                continue;
-            }
-            let reader = &mut self.reader;
-            let fed = match line.strip_prefix(REQUEST) {
-                Some(body) => with_request(player, body, |input| reader.feed(line, Some(&input)))
-                    .map_err(|_| {
-                    BlockError::Unserved("a request the shared reader cannot take")
-                })?,
-                None => reader.feed(line, None),
-            };
-            fed.map_err(|_| BlockError::Unserved("a capacity of the shared reader was exceeded"))?;
-            self.fed += 1;
+            .ok_or(BlockError::Unserved("the shared reader could not be built"))?;
+    for line in lines {
+        // A team sheet is the sheet layer's, not the reader's: the bridge gives its reader an inert line in its place.
+        if line.starts_with(SHOWTEAM) {
+            continue;
         }
-        Ok(())
+        let fed = match line.strip_prefix(REQUEST) {
+            Some(body) => with_request(player, body, |input| reader.feed(line, Some(&input)))
+                .map_err(|_| BlockError::Unserved("a request the shared reader cannot take"))?,
+            None => reader.feed(line, None),
+        };
+        fed.map_err(|_| BlockError::Unserved("a capacity of the shared reader was exceeded"))?;
     }
+    Ok(reader)
 }
 
 fn feature_error(error: &FeatureError) -> EncodeError {
@@ -1496,7 +1486,6 @@ impl SeatRows {
                 .map(|serving| SeatFeatures::open(serving, player))
                 .transpose()
                 .map_err(|e| feature_error(&e))?,
-            shared: Mutex::new(None),
             public: encoder.public,
         })
     }
@@ -1725,16 +1714,6 @@ impl SeatRows {
         probe: Option<&dyn TrapProbe>,
         opponent: &areneon_observe_core::reducer::state::Side,
     ) -> Result<Believed, BlockError> {
-        let input = self.trap_input()?;
-        let check = match (&input, probe) {
-            (None, _) => None,
-            (Some(input), Some(probe)) => Some(ProbedCheck::new(input, probe)),
-            (Some(_), None) => {
-                return Err(BlockError::Unserved(
-                    "the own trapping flags of a move request are read through the engine",
-                ));
-            }
-        };
         let foes: Vec<TrapMon> = opponent
             .roster
             .as_slice()
@@ -1833,11 +1812,35 @@ impl SeatRows {
                 }
             })
             .collect();
-        let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
-        let found = solver.values(&mons, trapping);
+        let ask = |input: Option<&TrapInput>| {
+            let check = input
+                .zip(probe)
+                .map(|(input, probe)| ProbedCheck::new(input, probe));
+            let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
+            let found = solver.values(&mons, trapping);
+            let (declined, told) = check
+                .as_ref()
+                .map_or((false, false), |check| (check.declined(), check.told()));
+            (found, declined, told)
+        };
+        // Almost never can a foe trap, and then the check excludes nothing, whichever own actives it judges. So it is asked first
+        // about all it could judge, and the shared reader's state is made only when an answer said more than nothing.
+        if probe.is_some() {
+            let (found, declined, told) = ask(self.trap_input_of(None).as_ref());
+            if !declined && !told {
+                return Ok((mons, found));
+            }
+        }
+        let input = self.trap_input()?;
+        if input.is_some() && probe.is_none() {
+            return Err(BlockError::Unserved(
+                "the own trapping flags of a move request are read through the engine",
+            ));
+        }
+        let (found, declined, _) = ask(input.as_ref());
         // A candidate the engine would not judge showed what was observed: that can differ from the TypeScript block, so the
         // block is not served (the game's routing keeps such a request out of a native game).
-        if check.as_ref().is_some_and(ProbedCheck::declined) {
+        if declined {
             return Err(BlockError::Unserved(
                 "the engine cannot model the own side of the trapping check",
             ));
@@ -1857,25 +1860,23 @@ impl SeatRows {
     /// # Errors
     /// [`BlockError::Unserved`]: that reader cannot take the channel.
     pub fn trap_input(&self) -> Result<Option<TrapInput>, BlockError> {
-        if !self.is_move_request() {
+        if self.trap_input_of(None).is_none() {
             return Ok(None);
         }
-        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        let held = match shared.take() {
-            Some(held) => held,
-            None => SharedReader::new(usize::from(self.player == "p2"), self.public)?,
-        };
-        let held = shared.insert(held);
-        held.sync(&self.player, self.channel.lines())?;
-        Ok(self.trap_input_of(&held.reader))
+        let shown = shared_reader(&self.player, self.public, self.channel.lines())?;
+        Ok(self.trap_input_of(Some(&shown)))
     }
 
-    /// [`SeatRows::trap_input`] of a move request, from the state of the shared reader.
-    fn trap_input_of(&self, shown: &PublicReader<'_>) -> Option<TrapInput> {
+    /// [`SeatRows::trap_input`] from the state of the shared reader; without one, as if that state held nothing that keeps the check
+    /// from judging: every own active then counts that counts with any state, and maybe more.
+    fn trap_input_of(&self, shown: Option<&PublicReader<'_>>) -> Option<TrapInput> {
+        if !self.is_move_request() {
+            return None;
+        }
         let request: Value =
             serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
         // A terrain is a field condition here (the reader is not given the terrain ids).
-        if shown.field_shown() {
+        if shown.is_some_and(PublicReader::field_shown) {
             return None;
         }
         let side = request.get("side")?;
@@ -1944,7 +1945,8 @@ impl SeatRows {
             if !truthy(entry, "active") || mon.fainted || truthy(slot, "trapped") {
                 continue;
             }
-            if !shown.own_is_plain(&shown_name(entry)?) {
+            let name = shown_name(entry)?;
+            if shown.is_some_and(|state| !state.own_is_plain(&name)) {
                 continue;
             }
             indices.push(index);
