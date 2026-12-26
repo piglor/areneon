@@ -913,11 +913,13 @@ def test_the_runner_can_replace_a_setting_of_a_module_the_notebook_imports(tmp_p
         sys.modules.pop("a_module", None)
 
 
-def test_the_smokes_smaller_profile_changes_only_the_workers_of_the_training_loop() -> None:
+def test_the_smokes_smaller_profile_is_one_worker_with_a_thread_that_the_stage_accepts() -> None:
     text = WORKFLOW.read_text()
-    assert (
-        "jq '.native_workers = 1' \"$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json\"" in text
-    )
+    changes = "jq '.native_workers = 1 | .native_threads = 1'"
+    assert f'{changes} "$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json"' in text
+    smaller = json.loads((ROOT / st.NATIVE_PROFILE).read_text())
+    smaller |= {"native_workers": 1, "native_threads": 1}
+    st.check_threads(smaller, json.loads((ROOT / st.MORE_THREADS_PROFILE).read_text()))
     assert text.count('st.NATIVE_PROFILE="\\"$RUNNER_TEMP/runner-profile.json\\""') == 3
     assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v4.json"
     assert "no-memory-guard" not in text + NOTEBOOK.read_text()
