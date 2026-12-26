@@ -244,6 +244,10 @@ def test_the_stolen_time_is_the_eighth_field() -> None:
     assert st.cpu_ticks("cpu  10 0 5 80 1 0 1 3 7 7\ncpu0 1\n") == (3, 100)
 
 
+def test_waiting_for_a_disk_is_no_work_of_a_processor() -> None:
+    assert st.idle_ticks("cpu  10 0 5 70 11 0 1 3 7 7\ncpu0 1\n") == (81, 100)
+
+
 # ---- the results directory ----
 
 
@@ -1087,6 +1091,26 @@ def test_the_phases_of_a_generation_have_their_seconds_and_the_gpus_use() -> Non
     assert second["wave"] == {"seconds": 10, "gpu_percent": None}
     assert second["generation"]["gpu_percent"] == 7
     assert "waiting_for_slowest_worker" not in second
+    cpu = [(20.0, 90), (99.0, 70), (130.0, 20)]
+    watched, later = st.phases_by_generation(spans, gpu, st.PLAY_PHASES, cpu)
+    assert watched["wave"] == {"seconds": 100, "gpu_percent": 40, "cpu_percent": 80}
+    assert watched["writing"]["cpu_percent"] == 45
+    assert later["wave"]["cpu_percent"] is None
+
+
+def test_the_processors_are_watched_from_one_reading_to_the_next(tmp_path: Path) -> None:
+    watch = st.PhaseWatch(tmp_path / "log", tmp_path / "gpu.csv", ("no-such-sampler",), tmp_path)
+    watch._take_processors()  # nothing to read
+    for line in (
+        "cpu  100 0 0 900 0 0 0 0 0 0",
+        "cpu  175 0 0 925 0 0 0 0 0 0",
+        "cpu  175 0 0 925 0 0 0 0 0 0",  # no time went by
+        "not a line of it",
+        "cpu  175 0 0 975 50 0 0 0 0 0",
+    ):
+        (tmp_path / "stat").write_text(line + "\n")
+        watch._take_processors()
+    assert [use for _, use in watch.cpu] == [75, 0]
 
 
 def test_a_gpu_line_that_is_not_a_sample_is_left_out() -> None:
@@ -1120,6 +1144,7 @@ def test_the_phase_log_is_read_while_it_grows(
         time.sleep(0.2)
         assert len(watch.spans) == 1 and watch.bad_lines == 3
     [generation] = watch.generations(st.PLAY_PHASES)
+    assert 0 <= generation["generation"].pop("cpu_percent") <= 100
     assert generation == {"generation": {"seconds": 0.3, "gpu_percent": 50}}
 
 

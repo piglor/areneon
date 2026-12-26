@@ -221,6 +221,12 @@ def cpu_ticks(stat: str) -> tuple[int, int]:
     return values[7], sum(values)
 
 
+def idle_ticks(stat: str) -> tuple[int, int]:
+    """(idle or waiting for a disk, total) ticks of the machine from the first line of /proc/stat."""
+    values = [int(v) for v in stat.splitlines()[0].split()[1:9]]
+    return values[3] + values[4], sum(values)
+
+
 # ---- the results directory ----
 
 
@@ -725,7 +731,8 @@ class Span:
 
 
 class PhaseWatch:
-    """Reads a phase log while a run writes it, and beside it the GPU's use and the workers' highest memory.
+    """Reads a phase log while a run writes it, and beside it the use of the GPU and of the machine's processors, and the
+    workers' highest memory.
 
     The log's lines hold durations only. The time a line appears is the end of its phase, to `POLL_SECONDS`, so its start
     is that less its duration. Nothing of this reaches a record of the run.
@@ -748,6 +755,9 @@ class PhaseWatch:
         #: Lines of the log that could not be read. They are left out: a lost line ends no measurement.
         self.bad_lines = 0
         self.gpu: list[tuple[float, int]] = []
+        #: The time and the use in percent of all processors together since the sample before.
+        self.cpu: list[tuple[float, int]] = []
+        self._ticks: tuple[int, int] | None = None
 
     def __enter__(self) -> PhaseWatch:
         self._log.unlink(missing_ok=True)
@@ -771,6 +781,17 @@ class PhaseWatch:
         while not self._ended.wait(POLL_SECONDS):
             self._take()
             self._peaks |= worker_peaks(self._proc)
+            self._take_processors()
+
+    def _take_processors(self) -> None:
+        try:
+            idle, total = idle_ticks((self._proc / "stat").read_text())
+        except (OSError, IndexError, ValueError):
+            return
+        before, self._ticks = self._ticks, (idle, total)
+        if before is not None and total > before[1]:
+            waited = (idle - before[0]) / (total - before[1])
+            self.cpu.append((time.time(), round(100 * (1 - waited))))
 
     @property
     def workers_peak_mib(self) -> int | None:
@@ -799,7 +820,7 @@ class PhaseWatch:
             self.spans.append(span)
 
     def generations(self, of: tuple[str, str]) -> list[dict[str, dict[str, Any]]]:
-        return phases_by_generation(self.spans, self.gpu, of)
+        return phases_by_generation(self.spans, self.gpu, of, self.cpu)
 
 
 def worker_peaks(proc: Path) -> dict[str, int]:
@@ -834,10 +855,13 @@ def gpu_samples(text: str) -> list[tuple[float, int]]:
 
 
 def phases_by_generation(
-    spans: Sequence[Span], gpu: Sequence[tuple[float, int]], of: tuple[str, str]
+    spans: Sequence[Span],
+    gpu: Sequence[tuple[float, int]],
+    of: tuple[str, str],
+    cpu: Sequence[tuple[float, int]] = (),
 ) -> list[dict[str, dict[str, Any]]]:
     """Per generation of one process: the seconds of each phase and the GPU's mean use while it lasted (None without a
-    sample). Phases may overlap. `waiting_for_slowest_worker` is the part of the wave after the first worker was done."""
+    sample), and that of the machine's processors when they were watched. Phases may overlap. `waiting_for_slowest_worker` is the part of the wave after the first worker was done."""
     process, last = of
     out: list[dict[str, dict[str, Any]]] = []
     found: dict[str, list[Span]] = {}
@@ -854,16 +878,22 @@ def phases_by_generation(
             found.setdefault(waited.phase, []).append(waited)
             first_done = None
         if span.phase == last:
-            out.append({name: _cost(parts, gpu) for name, parts in found.items()})
+            out.append({name: _cost(parts, gpu, cpu) for name, parts in found.items()})
             found = {}
     return out
 
 
-def _cost(parts: Sequence[Span], gpu: Sequence[tuple[float, int]]) -> dict[str, Any]:
-    used = [use for at, use in gpu if any(part.start <= at <= part.end for part in parts)]
+def _cost(
+    parts: Sequence[Span], gpu: Sequence[tuple[float, int]], cpu: Sequence[tuple[float, int]]
+) -> dict[str, Any]:
+    def mean(samples: Sequence[tuple[float, int]]) -> int | None:
+        used = [use for at, use in samples if any(p.start <= at <= p.end for p in parts)]
+        return round(statistics.fmean(used)) if used else None
+
     return {
         "seconds": round(sum(part.end - part.start for part in parts), 1),
-        "gpu_percent": round(statistics.fmean(used)) if used else None,
+        "gpu_percent": mean(gpu),
+        **({"cpu_percent": mean(cpu)} if cpu else {}),
     }
 
 
