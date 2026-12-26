@@ -33,6 +33,8 @@ from areneon_ml.native_play.inference import BucketedInference
 
 MODES = ("full", "alone", "partial", "rows")
 MAX_MISMATCHES_KEPT = 20
+#: The checks of a start: about 225 for each of the twelve graphs of the default buckets.
+START_CHECKS = 2_700
 MIN_MIXED_ROWS = 2  # a graph of one row has nothing to mix
 
 

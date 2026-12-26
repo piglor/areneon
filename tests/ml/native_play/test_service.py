@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import itertools
 import json
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -803,7 +805,13 @@ def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
     service = make_service(1)
     try:
         batch_dependent(service)
-        ports = wave_host_ports()
+        # The test's service has no graph as wide as the widest that the default pool fills.
+        ports = dataclasses.replace(
+            wave_host_ports(),
+            pool_of=lambda *of: [
+                q for q in wave_host.rinv_pool(*of) if q.pending.shape[0] <= WIDTHS[-1]
+            ],
+        )
         args = service_module.parse_args(
             ["--run-id", "ab", "--workers", "1", "--worker-bin", "x", "--environment-dir", "e",
              "--seeded-config", str(tiny_config(tmp_path / "c.json")), "--rinv-checks", "60",
@@ -811,6 +819,62 @@ def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
         )  # fmt: skip
         with pytest.raises(RinvFailed):
             service.ensure_environment(args, ports, tmp_path)  # rows vary with the batch
+    finally:
+        service.stop()
+
+
+def queries_of_widths(role: str, *widths: int) -> list[EncodedQuery]:
+    """One query of ``role`` for each of the service's widths."""
+    found: dict[int, EncodedQuery] = {}
+    for q in pool():
+        size = q.pending.shape[0]
+        if q.kind == role and size <= WIDTHS[-1]:
+            found.setdefault(min(w for w in WIDTHS if w >= size), q)
+    return [found[w] for w in widths]
+
+
+@pytest.mark.parametrize(
+    ("wrong", "expected"),
+    [(None, (True, 237)), ("battle:32", (False, 237)), ("preview:384", (False, 237))],
+)
+def test_the_full_cross_check_takes_the_graphs_its_queries_do_not_reach_from_the_ports(
+    wrong: str | None, expected: tuple[bool, int]
+) -> None:
+    service = make_service(1)
+    try:
+        oracle(service)
+        exact = service.inference.forward_rows
+        replays: Counter[str] = Counter()
+
+        def forward(role: str, index: int, asked: Any) -> Any:
+            logits, value, probabilities = exact(role, index, asked)
+            name = rinv.graph_name(service.inference, role, index)
+            replays[name] += 1
+            return logits + (len(asked) if name == wrong else 0), value, probabilities
+
+        service.inference.forward_rows = forward  # type: ignore[method-assign,assignment]
+        ports = FakePorts()
+        reached = queries_of_widths("battle", 16)
+        every = [*queries_of_widths("battle", 16, 32), *queries_of_widths("preview", 384)]
+        ports.graph_queries_of = lambda args, nets, game: every  # type: ignore[attr-defined]
+        args = argparse.Namespace(seed=1)
+        assert service._full_cross_check(args, ports, reached) == expected
+        assert replays["battle:16"] == 4 * service_module.CROSS_CHECKS  # as before
+        if wrong is None:
+            assert replays["battle:32"] == 4 * service_module.CROSS_GRAPH_CHECKS["battle"]
+            assert replays["preview:384"] == 4 * service_module.CROSS_GRAPH_CHECKS["preview"]
+    finally:
+        service.stop()
+
+
+def test_a_failing_cross_check_does_not_go_on_to_the_other_graphs() -> None:
+    service = make_service(1)
+    try:
+        batch_dependent(service)
+        ports = FakePorts()
+        ports.graph_queries_of = None  # type: ignore[attr-defined]  # never asked
+        found = service._full_cross_check(argparse.Namespace(seed=1), ports, probe_queries())
+        assert found == (False, service_module.CROSS_CHECKS)
     finally:
         service.stop()
 

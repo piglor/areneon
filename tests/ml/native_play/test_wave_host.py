@@ -18,7 +18,7 @@ from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import queries
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.native_play.arena import ArenaQuerySource
-from areneon_ml.native_play.buckets import make_buckets
+from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index, make_buckets
 from areneon_ml.native_play.fake_host import FakeHost, PoolQuerySource
 from areneon_ml.native_play.host import HostPort, QuerySource
 from areneon_ml.native_play.inference import token_rows_of
@@ -617,12 +617,23 @@ def widened(query: EncodedQuery) -> EncodedQuery:
     )
 
 
+def test_the_rinv_pool_reaches_every_graph_of_the_default_buckets() -> None:
+    args = wh.parse_args(["--dex", "d", "--rinv-views", "1"])
+    buckets = make_buckets(DEFAULT_CANDIDATE_BUCKETS)
+    found = {
+        (q.kind, bucket_index(q.pending.shape[0], buckets))
+        for q in wh.rinv_pool(args, networks(), game())
+    }
+    assert found == {(role, i) for role in networks() for i in range(len(buckets))}
+
+
 def test_the_rinv_pool_leaves_out_queries_beyond_the_fixed_token_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fits = pool()[:2]
     monkeypatch.setattr(wh, "_rinv_views", lambda _args: [])
     monkeypatch.setattr(queries, "encode_pool", lambda *_: [*fits, widened(fits[0])])
+    monkeypatch.setattr(queries, "graph_queries", lambda *_: [])
     args = types.SimpleNamespace(rinv_cache=None, seed=3)
     found = wh.rinv_pool(args, networks(), game())  # type: ignore[arg-type]
     assert len(found) == 2 * len(fits)  # each role's call: the two that fit, never the widened one

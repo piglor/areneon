@@ -90,6 +90,9 @@ LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
 REGIMES = ("apart", "together")
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
+#: Placements in each graph that those do not reach. Games play Team Preview in one graph only (a
+#: full team has 360 orders), so its others get fewer.
+CROSS_GRAPH_CHECKS = {"battle": 25, "preview": 12}
 RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
 CONTROL_PROTOCOL = "service-control/1"
 CONTROL_POLL_SECONDS = 0.05  # how often an ``until_idle`` loop looks at the clock
@@ -305,7 +308,7 @@ class InferenceService:
 
         pool_identity = getattr(ports, "pool_identity", None)
         if not args.rinv_cache or pool_identity is None:
-            return self.cross_worker_check(queries, CROSS_CHECKS, args.seed)
+            return self._full_cross_check(args, ports, queries)[0]
         say = evidence or (lambda _event: None)
         store = cache.RinvCache(
             Path(args.rinv_cache), lambda m: say({"kind": "rinv_cache_note", "note": m})
@@ -318,6 +321,7 @@ class InferenceService:
             pool_identity=pool_identity(args, self.networks, self.game),
             buckets=self.inference.buckets,
             checks=CROSS_CHECKS,
+            graph_checks=CROSS_GRAPH_CHECKS,
             seed=args.seed,
         )
         event: dict[str, Any] = {"kind": "cross_cache", "key": key, "outcome": "miss"}
@@ -327,9 +331,9 @@ class InferenceService:
             event["outcome"] = "hit" if passed else "miss"
             event["reason"] = "sample matched" if passed else "sample differs"
         if not passed:
-            passed = self.cross_worker_check(queries, CROSS_CHECKS, args.seed)
+            passed, ran = self._full_cross_check(args, ports, queries)
             if passed:
-                store.store_cross(key, CROSS_CHECKS)
+                store.store_cross(key, ran)
         event["passed"] = passed
         event["pid"] = os.getpid()
         say(event)
@@ -342,7 +346,7 @@ class InferenceService:
         gets served alone (the per-worker replay). Seeded; a bucket that cannot hold two rows is
         skipped (nothing to mix)."""
         by = rinv.by_graph(self.inference, queries)
-        keys = sorted(k for k in by if self.inference.buckets[k[1]].rows >= rinv.MIN_MIXED_ROWS)
+        keys = sorted(k for k in by if self._can_mix(k))
         if not keys:
             return True
         rng = random.Random(seed)
@@ -351,6 +355,35 @@ class InferenceService:
             if not rinv.mixed_placement(self.inference, role, index, by[(role, index)], rng):
                 return False
         return True
+
+    def _can_mix(self, graph: tuple[str, int]) -> bool:
+        return self.inference.buckets[graph[1]].rows >= rinv.MIN_MIXED_ROWS
+
+    def _full_cross_check(
+        self, args: argparse.Namespace, ports: Any, queries: Sequence[EncodedQuery]
+    ) -> tuple[bool, int]:
+        """The full check across workers, and the placements it is made of: ``CROSS_CHECKS`` of
+        ``queries``, then ``CROSS_GRAPH_CHECKS`` in each graph those queries do not reach, from the
+        ports' ``graph_queries_of``, so that no graph serves mixed rows unchecked."""
+        if not self.cross_worker_check(queries, CROSS_CHECKS, args.seed):
+            return False, CROSS_CHECKS
+        graph_queries_of = getattr(ports, "graph_queries_of", None)
+        if graph_queries_of is None:
+            return True, CROSS_CHECKS
+        reached = rinv.by_graph(self.inference, queries)
+        every = rinv.by_graph(self.inference, graph_queries_of(args, self.networks, self.game))
+        more = [
+            graph
+            for graph in sorted(every)
+            if graph not in reached and self._can_mix(graph)
+            for _ in range(CROSS_GRAPH_CHECKS[graph[0]])
+        ]
+        rng = random.Random(args.seed)
+        passed = all(
+            rinv.mixed_placement(self.inference, role, index, every[(role, index)], rng)
+            for role, index in more
+        )
+        return passed, CROSS_CHECKS + len(more)
 
     def set_ready(self) -> None:
         for ring in self.rings:
@@ -557,7 +590,7 @@ class InferenceService:
             self._rinv_queries = result.queries
         with phase(PHASE_PROCESS, "gate_cross"):
             report["cross_checks"] = self._reload_cross(
-                reloaded, full, fallback, plan, args, generation
+                reloaded, full, fallback, plan, args, ports, generation
             )
         report["batching"] = "mixed" if self.mix_workers else "per_worker"
         chained = sha256_hex(jcs({"prev": self._chain, "gate": report}))
@@ -584,6 +617,7 @@ class InferenceService:
         fallback: Sequence[EncodedQuery],
         plan: Mapping[tuple[str, int], Sequence[EncodedQuery]],
         args: argparse.Namespace,
+        ports: Any,
         generation: int,
     ) -> int:
         """The cross-worker checks of a gate; returns the placements the last check ran (0: none).
@@ -597,9 +631,8 @@ class InferenceService:
         self._pairs_checked.add(pair)
         if not self.mix_workers or not (full or first):
             return 0
-        ran = CROSS_CHECKS
         if full:
-            passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+            passed, ran = self._full_cross_check(args, ports, fallback)
         else:
             served = [q for queries in plan.values() for q in queries]
             ran = CROSS_PROBE_CHECKS
@@ -607,8 +640,7 @@ class InferenceService:
                 served, CROSS_PROBE_CHECKS, _generation_seed(args.seed, generation)
             )
             if not passed:
-                ran = CROSS_CHECKS
-                passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+                passed, ran = self._full_cross_check(args, ports, fallback)
         if not passed:
             self.mix_workers = False  # R-inv holds per worker, not across workers
             self.batching = "per_worker"
@@ -1007,7 +1039,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--battle")
     parser.add_argument("--seeded-config")
     parser.add_argument("--engine-data")
-    parser.add_argument("--rinv-checks", type=int, default=2_000)
+    parser.add_argument("--rinv-checks", type=int, default=rinv.START_CHECKS)
     parser.add_argument("--rinv-views", type=int, default=None)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(

@@ -58,6 +58,7 @@ def cross(**changes: Any) -> str:
         "pool_identity": "pool",
         "buckets": make_buckets((16, 32), 4),
         "checks": 200,
+        "graph_checks": {"battle": 25, "preview": 12},
         "seed": 1,
     }
     args.update(changes)
@@ -72,6 +73,7 @@ def test_the_cross_key_is_stable_and_never_an_rinv_key() -> None:
 def test_the_cross_key_covers_each_input() -> None:
     changed = {
         cross(checks=201),
+        cross(graph_checks={"battle": 25, "preview": 13}),
         cross(seed=2),
         cross(pool_identity="other"),
         cross(buckets=make_buckets((16, 32), 8)),
@@ -79,7 +81,7 @@ def test_the_cross_key_covers_each_input() -> None:
         cross(base=fp.fingerprint("c" * 64, fp.r_inv_entry(False, 0, "0" * 64))),
     }
     assert cross() not in changed
-    assert len(changed) == 6
+    assert len(changed) == 7
 
 
 def test_the_keys_take_no_weights() -> None:
@@ -180,7 +182,7 @@ def test_the_key_covers_the_graph_configuration() -> None:
 
 
 def test_the_cache_formats_are_bumped_so_old_entries_are_never_read(tmp_path: Path) -> None:
-    assert (sc.CACHE_FORMAT, sc.CROSS_FORMAT) == ("rinv-cache/3", "cross-cache/2")
+    assert (sc.CACHE_FORMAT, sc.CROSS_FORMAT) == ("rinv-cache/3", "cross-cache/3")
     cache = make_cache(tmp_path)
     cache.store(key(), PASSED, REPORT.as_dict())
     cache.store_cross(cross(), 200)

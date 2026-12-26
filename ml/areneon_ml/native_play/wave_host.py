@@ -51,7 +51,7 @@ from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import queries as corpus
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.arena import ArenaQuerySource
-from areneon_ml.native_play.buckets import DEFAULT_ROWS, Bucket
+from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, DEFAULT_ROWS, Bucket
 from areneon_ml.native_play.host import (
     NO_REPORT,
     DriverError,
@@ -500,6 +500,12 @@ class Ports:
     ) = None
     """The few queries a cache hit re-checks on this process's device; with ``pool_identity``,
     what the R-inv result cache needs."""
+    graph_queries_of: (
+        Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], list[EncodedQuery]]
+        | None
+    ) = None
+    """Queries for every (role, bucket) graph: the full check across workers takes the graphs that
+    the ``probe_of`` queries do not reach from them. Without it, it checks those of ``probe_of``."""
 
 
 def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], GameData]:
@@ -514,7 +520,8 @@ def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], G
 def rinv_pool(
     args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
 ) -> list[EncodedQuery]:
-    """The committed and fresh queries of both roles, encoded for the networks' own encoders.
+    """The committed and fresh queries of both roles, encoded for the networks' own encoders, and
+    ``rinv_graph_queries``, so that the check reaches every graph.
 
     With ``--rinv-cache`` the encoded pool is kept in that directory under ``pool_key`` of its
     identity, so a later process with the same views, seed, encoders, code and torch reads it
@@ -531,10 +538,20 @@ def rinv_pool(
         pool += corpus.encode_pool(
             encoder, [v for v in views if v["observation"]["kind"] == role], args.seed
         )
-    pool = fitting(pool, nets)
+    pool = fitting(pool, nets) + rinv_graph_queries(args, nets, game)
     if store is not None and key is not None:
         store.store_pool(key, pool)
     return pool
+
+
+def rinv_graph_queries(
+    args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
+) -> list[EncodedQuery]:
+    """``corpus.GRAPH_QUERIES`` queries for every graph of the default buckets."""
+    encoders = {role: Encoder(game, net.config.encoder) for role, net in nets.items()}
+    return corpus.graph_queries(
+        encoders, DEFAULT_CANDIDATE_BUCKETS, corpus.GRAPH_QUERIES, args.seed
+    )
 
 
 def _rinv_views(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -548,6 +565,11 @@ def _pool_identity(
     document = json.dumps(
         {
             "views": views,
+            "graphs": {
+                "widths": DEFAULT_CANDIDATE_BUCKETS,
+                "queries": corpus.GRAPH_QUERIES,
+                "corpus": corpus.corpus_digest(),
+            },
             "seed": seed,
             "encoders": {
                 role: encoder_version(game, nets[role].config.encoder) for role in sorted(nets)
@@ -562,7 +584,8 @@ def _pool_identity(
 def rinv_pool_identity(
     args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
 ) -> str:
-    """What ``rinv_pool`` is made from, hashed: the views, the seed and each role's encoder.
+    """What ``rinv_pool`` is made from, hashed: the views, what every graph is given, the seed
+    and each role's encoder.
 
     The pool is a pure function of these (and of the encoder's code, which the cache key's code
     digest covers), so equal identities mean equal pools.
@@ -600,7 +623,9 @@ def fitting(queries: list[EncodedQuery], nets: dict[str, PolicyNetwork]) -> list
     return [q for q in queries if q.mon_cat.shape[0] <= rows]
 
 
-DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port, rinv_pool_identity, rinv_probe)
+DEFAULT_PORTS = Ports(
+    load_networks, rinv_pool, native_port, rinv_pool_identity, rinv_probe, rinv_graph_queries
+)
 
 
 EVIDENCE_PREFIX = "areneon wave host: evidence "
@@ -652,7 +677,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         help="the damage-aware seat's configuration (JSON): its admission record and its services",
     )
     parser.add_argument("--regime", choices=["closed", "open"], default="closed")
-    parser.add_argument("--rinv-checks", type=int, default=2_000)
+    parser.add_argument("--rinv-checks", type=int, default=rinv.START_CHECKS)
     parser.add_argument("--rinv-views", type=int, default=None)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
