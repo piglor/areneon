@@ -1,0 +1,3689 @@
+{
+ "format": "held-facts/1",
+ "description": "Lines of one player's own channel and, after each step, the facts of every opposing Pokemon named so far, in the order they were first named, phantoms last. A field that is absent has its value in `absent`. `mega_abilities` is the engine data the cases use. Synthetic; every implementation reads this file.",
+ "mega_abilities": {
+  "gengarmega": "shadowtag"
+ },
+ "absent": {
+  "position": null,
+  "phantom": false,
+  "item": null,
+  "item_known": false,
+  "item_lost": false,
+  "ability": null,
+  "ability_borrowed": false,
+  "own_item": null,
+  "own_ability": null,
+  "own_moves": []
+ },
+ "cases": [
+  {
+   "id": "nothing-shown",
+   "says": "A Pokemon that showed nothing: everything is unknown.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "own-berry-eaten",
+   "says": "The effect line of an eaten berry does not bring it back.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|75/100|[from] item: Sitrus Berry"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "own-seed-used",
+   "says": "The boost line of a used seed does not bring it back.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Grassy Seed",
+      "|-boost|p2a: Snorlax|def|1|[from] item: Grassy Seed"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "grassyseed"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "leftovers",
+   "says": "An effect line shows the item it names.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-heal|p2a: Snorlax|56/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "rocky-helmet",
+   "says": "The damage of an item is dealt by the item of the Pokemon [of] names.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-damage|p1a: Persian|83/100|[from] item: Rocky Helmet|[of] p2b: Slowbro"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item": "rockyhelmet",
+       "item_known": true,
+       "own_item": "rockyhelmet"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-damage|p2a: Snorlax|83/100|[from] item: Rocky Helmet|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item": "rockyhelmet",
+       "item_known": true,
+       "own_item": "rockyhelmet"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "clear-amulet",
+   "says": "An item named by -fail, -block or -activate is held.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-fail|p2a: Snorlax|unboost|[from] item: Clear Amulet|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "clearamulet",
+       "item_known": true,
+       "own_item": "clearamulet"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-activate|p2b: Slowbro|item: Safety Goggles|Spore"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "clearamulet",
+       "item_known": true,
+       "own_item": "clearamulet"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item": "safetygoggles",
+       "item_known": true,
+       "own_item": "safetygoggles"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "air-balloon",
+   "says": "An item shown on entry is held and is the own one; popped, it is gone.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-item|p2a: Snorlax|Air Balloon"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "airballoon",
+       "item_known": true,
+       "own_item": "airballoon"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-enditem|p2a: Snorlax|Air Balloon"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "airballoon"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frisk",
+   "says": "Frisk shows the target's item; the ability is that of the one that looked.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-item|p2a: Snorlax|Leftovers|[from] ability: Frisk|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frisk-by-the-foe",
+   "says": "An opposing Frisk shows its own ability and nothing of its own item.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-item|p1a: Persian|Leftovers|[from] ability: Frisk|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "frisk",
+       "own_ability": "frisk"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "poltergeist",
+   "says": "Poltergeist names the item of its target.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p2a: Snorlax|move: Poltergeist|Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bug-bite-eats-ours",
+   "says": "A foe that eats our berry gets its effect, not the berry.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p1a: Persian|Sitrus Berry|[from] stealeat|[move] Bug Bite|[of] p2a: Snorlax",
+      "|-heal|p2a: Snorlax|81/100|[from] item: Sitrus Berry"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-heal|p2a: Snorlax|87/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pluck-eats-the-partners",
+   "says": "The partner whose berry was eaten had it; the eater did not.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2b: Slowbro|Oran Berry|[from] stealeat|[move] Pluck|[of] p2a: Snorlax",
+      "|-heal|p2a: Snorlax|89/100|[from] item: Oran Berry"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "oranberry"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bug-bite-then-the-same-berry-of-its-own",
+   "says": "A berry of the same name that is its own shows itself when it ends.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p1a: Persian|Sitrus Berry|[from] stealeat|[move] Bug Bite|[of] p2a: Snorlax",
+      "|-heal|p2a: Snorlax|81/100|[from] item: Sitrus Berry",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|70/100|[from] item: Sitrus Berry"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "symbiosis",
+   "says": "Symbiosis: the item goes from its holder to the partner, whose own item it is not.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Normal Gem|[from] gem|[move] Body Slam",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Leftovers|[of] p2a: Snorlax",
+      "|-heal|p2a: Snorlax|95/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "normalgem"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fling-by-us",
+   "says": "The line of a berry thrown at a foe is not about its item.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p1a: Persian|Sitrus Berry|[from] move: Fling",
+      "|-heal|p2a: Snorlax|100/100|[from] item: Sitrus Berry|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fling-by-the-foe",
+   "says": "A thrown item is gone.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Light Ball|[from] move: Fling"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "lightball"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fling-of-an-item-already-gone",
+   "says": "The empty name of a Fling whose item had just been used.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Grassy Seed",
+      "|-boost|p2a: Snorlax|def|1|[from] item: Grassy Seed",
+      "|-enditem|p2a: Snorlax||[from] move: Fling"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "grassyseed"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trick-with-us",
+   "says": "Each of the two had what the other one gets.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Choice Scarf|[from] move: Trick",
+      "|-item|p1a: Persian|Leftovers|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "choicescarf",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trick-for-nothing",
+   "says": "A side of the swap that had nothing gives nothing.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Life Orb|[from] move: Trick",
+      "|-enditem|p1a: Persian|Life Orb|[silent]|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "lifeorb",
+       "item_known": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trick-between-foes",
+   "says": "A swap between the two opposing Pokemon.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p2a: Snorlax|move: Trick|[of] p2b: Slowbro",
+      "|-item|p2b: Slowbro|Choice Scarf|[from] move: Trick",
+      "|-item|p2a: Snorlax|Leftovers|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "choicescarf"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item": "choicescarf",
+       "item_known": true,
+       "own_item": "leftovers"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trick-twice",
+   "says": "What a second swap takes away was not its own.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|Leftovers|[silent]|[from] move: Trick",
+      "|-item|p1a: Persian|Leftovers|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-activate|p1a: Persian|move: Trick|[of] p2b: Slowbro",
+      "|-item|p2b: Slowbro|Leftovers|[from] move: Trick",
+      "|-enditem|p1a: Persian|Leftovers|[silent]|[from] move: Trick",
+      "|-activate|p1a: Persian|move: Trick|[of] p2b: Slowbro",
+      "|-enditem|p2b: Slowbro|Leftovers|[silent]|[from] move: Trick",
+      "|-item|p1a: Persian|Leftovers|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "thief-by-us",
+   "says": "The stolen item was the own one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Leftovers|[silent]|[from] move: Thief|[of] p1a: Persian",
+      "|-item|p1a: Persian|Leftovers|[from] move: Thief|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "thief-by-the-foe",
+   "says": "A stolen item is held and is not the own one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p1a: Persian|Leftovers|[silent]|[from] move: Thief|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Leftovers|[from] move: Thief|[of] p1a: Persian",
+      "|-heal|p2a: Snorlax|87/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "magician-takes-the-foes",
+   "says": "Magician prints one line only: the Pokemon [of] names has lost the item.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-item|p1a: Persian|Leftovers|[from] ability: Magician|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pickpocket-by-the-foe",
+   "says": "Pickpocket is the ability of the one that takes.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p1a: Persian|Leftovers|[silent]|[from] ability: Pickpocket|[of] p1a: Persian",
+      "|-item|p2a: Snorlax|Leftovers|[from] ability: Pickpocket|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "pickpocket",
+       "own_ability": "pickpocket",
+       "item": "leftovers",
+       "item_known": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "knock-off",
+   "says": "An item knocked off was held.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Leftovers|[from] move: Knock Off|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "recycle",
+   "says": "An item brought back is held again, and may be used again.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|55/100|[from] item: Sitrus Berry",
+      "|-item|p2a: Snorlax|Sitrus Berry|[from] move: Recycle"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "sitrusberry",
+       "item_known": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|75/100|[from] item: Sitrus Berry"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "berry-eaten-again",
+   "says": "A berry eaten a second time (Cud Chew) is not the item held in the meantime.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|55/100|[from] item: Sitrus Berry",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Life Orb|[from] move: Trick",
+      "|-enditem|p1a: Persian|Life Orb|[silent]|[from] move: Trick",
+      "|-activate|p2a: Snorlax|ability: Cud Chew",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|75/100|[from] item: Sitrus Berry"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "cudchew",
+       "own_ability": "cudchew",
+       "item": "lifeorb",
+       "item_known": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "an-item-from-nowhere",
+   "says": "An effect of an item no line gave: it is held, and its origin is unknown.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|56/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trick-item-acts-first",
+   "says": "An item used up the moment it was handed over: its end is printed before the line that hands it over.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Trick|p2a: Snorlax",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|White Herb",
+      "|-clearnegativeboost|p2a: Snorlax|[silent]",
+      "|-item|p2a: Snorlax|White Herb|[from] move: Trick",
+      "|-item|p1a: Persian|Leftovers|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trick-item-shows-first",
+   "says": "An item that shows itself the moment it was handed over is not the own one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Trick|p2a: Snorlax",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Air Balloon",
+      "|-item|p2a: Snorlax|Air Balloon|[from] move: Trick",
+      "|-item|p1a: Persian|Leftovers|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "airballoon",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "stolen-item-acts-first",
+   "says": "A thief used up the item it stole before the line that says so, or its own one of the same name before that: unknown.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Thief|p1a: Persian",
+      "|-damage|p1a: Persian|60/100",
+      "|-enditem|p2a: Snorlax|White Herb",
+      "|-clearnegativeboost|p2a: Snorlax|[silent]",
+      "|-enditem|p1a: Persian|White Herb|[silent]|[from] move: Thief|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|White Herb|[from] move: Thief|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "thief"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "stolen-item-acts-first-of-a-thief-with-nothing",
+   "says": "A thief that is known to hold nothing used up the item it stole.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|move|p2a: Snorlax|Thief|p1a: Persian",
+      "|-damage|p1a: Persian|60/100",
+      "|-enditem|p2a: Snorlax|White Herb",
+      "|-enditem|p1a: Persian|White Herb|[silent]|[from] move: Thief|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|White Herb|[from] move: Thief|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "sitrusberry",
+       "own_moves": [
+        "thief"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "stolen-item-shows-first",
+   "says": "A stolen item that shows itself before the line that says it was stolen is not the own one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Thief|p1a: Persian",
+      "|-damage|p1a: Persian|60/100",
+      "|-item|p2a: Snorlax|Air Balloon",
+      "|-enditem|p1a: Persian|Air Balloon|[silent]|[from] move: Thief|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Air Balloon|[from] move: Thief|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "airballoon",
+       "item_known": true,
+       "own_moves": [
+        "thief"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "stolen-after-the-same-item-ended",
+   "says": "An own item that ended in an earlier move says nothing of the one of the same name stolen now.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Screech|p2a: Snorlax",
+      "|-unboost|p2a: Snorlax|def|2",
+      "|-enditem|p2a: Snorlax|White Herb",
+      "|move|p2a: Snorlax|Thief|p1b: Clefable",
+      "|-damage|p1b: Clefable|60/100",
+      "|-enditem|p1b: Clefable|White Herb|[silent]|[from] move: Thief|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|White Herb|[from] move: Thief|[of] p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "whiteherb",
+       "item_known": true,
+       "own_item": "whiteherb",
+       "own_moves": [
+        "thief"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "symbiosis-item-acts-first",
+   "says": "Symbiosis: the item handed on was used up before the line that hands it on.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Bite|p2a: Snorlax",
+      "|-damage|p2a: Snorlax|40/100",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|65/100|[from] item: Sitrus Berry",
+      "|-enditem|p2a: Snorlax|Electric Seed",
+      "|-boost|p2a: Snorlax|def|1|[from] item: Electric Seed",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Electric Seed|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "ability": "symbiosis",
+       "own_ability": "symbiosis",
+       "own_item": "electricseed"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "symbiosis-item-shows-first",
+   "says": "Symbiosis: the item handed on shows itself before the line that hands it on.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Bite|p2a: Snorlax",
+      "|-damage|p2a: Snorlax|40/100",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-item|p2a: Snorlax|Air Balloon",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Air Balloon|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "airballoon",
+       "item_known": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "ability": "symbiosis",
+       "own_ability": "symbiosis",
+       "own_item": "airballoon"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "stolen-and-taken-back",
+   "says": "Our Thief takes a foe's item and its Pickpocket takes it straight back: it holds its own item.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Thief|p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|Choice Scarf|[silent]|[from] move: Thief|[of] p1a: Persian",
+      "|-item|p1a: Persian|Choice Scarf|[from] move: Thief|[of] p2a: Snorlax",
+      "|-enditem|p1a: Persian|Choice Scarf|[silent]|[from] ability: Pickpocket|[of] p1a: Persian",
+      "|-item|p2a: Snorlax|Choice Scarf|[from] ability: Pickpocket|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "choicescarf",
+       "item_known": true,
+       "own_item": "choicescarf",
+       "ability": "pickpocket",
+       "own_ability": "pickpocket"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "taken-by-pickpocket-and-back",
+   "says": "Our Pickpocket takes a foe's item, which its Magician takes back.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Low Kick|p1a: Persian",
+      "|-enditem|p2a: Snorlax|Life Orb|[silent]|[from] ability: Pickpocket|[of] p2a: Snorlax",
+      "|-item|p1a: Persian|Life Orb|[from] ability: Pickpocket|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Life Orb|[from] ability: Magician|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "lifeorb",
+       "item_known": true,
+       "own_item": "lifeorb",
+       "ability": "magician",
+       "own_ability": "magician",
+       "own_moves": [
+        "lowkick"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "effect-after-symbiosis",
+   "says": "A used item shows its effect after the partner's Symbiosis has handed over another one: that one is held.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Attract|p2a: Snorlax",
+      "|-start|p2a: Snorlax|Attract",
+      "|-enditem|p2a: Snorlax|Mental Herb",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Focus Sash|[of] p2a: Snorlax",
+      "|-end|p2a: Snorlax|move: Attract|[from] item: Mental Herb"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "focussash",
+       "item_known": true,
+       "own_item": "mentalherb"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "focussash",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "weakened-after-symbiosis",
+   "says": "A resist berry's second line comes after Symbiosis has handed over the same berry: that one is still held.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Sludge Bomb|p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|Kebia Berry|[eat]",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Kebia Berry|[of] p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|Kebia Berry|[weaken]"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "kebiaberry",
+       "item_known": true,
+       "own_item": "kebiaberry"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "kebiaberry",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "stolen-item-used-and-replaced",
+   "says": "A foe's Pickpocket takes our item, uses it at once and gets another one from its partner before the lines of the theft: it holds the partner's, and its own is not known.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Thief|p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|White Herb",
+      "|-clearnegativeboost|p2a: Snorlax|[silent]",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Weakness Policy|[of] p2a: Snorlax",
+      "|-enditem|p1a: Persian|White Herb|[silent]|[from] ability: Pickpocket|[of] p1a: Persian",
+      "|-item|p2a: Snorlax|White Herb|[from] ability: Pickpocket|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "weaknesspolicy",
+       "item_known": true,
+       "ability": "pickpocket",
+       "own_ability": "pickpocket"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "weaknesspolicy",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "stolen-item-used-and-replaced-by-a-foe-with-nothing",
+   "says": "The same after its own item was knocked off.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Knock Off|p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|Leftovers|[from] move: Knock Off|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|move|p1a: Persian|Thief|p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|White Herb",
+      "|-clearnegativeboost|p2a: Snorlax|[silent]",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Weakness Policy|[of] p2a: Snorlax",
+      "|-enditem|p1a: Persian|White Herb|[silent]|[from] ability: Pickpocket|[of] p1a: Persian",
+      "|-item|p2a: Snorlax|White Herb|[from] ability: Pickpocket|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "weaknesspolicy",
+       "item_known": true,
+       "own_item": "leftovers",
+       "ability": "pickpocket",
+       "own_ability": "pickpocket"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "weaknesspolicy",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "symbiosis-to-itself",
+   "says": "A Pokemon that has Symbiosis itself hands the item it has just got to itself: it is still held, also after the late effect of the one it used.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Attract|p2a: Snorlax",
+      "|-start|p2a: Snorlax|Attract",
+      "|-enditem|p2a: Snorlax|Mental Herb",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Focus Sash|[of] p2a: Snorlax",
+      "|-activate|p2a: Snorlax|ability: Symbiosis|Focus Sash|[of] p2a: Snorlax",
+      "|-end|p2a: Snorlax|move: Attract|[from] item: Mental Herb"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "focussash",
+       "item_known": true,
+       "own_item": "mentalherb",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "focussash",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trick-item-used-and-replaced",
+   "says": "The item got by Trick is used at once and the partner hands over another one before the line of the swap: the partner's is held.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Trick|p2a: Snorlax",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-enditem|p2a: Snorlax|White Herb",
+      "|-clearnegativeboost|p2a: Snorlax|[silent]",
+      "|-activate|p2b: Slowbro|ability: Symbiosis|Focus Sash|[of] p2a: Snorlax",
+      "|-activate|p2a: Snorlax|ability: Symbiosis|Focus Sash|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|White Herb|[from] move: Trick",
+      "|-item|p1a: Persian|Leftovers|[from] move: Trick"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "focussash",
+       "item_known": true,
+       "own_item": "leftovers",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "focussash",
+       "ability": "symbiosis",
+       "own_ability": "symbiosis"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fling-effect-before-the-end",
+   "says": "The effect of a thrown item is printed before the item ends: it says nothing of what the target holds.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Fling|p2a: Snorlax",
+      "|-damage|p2a: Snorlax|90/100",
+      "|-activate|p2a: Snorlax|item: Leppa Berry|Crunch|[consumed]",
+      "|-enditem|p1a: Persian|Leppa Berry|[from] move: Fling"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-heal|p2a: Snorlax|96/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "thrown-berry-eaten-again",
+   "says": "Cud Chew eats a thrown berry again: the own item is not touched.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Fling|p2a: Snorlax",
+      "|-heal|p2a: Snorlax|100/100|[from] item: Sitrus Berry|[of] p1a: Persian",
+      "|-enditem|p1a: Persian|Sitrus Berry|[from] move: Fling",
+      "|turn|2",
+      "|-activate|p2a: Snorlax|ability: Cud Chew",
+      "|-enditem|p2a: Snorlax|Sitrus Berry|[eat]",
+      "|-heal|p2a: Snorlax|100/100|[from] item: Sitrus Berry"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "cudchew",
+       "own_ability": "cudchew"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-shown",
+   "says": "An ability that shows itself is in force and the own one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Intimidate|boost"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "intimidate",
+       "own_ability": "intimidate"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-block",
+   "says": "An ability named by this line: the holder is the one [of] names.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-block|p1a: Persian|ability: Aroma Veil|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "aromaveil",
+       "own_ability": "aromaveil"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-fail",
+   "says": "An ability named by this line: a drop refused.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-fail|p2a: Snorlax|unboost|atk|[from] ability: Oblivious|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "oblivious",
+       "own_ability": "oblivious"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-typechange",
+   "says": "An ability named by this line: a type changed.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-start|p2a: Snorlax|typechange|Water|[from] ability: Protean"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "protean",
+       "own_ability": "protean"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-terrain",
+   "says": "An ability named by this line: a terrain set.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-fieldstart|move: Grassy Terrain|[from] ability: Grassy Surge|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "grassysurge",
+       "own_ability": "grassysurge"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-weather",
+   "says": "An ability named by this line: a weather set.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-weather|RainDance|[from] ability: Drizzle|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "drizzle",
+       "own_ability": "drizzle"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-activate",
+   "says": "An ability named by this line: the holder is the first one named.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p2a: Snorlax|ability: Forewarn|Crunch|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "forewarn",
+       "own_ability": "forewarn"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-cant",
+   "says": "An ability named by this line: the holder is the first one named.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|cant|p2a: Snorlax|ability: Armor Tail|Fake Out|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "armortail",
+       "own_ability": "armortail"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-contact",
+   "says": "An ability named by this line: the holder is the one [of] names.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-damage|p1a: Persian|88/100|[from] ability: Rough Skin|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "roughskin",
+       "own_ability": "roughskin"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-by-immune",
+   "says": "An ability named by this line: an immunity.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-immune|p2a: Snorlax|[from] ability: Levitate"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "levitate",
+       "own_ability": "levitate"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-of-a-healing",
+   "says": "The [of] Pokemon of a healing may be either of the two: nothing is taken from it.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-heal|p2a: Snorlax|100/100|[from] ability: Hospitality|[of] p2b: Slowbro"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ability-that-ends",
+   "says": "The end of an effect does not show an ability.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-end|p2a: Snorlax|ability: Flash Fire|[silent]"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mummy",
+   "says": "Mummy hands itself over; the line names the ability it replaces.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Cofagrigus|Cofagrigus, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p1a: Cofagrigus|ability: Mummy|p2a: Snorlax|[ability] Thick Fat"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "mummy",
+       "own_ability": "thickfat",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mummy-of-the-partner",
+   "says": "The holder of Mummy shows its own ability.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p2b: Slowbro|ability: Mummy|p2a: Snorlax|[ability] Thick Fat"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "mummy",
+       "own_ability": "thickfat",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability": "mummy",
+       "own_ability": "mummy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "replaced-ability-acts-last",
+   "says": "Mummy replaces an ability whose effect is shown after it in the same move; the one in force stays Mummy.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Cofagrigus|Cofagrigus, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Sneasler|Sneasler, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Sneasler|Dire Claw|p1a: Cofagrigus",
+      "|-damage|p1a: Cofagrigus|52/100",
+      "|-activate|p1a: Cofagrigus|ability: Mummy|p2a: Sneasler|[ability] Poison Touch",
+      "|-status|p1a: Cofagrigus|psn|[from] ability: Poison Touch|[of] p2a: Sneasler"
+     ],
+     "foes": [
+      {
+       "name": "Sneasler",
+       "position": "a",
+       "ability": "mummy",
+       "own_ability": "poisontouch",
+       "ability_borrowed": true,
+       "own_moves": [
+        "direclaw"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "unknown-replaced-ability-acts-last",
+   "says": "Two foes exchange abilities by contact and the line names neither: an ability shown later in the same move may be the one given up, so the one in force stays unknown.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Body Slam|p2b: Slowbro",
+      "|-activate|p2a: Snorlax|Skill Swap|||[of] p2b: Slowbro",
+      "|-status|p2b: Slowbro|psn|[from] ability: Poison Touch|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability_borrowed": true,
+       "own_moves": [
+        "bodyslam"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability_borrowed": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "borrowed-shows-itself",
+   "says": "A borrowed ability that acts is still not the own one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p1a: Persian|Skill Swap|Thick Fat|Intimidate|[of] p2a: Snorlax",
+      "|-ability|p2a: Snorlax|Intimidate|boost"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "intimidate",
+       "own_ability": "thickfat",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "skill-swap-by-the-foe",
+   "says": "Skill Swap names what each of the two gets.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p2a: Snorlax|Skill Swap|Limber|Thick Fat|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "limber",
+       "own_ability": "thickfat",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "skill-swap-between-foes-unknown",
+   "says": "Between the two opposing Pokemon the line names no ability. What one of them shows in the same action does not settle which it has; a later line does.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p2a: Snorlax|Skill Swap|||[of] p2b: Slowbro"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability_borrowed": true
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-ability|p2a: Snorlax|Intimidate|boost"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability_borrowed": true
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|upkeep",
+      "|turn|2",
+      "|-ability|p2a: Snorlax|Intimidate|boost"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "intimidate",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability_borrowed": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "skill-swap-between-foes-known",
+   "says": "What was known of one is now in force on the other.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Intimidate|boost",
+      "|-activate|p2a: Snorlax|Skill Swap|||[of] p2b: Slowbro"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_ability": "intimidate",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability": "intimidate",
+       "ability_borrowed": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "borrowed-ends-on-the-bench",
+   "says": "A borrowed ability ends when the Pokemon leaves the field.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Insomnia|Thick Fat|[from] move: Worry Seed"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "insomnia",
+       "own_ability": "thickfat",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "ability": "thickfat",
+       "own_ability": "thickfat"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic",
+       "position": "a"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "thickfat",
+       "own_ability": "thickfat"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trace",
+   "says": "Trace shows the copied ability of its target and its own.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Limber|Trace|[from] ability: Trace|[of] p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "limber",
+       "own_ability": "trace",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-ability|p1a: Persian|Oblivious|Limber|[from] move: Role Play|[of] p2b: Slowbro"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "limber",
+       "own_ability": "trace",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability": "oblivious",
+       "own_ability": "oblivious"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trace-of-a-borrowed-ability",
+   "says": "What Trace copies from a foe with a borrowed ability is not that foe's own.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Insomnia|Thick Fat|[from] move: Worry Seed",
+      "|-ability|p1a: Persian|Insomnia|Trace|[from] ability: Trace|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "insomnia",
+       "own_ability": "thickfat",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "entrainment-by-the-foe",
+   "says": "The user of Entrainment has the ability it gives.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p1a: Persian|Healer|Limber|[from] move: Entrainment|[of] p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "healer",
+       "own_ability": "healer"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "doodle",
+   "says": "A line without [of] says nothing of the Pokemon the ability came from.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Limber|Thick Fat|[from] move: Doodle",
+      "|-ability|p2b: Slowbro|Limber|Oblivious|[from] move: Doodle"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "limber",
+       "own_ability": "thickfat",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability": "limber",
+       "own_ability": "oblivious",
+       "ability_borrowed": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "transform",
+   "says": "The ability of a copy of our Pokemon is unknown until it shows itself; the own one is back on the bench.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Ditto|Ditto, L50|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-transform|p2a: Ditto|p1a: Persian|[from] ability: Imposter"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "position": "a",
+       "own_ability": "imposter",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-ability|p2a: Ditto|Intimidate|boost"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "position": "a",
+       "ability": "intimidate",
+       "own_ability": "imposter",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "ability": "imposter",
+       "own_ability": "imposter"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic",
+       "position": "a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "transform-into-the-partner",
+   "says": "The copy of an opposing Pokemon has its ability, as far as that is known.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Ditto|Ditto, L50|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2b: Slowbro|Oblivious",
+      "|-transform|p2a: Ditto|p2b: Slowbro|[from] move: Transform"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "position": "a",
+       "ability": "oblivious",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "ability": "oblivious",
+       "own_ability": "oblivious"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-used",
+   "says": "A move the Pokemon chose is one of its set, named once.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Body Slam|p1a: Persian",
+      "|move|p2b: Slowbro|Protect||[still]",
+      "|move|p2a: Snorlax|Body Slam|p1b: Clefable",
+      "|move|p2a: Snorlax|Crunch|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "bodyslam",
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "own_moves": [
+        "protect"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-called",
+   "says": "A move another effect called says nothing of the set; the one that called it does.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Sleep Talk|p2a: Snorlax",
+      "|move|p2a: Snorlax|Crunch|p1a: Persian|[from] move: Sleep Talk",
+      "|move|p2b: Slowbro|Copycat|p2b: Slowbro",
+      "|move|p2b: Slowbro|Fake Out|p1a: Persian|[from] move: Copycat"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "sleeptalk"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b",
+       "own_moves": [
+        "copycat"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "called-charge-forbidden",
+   "says": "A called charge that a choice item forbids in its second turn names no caller there: it is not an own move.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|move|p2a: Snorlax|Dig||[from] move: Copycat|[still]",
+      "|-prepare|p2a: Snorlax|Dig",
+      "|upkeep",
+      "|turn|2",
+      "|move|p2a: Snorlax|Dig||[still]",
+      "|-fail|p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "copycat"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "called-rampage-forbidden",
+   "says": "The same with a move that goes on without a charge, over two turns.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|move|p2a: Snorlax|Uproar|p1a: Persian|[from] move: Copycat",
+      "|-start|p2a: Snorlax|Uproar",
+      "|upkeep",
+      "|turn|2",
+      "|move|p2a: Snorlax|Uproar||[still]",
+      "|-fail|p2a: Snorlax",
+      "|upkeep",
+      "|turn|3",
+      "|move|p2a: Snorlax|Uproar||[still]",
+      "|-fail|p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "copycat"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "called-charge-after-another-called-move",
+   "says": "Magic Bounce calls another move between the called charge and its forbidden second turn: the charge is still no own move.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|move|p2a: Snorlax|Meteor Beam||[from] move: Copycat|[still]",
+      "|-prepare|p2a: Snorlax|Meteor Beam",
+      "|move|p1a: Persian|Screech|p2a: Snorlax",
+      "|move|p2a: Snorlax|Screech|p1a: Persian|[from] ability: Magic Bounce",
+      "|upkeep",
+      "|turn|2",
+      "|move|p2a: Snorlax|Meteor Beam||[still]",
+      "|-fail|p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "magicbounce",
+       "own_ability": "magicbounce",
+       "own_moves": [
+        "copycat"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "own-charge",
+   "says": "A chosen charge is an own move.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Dig||[still]",
+      "|-prepare|p2a: Snorlax|Dig",
+      "|upkeep",
+      "|turn|2",
+      "|move|p2a: Snorlax|Dig|p1a: Persian|[from] lockedmove"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "dig"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "called-then-chosen",
+   "says": "A move with an animation that names no caller is chosen, also right after the same one was called.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|move|p2a: Snorlax|Tackle|p1a: Persian|[from] move: Copycat",
+      "|upkeep",
+      "|turn|2",
+      "|move|p2a: Snorlax|Tackle|p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "copycat",
+        "tackle"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "called-charge-interrupted-then-another",
+   "says": "After another chosen move the called one no longer goes on.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|move|p2a: Snorlax|Dig||[from] move: Copycat|[still]",
+      "|-prepare|p2a: Snorlax|Dig",
+      "|upkeep",
+      "|turn|2",
+      "|cant|p2a: Snorlax|flinch",
+      "|upkeep",
+      "|turn|3",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|-fail|p2a: Snorlax",
+      "|upkeep",
+      "|turn|4",
+      "|move|p2a: Snorlax|Dig||[still]",
+      "|-prepare|p2a: Snorlax|Dig"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "copycat",
+        "dig"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "called-charge-then-left",
+   "says": "A called move ends when the Pokemon leaves the field.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
+      "|move|p2a: Snorlax|Dig||[from] move: Copycat|[still]",
+      "|-prepare|p2a: Snorlax|Dig",
+      "|upkeep",
+      "|turn|2",
+      "|drag|p2a: Milotic|Milotic, L50, F|100/100",
+      "|upkeep",
+      "|turn|3",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|upkeep",
+      "|turn|4",
+      "|move|p2a: Snorlax|Dig||[still]",
+      "|-prepare|p2a: Snorlax|Dig"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "copycat",
+        "dig"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "struggle",
+   "says": "Struggle is no move of a set.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Struggle|p1a: Persian",
+      "|-activate|p2a: Snorlax|move: Struggle"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-of-the-copied-one",
+   "says": "After Transform the moves are the copied Pokemon's, also Transform itself, and stay so when it faints.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Ditto|Ditto, L50|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-transform|p2a: Ditto|p1a: Persian|[from] ability: Imposter",
+      "|move|p2a: Ditto|Transform|p1b: Clefable",
+      "|move|p2a: Ditto|Night Slash|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "position": "a",
+       "ability_borrowed": true,
+       "own_ability": "imposter"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|faint|p2a: Ditto"
+     ],
+     "foes": [
+      {
+       "name": "Ditto",
+       "position": "a",
+       "ability_borrowed": true,
+       "own_ability": "imposter"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-after-a-copy-ends",
+   "says": "The own moves are those used before the copy and after the Pokemon has left the field.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Transform|p1a: Persian",
+      "|-transform|p2a: Snorlax|p1a: Persian",
+      "|move|p2a: Snorlax|Night Slash|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability_borrowed": true,
+       "own_moves": [
+        "transform"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "own_moves": [
+        "transform"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic",
+       "position": "a"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|move|p2a: Snorlax|Crunch|p1b: Clefable"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "transform",
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "moves-of-a-disguised-one",
+   "says": "What the disguised Pokemon used goes to the real one; the one shown keeps what it had used itself.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p2a: Snorlax|Crunch|p1a: Persian",
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|move|p2a: Snorlax|Night Daze|p1a: Persian"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "own_moves": [
+        "crunch",
+        "nightdaze"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|replace|p2a: Zoroark|Zoroark, L50, M"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "own_moves": [
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "own_moves": [
+        "nightdaze"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mega",
+   "says": "The form's ability is in force, the one shown before is still the set's.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Gengar|Gengar, L50, F|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-activate|p2a: Gengar|ability: Cursed Body",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, F",
+      "|-mega|p2a: Gengar|Gengar|Gengarite"
+     ],
+     "foes": [
+      {
+       "name": "Gengar",
+       "position": "a",
+       "own_ability": "cursedbody",
+       "ability": "shadowtag",
+       "item": "gengarite",
+       "item_known": true,
+       "own_item": "gengarite"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Gengar",
+       "own_ability": "cursedbody",
+       "ability": "shadowtag",
+       "item": "gengarite",
+       "item_known": true,
+       "own_item": "gengarite"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic",
+       "position": "a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mega-ends-a-borrowed-ability",
+   "says": "A Mega Evolution puts its own ability in place of a borrowed one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Gengar|Gengar, L50, F|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Gengar|Insomnia|Cursed Body|[from] move: Worry Seed",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, F",
+      "|-mega|p2a: Gengar|Gengar|Gengarite"
+     ],
+     "foes": [
+      {
+       "name": "Gengar",
+       "position": "a",
+       "own_ability": "cursedbody",
+       "ability": "shadowtag",
+       "item": "gengarite",
+       "item_known": true,
+       "own_item": "gengarite"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mega-then-borrowed",
+   "says": "What a line says is replaced after a Mega Evolution is the form's ability, not the set's; the form's is back after the bench.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Gengar|Gengar, L50, F|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|detailschange|p2a: Gengar|Gengar-Mega, L50, F",
+      "|-mega|p2a: Gengar|Gengar|Gengarite",
+      "|-activate|p1a: Persian|ability: Mummy|p2a: Gengar|[ability] Shadow Tag"
+     ],
+     "foes": [
+      {
+       "name": "Gengar",
+       "position": "a",
+       "ability": "mummy",
+       "item": "gengarite",
+       "item_known": true,
+       "own_item": "gengarite",
+       "ability_borrowed": true
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Gengar",
+       "ability": "shadowtag",
+       "item": "gengarite",
+       "item_known": true,
+       "own_item": "gengarite"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic",
+       "position": "a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "mega-of-an-unlisted-form",
+   "says": "A Mega form without a known ability: unknown until it shows itself.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Gengar|Gengar, L50, F|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|detailschange|p2a: Gengar|Gengar-Mega-Q, L50, F",
+      "|-mega|p2a: Gengar|Gengar|Gengarite"
+     ],
+     "foes": [
+      {
+       "name": "Gengar",
+       "position": "a",
+       "ability": null,
+       "item": "gengarite",
+       "item_known": true,
+       "own_item": "gengarite"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|-ability|p2a: Gengar|Pressure"
+     ],
+     "foes": [
+      {
+       "name": "Gengar",
+       "position": "a",
+       "ability": "pressure",
+       "item": "gengarite",
+       "item_known": true,
+       "own_item": "gengarite"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "illusion",
+   "says": "What the lines said of the disguise belongs to the Pokemon that wore it; the one shown is as it was before.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-heal|p2a: Snorlax|100/100|[from] item: Leftovers",
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|-enditem|p2a: Snorlax|Focus Sash",
+      "|-damage|p2a: Snorlax|1/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|replace|p2a: Zoroark|Zoroark, L50, M",
+      "|-end|p2a: Zoroark|Illusion"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "focussash"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "illusion-ended-by-worry-seed",
+   "says": "The disguise ends before the line that hands the ability over.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|replace|p2a: Zoroark|Zoroark, L50, M",
+      "|-end|p2a: Zoroark|Illusion",
+      "|-ability|p2a: Zoroark|Insomnia|Illusion|[from] move: Worry Seed"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "insomnia",
+       "own_ability": "illusion",
+       "ability_borrowed": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "illusion-twin",
+   "says": "Two of one name on the field: the second has an entry of its own.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Thick Fat",
+      "|switch|p2b: Snorlax|Snorlax, L50, M|100/100",
+      "|-heal|p2b: Snorlax|100/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "thickfat",
+       "own_ability": "thickfat"
+      },
+      {
+       "name": "Slowbro"
+      },
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "phantom": true,
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|replace|p2b: Zoroark|Zoroark, L50, M"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "thickfat",
+       "own_ability": "thickfat"
+      },
+      {
+       "name": "Slowbro"
+      },
+      {
+       "name": "Zoroark",
+       "position": "b",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "illusion-fainted",
+   "says": "A fainted Pokemon that enters again was an Illusion user: its name starts over.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-heal|p2a: Snorlax|100/100|[from] item: Leftovers",
+      "|-damage|p2a: Snorlax|0 fnt",
+      "|faint|p2a: Snorlax"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    },
+    {
+     "lines": [
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "revived",
+   "says": "A revived Pokemon is the same one.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Insomnia|Thick Fat|[from] move: Worry Seed",
+      "|-damage|p2a: Snorlax|0 fnt",
+      "|faint|p2a: Snorlax",
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100",
+      "|-heal|p2: Snorlax|50/100|[from] move: Revival Blessing",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|50/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "a",
+       "ability": "thickfat",
+       "own_ability": "thickfat"
+      },
+      {
+       "name": "Slowbro",
+       "position": "b"
+      },
+      {
+       "name": "Milotic"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ally-switch",
+   "says": "Two Pokemon that change places keep what is theirs.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Thick Fat",
+      "|swap|p2a: Snorlax|1|[from] move: Ally Switch",
+      "|-ability|p2a: Slowbro|Oblivious"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "ability": "thickfat",
+       "own_ability": "thickfat"
+      },
+      {
+       "name": "Slowbro",
+       "position": "a",
+       "ability": "oblivious",
+       "own_ability": "oblivious"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "seen-by-the-other-player",
+   "says": "The same lines from the other seat: only the side across is followed.",
+   "player": "p2",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-ability|p2a: Snorlax|Thick Fat",
+      "|-heal|p1a: Persian|56/100|[from] item: Leftovers"
+     ],
+     "foes": [
+      {
+       "name": "Persian",
+       "position": "a",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers"
+      },
+      {
+       "name": "Clefable",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
