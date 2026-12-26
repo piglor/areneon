@@ -76,6 +76,7 @@ Under `results/<run_key>/`, every object written once:
   shows.
 - `stops/000003.json`: the first record with a stop, a second time. When both were read back, the push says so in
   `<run-dir>.push/stop-stored.json`.
+- `stops/<sha256>.json`: the file of an accepted stop that holds the output of a check made by hand.
 - `evaluations/progress-000000.json`: the results of the run's evaluations, see below.
 - `claims/000002.json`: which machine goes on with the run, see "Two machines".
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
@@ -178,7 +179,9 @@ names the one that is in the way. Beside it, `<out>.pull/` holds
 the provenance export and `receipt.json`, which names every object that was checked.
 
 `<out>.watch/` holds what the watchdog knew: the hours used so far go on, and a run that was stopped is refused here as
-well until the stop is accepted (`docs/run-watchdog.md`). When those records are missing, or do not hold together, the
+well until the stop is accepted (`docs/run-watchdog.md`). The accepted stops come back with their causes, and with the output of
+a check made by hand if its stored file still has the right hash; otherwise without it, and `scripts.sheet_experiment report`
+then asks for that check again: make it by hand once more (`docs/checkpoint-health.md`), and the report reads its file. When those records are missing, or do not hold together, the
 pull is refused (`watch_missing`, `watch_invalid`).
 
 | Option | Meaning |
