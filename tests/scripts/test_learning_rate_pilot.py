@@ -111,7 +111,7 @@ def test_the_loop_is_started_as_a_run_of_the_experiment(stage: lp.Stage) -> None
     words = " ".join(step.argv)
     assert "--unaudited-experiment" not in words
     assert "--native-wave" in words
-    assert f"--native-profile {stage.root / st.NATIVE_PROFILE}" in words
+    assert f"--native-profile {stage.root / lp.PROFILES['L4']}" in words
     assert "--learner-micro-batch 64" in words, "the speed test's own number"
     larger = replace(stage, micro_batch=256)
     assert "--learner-micro-batch 256" in " ".join(lp.loop_step(larger, STEADY).argv)
@@ -125,7 +125,7 @@ def test_the_loop_is_started_as_a_run_of_the_experiment(stage: lp.Stage) -> None
 def test_each_gpu_has_settings_made_for_it_and_no_other_gpu_is_taken() -> None:
     names = {"L4": "NVIDIA L4, 23034", "A100": "NVIDIA A100-SXM4-40GB, 40960"}
     assert lp.PROFILES.keys() == names.keys()
-    assert lp.PROFILES["L4"] == st.NATIVE_PROFILE
+    assert lp.PROFILES["L4"] == "config/native-play/colab-l4-v3.json"  # the pilot's runs
     for gpu, path in lp.PROFILES.items():
         profile = st.read_json(ROOT / path)
         assert parse_profile(profile).name == Path(path).stem
