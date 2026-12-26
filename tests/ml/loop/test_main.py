@@ -688,6 +688,21 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     assert [native.check_processes for native in made] == [1, 3]
 
 
+def test_the_early_start_check_is_for_a_service_that_lives_for_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    wave = ("--backend-ledger", str(ledger), "--native-wave", "--early-start-check")
+    workers = ("--native-workers", "2")
+    for number, more in enumerate(
+        [(), (*workers, "--per-generation-process"), (*workers, "--native-units", "2")]
+    ):
+        assert main(run(config, tmp_path / f"no{number}", 1, *wave, *more)) != 0
+        assert "--early-start-check is for a run with one play unit" in capsys.readouterr().err
+    assert built == []
+
+
 def test_a_native_wave_run_refused_by_the_predicate_never_builds_a_player(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

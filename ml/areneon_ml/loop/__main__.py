@@ -323,6 +323,13 @@ def _add_run(commands: Any) -> None:
         "(operational; both must still pass before anything trains; not measured yet)",
     )
     run.add_argument(
+        "--early-start-check",
+        action="store_true",
+        help="with --native-workers: let the inference service load and check the next pair while "
+        "the generation that made it is written and committed, not after (operational; no game "
+        "starts before the commit and a passed check; not measured yet)",
+    )
+    run.add_argument(
         "--check-processes",
         type=int,
         default=1,
@@ -1270,7 +1277,14 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
 
 
 def _check_units(args: argparse.Namespace) -> None:
-    """Refuses a number of play units this run cannot have."""
+    """Refuses a number of play units this run cannot have, and what needs a single one."""
+    if args.early_start_check and (
+        args.native_workers is None or args.per_generation_process or args.native_units > 1
+    ):
+        raise ConfigRefusedError(
+            "--early-start-check is for a run with one play unit whose inference service lives "
+            "for the run (--native-workers, without --per-generation-process)"
+        )
     if not 1 <= args.native_units <= MAX_UNITS:
         raise ConfigRefusedError(f"--native-units is a whole number from 1 to {MAX_UNITS}")
     if args.native_units > 1 and args.parallel_checks:
@@ -1376,6 +1390,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
     for flag, given in (
         ("--profile", args.profile),
         ("--early-load-workers", args.early_load_workers),
+        ("--early-start-check", args.early_start_check),
         ("--learner-shared-parts", args.learner_shared_parts),
         ("--switch-learner-path", args.switch_learner_path),
         ("--keep-records", args.keep_records),
@@ -1532,7 +1547,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     _learner_path(loop, args)
     loop.keep_records = args.keep_records
     loop.profile = args.profile
-    loop.native = native
+    loop.native, loop.early_start_check = native, args.early_start_check
     result = loop.run(args.generations)
     return result.as_dict(loop.frozen)
 
