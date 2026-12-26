@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{ part: closed, seed: reader-gap-1 }, { part: open, seed: held-facts-2 }]
+        include: [{ part: open, seed: held-facts-2 }, { part: closed, seed: held-facts-3 }, { part: open, seed: held-facts-4 }]
     env:
       DATASET_TAG: dataset-train-md-v1-4424e6a854a5
       DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
