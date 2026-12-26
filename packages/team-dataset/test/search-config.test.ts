@@ -12,10 +12,10 @@ describe("the search configs and the belief they name", () => {
   const vocabulary = goldenTeamVocabulary();
   const manifest = resolveFormat(engine, FORMAT, loadRulesSnapshot(engine.commit)).manifest;
 
-  it("rerank-1.v2 names the belief identity of the closed-sheet belief the search samples worlds from", () => {
+  it("rerank-1.v3 names the belief identity of the closed-sheet belief the search samples worlds from", () => {
     const port = createSearchWorlds({ engine, vocabulary, reader_sha256: readerSha256(), manifest, arm: "generator-matched" });
     expect(loadSearchConfig(FORMAT).belief_identity_hash).toBe(port.identity_hash);
-    expect(loadSearchConfig(FORMAT, "rerank-1-label.v2.a2eddd7d").belief_identity_hash).toBe(port.identity_hash);
+    expect(loadSearchConfig(FORMAT, "rerank-1-label.v3.a2eddd7d").belief_identity_hash).toBe(port.identity_hash);
   });
 
   it("rerank-1.v1 stays as it was: it names the belief of the scripted baseline's own prior as it was made", () => {

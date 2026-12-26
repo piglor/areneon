@@ -29,7 +29,7 @@
 // derivation of the search stream, as the sampler's `u`. Nothing searched is stored: the actor returns a choice string and the
 // episode writers see no more than they see for any policy.
 
-import { interpretChannel, ownChannel, readerSha256, WORLD_FACTS_FORMAT, type WorldFactsData, worldFactsAtRequests } from "@areneon/public-state";
+import { interpretChannel, ownChannel, readerSha256, setFactsSide, WORLD_FACTS_FORMAT, type WorldFactsData, worldFactsAtRequests } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import { type Candidate, enumerateCandidates } from "./choices.ts";
@@ -186,7 +186,7 @@ export interface SearchSetupInput {
   port: WorldSamplePort;
   facts_data: WorldFactsData;
   data_class: "synthetic" | "private";
-  /** Default: `config/search/rerank-1.v2.a2eddd7d.json`. */
+  /** Default: `config/search/rerank-1.v3.a2eddd7d.json`. */
   config?: SearchConfig;
   damage_config?: DamageAwareConfig;
   mechanics?: MechanicsConfig;
@@ -295,7 +295,7 @@ export function worldRequestOf(factsData: WorldFactsData, player: Player, contex
   const frame = run.frames.at(-1) as (typeof run.frames)[number];
   const request = run.requests[frame.request - 1] as EngineRequest;
   const facts = worldFactsAtRequests({ channel: ownChannel(player, context.channel), data: factsData }).find((r) => r.line === frame.index)?.facts ?? null;
-  return { request, team: context.team, state: frame.state, flags: run.flags.filter((flag) => flag.index <= frame.index), facts };
+  return { request, team: context.team, state: frame.state, believed: setFactsSide(player, context.channel, frame.state.opponent), flags: run.flags.filter((flag) => flag.index <= frame.index), facts };
 }
 
 export type SearchActor = Actor & { report(): SearchReport; decide(input: SearchInput): Promise<SearchDecision>; label(input: LabelInput): Promise<LabelDecision> };

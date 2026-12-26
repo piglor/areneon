@@ -94,7 +94,7 @@ describe("hard constraints from what the reader shows", () => {
     // size 2 -> 1/3 of the other two, size 3 -> 1/2 each, weighted 1/3 and 2/3.
     expect(get(a.moves, "mc")).toEqual(p(1n, 3n));
     expect(a.constraints).toContain("move:mb");
-    const called = belief(input([...base, "|move|p2a: Alp|Mb|[from]Copycat"]));
+    const called = belief(input([...base, "|move|p2a: Alp|Mb|[from] move: Copycat"]));
     expect(text(slot(called, "alpha").moves)).toBe(text(slot(belief(input(base)), "alpha").moves));
   });
 
@@ -123,7 +123,7 @@ describe("hard constraints from what the reader shows", () => {
     const b = belief(input([SWITCH("a", "Alp", "Alpha"), "|-item|p2a: Alp|Unknownium", "|-ability|p2a: Alp|Mystery", "|move|p2a: Alp|Struggle"]));
     expect(text(slot(b, "alpha").items)).toBe(text(slot(base, "alpha").items));
     expect(text(slot(b, "alpha").moves)).toBe(text(slot(base, "alpha").moves));
-    expect(slot(b, "alpha").constraints).toEqual(expect.arrayContaining(["item_skipped:unknownium", "ability_skipped:mystery", "move_skipped:struggle"]));
+    expect(slot(b, "alpha").constraints).toEqual(expect.arrayContaining(["item_skipped:unknownium", "ability_skipped:mystery"]));
   });
 
   it("a Pokemon under Transform shows another's moves, so they add no constraint", () => {
@@ -202,10 +202,10 @@ describe("the Mega test (B1)", () => {
     expect(beta.abilities).toEqual([{ id: "bmega", p: p(1n) }]);
     expect(beta.items).toEqual([{ id: "betite", p: p(1n) }]);
     expect(beta.constraints).toEqual(expect.arrayContaining(["forme:betamega", "mega:betite"]));
-    // An ability shown before the Evolution is still the reader's last ability: it says nothing of the Mega ability.
+    // An ability shown before the Evolution is not in force after it: it says nothing of the Mega ability.
     const earlier = stoneHolder([SWITCH("a", "Bet", "Beta"), "|-ability|p2a: Bet|B2", ...evolve.slice(1)]);
     expect(slot(earlier, "beta").abilities).toEqual([{ id: "bmega", p: p(1n) }]);
-    expect(slot(earlier, "beta").constraints).toContain("ability_ambiguous:b2");
+    expect(slot(earlier, "beta").constraints.filter((one) => one.startsWith("ability"))).toEqual([]);
     // An ability shown after it is the Mega ability.
     const later = stoneHolder([...evolve, "|-ability|p2a: Bet|Bmega"]);
     expect(slot(later, "beta").constraints).toContain("ability:bmega");

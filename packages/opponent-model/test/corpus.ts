@@ -5,7 +5,7 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { type PublicFlag, type PublicState, interpretChannel, toId } from "@areneon/public-state";
+import { type PublicFlag, type PublicState, interpretChannel, type PublicSide, setFactsSide, toId } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { type BeliefInput, belief } from "../src/index.ts";
 import type { DisguiseAssignment, OpponentBelief } from "../src/index.ts";
@@ -64,6 +64,8 @@ export interface Point {
   /** 0-based ordinal among the seat's requests. */
   readonly request: number;
   readonly state: PublicState;
+  /** The opponent's half as the belief reads it. */
+  readonly believed: PublicSide;
   readonly flags: readonly PublicFlag[];
   /** Null while the reader holds an Illusion twin (a phantom entry): the belief refuses there and the roster has no one-to-one truth. */
   readonly truth: Truth | null;
@@ -100,14 +102,14 @@ export function points(game: Game): Point[] {
       if (frame.kind !== "request") continue;
       const roster = frame.state.opponent.roster;
       if (roster.some((m) => m.phantom === true)) {
-        out.push({ game: game.id, seat, request, state: frame.state, flags: run.flags, truth: null });
+        out.push({ game: game.id, seat, request, state: frame.state, believed: setFactsSide(seat, (game.channels[seat] as string[]).slice(0, frame.index + 1), frame.state.opponent), flags: run.flags, truth: null });
         request += 1;
         continue;
       }
       // The preview roster is the real team in order; a state before the previews has no roster to judge.
       const at = positions(roster, team);
       const ordered = at.map((i) => team[i] as Set6);
-      out.push({ game: game.id, seat, request, state: frame.state, flags: run.flags, truth: { team: ordered, brought: new Set(at.flatMap((i, p) => (brought.has(i) ? [p] : []))) } });
+      out.push({ game: game.id, seat, request, state: frame.state, believed: setFactsSide(seat, (game.channels[seat] as string[]).slice(0, frame.index + 1), frame.state.opponent), flags: run.flags, truth: { team: ordered, brought: new Set(at.flatMap((i, p) => (brought.has(i) ? [p] : []))) } });
       request += 1;
     }
   }
@@ -118,7 +120,7 @@ export const hiding = { ...config, identity_hiding_abilities: realVocabulary.ros
 
 /** The belief of a point under `prior`; the real team is not an argument. */
 export function beliefAt(p: Point, prior: UsagePrior, change: Partial<BeliefInput> = {}): OpponentBelief {
-  return belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: p.state.opponent, flags: p.flags, ...change });
+  return belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: p.believed, flags: p.flags, ...change });
 }
 
 export const idsOf = (p: Point): string[] => p.state.opponent.roster.map((m) => m.base_species);
