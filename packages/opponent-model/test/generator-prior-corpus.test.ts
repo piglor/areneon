@@ -66,8 +66,8 @@ const run = () => {
       } catch (e) {
         if (!(e instanceof BeliefError)) throw e;
         const slot = e.slot;
-        const mon = slot === null ? null : p.state.opponent.roster[slot]!;
-        refused.push({ key: `${p.game} ${p.seat} slot ${slot}`, code: e.code, slot, item: mon === null || !mon.item_known || mon.item_received ? null : mon.item, species: mon?.base_species ?? null, gap: slot !== null && holderGap(p.truth?.team[slot]) });
+        const mon = slot === null ? null : p.believed.roster[slot]!;
+        refused.push({ key: `${p.game} ${p.seat} slot ${slot}`, code: e.code, slot, item: mon?.item ?? null, species: mon?.base_species ?? null, gap: slot !== null && holderGap(p.truth?.team[slot]) });
       }
     }
   }
@@ -98,7 +98,19 @@ describe("the committed generator-matched prior on the committed corpora", () =>
     // one more since the prior knows what the validator leaves a stone holder (#1167): b14's Altaria holds its own stone with an ability
     // the validator would not leave it, and shows it
     expect([...new Set(unsupported.filter((r) => r.gap).map((r) => r.key))]).toEqual([]);
-    expect([...new Set(unsupported.map((r) => r.key))]).toEqual(["random/b24 p2 slot 0", "random/b25 p1 slot 5", "random/b25 p1 slot 2"]);
+    expect([...new Set(unsupported.map((r) => r.key))]).toMatchInlineSnapshot(`
+      [
+        "random/b09 p1 slot 1",
+        "random/b09 p2 slot 2",
+        "random/b13 p1 slot 3",
+        "random/b19 p1 slot 1",
+        "random/b22 p2 slot 0",
+        "random/b24 p2 slot 0",
+        "random/b25 p1 slot 5",
+        "random/b25 p1 slot 2",
+      ]
+    `);
+    // (in all but b24 and b25 the stone was shown when it was taken: by a Trick, a theft or Knock Off)
     // the reader's flag is the Illusion twin of random/b27, read from both seats (the whole game after the twin appears: its phantom roster entry stays)
     expect([...new Set(result.refused.filter((r) => r.code === "reader_flagged").map((r) => r.key.split(" slot")[0]))]).toEqual(["random/b27 p1", "random/b27 p2"]);
   });
