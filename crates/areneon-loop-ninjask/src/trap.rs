@@ -15,7 +15,9 @@
 //!   living Pokemon can switch in);
 //! * both foe actives (and the foe's bench) are the candidate: its forme, an ability, the item the forme requires, the
 //!   vocabulary's first move, first nature and adjusted level, no Stat Points;
-//! * a switch-in effect of the start that changed an ability or an item that the request or the candidate declares declines.
+//! * a switch-in effect of the start that changed an ability or an item that the request or the candidate declares declines;
+//! * so does a living own Pokemon in another forme than it was brought in whose ability is not that forme's own (a Mega that
+//!   traced a foe's): the TypeScript check changes the forme in its scenario, which gives the forme's ability back.
 //!
 //! Where the TypeScript check answers and this cannot, the block is not served ([`TrapProbe::unmodelled`]): an own Pokemon this
 //! probe cannot build (a set lacking Stat Points, nature, moves or level, or a name the dex lacks).
@@ -159,6 +161,28 @@ impl<'a> NinjaskTrap<'a> {
         }
         Some((own, down))
     }
+
+    /// Whether a living own Pokemon changed forme and holds another ability than the forme's first: Showdown's `formeChange`,
+    /// which the TypeScript scenario runs, sets that one, so its scenario is not the real state.
+    fn ability_moved(&self, input: &TrapInput) -> bool {
+        input.own.iter().filter(|mon| !mon.fainted).any(|mon| {
+            let Some(shown) = self.dex.species_id(&mon.species) else {
+                return false;
+            };
+            let brought = mon.set.get("species").and_then(Value::as_str);
+            if brought.and_then(|name| self.dex.species_id(name)) == Some(shown) {
+                return false;
+            }
+            let formes_own = self
+                .dex
+                .species(shown)
+                .abilities
+                .iter()
+                .find(|(slot, _)| slot == "0")
+                .and_then(|(_, name)| self.dex.ability_id(name));
+            formes_own != self.dex.ability_id(&mon.ability)
+        })
+    }
 }
 
 /// What a flag of the engine's request is.
@@ -179,6 +203,9 @@ impl TrapProbe for NinjaskTrap<'_> {
 
     fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
         let (own, down) = self.own_side(input)?;
+        if self.ability_moved(input) {
+            return None;
+        }
         let foes = vec![self.foe(candidate)?; own.len()];
         let seat = input.seat;
         let teams: [&[MonSet]; 2] = if seat == 0 {
