@@ -805,13 +805,8 @@ def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
     service = make_service(1)
     try:
         batch_dependent(service)
-        # The test's service has no graph as wide as the widest that the default pool fills.
-        ports = dataclasses.replace(
-            wave_host_ports(),
-            pool_of=lambda *of: [
-                q for q in wave_host.rinv_pool(*of) if q.pending.shape[0] <= WIDTHS[-1]
-            ],
-        )
+        # The test's service has no graph as wide as the widest that the default ports fill.
+        ports = dataclasses.replace(wave_host_ports(), graph_queries_of=None)
         args = service_module.parse_args(
             ["--run-id", "ab", "--workers", "1", "--worker-bin", "x", "--environment-dir", "e",
              "--seeded-config", str(tiny_config(tmp_path / "c.json")), "--rinv-checks", "60",
@@ -1410,6 +1405,27 @@ def test_every_25th_reload_runs_the_full_check(gated: Gated) -> None:
     assert gated.reload(2, 4)["gate"] == "probe"  # the 26th
     assert gated.rinv_runs == [1, 1]
     assert service_module.RELOAD_FULL_EVERY == 25
+
+
+def test_a_full_reload_check_is_given_the_ports_graph_queries(
+    gated: Gated, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[Any] = []
+    real = rinv.run_rinv
+
+    def recorded(*args: Any) -> Any:
+        given.append(args[-1])
+        return real(*args)
+
+    monkeypatch.setattr(rinv, "run_rinv", recorded)
+    started = gated.service._started
+    assert started is not None
+    started.ports.graph_queries_of = lambda *_: queries_of_widths("battle", 32)
+    report = gated.reload(1, 1)
+    assert report["gate"] == "full"
+    assert [[rinv.query_key(q) for q in more] for more in given] == [
+        [rinv.query_key(q) for q in queries_of_widths("battle", 32)]
+    ]
 
 
 def test_the_cross_check_runs_once_for_each_distinct_checkpoint_pair(gated: Gated) -> None:

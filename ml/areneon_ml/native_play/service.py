@@ -359,6 +359,14 @@ class InferenceService:
     def _can_mix(self, graph: tuple[str, int]) -> bool:
         return self.inference.buckets[graph[1]].rows >= rinv.MIN_MIXED_ROWS
 
+    def _graph_queries(self, args: argparse.Namespace, ports: Any) -> list[EncodedQuery]:
+        """The ports' queries for every graph; none for ports that make none."""
+        graph_queries_of = getattr(ports, "graph_queries_of", None)
+        if graph_queries_of is None:
+            return []
+        found: list[EncodedQuery] = graph_queries_of(args, self.networks, self.game)
+        return found
+
     def _full_cross_check(
         self, args: argparse.Namespace, ports: Any, queries: Sequence[EncodedQuery]
     ) -> tuple[bool, int]:
@@ -367,11 +375,8 @@ class InferenceService:
         ports' ``graph_queries_of``, so that no graph serves mixed rows unchecked."""
         if not self.cross_worker_check(queries, CROSS_CHECKS, args.seed):
             return False, CROSS_CHECKS
-        graph_queries_of = getattr(ports, "graph_queries_of", None)
-        if graph_queries_of is None:
-            return True, CROSS_CHECKS
         reached = rinv.by_graph(self.inference, queries)
-        every = rinv.by_graph(self.inference, graph_queries_of(args, self.networks, self.game))
+        every = rinv.by_graph(self.inference, self._graph_queries(args, ports))
         more = [
             graph
             for graph in sorted(every)
@@ -580,8 +585,9 @@ class InferenceService:
         if full:
             with phase(PHASE_PROCESS, "gate_rinv_pool"):
                 pool = ports.pool_of(args, self.networks, self.game)
+                more = self._graph_queries(args, ports)
             with phase(PHASE_PROCESS, "gate_rinv"):
-                result = rinv.run_rinv(self.inference, pool, args.rinv_checks, args.seed)
+                result = rinv.run_rinv(self.inference, pool, args.rinv_checks, args.seed, more)
             report["r_inv"] = {"queries": result.queries, "report_sha256": result.sha256()}
             if not result.passed:
                 finish(False)
@@ -1039,7 +1045,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--battle")
     parser.add_argument("--seeded-config")
     parser.add_argument("--engine-data")
-    parser.add_argument("--rinv-checks", type=int, default=rinv.START_CHECKS)
+    parser.add_argument("--rinv-checks", type=int, default=2_000)
     parser.add_argument("--rinv-views", type=int, default=None)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(

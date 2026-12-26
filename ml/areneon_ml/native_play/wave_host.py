@@ -504,8 +504,9 @@ class Ports:
         Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], list[EncodedQuery]]
         | None
     ) = None
-    """Queries for every (role, bucket) graph: the full check across workers takes the graphs that
-    the ``probe_of`` queries do not reach from them. Without it, it checks those of ``probe_of``."""
+    """Queries for every (role, bucket) graph. R-inv takes the graphs that the ``pool_of`` queries
+    do not reach from them, and the full check across workers those that the ``probe_of`` queries
+    do not reach. Without it, each checks the graphs of its own queries only."""
 
 
 def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], GameData]:
@@ -520,8 +521,7 @@ def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], G
 def rinv_pool(
     args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
 ) -> list[EncodedQuery]:
-    """The committed and fresh queries of both roles, encoded for the networks' own encoders, and
-    ``rinv_graph_queries``, so that the check reaches every graph.
+    """The committed and fresh queries of both roles, encoded for the networks' own encoders.
 
     With ``--rinv-cache`` the encoded pool is kept in that directory under ``pool_key`` of its
     identity, so a later process with the same views, seed, encoders, code and torch reads it
@@ -538,7 +538,7 @@ def rinv_pool(
         pool += corpus.encode_pool(
             encoder, [v for v in views if v["observation"]["kind"] == role], args.seed
         )
-    pool = fitting(pool, nets) + rinv_graph_queries(args, nets, game)
+    pool = fitting(pool, nets)
     if store is not None and key is not None:
         store.store_pool(key, pool)
     return pool
@@ -547,7 +547,8 @@ def rinv_pool(
 def rinv_graph_queries(
     args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
 ) -> list[EncodedQuery]:
-    """``corpus.GRAPH_QUERIES`` queries for every graph of the default buckets."""
+    """``corpus.GRAPH_QUERIES`` queries for every graph of the default buckets: what the start
+    checks take the graphs from that their own queries do not reach."""
     encoders = {role: Encoder(game, net.config.encoder) for role, net in nets.items()}
     return corpus.graph_queries(
         encoders, DEFAULT_CANDIDATE_BUCKETS, corpus.GRAPH_QUERIES, args.seed
@@ -584,11 +585,11 @@ def _pool_identity(
 def rinv_pool_identity(
     args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
 ) -> str:
-    """What ``rinv_pool`` is made from, hashed: the views, what every graph is given, the seed
-    and each role's encoder.
+    """What ``rinv_pool`` and ``rinv_graph_queries`` are made from, hashed: the views, what every
+    graph is given, the seed and each role's encoder.
 
-    The pool is a pure function of these (and of the encoder's code, which the cache key's code
-    digest covers), so equal identities mean equal pools.
+    The queries are a pure function of these (and of the encoder's code, which the cache key's code
+    digest covers), so equal identities mean equal queries.
     """
     return _pool_identity(_rinv_views(args), args.seed, nets, game)
 
@@ -677,7 +678,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         help="the damage-aware seat's configuration (JSON): its admission record and its services",
     )
     parser.add_argument("--regime", choices=["closed", "open"], default="closed")
-    parser.add_argument("--rinv-checks", type=int, default=rinv.START_CHECKS)
+    parser.add_argument("--rinv-checks", type=int, default=2_000)
     parser.add_argument("--rinv-views", type=int, default=None)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
@@ -808,12 +809,16 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
                 event["reason"] = "probe too small"
     with tempfile.TemporaryDirectory() as scratch:
         pool = [] if hit is not None else ports.pool_of(args, nets, game)
+        more: list[EncodedQuery] = []
+        if hit is None and ports.graph_queries_of is not None:
+            more = ports.graph_queries_of(args, nets, game)
         environment = driver.ensure_environment(
             Path(scratch),
             pool,
             args.rinv_checks,
             args.seed,
             cached=None if hit is None else hit.r_inv,
+            graph_queries=more,
         )
     if store is not None and key is not None and hit is None and driver.report is not None:
         store.store(key, environment["r_inv"], driver.report.as_dict())
