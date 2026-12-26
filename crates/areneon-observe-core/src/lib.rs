@@ -23,6 +23,7 @@ pub mod encoder;
 pub mod error;
 pub mod features;
 pub mod fixed;
+pub mod held_facts;
 pub mod history;
 pub mod json;
 pub mod line;
