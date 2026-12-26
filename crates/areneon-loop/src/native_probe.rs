@@ -19,6 +19,7 @@
 
 #![allow(clippy::pedantic)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -26,6 +27,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -139,6 +141,52 @@ pub fn wire_set(paste: &str) -> Result<Value, String> {
         "points": points,
         "level": level,
     }))
+}
+
+/// A paste as the layer and the ledger read it: [`wire_set`]'s object, the key a link registers it under, and its entities' ids.
+struct ReadSet {
+    wire: Value,
+    key: String,
+    species: String,
+    item: String,
+    ability: String,
+}
+
+impl ReadSet {
+    fn of(paste: &str) -> Option<Self> {
+        let wire = wire_set(paste).ok()?;
+        let id = |part: &str| wire[part].as_str().map(to_id);
+        Some(Self {
+            species: id("species")?,
+            item: id("item")?,
+            ability: id("ability")?,
+            key: wire.to_string(),
+            wire,
+        })
+    }
+}
+
+/// The pastes a thread keeps read. A game asks about the same few sets again and again; when the store is full it starts anew.
+const READ_SETS: usize = 4_096;
+
+thread_local! {
+    static READ: RefCell<HashMap<String, Option<Rc<ReadSet>>>> = RefCell::new(HashMap::new());
+}
+
+/// `paste` read, from this thread's store when it was read before; `None` when [`wire_set`] refuses it. Reading is a function of the
+/// paste alone, so the store changes no answer.
+fn read_set(paste: &str) -> Option<Rc<ReadSet>> {
+    READ.with_borrow_mut(|read| {
+        if let Some(set) = read.get(paste) {
+            return set.clone();
+        }
+        if read.len() >= READ_SETS {
+            read.clear();
+        }
+        let set = ReadSet::of(paste).map(Rc::new);
+        read.insert(paste.to_owned(), set.clone());
+        set
+    })
 }
 
 /// The two ids lists of the mechanics config's `ko_blockers`, which the layer needs before the first batch.
@@ -569,9 +617,8 @@ impl NativeProbeProcess {
 
     /// The number of a set, registered with the process when it is new. `Ok(None)` for a set the layer's dex refused.
     fn number(&mut self, paste: &str) -> Result<Option<u64>, String> {
-        let wire = wire_set(paste)?;
-        let key = wire.to_string();
-        if let Some(id) = self.registered.get(&key) {
+        let set = read_set(paste).ok_or("a paste the layer does not read")?;
+        if let Some(id) = self.registered.get(&set.key) {
             return Ok(Some(*id));
         }
         let id = self.registered.len() as u64;
@@ -579,9 +626,9 @@ impl NativeProbeProcess {
             .process
             .as_mut()
             .ok_or("the native probe is not running")?
-            .request(&json!({"op": "sets", "sets": [[id, wire]]}))?;
+            .request(&json!({"op": "sets", "sets": [[id, set.wire]]}))?;
         self.counts.frames += 1;
-        self.registered.insert(key, id);
+        self.registered.insert(set.key.clone(), id);
         if response["failed"]
             .as_array()
             .is_some_and(|failed| !failed.is_empty())
@@ -691,10 +738,10 @@ const N_EXERCISED: u64 = 20;
 #[derive(Debug, Default)]
 pub struct LedgerAdmission {
     admitted: HashSet<String>,
-    /// `kind|entity` for each entity co-exercised with the kind at least five times, always equal.
-    with_kind: HashSet<String>,
-    /// `a|b` of each listed unadmitted pair.
-    blocked: HashSet<String>,
+    /// Kind to each entity co-exercised with it at least five times, always equal.
+    with_kind: HashMap<String, HashSet<String>>,
+    /// The listed unadmitted pairs, `a` to each `b`, in the order the ledger names them.
+    blocked: HashMap<String, HashSet<String>>,
     /// SHA-256 of the file's bytes (a record binds the ledger it was made under by this).
     sha256: String,
     /// The engine's forme table, held stone to species to Mega forme (empty without one: a declared Mega Evolution is then not named).
@@ -745,7 +792,11 @@ impl LedgerAdmission {
                 && pair["admitted"].as_bool() != Some(true)
                 && let (Some(a), Some(b)) = (pair["a"].as_str(), pair["b"].as_str())
             {
-                ledger.blocked.insert(format!("{a}|{b}"));
+                ledger
+                    .blocked
+                    .entry(a.to_string())
+                    .or_default()
+                    .insert(b.to_string());
             }
         }
         let header = header.ok_or("the ledger has no header")?;
@@ -866,7 +917,10 @@ impl LedgerAdmission {
                 && exercised == equal
                 && let Some(name) = kind["kind"].as_str()
             {
-                self.with_kind.insert(format!("{name}|{id}"));
+                self.with_kind
+                    .entry(name.to_string())
+                    .or_default()
+                    .insert(id.to_string());
             }
         }
         Ok(())
@@ -901,36 +955,23 @@ impl LedgerAdmission {
         // because the probe runs only the declared move (damage) or reads the actions' speed and priority (speed order), and a
         // stats answer reads the species forme alone.
         let mut mon = |paste: &str, fighter: Option<&Fighter>| -> Option<()> {
-            let set = wire_set(paste).ok()?;
-            let species = to_id(set["species"].as_str()?);
+            // the set must be one the wire reads in full, as the probe's envelope validates every move
+            let set = read_set(paste)?;
             // the forme the held stone makes of the species, from the engine's own data
             let species = if fighter.is_some_and(|f| f.mega) {
-                forms
-                    .get(&to_id(set["item"].as_str()?))?
-                    .get(&species)?
-                    .clone()
+                forms.get(&set.item)?.get(&set.species)?
             } else {
-                species
+                &set.species
             };
             out.push(format!("species:{species}"));
-            // the set must still be one the wire reads in full, as the probe's envelope validates every move
-            set["moves"]
-                .as_array()?
-                .iter()
-                .all(|name| name.as_str().is_some())
-                .then_some(())?;
             let Some(fighter) = fighter else {
                 return Some(());
             };
             // the ability in force: the set's own is written over when the query declares another
-            let ability = match &fighter.ability {
-                Some(declared) => declared.clone(),
-                None => to_id(set["ability"].as_str()?),
-            };
+            let ability = fighter.ability.as_ref().unwrap_or(&set.ability);
             out.push(format!("ability:{ability}"));
-            let item = to_id(set["item"].as_str()?);
-            if !item.is_empty() {
-                out.push(format!("item:{item}"));
+            if !set.item.is_empty() {
+                out.push(format!("item:{}", set.item));
             }
             if let Some(status) = fighter.status.as_deref() {
                 out.push(format!("status:{status}"));
@@ -1019,16 +1060,18 @@ impl LedgerAdmission {
         let [kind] = kinds.as_slice() else {
             return Some(format!("kinds:{}", kinds.len()));
         };
+        let with_kind = self.with_kind.get(*kind);
         for id in entities.iter().filter(|id| !id.starts_with("kind:")) {
-            if !self.with_kind.contains(&format!("{kind}|{id}")) {
+            if !with_kind.is_some_and(|with| with.contains(id)) {
                 return Some(format!("pair:{kind}|{id}"));
             }
         }
         for (at, a) in entities.iter().enumerate() {
-            for b in &entities[at + 1..] {
-                if self.blocked.contains(&format!("{a}|{b}")) {
-                    return Some(format!("pair:{a}|{b}"));
-                }
+            let Some(blocked) = self.blocked.get(a) else {
+                continue;
+            };
+            if let Some(b) = entities[at + 1..].iter().find(|b| blocked.contains(*b)) {
+                return Some(format!("pair:{a}|{b}"));
             }
         }
         None
@@ -1494,6 +1537,114 @@ mod tests {
         assert!(LedgerAdmission::read(&path, &commit, ENGINE).is_err());
         assert!(LedgerAdmission::read(&dir.join("missing"), &commit, ENGINE).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The ledger's rule as it was first written, with a string for each pair, against the one in use: every pair of entities of the
+    /// committed ledger, listed or not, in both orders, and entities it does not hold. A pair wrongly admitted would change who
+    /// answers, which no comparison of rows shows.
+    #[test]
+    fn the_pair_check_admits_what_the_written_out_rule_admits() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let format = crate::active::format_id().unwrap();
+        let path = root.join(format!(
+            "config/backends/{format}.native-probe.admission.a2eddd7d-44618a3a.jsonl"
+        ));
+        let text = fs::read_to_string(&path).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let header = &lines[0]["header"];
+        let commit = header["backend"]["backend_commit"].as_str().unwrap();
+        let engine = header["showdown_commit"].as_str().unwrap();
+        let ledger = LedgerAdmission::read(&path, commit, engine).unwrap();
+        let (mut with_kind, mut blocked) = (HashSet::new(), HashSet::new());
+        let mut ids = vec![
+            "species:none_such".to_string(),
+            "move:none_such".to_string(),
+        ];
+        for line in &lines {
+            let (entity, pair) = (&line["entity"], &line["pair"]);
+            if let Some(id) = entity["id"].as_str() {
+                ids.push(id.to_string());
+                for kind in entity["kinds"].as_array().into_iter().flatten() {
+                    let n = kind["co_exercised"].as_u64().unwrap();
+                    if n >= 5 && kind["co_equal"].as_u64() == Some(n) {
+                        with_kind.insert(format!("{}|{id}", kind["kind"].as_str().unwrap()));
+                    }
+                }
+            }
+            if pair.is_object() && pair["admitted"] != Value::Bool(true) {
+                let of = |side: &str| pair[side].as_str().unwrap().to_owned();
+                blocked.insert(format!("{}|{}", of("a"), of("b")));
+            }
+        }
+        assert!(!blocked.is_empty());
+        let written = |entities: &[String]| -> bool {
+            let kinds: Vec<&String> = entities.iter().filter(|e| e.starts_with("kind:")).collect();
+            let [kind] = kinds.as_slice() else {
+                return false;
+            };
+            entities.iter().all(|e| ledger.admitted.contains(e))
+                && entities
+                    .iter()
+                    .all(|e| e == *kind || with_kind.contains(&format!("{kind}|{e}")))
+                && entities.iter().enumerate().all(|(at, a)| {
+                    entities[at + 1..]
+                        .iter()
+                        .all(|b| !blocked.contains(&format!("{a}|{b}")))
+                })
+        };
+        let kinds: Vec<String> = ids
+            .iter()
+            .filter(|id| id.starts_with("kind:"))
+            .cloned()
+            .collect();
+        assert!(kinds.len() > 1);
+        let (mut admitted, mut refused_pairs) = (0_u64, 0_u64);
+        for a in &ids {
+            for b in &ids {
+                // the pair rule alone, over every ordered pair
+                let listed = ledger.blocked.get(a).is_some_and(|with| with.contains(b));
+                assert_eq!(listed, blocked.contains(&format!("{a}|{b}")), "{a} {b}");
+                refused_pairs += u64::from(listed);
+            }
+        }
+        // the whole rule: each listed pair, and every other pair of a stride over the entities, under each kind
+        let listed = blocked.iter().filter_map(|pair| pair.split_once('|'));
+        let some: Vec<&String> = ids.iter().step_by(7).collect();
+        let others = some
+            .iter()
+            .flat_map(|a| some.iter().map(|b| (a.as_str(), b.as_str())));
+        for (a, b) in listed.chain(others) {
+            for kind in &kinds {
+                let entities = [kind.clone(), a.to_owned(), b.to_owned()];
+                assert_eq!(ledger.routes(&entities), written(&entities), "{entities:?}");
+                admitted += u64::from(ledger.routes(&entities));
+            }
+        }
+        assert_eq!(refused_pairs, u64::try_from(blocked.len()).unwrap());
+        assert!(admitted > 0);
+    }
+
+    #[test]
+    fn a_paste_is_read_once_and_the_store_starts_anew_when_it_is_full() {
+        let first = read_set(PASTE).unwrap();
+        assert!(Rc::ptr_eq(&first, &read_set(PASTE).unwrap()));
+        assert_eq!(first.wire, wire_set(PASTE).unwrap());
+        assert_eq!(first.key, first.wire.to_string());
+        assert_eq!(
+            (first.species.as_str(), first.item.as_str()),
+            ("glimmora", "glimmoranite")
+        );
+        assert!(read_set("Not A Set\nSomething odd\n").is_none());
+        for n in 0..READ_SETS {
+            assert!(read_set(&format!("Hatterene\nAbility: Healer\nLevel: {n}\n")).is_some());
+        }
+        assert!(READ.with_borrow(HashMap::len) <= READ_SETS);
+        let again = read_set(PASTE).unwrap();
+        assert!(!Rc::ptr_eq(&first, &again));
+        assert_eq!(first.wire, again.wire);
     }
 
     /// The committed ledger and the recorded games: the entities `entities()` names are the spelling the ledger uses, so a recorded

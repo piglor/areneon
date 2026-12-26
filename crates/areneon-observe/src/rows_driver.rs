@@ -526,7 +526,7 @@ impl RowsEnv {
 // ------------------------------------------------------------------------------------------------ fighters
 
 /// One Pokemon as a probe combatant.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Fighter {
     paste: String,
     hp: Option<i64>,
@@ -586,8 +586,29 @@ fn boosts_of(mon: &Value) -> [i64; 5] {
 
 // ------------------------------------------------------------------------------------------------ the pass
 
+/// A damage question of one request, before it is a query. The declared field and the hit steps are the request's.
+#[derive(PartialEq, Eq, Hash)]
+struct Question {
+    attacker: Fighter,
+    attacker_mega: bool,
+    defender: Fighter,
+    defender_mega: bool,
+    mv: String,
+    attacker_is_own: bool,
+}
+
+/// What the passes of one request share because no answer of the probe changes it.
+#[derive(Default)]
+struct Settled {
+    /// The query hash of each damage question asked: a later pass finds its answer without making the query again.
+    questions: HashMap<Question, String>,
+    /// The own actives and the candidates' parts, for the corrected sets.
+    own: Option<(Vec<OwnSlot>, Vec<Vec<Part>>)>,
+}
+
 /// What one pass reads.
 struct Pass<'a> {
+    settled: &'a mut Settled,
     env: &'a RowsEnv,
     memo: &'a HashMap<String, Reply>,
     state: &'a Value,
@@ -736,37 +757,48 @@ fn damage_query(
     body
 }
 
+/// What a reply of the probe is to the builder of a query of `kind`.
+fn asked_of(kind: &str, reply: &Reply) -> R<Asked> {
+    match reply {
+        Reply::Result(value) => {
+            if value["kind"] == "refused" {
+                return Err(damage_error("the probe refused a set the baseline built"));
+            }
+            Ok(Asked::Result(value.clone()))
+        }
+        Reply::Refused { message } => {
+            if message.starts_with(CONFIG_DEFECT) {
+                return Err(Stop::Fatal(RowsError::Source(message.clone())));
+            }
+            if kind == "speed_order" && message.starts_with(UNQUEUEABLE) {
+                return Ok(Asked::Limit("unqueueable"));
+            }
+            if kind == "speed_order" && message.starts_with(FRACTIONAL) {
+                return Ok(Asked::Limit("fractional_priority"));
+            }
+            Err(Stop::Probe)
+        }
+    }
+}
+
 impl Pass<'_> {
     /// One probe answer, or the query joins the round's list.
     fn ask(&mut self, body: Value) -> R<Asked> {
         let kind = body["kind"].as_str().unwrap_or("").to_owned();
         let query = query_of(self.env, body).map_err(Stop::Fatal)?;
-        match self.memo.get(&query.hash) {
-            None => {
-                if !self.pending.iter().any(|q| q.hash == query.hash) {
-                    self.pending.push(query);
-                }
-                Err(Stop::Pending)
-            }
-            Some(Reply::Result(value)) => {
-                if value["kind"] == "refused" {
-                    return Err(damage_error("the probe refused a set the baseline built"));
-                }
-                Ok(Asked::Result(value.clone()))
-            }
-            Some(Reply::Refused { message }) => {
-                if message.starts_with(CONFIG_DEFECT) {
-                    return Err(Stop::Fatal(RowsError::Source(message.clone())));
-                }
-                if kind == "speed_order" && message.starts_with(UNQUEUEABLE) {
-                    return Ok(Asked::Limit("unqueueable"));
-                }
-                if kind == "speed_order" && message.starts_with(FRACTIONAL) {
-                    return Ok(Asked::Limit("fractional_priority"));
-                }
-                Err(Stop::Probe)
-            }
+        self.ask_query(&kind, query)
+    }
+
+    /// The answer to `query`, or it joins the round's list.
+    fn ask_query(&mut self, kind: &str, query: Query) -> R<Asked> {
+        let memo = self.memo;
+        if let Some(reply) = memo.get(&query.hash) {
+            return asked_of(kind, reply);
         }
+        if !self.pending.iter().any(|q| q.hash == query.hash) {
+            self.pending.push(query);
+        }
+        Err(Stop::Pending)
     }
 
     /// `view.field`: the declared field, the attacker's side first.
@@ -784,15 +816,31 @@ impl Pass<'_> {
         mv: &str,
         attacker_is_own: bool,
     ) -> R<Value> {
-        let state = self.field(attacker_is_own);
-        let body = damage_query(
-            &attacker.combatant(attacker_mega),
-            &defender.combatant(defender_mega),
-            mv,
-            &state,
-            self.seen.is_some(),
-        );
-        match self.ask(body)? {
+        let question = Question {
+            attacker: attacker.clone(),
+            attacker_mega,
+            defender: defender.clone(),
+            defender_mega,
+            mv: mv.to_owned(),
+            attacker_is_own,
+        };
+        let memo = self.memo;
+        let known = self.settled.questions.get(&question);
+        let asked = if let Some(reply) = known.and_then(|hash| memo.get(hash)) {
+            asked_of("damage", reply)?
+        } else {
+            let body = damage_query(
+                &attacker.combatant(attacker_mega),
+                &defender.combatant(defender_mega),
+                mv,
+                &self.field(attacker_is_own),
+                self.seen.is_some(),
+            );
+            let query = query_of(self.env, body).map_err(Stop::Fatal)?;
+            self.settled.questions.insert(question, query.hash.clone());
+            self.ask_query("damage", query)?
+        };
+        match asked {
             Asked::Result(value) => Ok(value),
             Asked::Limit(_) => fatal("a damage query has no speed-order limit"),
         }
@@ -1986,9 +2034,10 @@ impl Game<'_> {
             Sets::One | Sets::Two | Sets::Both => ("", None),
         };
         let hash_now = hash_of(set_now, seen.is_some())?;
-        let mut given = None;
+        let (mut given, mut settled) = (None, Settled::default());
         for _ in 0..MAX_ROUNDS {
             let mut pass = Pass {
+                settled: &mut settled,
                 env: self.env,
                 memo: &self.kept.memo,
                 state,
