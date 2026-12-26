@@ -51,7 +51,7 @@ TIMED = 2
 #: The most moves one Pokemon can show: four of a disguised one, four of the one it looks like, and Struggle.
 MAX_MOVES = 9
 #: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
-NATIVE_PLAY, MICRO_BATCH = "colab-l4-v3", 256
+NATIVE_PLAY, MICRO_BATCH = "colab-l4-v4", 256
 #: The sizes that are open: games of a generation, generations of each run.
 SIZES = ((768, 40), (2304, 40), (768, 120))
 

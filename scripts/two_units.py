@@ -44,6 +44,8 @@ DECLARATION = "config/experiments/two-units-one-gpu.json"
 BEGIN, END = "=== RESULT JSON BEGIN ===", "=== RESULT JSON END ==="
 #: Every directory made here is named `.tmp/speed-test-<PREFIX>...` (the speed test's stages are used).
 PREFIX = "two-units-"
+#: The settings of a unit that names none. The series began with them: a new file would not compare with its figures.
+PROFILE = "config/native-play/colab-l4-v3.json"
 WEIGHTS = f"{PREFIX}weights"
 #: In every copy of the networks: what it is for, and the run config its records name.
 MARKER = "ONLY-FOR-THIS-MEASUREMENT.json"
@@ -211,7 +213,7 @@ class Unit:
     #: The processors it may use; None for all of them.
     cpus: tuple[int, ...] | None = None
     #: The settings file it plays with.
-    profile: str = st.NATIVE_PROFILE
+    profile: str = PROFILE
 
     @property
     def out(self) -> Path:
@@ -624,7 +626,7 @@ class Session:
             config = with_games(self._config(), unit, cpu=self.cpu)
             stage = self._stage(f"{PREFIX}{name}", config)
             copy_weights(source, stage.ctx.run_dir, config)
-            profile = unit.get("profile", st.NATIVE_PROFILE)
+            profile = unit.get("profile", PROFILE)
             out.append(Unit(name, stage, config, cpus, profile))
         return out
 

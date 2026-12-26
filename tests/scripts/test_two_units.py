@@ -232,8 +232,8 @@ def make_unit(tmp_path: Path) -> Callable[..., tu.Unit]:
     launcher = tmp_path / "launcher.py"
     launcher.write_text(LAUNCHER.replace("REAL", repr(str(REAL))))
     _trained(tmp_path / "source")
-    (tmp_path / st.NATIVE_PROFILE).parent.mkdir(parents=True)
-    (tmp_path / st.NATIVE_PROFILE).write_text((ROOT / st.NATIVE_PROFILE).read_text())
+    (tmp_path / tu.PROFILE).parent.mkdir(parents=True)
+    (tmp_path / tu.PROFILE).write_text((ROOT / tu.PROFILE).read_text())
     (tmp_path / "config/regulation").mkdir(parents=True)
     for name in ("active.json", "engine-data.json"):
         (tmp_path / "config/regulation" / name).write_text(
