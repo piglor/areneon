@@ -1585,6 +1585,15 @@ a resume included, is the full one.
   how much the two slow each other down. To measure it, name a file in `ARENEON_PHASE_LOG` and compare the
   phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
   and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+- **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
+  Showdown beside each other, and N processes share the sampled decisions that are scored again. The same games and
+  decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
+  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
+  It is 1 by default, because nobody has measured yet what it saves on a rented machine: compare the phases `rescore` and
+  `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
+  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
+  The memory guard counts it.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
@@ -1604,7 +1613,7 @@ Before anything plays, the run checks what the command names: the game worker mu
 (`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
 must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
 The memory guard also counts what the generation starts beside its game processes: the service (4 GB) and its game workers (1 GB each),
-and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB). These are estimates.
+and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB), and the parts of `--check-processes`. These are estimates.
 
 The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's

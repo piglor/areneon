@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { admissionHash, type BackendAdmission, type BackendEvent } from "@areneon/differential";
+import { admissionHash, type BackendAdmission, type BackendEvent, LEVEL_2_RULE } from "@areneon/differential";
 import { type LedgerDelta, ledgerDelta } from "./native-ledger-delta.ts";
 import type { FormTable, InteractionClasses } from "@areneon/differential/battle";
 import {
@@ -25,6 +25,7 @@ import {
   type SheetRouteData,
   type ShadowReport,
   type Standing,
+  weightedShadowSample,
 } from "@areneon/native-engine-bridge";
 import {
   compareSidecarRows,
@@ -117,6 +118,11 @@ export interface NativeGenerationInput {
    * whatever the shadow says (which is then only in the abort's summary), and nothing is handed back before both have passed. Without a re-score it does nothing.
    */
   parallel_checks?: boolean;
+  /**
+   * How many of each check's parts run beside each other (default 1): the batch-1 workers that share the re-score's sample, and, above 1, whether the backend is told the
+   * shadow's games ahead so that its threads replay them. Every sampled decision and game is still compared, here, and one that differs or cannot be checked voids the attempt.
+   */
+  check_processes?: number;
 }
 
 /** How awaited work ended, as a value: it can be waited for later without an unhandled rejection. */
@@ -194,6 +200,9 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   if (audit.mode !== "off" && audit.digest === undefined) throw new Error("a tensor audit needs its digest");
   if (audit.mode === "sampled" && (!Number.isInteger(audit.stride) || (audit.stride as number) < 1)) throw new Error("a sampled audit needs a stride of at least 1");
   if (input.shares !== undefined && input.parallel_checks === true) throw new Error("parallel_checks is for a generation played here: the parts of one played in shares replay their own games");
+  const checkProcesses = input.check_processes ?? 1;
+  if (!Number.isSafeInteger(checkProcesses) || checkProcesses < 1) throw new Error("check_processes is a whole number of at least 1");
+  if (input.shares !== undefined && checkProcesses > 1) throw new Error("check_processes is for a generation played here: the parts of one played in shares check their own games");
   if (input.shares !== undefined && audit.mode === "off") throw new Error("a generation played in shares needs a tensor audit");
   const generationEnded = startWhole("play", "native_generation");
   const planEnded = startPhase("play", "plan");
@@ -233,9 +242,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     return { ...attemptPlay([]), ...(asked === "host" ? { host_failed: true } : { canary_failed: true, rows_differ: asked === "rows" }) };
   };
   const attemptPlay = (games: AttemptPlay["games"]): AttemptPlay => ({ plan_hash: sha(plan), games, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit });
-  const shadowOf = (shadowInput: ShadowInput): Promise<ShadowReport | null> => {
-    if (joined.differs !== undefined) return Promise.resolve(joinEvidence(shadowInput, shadowInput.games.map(({ id }) => id), joined.differs));
-    return joined.shares === undefined ? runShadow(shadowInput) : Promise.resolve(gatheredShadow(shadowInput, joined.shares));
+  const shadowOf = async (shadowInput: ShadowInput): Promise<ShadowReport | null> => {
+    if (joined.differs !== undefined) return joinEvidence(shadowInput, shadowInput.games.map(({ id }) => id), joined.differs);
+    // The sample is drawn by `runShadow` itself; a game that was not named here is replayed when it asks for it.
+    if (joined.shares === undefined && checkProcesses > 1 && shadowInput.games.length > 0) backend.ahead?.(weightedShadowSample(shadowInput.games, shadowInput.ledger, shadowInput.rule ?? LEVEL_2_RULE, shadowInput.routing_format ?? 1));
+    return joined.shares === undefined ? runShadow(shadowInput) : gatheredShadow(shadowInput, joined.shares);
   };
   const shadowPort = input.shadow === undefined
     ? async (shadowInput: ShadowInput): Promise<ShadowReport | null> => (seen.report = noted(await phasedAsync("play", "shadow", () => shadowOf(shadowInput))))
@@ -341,7 +352,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         const rescoring = async ({ worker, played, bound_ppm }: NonNullable<typeof input.rescore>, written: NativeAttemptResult): Promise<RescoreSeen> => {
           try {
             const rescoreEnded = startPhase("play", "rescore");
-            const seen = await rescoreAttempt({ attempt, bound_ppm: bound_ppm ?? loadRescoreBound().bound_ppm, played: played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker });
+            const seen = await rescoreAttempt({ attempt, bound_ppm: bound_ppm ?? loadRescoreBound().bound_ppm, played: played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker, processes: checkProcesses });
             rescoreEnded();
             return seen;
           } catch (error) {
