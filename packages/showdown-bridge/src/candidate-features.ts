@@ -281,6 +281,19 @@ export function lastRequest(channel: PlayerChannel): Record<string, unknown> {
   return object(JSON.parse((lines[last] as string).slice(REQUEST.length)) as unknown, "request");
 }
 
+const TERRAINS = new WeakMap<Engine, Map<string, readonly string[]>>();
+/** The engine's terrains, sorted: those its moves set (it has no table of them). */
+export function terrainIds(engine: Engine, formatId: string): readonly string[] {
+  const known = TERRAINS.get(engine) ?? new Map<string, readonly string[]>();
+  TERRAINS.set(engine, known);
+  let ids = known.get(formatId);
+  if (ids === undefined) {
+    const moves = engine.sim.Dex.mod(engine.sim.Dex.formats.get(formatId).mod).moves.all() as readonly { terrain?: string }[];
+    known.set(formatId, (ids = [...new Set(moves.flatMap(({ terrain }) => (terrain === undefined ? [] : [terrain])))].sort()));
+  }
+  return ids;
+}
+
 /** The view of one request: the shared damage view (with this game's memo) and the reader's state, fed the whole channel. */
 export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: RulesSnapshot, channel: PlayerChannel, memo: FeatureMemo, history?: HistoryDeclarer, hitSteps?: true): { view: DamageView; state: PublicState; allFlags: PublicFlag[] } {
   const view = damageView({
