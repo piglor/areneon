@@ -17,6 +17,7 @@ import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
 import { type AuditDigest, auditNativeTensors, playedSheetsEqual, writeNativeRows } from "./native-rows.ts";
+import { auditDump, differencesSeen, dumpPlayed, dumpSheets, dumpTensors } from "./audit-dump.ts";
 import { startPhase } from "./phase-log.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { ChunkLimits } from "./chunked-file.ts";
@@ -170,13 +171,18 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     const verified = await verifyPersisted(path, hash, options.pool.known_synthetic);
     const observed = verified.observations ?? (await decisionObservations(verified.episode));
     const sheets = options.sheet?.seat(sides[player]) === true ? await sheetsOf(options.sheet, sheetTask(verified.episode, hash, options.sheet.formats, observed)) : undefined;
+    const dump = auditDump();
+    const at = { dir: dump ?? "", record, player, episode: verified.episode, observations: observed, blocks: sheets?.blocks };
+    if (dump !== undefined) dumpPlayed({ ...at, observations: observed });
     if (sheets !== undefined) {
       recomputed.recomputed += sheets.blocks.length;
       recomputed.ms += sheets.ms;
     }
     if (sheets !== undefined) {
       seat.sheet = sheets.counts;
-      if (options.sheet?.hashed === true && !(await playedSheetsEqual(record, player, observed, sheets.blocks))) throw new NativeAuditError();
+      if (options.sheet?.hashed === true && !(await playedSheetsEqual(record, player, observed, sheets.blocks))) {
+        if (dump === undefined || !(await dumpSheets({ ...at, blocks: sheets.blocks }, options.sheet.setup, sheetTask(verified.episode, hash, options.sheet.formats, observed)))) throw new NativeAuditError();
+      }
     }
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
       await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
@@ -184,7 +190,10 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
       const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed, sheets?.blocks);
       audit.checked += result.checked;
-      if (result.mismatched.length > 0) throw new NativeAuditError();
+      if (result.mismatched.length > 0) {
+        if (dump === undefined) throw new NativeAuditError();
+        await dumpTensors(at, options.audit, result.mismatched);
+      }
     }
     if (options.train?.seat(sides[player]) === true) {
       const { setup } = options.train;
@@ -267,6 +276,8 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   }
   await Promise.all(active);
   written?.();
+  // Not a `NativeAuditError`: that one has the generation played again on Showdown, which would only take time here.
+  if (auditDump() !== undefined && differencesSeen() > 0) failure ??= { error: new Error(`audit diagnosis: ${String(differencesSeen())} played inputs differ from their recomputation`) };
   if (failure !== null) {
     if ((options.fs ?? durableFs).keepOnFailure !== true) discard(options);
     throw (failure as { error: unknown }).error;

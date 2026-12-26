@@ -1,0 +1,65 @@
+name: aimed random games on the built native module with the full audit, a throwaway check that is never merged
+on:
+  push:
+    branches: [spike/1598-aimed-games]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tmp-aimed-games
+  cancel-in-progress: false
+jobs:
+  games:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: # the aimed ones first
+          - part: a
+            names: "'Skill Swap' 'Mummy' 'Worry Seed' 'Doodle' 'Trace' plain-1 plain-2 plain-3 plain-4 plain-5"
+          - part: b
+            names: "'Entrainment' 'Wandering Spirit' 'Gastro Acid' 'Simple Beam' 'Role Play' plain-6 plain-7 plain-8 plain-9 plain-10"
+    env:
+      # the build of 54a97bc5497b7d3c25f8614aa2d6d942739cd743
+      BUILD_RUN: "51907360220"
+      MODULE_SHA256: 3f43ba8366e82ef3604d2f908195a25270970701b8247b2e6e89c439485b2dd5
+      DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+      DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/showdown
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: the module of the head under test, and the synthetic dataset
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" -n service-loop-build -D .tmp
+          echo "$MODULE_SHA256  .tmp/loop-py/python/areneon_loop_py.abi3.so" | sha256sum --check
+          gh release download "$DATASET_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/dl" --pattern train-md-v1.tar.gz
+          echo "$DATASET_TARBALL_SHA256  $RUNNER_TEMP/dl/train-md-v1.tar.gz" | sha256sum --check
+          mkdir -p .tmp/datasets && tar -xzf "$RUNNER_TEMP/dl/train-md-v1.tar.gz" -C .tmp/datasets --no-same-owner --no-same-permissions
+          test "$(jq -r .data_class .tmp/datasets/train-md-v1/manifest.json)" = synthetic
+      - name: the control, a changed digest of each kind is found
+        run: scripts/audit_ci.sh tamper-tensor_sha256 tamper-sheet_sha256
+      - name: the games
+        run: scripts/audit_ci.sh ${{ matrix.names }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aimed-games-${{ matrix.part }}
+          path: out
+          retention-days: 14
