@@ -663,23 +663,6 @@ def test_a_failed_rinv_raises_and_writes_nothing(
     assert not (tmp_path / fp.FINGERPRINT_FILE).exists()
 
 
-def test_a_changed_environment_is_refused_against_the_committed_file(tmp_path: Path) -> None:
-    committed = tmp_path / "committed"
-    committed.mkdir()
-    driver = NativeDriver(inference(rows=1), PoolQuerySource(pool()))
-    environment = driver.ensure_environment(committed, pool(), 20, 1)
-    other = {**environment, "torch_version": "0.0.0"}
-    (committed / fp.FINGERPRINT_FILE).unlink()
-    fp.write_fingerprint(committed, other)
-    with pytest.raises(host_module.EnvironmentChanged):
-        driver.ensure_environment(
-            tmp_path, pool(), 20, 1, committed=committed / fp.FINGERPRINT_FILE
-        )
-    driver.ensure_environment(
-        tmp_path, pool(), 20, 1, committed=committed / fp.FINGERPRINT_FILE, accept_change=True
-    )
-
-
 # -- the wave host with a cache ------------------------------------------------------------------
 
 

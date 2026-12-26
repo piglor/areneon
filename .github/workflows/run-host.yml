@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$HOME/rented" && cd "$HOME/rented"
-          curl -fsSLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
           bash setup-run-host.sh --commit "$COMMIT" --dir "$PWD/areneon" --generations 1 --games 64 --without-gpu --without-native --check-only
           bash setup-run-host.sh --commit "$COMMIT" --dir "$PWD/areneon" --generations 1 --games 64 --without-gpu --without-native
       - name: a tiny run under the restart loop, killed twice, its results, and a second run that changes its machine
@@ -156,7 +156,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          curl -fsSLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
           bash setup-run-host.sh --commit "$COMMIT" --dir "$HOME/areneon" --generations 1 --games 64 --without-gpu --without-native
       - name: a tiny run as a systemd service, killed twice and brought back by a restart of the service manager, its results, and a second run that changes its machine
         run: |

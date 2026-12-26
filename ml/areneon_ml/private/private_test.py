@@ -35,6 +35,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.node_flags import NODE_FLAGS
 from areneon_ml.private.owner_session import OwnerSession, OwnerSessionError, assert_owner_session
 from areneon_ml.private.private_root import (
     PrivateRootError,
@@ -199,7 +200,7 @@ class NodePrivateTestPlayer:
             raise PrivateTestError("failed")
         try:
             done = subprocess.run(
-                [self.node, str(scripts[0]), *args],
+                [self.node, *NODE_FLAGS, str(scripts[0]), *args],
                 capture_output=True,
                 text=True,
                 check=False,

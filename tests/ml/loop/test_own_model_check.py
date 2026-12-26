@@ -666,6 +666,7 @@ def test_the_play_side_asks_the_bridge_and_refuses_another_answer(tmp_path: Path
     player = NodePlayer(
         repo=tmp_path,
         node=str(node),
+        node_flags=(),
         worker_python="",
         run_dir=tmp_path,
         config_path=tmp_path,

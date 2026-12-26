@@ -20,6 +20,7 @@ from areneon_ml.loop.play import (
     PopulationPlayRequest,
     _descendants,
 )
+from areneon_ml.node_flags import NODE_FLAGS
 
 # "node" here is Python and the "scripts" are small Python programs, so the arguments the
 # player builds can be seen without a Node install; the real scripts run in the end-to-end test.
@@ -34,6 +35,7 @@ def player(tmp_path: Path, manifest: str, play: str, node: str = sys.executable)
     return NodePlayer(
         repo=tmp_path,
         node=node,
+        node_flags=(),  # Python stands in for Node
         worker_python="/venv/python",
         run_dir=tmp_path / "run",
         config_path=tmp_path / "run" / "run-config.json",
@@ -189,6 +191,20 @@ def test_the_node_heap_cap_goes_before_the_play_script_only(tmp_path: Path) -> N
     # The version manifest is not a game process and gets no cap.
     NodePlayer(**{**base.__dict__, "node_heap_mb": 512}).manifest("gen9fmt")
     assert not any(a.startswith("--max-old") for a in record.read_text().splitlines())
+
+
+def test_every_node_process_gets_the_reviewed_flags_before_its_script(tmp_path: Path) -> None:
+    node, record = fake_node(tmp_path, "{}")
+    base = player(tmp_path, "", "", node=node)
+    chosen = NodePlayer(**{**base.__dict__, "node_flags": NODE_FLAGS, "node_heap_mb": 512})
+    chosen.play(PlayRequest(3, "policy:abc", "p" * 64, "b" * 64, tmp_path / "work"))
+    argv = record.read_text().splitlines()
+    assert argv[:2] == [*NODE_FLAGS, "--max-old-space-size=512"]
+    chosen.manifest("gen9fmt")
+    argv = record.read_text().splitlines()
+    assert argv[0] == NODE_FLAGS[0]
+    assert argv[1].endswith("format-manifest.ts")
+    assert NodePlayer.__dataclass_fields__["node_flags"].default == NODE_FLAGS
 
 
 def test_the_resident_sets_the_script_reports_are_kept_and_junk_is_ignored(tmp_path: Path) -> None:
