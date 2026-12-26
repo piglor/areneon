@@ -28,7 +28,7 @@ CHOSEN: dict[str, Any] = {
     "seed": 71,
     "seconds_per_generation": 600,
     "experiment_arm": True,
-    "start_settings": {"--native-play": "a-profile", "--parallel-checks": True},
+    "start_settings": {"--native-play": "colab-l4-v4", "--parallel-checks": True},
 }
 
 
@@ -164,6 +164,7 @@ def test_a_declaration_that_is_not_whole_or_not_true_here_is_refused(
         ({"start_settings": {"--native-play": True}}, "start_settings is an object"),
         ({"start_settings": {"--native-play": "x", "--load-processes": 4}}, "start_settings is an"),
         ({"start_settings": {"--native-play": "x", "--parallel-checks": False}}, "start_settings"),
+        ({"start_settings": {"--native-play": "x", "--generations": "3"}}, "is no start setting"),
         ({"excluded_abilities": "Illusion"}, "excluded_abilities is a list of names"),
         ({"excluded_abilities": None}, "excluded_abilities is a list of names"),
         ({"excluded_abilities": [1]}, "excluded_abilities is a list of names"),
@@ -269,7 +270,7 @@ def begin(root: Path, config: dict[str, Any], *limits: str) -> tuple[int, list[l
     state = root / ".tmp/run-host"
     state.mkdir(parents=True, exist_ok=True)
     (state / "installed.json").write_text(json.dumps({"node_bin": "/n", "native": {}}))
-    profile = next((ROOT / "config/native-play").glob("*.json")).stem
+    profile = CHOSEN["start_settings"]["--native-play"]
     began: list[list[str]] = []
     words = ["--config", str(config_file), "--native-play", profile, *limits]
 

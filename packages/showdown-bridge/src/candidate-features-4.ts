@@ -32,6 +32,7 @@ export function* candidateFeatures4G(engine: Engine, configs: FeatureConfigs, ch
   const hash = featureSetHash(featureSetIdentity(engine, { ...configs, snapshot }, FEATURE_SET_4));
   const rows = yield* requestRowsG(engine, { ...configs, snapshot }, channel, candidates, memo, {
     hit_steps: true,
+    terrain_in_play: true,
     own: (view, state, body) => ownNow(engine, configs.config.format_id, view, state, body, team),
     foes: (view, state) => assumedFoesG(engine, configs.config.format_id, view, state, channel),
   });

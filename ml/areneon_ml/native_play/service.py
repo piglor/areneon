@@ -18,8 +18,10 @@ probe of every (role, bucket) graph on rows the service served in the previous g
 row's own answer alone in row 0 equals its answer at other rows, and is finite), the sampled
 cross-worker check the first time a checkpoint pair is served, and the full R-inv with the full
 cross-worker check on the first reload after start and on every 25th reload, or at once when the
-probe fails. A failing full R-inv raises (the run stops); a failing cross-worker check falls back
-to ``per_worker`` batching as at start.
+probe fails. The first reload is exempt from the full checks when the start's own still stand
+(``_why_start_checks_fall``): this process measured both itself and both passed, the weights now
+served are the measured ones and the environment is unchanged. A failing full R-inv raises (the
+run stops); a failing cross-worker check falls back to ``per_worker`` batching as at start.
 
 A half-wave is never served between a reload and its gate: ``serve_step`` refuses while a reload
 is ungated, and a gate that fails leaves the service refusing.
@@ -30,7 +32,8 @@ report_sha256>, "gate": <the gate's report>}``, where the previous one is the st
 the first gate and the file's current one after that, so the hashes form a chain from the start
 report. The gate's report holds the generation, the kind of gate that ran, the checkpoint ids and
 weight digests served, the number of probe queries and their answer digests, the batching in
-force and the cross-worker placements run (and the full R-inv report's own hash when it ran). It
+force and the cross-worker placements run (and the full R-inv report's own hash when it ran, or
+``"full_checks": "start"`` for a first reload that the start's own checks stand for). It
 is the same for the same inputs and differs for every generation; timings are reported as
 evidence only, never hashed. ``r_inv.queries`` stays the query count of the last full R-inv, and
 ``batching`` in the file stays what the start wrote (a later fall back to ``per_worker`` is in
@@ -90,6 +93,9 @@ LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
 REGIMES = ("apart", "together")
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
+#: Placements in each graph that those do not reach. Games play Team Preview in one graph only (a
+#: full team has 360 orders), so its others get fewer.
+CROSS_GRAPH_CHECKS = {"battle": 25, "preview": 12}
 RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
 CONTROL_PROTOCOL = "service-control/1"
 CONTROL_POLL_SECONDS = 0.05  # how often an ``until_idle`` loop looks at the clock
@@ -114,12 +120,15 @@ class _Pending:
 @dataclass(frozen=True)
 class _Started:
     """What ``ensure_environment`` left for the reload gate: the arguments and ports of the
-    start, where ``inference-env.json`` is, what it holds and its start report's hash."""
+    start, where ``inference-env.json`` is, what it holds, whether this process measured and
+    passed both full checks (a stored result does not count), and on which weights."""
 
     args: argparse.Namespace
     ports: Any
     directory: Path
     document: dict[str, Any]
+    measured: bool
+    digests: dict[str, str]  # role -> weights digest
 
 
 @dataclass(frozen=True)
@@ -258,7 +267,7 @@ class InferenceService:
         self._pairs_checked: set[tuple[tuple[str, str], ...]] = (
             set()
         )  # pairs whose cross-worker check ran
-        self._full_gate_done = False
+        self._first_gate_done = False
         self._chain = ""  # the report hash the next gate chains onto
         self._rinv_queries = 0  # the query count of the last full R-inv
         self._failed = False
@@ -273,28 +282,34 @@ class InferenceService:
         from areneon_ml.native_play import wave_host  # noqa: PLC0415 (a heavy module, lazily)
 
         driver = NativeDriver(self.inference, _NoSource(), require_environment=False)
+        digests = {r: cache.weights_digest(net) for r, net in self.inference._networks.items()}
         found = wave_host.ensure_environment(  # RinvFailed here: it fails per worker too
             driver, self.inference, self.networks, self.game, args, ports, evidence
         )
         probe_of = ports.probe_of if ports.probe_of is not None else ports.pool_of
         queries = probe_of(args, self.networks, self.game)
-        if self.mix_workers and not self._cross_worker_gate(args, ports, queries, evidence):
-            self.mix_workers = False  # ADR-034 §3: R-inv holds per worker, not across workers
+        passed = measured = False
+        if self.mix_workers:
+            passed, measured = self._cross_worker_gate(args, ports, queries, evidence)
+            self.mix_workers = passed  # ADR-034 §3: else R-inv holds per worker, not across them
         self.batching = "mixed" if self.mix_workers else "per_worker"
         document = fp.with_service(
             found,
             fp.service_entry(len(self.rings), self.gpus, self.host_register, self.batching),
         )
         wave_host.write_environment(str(scratch / fp.FINGERPRINT_FILE), document)
-        self._started = _Started(args, ports, scratch, document)
+        # the driver has a report only of an R-inv it ran itself, not of an adopted result
+        both = driver.report is not None and driver.report.passed and measured and passed
+        self._started = _Started(args, ports, scratch, document, both, digests)
         self._chain = found["r_inv"]["report_sha256"]
         self._rinv_queries = found["r_inv"]["queries"]
         return document
 
     def _cross_worker_gate(
         self, args: argparse.Namespace, ports: Any, queries: Sequence[EncodedQuery], evidence: Any
-    ) -> bool:
-        """The cross-worker check, or its cached pass.
+    ) -> tuple[bool, bool]:
+        """The cross-worker check, or its cached pass: whether it passed, and whether the full
+        check ran here.
 
         With ``--rinv-cache`` and a pool identity the check has a key (``startup_cache.cross_key``).
         A stored pass is adopted only after the first ``CROSS_PROBE_CHECKS`` placements of the
@@ -305,7 +320,7 @@ class InferenceService:
 
         pool_identity = getattr(ports, "pool_identity", None)
         if not args.rinv_cache or pool_identity is None:
-            return self.cross_worker_check(queries, CROSS_CHECKS, args.seed)
+            return self._full_cross_check(args, ports, queries)[0], True
         say = evidence or (lambda _event: None)
         store = cache.RinvCache(
             Path(args.rinv_cache), lambda m: say({"kind": "rinv_cache_note", "note": m})
@@ -318,23 +333,25 @@ class InferenceService:
             pool_identity=pool_identity(args, self.networks, self.game),
             buckets=self.inference.buckets,
             checks=CROSS_CHECKS,
+            graph_checks=CROSS_GRAPH_CHECKS,
             seed=args.seed,
         )
         event: dict[str, Any] = {"kind": "cross_cache", "key": key, "outcome": "miss"}
-        passed = False
+        passed = measured = False
         if store.lookup_cross(key):
             passed = self.cross_worker_check(queries, CROSS_PROBE_CHECKS, args.seed)
             event["outcome"] = "hit" if passed else "miss"
             event["reason"] = "sample matched" if passed else "sample differs"
         if not passed:
-            passed = self.cross_worker_check(queries, CROSS_CHECKS, args.seed)
+            passed, ran = self._full_cross_check(args, ports, queries)
+            measured = True
             if passed:
-                store.store_cross(key, CROSS_CHECKS)
+                store.store_cross(key, ran)
         event["passed"] = passed
         event["pid"] = os.getpid()
         say(event)
         store.record(event)
-        return passed
+        return passed, measured
 
     def cross_worker_check(self, queries: Sequence[EncodedQuery], checks: int, seed: int) -> bool:
         """R-inv across workers (ADR-034 §3): sections of two simulated workers share one replay,
@@ -342,7 +359,7 @@ class InferenceService:
         gets served alone (the per-worker replay). Seeded; a bucket that cannot hold two rows is
         skipped (nothing to mix)."""
         by = rinv.by_graph(self.inference, queries)
-        keys = sorted(k for k in by if self.inference.buckets[k[1]].rows >= rinv.MIN_MIXED_ROWS)
+        keys = sorted(k for k in by if self._can_mix(k))
         if not keys:
             return True
         rng = random.Random(seed)
@@ -351,6 +368,40 @@ class InferenceService:
             if not rinv.mixed_placement(self.inference, role, index, by[(role, index)], rng):
                 return False
         return True
+
+    def _can_mix(self, graph: tuple[str, int]) -> bool:
+        return self.inference.buckets[graph[1]].rows >= rinv.MIN_MIXED_ROWS
+
+    def _graph_queries(self, args: argparse.Namespace, ports: Any) -> list[EncodedQuery]:
+        """The ports' queries for every graph; none for ports that make none."""
+        graph_queries_of = getattr(ports, "graph_queries_of", None)
+        if graph_queries_of is None:
+            return []
+        found: list[EncodedQuery] = graph_queries_of(args, self.networks, self.game)
+        return found
+
+    def _full_cross_check(
+        self, args: argparse.Namespace, ports: Any, queries: Sequence[EncodedQuery]
+    ) -> tuple[bool, int]:
+        """The full check across workers, and the placements it is made of: ``CROSS_CHECKS`` of
+        ``queries``, then ``CROSS_GRAPH_CHECKS`` in each graph those queries do not reach, from the
+        ports' ``graph_queries_of``, so that no graph serves mixed rows unchecked."""
+        if not self.cross_worker_check(queries, CROSS_CHECKS, args.seed):
+            return False, CROSS_CHECKS
+        reached = rinv.by_graph(self.inference, queries)
+        every = rinv.by_graph(self.inference, self._graph_queries(args, ports))
+        more = [
+            graph
+            for graph in sorted(every)
+            if graph not in reached and self._can_mix(graph)
+            for _ in range(CROSS_GRAPH_CHECKS[graph[0]])
+        ]
+        rng = random.Random(args.seed)
+        passed = all(
+            rinv.mixed_placement(self.inference, role, index, every[(role, index)], rng)
+            for role, index in more
+        )
+        return passed, CROSS_CHECKS + len(more)
 
     def set_ready(self) -> None:
         for ring in self.rings:
@@ -495,11 +546,12 @@ class InferenceService:
         (``startup_cache.gate_probe``) on every (role, bucket) graph, on rows served in the
         previous generation (the filler, and the start-up probe's queries where nothing was served),
         seeded from the generation. The full R-inv and the full cross-worker check then run on the
-        first reload after start and on every ``RELOAD_FULL_EVERY``-th reload, and at once when the
-        probe fails; a failing full R-inv raises ``RinvFailed`` (the run stops). The first reload of
-        each distinct checkpoint pair also runs the sampled cross-worker check
-        (``CROSS_PROBE_CHECKS`` placements, the full one when the sample fails); a failing full
-        cross-worker check turns ``mix_workers`` off, as at start. On a pass
+        first reload after start (unless the start's own still stand, ``_why_start_checks_fall``)
+        and on every ``RELOAD_FULL_EVERY``-th reload, and at once when the probe fails; a failing
+        full R-inv raises ``RinvFailed`` (the run stops). The first reload of each distinct
+        checkpoint pair also runs the sampled cross-worker check (``CROSS_PROBE_CHECKS``
+        placements, the full one when the sample fails); a failing full cross-worker check turns
+        ``mix_workers`` off, as at start. On a pass
         ``inference-env.json`` is rewritten: same fields and fingerprint, ``r_inv.report_sha256``
         chained to the start report (see the module docstring), ``batching`` as now. Each outcome
         goes to ``evidence`` as a ``reload_gate`` event with its kind and timing; the timing is
@@ -519,8 +571,9 @@ class InferenceService:
                 self.inference, self._take_reservoirs(), fallback, sorted(self.networks)
             )
             probe = cache.gate_probe(self.inference, plan, _generation_seed(args.seed, generation))
-        scheduled = not self._full_gate_done or reloaded.number % RELOAD_FULL_EVERY == 0
-        full = scheduled or probe is None
+        first = not self._first_gate_done
+        falls = self._why_start_checks_fall(started, reloaded, probe is not None) if first else None
+        full = falls is not None or reloaded.number % RELOAD_FULL_EVERY == 0 or probe is None
         report: dict[str, Any] = {
             "generation": generation,
             "gate": "full" if full else "probe",
@@ -529,11 +582,13 @@ class InferenceService:
             "probe": probe or {},
             "probe_queries": len(probe or {}),
             "probe_passed": probe is not None,
+            **({"full_checks": "start"} if first and not full else {}),
         }
         event: dict[str, Any] = {
             "kind": "reload_gate",
             "generation": generation,
             "gate": report["gate"],
+            **({"start_checks": falls or "stand"} if first else {}),
         }
 
         def finish(passed: bool) -> None:
@@ -547,17 +602,18 @@ class InferenceService:
         if full:
             with phase(PHASE_PROCESS, "gate_rinv_pool"):
                 pool = ports.pool_of(args, self.networks, self.game)
+                more = self._graph_queries(args, ports)
             with phase(PHASE_PROCESS, "gate_rinv"):
-                result = rinv.run_rinv(self.inference, pool, args.rinv_checks, args.seed)
+                result = rinv.run_rinv(self.inference, pool, args.rinv_checks, args.seed, more)
             report["r_inv"] = {"queries": result.queries, "report_sha256": result.sha256()}
             if not result.passed:
                 finish(False)
                 raise RinvFailed("the row-invariance check did not pass after a reload")
-            self._full_gate_done = True
             self._rinv_queries = result.queries
+        self._first_gate_done = True
         with phase(PHASE_PROCESS, "gate_cross"):
             report["cross_checks"] = self._reload_cross(
-                reloaded, full, fallback, plan, args, generation
+                reloaded, full, fallback, plan, args, ports, generation
             )
         report["batching"] = "mixed" if self.mix_workers else "per_worker"
         chained = sha256_hex(jcs({"prev": self._chain, "gate": report}))
@@ -569,6 +625,25 @@ class InferenceService:
         event["report_sha256"] = chained
         finish(True)
         return report
+
+    def _why_start_checks_fall(
+        self, started: _Started, reloaded: _Reloaded, probe_passed: bool
+    ) -> str | None:
+        """Why the first reload after a start must repeat the full checks; None when the start's
+        own stand, as a repeat would be the same measurement of the same weights."""
+        if not started.measured:
+            return "the start did not measure and pass both"
+        if reloaded.digests != started.digests:
+            return "the weights are not the measured ones"
+        now = fp.fingerprint(self.inference.config_hash, fp.r_inv_entry(False, 0, NO_REPORT))
+        then = {name: started.document.get(name) for name in now}  # without the service's fields
+        if not fp.same_environment(now, then):
+            return "the environment changed"
+        if not probe_passed:
+            return "the probe failed"
+        if reloaded.number % RELOAD_FULL_EVERY == 0:
+            return f"every {RELOAD_FULL_EVERY}th reload"
+        return None
 
     def _take_reservoirs(self) -> dict[tuple[str, int], cache.Reservoir]:
         """The rows served since the last gate, or those of the generation before when none were."""
@@ -584,6 +659,7 @@ class InferenceService:
         fallback: Sequence[EncodedQuery],
         plan: Mapping[tuple[str, int], Sequence[EncodedQuery]],
         args: argparse.Namespace,
+        ports: Any,
         generation: int,
     ) -> int:
         """The cross-worker checks of a gate; returns the placements the last check ran (0: none).
@@ -597,9 +673,8 @@ class InferenceService:
         self._pairs_checked.add(pair)
         if not self.mix_workers or not (full or first):
             return 0
-        ran = CROSS_CHECKS
         if full:
-            passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+            passed, ran = self._full_cross_check(args, ports, fallback)
         else:
             served = [q for queries in plan.values() for q in queries]
             ran = CROSS_PROBE_CHECKS
@@ -607,8 +682,7 @@ class InferenceService:
                 served, CROSS_PROBE_CHECKS, _generation_seed(args.seed, generation)
             )
             if not passed:
-                ran = CROSS_CHECKS
-                passed = self.cross_worker_check(fallback, CROSS_CHECKS, args.seed)
+                passed, ran = self._full_cross_check(args, ports, fallback)
         if not passed:
             self.mix_workers = False  # R-inv holds per worker, not across workers
             self.batching = "per_worker"

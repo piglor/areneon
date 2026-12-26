@@ -132,6 +132,8 @@ lasts, Run all goes on from the last finished generation.
   forfeits of each side, and the mean number of turns.
 - `generations`: one row of figures for each generation, with the names in `columns`.
 - `alarms`: every alarm of the check for a collapsed network, also those that ended nothing.
+- `rescore`: for each generation, what the second scoring of a sample of its decisions saw: `sampled`, `differing` (another
+  action), and the largest difference of a probability with its limit, in parts per million.
 - `pins` and the hashes of the declaration and the evaluation teams: blocks are only compared when these are the same.
 - `machine`: the machine of this session.
 - `micro_batch`: the parts the learner took its minibatches in.

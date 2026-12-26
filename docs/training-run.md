@@ -206,11 +206,12 @@ Measured on one L4 (12 CPUs), 384 games a generation, minibatches of 256, the le
 | without shared parts, the fastest setting (CUDA graphs, parts of 128) | 45.2 to 45.4 | 4,922 MiB | 12,658 MiB |
 
 In the training loop, without shared parts and in parts of 64, the train phase of the second generation took 43.7 to 44.2 s. Early loading cut the load phase
-from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. The training loop has not
-yet run with shared parts on a GPU.
+from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. With shared parts the training
+loop has so far trained two generations at a time on a GPU, in the memory check below; a whole generation was not timed.
 
-**The memory beside the running inference service was not measured, only added up**: about 10,300 MiB for the service and 4,069 MiB
-for the learner of a card with 22,563 MiB. A larger generation fills more of the 4096 MB store, and wider decisions need more. So
+**Beside the running inference service it fits on an L4**, measured with the memory check below: decisions as wide as they can be and a
+full store took 7,427 MiB for the learner. With 10,288 MiB for the service at its fullest, 4,848 of the card's 22,563 MiB were left.
+That was without the damage rows. Damage rows need more. So
 before a long run, start the run's own command once through the memory check, with a run directory to throw away:
 
 ```bash
@@ -1644,6 +1645,15 @@ driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 d
 the profile has writers. A start on another
 commit costs five of them, unless only tests or documents changed. So does a start on another processor model, GPU or driver. Restart a run when you need to, not as a routine.
 
+**Going on with another machine.** A run goes on by itself when its next start is on another GPU, driver, library version or
+processor. The new machine first has to pass the row-invariance check, or nothing is played. After the first generation there,
+the run says on its error output which fields of `inference-env.json` changed, and that generation holds one more file,
+`environment-change.json`, with the generation it was compared with and those fields. Its games are as valid for training as the
+others. But a generation played again gives equal bytes only in the environment it was played in: the dashboard says where the
+environment changed and which generations share one. So change the machine between two generations only when you need to, and not in a
+run that you compare with another one byte by byte. A run with `--native-units` above 1 does not go on: it stops before that
+generation is committed, and goes on when it is started on machines like the ones before.
+
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
 error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
 full again. Stop the run first, update, then start it again.
@@ -1658,9 +1668,10 @@ all kill the process tree (the process, everything below it, and anything it sta
 the process's stderr). That generation is void: its `.g000NNN.partial` directory is discarded the next time a
 driver starts, and nothing of it is committed. Start the driver again to resume: it plays from the last
 committed generation with a new session. Nothing is carried over from the dead session; every in-process
-cache and every inference service starts from nothing, so the first checkpoint reload served by a resumed
-run takes the full row-invariance gate because the process restarted (`reload_gate` runs the full R-inv on the first reload after a start,
-whatever the dead service had gated).
+cache and every inference service starts from nothing. So the new service runs the full row-invariance checks itself,
+at its start or at its first checkpoint reload, whatever the dead service had checked. They run at the start, and the
+first reload does not repeat them for the same weights in the same environment. When the start took a stored result
+(`--rinv-cache`), they run at the first reload.
 
 ## 10. The C1/C6 sources registry (provenance)
 

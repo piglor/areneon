@@ -33,6 +33,7 @@ from areneon_ml.native_play.inference import BucketedInference
 
 MODES = ("full", "alone", "partial", "rows")
 MAX_MISMATCHES_KEPT = 20
+GRAPH_CHECKS = 225  # checks of each graph the pool does not reach, about what a pool graph gets
 MIN_MIXED_ROWS = 2  # a graph of one row has nothing to mix
 
 
@@ -130,8 +131,7 @@ def by_graph(
     """The queries by the (role, bucket) graph that serves them."""
     found: dict[tuple[str, int], list[EncodedQuery]] = {}
     for query in queries:
-        index = bucket_index(int(query.pending.shape[0]), inference.buckets)
-        found.setdefault((query.kind, index), []).append(query)
+        found.setdefault(_graph_of(inference, query), []).append(query)
     return found
 
 
@@ -163,30 +163,44 @@ def mixed_placement(
     return True
 
 
+def _graph_of(inference: BucketedInference, query: EncodedQuery) -> tuple[str, int]:
+    return query.kind, bucket_index(int(query.pending.shape[0]), inference.buckets)
+
+
+def _positions(
+    inference: BucketedInference, queries: Sequence[EncodedQuery]
+) -> dict[tuple[str, int], list[int]]:
+    """The positions of the queries by the graph that serves them."""
+    found: dict[tuple[str, int], list[int]] = {}
+    for position, query in enumerate(queries):
+        found.setdefault(_graph_of(inference, query), []).append(position)
+    return found
+
+
 def run_rinv(
     inference: BucketedInference,
     pool: Sequence[EncodedQuery],
     checks: int,
     seed: int,
+    graph_queries: Sequence[EncodedQuery] = (),
 ) -> RinvReport:
-    """Check ``checks`` (query, placement) pairs drawn from ``pool`` with a seeded generator."""
+    """Check ``checks`` (query, placement) pairs drawn from ``pool`` with a seeded generator, then
+    ``GRAPH_CHECKS`` (at most ``checks``) in each graph that only ``graph_queries`` reach. What is
+    drawn from the pool does not depend on ``graph_queries``."""
     if not pool:
         raise ValueError("R-inv needs queries")
     rng = random.Random(seed)
     start = inference.replays
     report = RinvReport(seed=seed)
-    by_bucket: dict[tuple[str, int], list[int]] = {}
-    for position, query in enumerate(pool):
-        index = bucket_index(query.pending.shape[0], inference.buckets)
-        by_bucket.setdefault((query.kind, index), []).append(position)
-    keys = sorted(by_bucket)
+    keys = sorted(_positions(inference, pool))
+    pool = [*pool, *(q for q in graph_queries if _graph_of(inference, q) not in keys)]
+    by_bucket = _positions(inference, pool)
     reference: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
 
     def reference_of(position: int) -> tuple[torch.Tensor, torch.Tensor]:
         if position not in reference:
             query = pool[position]
-            role, index = query.kind, bucket_index(query.pending.shape[0], inference.buckets)
-            logits, value, _ = inference.forward_rows(role, index, [query])
+            logits, value, _ = inference.forward_rows(*_graph_of(inference, query), [query])
             reference[position] = (logits[0].clone(), value[0].clone())
             report.digests[query_key(query)] = _digest(*reference[position])
         return reference[position]
@@ -194,15 +208,15 @@ def run_rinv(
     def compare(
         position: int, row: int, logits: torch.Tensor, value: torch.Tensor, mode: str
     ) -> None:
+        query = pool[position]
+        graph = graph_name(inference, *_graph_of(inference, query))
         want_logits, want_value = reference_of(position)
-        graph = graph_name(inference, role, index)
         report.count(graph, mode)
         got_logits, got_value = _row_answer(logits, value, row)
         if not (torch.equal(got_logits, want_logits) and torch.equal(got_value, want_value)):
-            report.differ(graph, {"query": query_key(pool[position]), "row": row, "mode": mode})
+            report.differ(graph, {"query": query_key(query), "row": row, "mode": mode})
 
-    while report.queries < checks:
-        role, index = keys[rng.randrange(len(keys))]
+    def check(role: str, index: int) -> None:
         members = by_bucket[(role, index)]
         rows = inference.buckets[index].rows
         mode = MODES[rng.randrange(len(MODES))]
@@ -211,18 +225,25 @@ def run_rinv(
             row = rng.randrange(rows)
             logits, value, _ = _replay_at(inference, role, index, pool[position], row)
             compare(position, row, logits, value, mode)
-            continue
+            return
         if mode == "rows":
             position = members[rng.randrange(len(members))]
             logits, value, _ = inference.forward_rows(role, index, [pool[position]] * rows)
             for row in rng.sample(range(rows), min(rows, 4)):
                 compare(position, row, logits, value, mode)
-            continue
+            return
         count = rows if mode == "full" else rng.randint(1, rows)
         chosen = [members[rng.randrange(len(members))] for _ in range(count)]
         logits, value, _ = inference.forward_rows(role, index, [pool[p] for p in chosen])
         for row in rng.sample(range(count), min(count, 8)):
             compare(chosen[row], row, logits, value, mode)
+
+    while report.queries < checks:
+        check(*keys[rng.randrange(len(keys))])
+    for graph in sorted(by_bucket.keys() - set(keys)):
+        enough = report.queries + min(GRAPH_CHECKS, checks)
+        while report.queries < enough:
+            check(*graph)
     report.distinct = len(reference)
     report.replays = inference.replays - start
     return report

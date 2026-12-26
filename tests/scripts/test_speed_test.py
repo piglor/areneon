@@ -244,6 +244,10 @@ def test_the_stolen_time_is_the_eighth_field() -> None:
     assert st.cpu_ticks("cpu  10 0 5 80 1 0 1 3 7 7\ncpu0 1\n") == (3, 100)
 
 
+def test_waiting_for_a_disk_is_no_work_of_a_processor() -> None:
+    assert st.idle_ticks("cpu  10 0 5 70 11 0 1 3 7 7\ncpu0 1\n") == (81, 100)
+
+
 # ---- the results directory ----
 
 
@@ -581,6 +585,9 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "tensor_audit": {"mode": "full", "checked": 50, "ms": 150},
     }
     (tmp_path / "metrics/g000002.json").write_text(json.dumps(two))
+    (tmp_path / "native").mkdir()
+    (tmp_path / "native/g000001.json").write_text('{"rescore": null}')
+    (tmp_path / "native/g000002.json").write_text('{"rescore": {"sampled": 256, "differing": 1}}')
     os.utime(tmp_path / "metrics/g000001.json", (1000, 1000))
     os.utime(tmp_path / "metrics/g000002.json", (1100, 1100))
     [facts, second] = st.learner_facts(tmp_path)["generations"]
@@ -594,6 +601,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "device_memory_at_end": {"in_use": 7, "total": 8},
     }
     assert facts["sheet_blocks"] is None and second["sheet_blocks"] == sheets
+    assert facts["rescore"] is None and second["rescore"] == {"sampled": 256, "differing": 1}
     assert (second["seconds"]["wall"], second["seconds"]["waiting"]) == (100.0, 12.9)
     assert facts["seconds"] == {"load": 2.0, "play": 9.0, "train": 76.1}
     assert facts["optimiser_steps"] == 4
@@ -683,10 +691,11 @@ with (work / "phases.jsonl").open("w") as log:
         log.write(json.dumps({"cpu_ms": 1, "phase": phase, "process": "play", "wall_ms": 2000}) + "\\n")
 out = pathlib.Path(args["--out"]) / args["--run-id"]
 out.mkdir(parents=True, exist_ok=True)
-for name, opened in (("g5", 3), ("g6", 4)):
+for name, opened in (("g9", 3), ("g10", 4)):
     play = pathlib.Path(args["--work-dir"]) / "play" / name
     play.mkdir(parents=True)
-    count = {"wave": {"host_stats": {"replays": opened * 100}}}
+    seen = {"attempt": 1, "decisions": opened * 1000, "sampled": 10, "max_prior_diff_ppm": 7, "note": "a word"}
+    count = {"wave": {"host_stats": {"replays": opened * 100}}, "rescore": seen}
     (play.parent / f"summary-{name}.json").write_text(json.dumps(count))
     (play / "league-run.json").write_text(json.dumps({"regimes": {"open": opened, "closed": 9}}))
 print("regimes", os.environ["ARENEON_NATIVE_REGIMES"])
@@ -720,8 +729,54 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert 0 <= done["steal_permille"] <= 1000
     assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
     assert done["policy_requests"] == [300, 400]
+    seen = {"attempt": 1, "sampled": 10, "max_prior_diff_ppm": 7}
+    assert done["rescore"] == [{**seen, "decisions": n} for n in (3000, 4000)]
     assert [list(g) for g in done["phases"]] == [["wave", "generation"]] * 2
     assert done["phases"][1]["wave"]["seconds"] == 2.0 and done["bad_phase_lines"] == 0
+
+
+def failed_summary(directory: Path, **change: Any) -> Path:
+    """What the play script leaves of a generation whose first attempt failed the audit."""
+    path = directory / "summary-g4.json"
+    first = {"attempt": 1, "canary_failed": True, "classes": [{"game": "a-game"}]}
+    second = {"attempt": 2, "canary_failed": False, "classes": []}
+    summary = {
+        "attempts": [
+            first | {"decision": {"kind": "rerun", "attempt": 2}},
+            second | {"decision": {"kind": "commit"}},
+        ],
+        "events": [
+            {"kind": "mode", "cause": "canary_failure", "backend_mode": "showdown"},
+            {"kind": "taint", "cause": "ledger_revoked"},
+        ],
+        "shadow": [{"attempt": 2, "differences": [{"battle_id": "a-game"}]}],
+        "host_failures": [{"attempt": 1, "message": "words of the host"}],
+    }
+    path.write_text(json.dumps(summary | change))
+    return path
+
+
+def test_a_failed_attempt_is_told_by_its_rule_and_never_by_a_game(tmp_path: Path) -> None:
+    seen = st.attempts_seen(failed_summary(tmp_path))
+    clean = {"host_failed": False, "shadow_differences": 0}
+    assert seen == {
+        "generation": "g4",
+        "aborted": False,
+        "attempts": [
+            {"attempt": 1, "then": "rerun", "canary_failed": True, **clean},
+            {"attempt": 2, "then": "commit", "canary_failed": False, **clean}
+            | {"shadow_differences": 1},
+        ],
+        "left_native": ["canary_failure"],
+    }
+    assert "a-game" not in json.dumps(seen) and "words" not in json.dumps(seen)
+    assert st.attempts_seen(failed_summary(tmp_path, aborted=True))["aborted"] is True
+    wrong: list[dict[str, Any]] = [{"attempts": [1]}, {"events": [{}]}, {"shadow": 3}]
+    for broken in wrong:
+        assert "unreadable" in st.attempts_seen(failed_summary(tmp_path, **broken))
+    (tmp_path / "summary-g4.json").write_text("half a li")
+    found = st.attempts_seen(tmp_path / "summary-g4.json")
+    assert found == {"generation": "g4", "unreadable": "JSONDecodeError"}
 
 
 def test_a_smoke_with_no_gpu_is_not_held_to_the_settings_file(tmp_path: Path) -> None:
@@ -753,6 +808,8 @@ def test_the_native_arm_is_played_with_both_sheet_regimes_apart_or_together(tmp_
 def test_a_failed_launcher_call_or_a_broken_rule_is_void(tmp_path: Path) -> None:
     void = launch(tmp_path / "a", "void")
     assert void["void"] == "a rule" and void["profile"] == {"name": "p"}
+    none = {"aborted": False, "attempts": [], "left_native": []}
+    assert void["attempts"] == [{"generation": "g9", **none}, {"generation": "g10", **none}]
     assert re.search(
         rf"launched native-wave 2 --native-profile \S+{st.NATIVE_PROFILE} --skip-generations 2",
         void["tail"],
@@ -968,7 +1025,7 @@ class Extra:
 
 def test_an_extra_run_plays_the_first_pairs_games_with_another_setting_once(tmp_path: Path) -> None:
     store, made = st.Store(tmp_path / "s"), stage(tmp_path)
-    extra = Extra(record={**native(cpu_ms=50000), "setting": 6})
+    extra = Extra(record={**native(cpu_ms=50000), "setting": 6}, rescore=[{"sampled": 9}])
     st.play_extra(made, store, "h", st.THREADS_RUN, run=extra)
     assert extra.calls == [], "there is no pair to compare it with"
     assert st.thread_figures(store) is None
@@ -985,7 +1042,9 @@ def test_an_extra_run_plays_the_first_pairs_games_with_another_setting_once(tmp_
         st.play_extra(made, store, "h", st.THREADS_RUN, run=extra)
     asked = {"profile": st.MORE_THREADS_PROFILE, "name": st.THREADS_RUN}
     assert extra.calls == [(1, st.NATIVE, asked)]
-    figures = st.summarise(store, made.plan, "c")["native_threads"]
+    result = st.summarise(store, made.plan, "c")
+    assert result["more_threads_rescore"] == [{"sampled": 9}]
+    figures = result["native_threads"]
     assert figures["6"]["decisions_per_core_hour"] == 2 * figures["2"]["decisions_per_core_hour"]
 
 
@@ -1087,6 +1146,26 @@ def test_the_phases_of_a_generation_have_their_seconds_and_the_gpus_use() -> Non
     assert second["wave"] == {"seconds": 10, "gpu_percent": None}
     assert second["generation"]["gpu_percent"] == 7
     assert "waiting_for_slowest_worker" not in second
+    cpu = [(20.0, 90), (99.0, 70), (130.0, 20)]
+    watched, later = st.phases_by_generation(spans, gpu, st.PLAY_PHASES, cpu)
+    assert watched["wave"] == {"seconds": 100, "gpu_percent": 40, "cpu_percent": 80}
+    assert watched["writing"]["cpu_percent"] == 45
+    assert later["wave"]["cpu_percent"] is None
+
+
+def test_the_processors_are_watched_from_one_reading_to_the_next(tmp_path: Path) -> None:
+    watch = st.PhaseWatch(tmp_path / "log", tmp_path / "gpu.csv", ("no-such-sampler",), tmp_path)
+    watch._take_processors()  # nothing to read
+    for line in (
+        "cpu  100 0 0 900 0 0 0 0 0 0",
+        "cpu  175 0 0 925 0 0 0 0 0 0",
+        "cpu  175 0 0 925 0 0 0 0 0 0",  # no time went by
+        "not a line of it",
+        "cpu  175 0 0 975 50 0 0 0 0 0",
+    ):
+        (tmp_path / "stat").write_text(line + "\n")
+        watch._take_processors()
+    assert [use for _, use in watch.cpu] == [75, 0]
 
 
 def test_a_gpu_line_that_is_not_a_sample_is_left_out() -> None:
@@ -1120,6 +1199,7 @@ def test_the_phase_log_is_read_while_it_grows(
         time.sleep(0.2)
         assert len(watch.spans) == 1 and watch.bad_lines == 3
     [generation] = watch.generations(st.PLAY_PHASES)
+    assert 0 <= generation["generation"].pop("cpu_percent") <= 100
     assert generation == {"generation": {"seconds": 0.3, "gpu_percent": 50}}
 
 
@@ -1165,6 +1245,14 @@ def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
         "outside": {"seconds": 50.0, "gpu_percent": None},
     }
     assert st.native_phases([{"record": native()}]) is None
+
+    def busy(percent: int) -> dict[str, Any]:
+        warm = {name: {**cost, "cpu_percent": percent} for name, cost in phases(50, 9).items()}
+        return {"record": native(), "phases": [phases(999, 1), warm]}
+
+    loads = st.native_phases([one, busy(40), busy(61)])
+    assert loads is not None and loads["wave"]["cpu_percent"] == 50  # of those that have one
+    assert "cpu_percent" not in loads["outside"]
 
 
 def test_two_thread_settings_that_are_the_same_for_a_worker_are_refused(tmp_path: Path) -> None:

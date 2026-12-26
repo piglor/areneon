@@ -141,13 +141,47 @@ fn on_a_worker(body: impl FnOnce() + Send + 'static) {
         .expect("the test body passed");
 }
 
+/// The reference: the corpus battles, then the scenes played for states the corpus does not reach (they hold their channels).
+fn reference() -> Value {
+    let mut all = read("fixtures/native-loop/belief-blocks.json");
+    let scenes = read("fixtures/native-loop/trap-scenes.json");
+    for key in ["prior", "config", "block_hash"] {
+        assert_eq!(all[key], scenes[key], "{key}");
+    }
+    let more = scenes["battles"].as_array().unwrap().clone();
+    assert!(more.len() >= 6);
+    all["battles"].as_array_mut().unwrap().extend(more);
+    all
+}
+
+/// The teams and channels of a battle of the reference.
+fn played(battle: &Value, format: &str) -> Value {
+    if battle.get("channels").is_some() {
+        return battle.clone();
+    }
+    let id = battle["id"].as_str().unwrap();
+    read(&format!("fixtures/showdown/{format}/random/{id}.json"))
+}
+
+/// A seat's own team and its channel's lines.
+fn seat_of(file: &Value, player: &str) -> (Vec<Value>, Vec<String>) {
+    let lines = file["channels"][player]["lines"].as_array().unwrap();
+    (
+        file["teams"][player].as_array().unwrap().clone(),
+        lines
+            .iter()
+            .map(|l| l.as_str().unwrap().to_owned())
+            .collect(),
+    )
+}
+
 #[test]
 fn ninjask_answers_the_trapping_check_as_showdown_does() {
     let Some(inputs) = common::inputs() else {
         return;
     };
     on_a_worker(move || {
-        let reference = read("fixtures/native-loop/belief-blocks.json");
+        let reference = reference();
         let active = read("config/regulation/active.json");
         let format = active["format_id"].as_str().unwrap();
         let vocabulary = BeliefVocabulary::read(
@@ -191,16 +225,10 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
         let (mut mismatches, mut answers, mut requests, mut swept) = (Vec::new(), 0, 0, 0);
         for battle in reference["battles"].as_array().unwrap() {
             let id = battle["id"].as_str().unwrap();
-            let file = read(&format!("fixtures/showdown/{format}/random/{id}.json"));
+            let file = played(battle, format);
             for seat in battle["seats"].as_array().unwrap() {
                 let player = seat["player"].as_str().unwrap();
-                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
-                let lines: Vec<String> = file["channels"][player]["lines"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|l| l.as_str().unwrap().to_owned())
-                    .collect();
+                let (team, lines) = seat_of(&file, player);
                 let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
                 for want in seat["outcomes"].as_array().unwrap() {
                     let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
@@ -213,7 +241,12 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
                         Err(e) => mismatches.push(format!("{at}: the block is not served: {e:?}")),
                     }
                     requests += 1;
-                    let Some(input) = rows.trap_input() else {
+                    let asked = rows.trap_input().unwrap();
+                    if asked.is_some() == want["trap"].is_null() {
+                        mismatches.push(format!("{at}: one side asks the check, the other not"));
+                        continue;
+                    }
+                    let Some(input) = asked else {
                         continue;
                     };
                     if input.observed != levels(&want["trap"]["observed"]) {
@@ -222,14 +255,12 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
                     answers +=
                         compare(&probe, &input, &want["trap"]["shows"], &at, &mut mismatches);
                     // The sweeps are at one request each: the whole roster there.
-                    for sweep in reference["sweeps"].as_array().unwrap() {
-                        if sweep["battle"] == id
-                            && sweep["player"] == player
-                            && sweep["line"] == line
-                        {
-                            let at = format!("{at} (sweep)");
-                            swept += compare(&probe, &input, &sweep["shows"], &at, &mut mismatches);
-                        }
+                    let sweeps = reference["sweeps"].as_array().unwrap().iter();
+                    for sweep in sweeps
+                        .filter(|s| s["battle"] == id && s["player"] == player && s["line"] == line)
+                    {
+                        let at = format!("{at} (sweep)");
+                        swept += compare(&probe, &input, &sweep["shows"], &at, &mut mismatches);
                     }
                 }
             }
@@ -293,6 +324,54 @@ fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declin
         };
         let traced = input(own("meowsticfmega", "Meowstic-F", "meowsticite", "trace"));
         assert_eq!(probe.shows(&traced, &candidate), None);
+        // An ability the Mega traced from a foe that has left, or was given by a swap: Showdown's scenario evolves the brought
+        // forme, which gives the Mega forme its own ability back, so the check declines there, on the bench too.
+        let mega = |ability: &str| own("meowsticfmega", "Meowstic-F", "meowsticite", ability);
+        assert_eq!(probe.shows(&input(mega("blaze")), &candidate), None);
+        let swapped = own("clefablemega", "Clefable", "clefablite", "unaware");
+        assert_eq!(probe.shows(&input(swapped), &candidate), None);
+        let mut benched = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
+        benched.own.push(mega("blaze"));
+        assert_eq!(probe.shows(&benched, &candidate), None);
+        // The controls: a Mega forme with its own ability, active and (where nothing traces) on the bench, and a fallen Mega,
+        // which Showdown's scenario does not evolve.
+        let plain_mega = own("clefablemega", "Clefable", "clefablite", "magicbounce");
+        assert!(probe.shows(&input(plain_mega), &candidate).is_some());
+        benched.own[2] = mega("trace");
+        assert!(probe.shows(&benched, &candidate).is_some());
+        benched.own[2] = mega("blaze");
+        benched.own[2].fainted = true;
+        assert!(probe.shows(&benched, &candidate).is_some());
+        // A Mega that traces the candidate's ability and shows that very ability is judged: Showdown's scenario traces it back.
+        let mut again = input(own("snorlax", "Snorlax", "", "thickfat"));
+        again.own[1] = mega("shadowtag");
+        again
+            .own
+            .push(own("clefable", "Clefable", "", "magicguard"));
+        (again.indices, again.observed) = (vec![0, 1], vec![TrapLevel::No; 2]);
+        assert_eq!(
+            probe.shows(&again, &candidate),
+            Some(vec![TrapLevel::Trapped, TrapLevel::No])
+        );
+        // The same Mega holding another ability than the candidate's is not.
+        again.own[1] = mega("thickfat");
+        assert_eq!(probe.shows(&again, &candidate), None);
+        // A state of a played battle: a contact move into Mummy gave both own actives that ability, the Mega and its partner. The
+        // partner alone is judged; the Mega's scenario has its forme's own ability back, so the request is not.
+        let mummies = |second: OwnMon| {
+            let mut state = input(own("emolga", "Emolga", "psychicseed", "mummy"));
+            state.own[1] = second;
+            state.own.push(own("torkoal", "Torkoal", "", "drought"));
+            (state.indices, state.observed) = (vec![0, 1], vec![TrapLevel::No, TrapLevel::Maybe]);
+            state
+        };
+        let mega = mummies(own("gyaradosmega", "Gyarados", "gyaradosite", "mummy"));
+        assert_eq!(probe.shows(&mega, &candidate), None);
+        let brought = mummies(own("gyarados", "Gyarados", "gyaradosite", "mummy"));
+        assert_eq!(
+            probe.shows(&brought, &candidate),
+            Some(vec![TrapLevel::Trapped, TrapLevel::Maybe])
+        );
         // The control: an ability the start leaves alone is judged.
         let plain = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
         assert!(probe.shows(&plain, &candidate).is_some());
@@ -468,7 +547,7 @@ fn an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
         return;
     };
     on_a_worker(move || {
-        let reference = read("fixtures/native-loop/belief-blocks.json");
+        let reference = reference();
         let active = read("config/regulation/active.json");
         let format = active["format_id"].as_str().unwrap();
         let vocabulary = BeliefVocabulary::read(
@@ -507,21 +586,15 @@ fn an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
         let (mut checked, mut unserved) = (0, 0);
         for battle in reference["battles"].as_array().unwrap() {
             let id = battle["id"].as_str().unwrap();
-            let file = read(&format!("fixtures/showdown/{format}/random/{id}.json"));
+            let file = played(battle, format);
             for seat in battle["seats"].as_array().unwrap() {
                 let player = seat["player"].as_str().unwrap();
-                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
-                let lines: Vec<String> = file["channels"][player]["lines"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|l| l.as_str().unwrap().to_owned())
-                    .collect();
+                let (team, lines) = seat_of(&file, player);
                 let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
                 for want in seat["outcomes"].as_array().unwrap() {
                     let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
                     rows.sync(&lines[..=line]).unwrap();
-                    let Some(input) = rows.trap_input() else {
+                    let Some(input) = rows.trap_input().unwrap() else {
                         continue;
                     };
                     checked += 1;

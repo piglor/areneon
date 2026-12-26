@@ -74,6 +74,21 @@ const stepsBefore = (state: PublicState, request: { active: { moves: { id: strin
   return (["brickbreak", "psychicfangs", "ragingbull"].includes(id) && ["reflect", "auroraveil"].some((one) => state.opponent.conditions[one] !== undefined)) || request.side.pokemon[row.slot]?.item === gem;
 };
 
+/** Whether a terrain that is not in play counts in `probe-damage/1`: another one replaced it, and no line says that it ended. */
+const terrainKept = (lines: readonly string[]): boolean => {
+  const held = new Set<string>();
+  let now: string | null = null;
+  for (const line of lines) {
+    const found = /^\|-field(start|end)\|move: (\w+ Terrain)(?:\||$)/.exec(line);
+    if (found === null) continue;
+    const id = found[2] as string;
+    if (found[1] === "start") held.add((now = id));
+    else held.delete(id);
+    if (found[1] === "end") now = null;
+  }
+  return ([...held].sort()[0] ?? null) !== now;
+};
+
 interface Game { id: string; document: BattleDocument; regime: "closed" | "open" }
 const gameOf = (file: string): Game => ({ id: file, document: battleDocument(file), regime: formatOf(file) === GOLDEN_FORMAT ? "closed" : "open" });
 const release = JSON.parse(readFileSync(new URL("../../../config/native-observation/bit-equality.json", import.meta.url), "utf8")) as Parameters<typeof corpusFiles>[0];
@@ -82,7 +97,7 @@ const isRandom = ({ id }: Game): boolean => id.includes("/random/");
 
 /** Every row of both sets at every move request of `games`: each is equal, or a rule names why not. */
 function compare(games: readonly Game[]) {
-  const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, steps: 0, steps_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
+  const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, steps: 0, steps_equal: 0, terrain: 0, terrain_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
   const counted: Record<string, number> = {};
   for (const { id, document, regime } of games) {
     for (const seat of Object.keys(document.channels) as Seat[]) {
@@ -125,6 +140,8 @@ function compare(games: readonly Game[]) {
             found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
           } else if (stepsBefore(state, request, row)) {
             found[JSON.stringify(row) === JSON.stringify(plain) ? "steps_equal" : "steps"] += 1;
+          } else if (terrainKept(lines.slice(0, index))) {
+            found[JSON.stringify(row) === JSON.stringify(plain) ? "terrain_equal" : "terrain"] += 1;
           } else {
             expect(row, `${id} ${seat} line ${index}`).toEqual(plain);
             found.equal += 1;
@@ -159,6 +176,8 @@ describe("probe-damage/4 on the committed games", () => {
         "rows": 8884,
         "steps": 0,
         "steps_equal": 0,
+        "terrain": 0,
+        "terrain_equal": 0,
         "transformed": 0,
       }
     `);
@@ -172,7 +191,7 @@ describe("probe-damage/4 on the committed games", () => {
         "ability_equal": 1670,
         "already": 94,
         "changed_types": 483,
-        "equal": 41647,
+        "equal": 41479,
         "form": 185,
         "form_equal": 470,
         "named": 72,
@@ -181,6 +200,8 @@ describe("probe-damage/4 on the committed games", () => {
         "rows": 48993,
         "steps": 55,
         "steps_equal": 18,
+        "terrain": 4,
+        "terrain_equal": 164,
         "transformed": 402,
       }
     `);
@@ -359,7 +380,7 @@ describe("a Pokemon that has no number", () => {
 describe("the feature set", () => {
   it("is probe-damage/1's identity with its name and the state rule, has its row shape, and the dispatch builds it", () => {
     const { shown_state_format, ...rest } = featureSetIdentity(engine, configs(), FEATURE_SET_4);
-    expect(shown_state_format).toBe("shown-state/2");
+    expect(shown_state_format).toBe("shown-state/3");
     expect({ ...rest, feature_set: "probe-damage/1" }).toEqual(featureSetIdentity(engine, configs()));
     expect(isFeatureSetId(FEATURE_SET_4)).toBe(true);
     const { lines, team } = handmade(GARCHOMP, plainSet("Aegislash", "Stance Change", ["Shadow Ball"]));

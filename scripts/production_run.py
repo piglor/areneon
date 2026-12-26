@@ -33,7 +33,7 @@ from typing import Any
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner.config import RunConfigError, read_run_config
 
-from scripts import learning_rate_pilot, native_profile, run_host, start_run, trial
+from scripts import learning_rate_pilot, native_profile, run_host, start_run, start_settings, trial
 from scripts import sheet_experiment as experiment
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,8 +68,6 @@ NUMBERS = {
     "seed": 0,
     "seconds_per_generation": 1,
 }
-#: The option every start of the run needs: the native engine's settings.
-PLAY = "--native-play"
 #: What may still be undecided.
 UNDECIDED = {
     *("arm", "ledger", "experiment_arm", "games", "generations", "open_only_generations"),
@@ -104,12 +102,12 @@ def expected(name: str, value: Any) -> str | None:
         good = isinstance(value, dict) and set(value) == set(experiment.ARMS)
         rule = "an object that names one set for each arm"
     elif name == "start_settings":
-        good = (
-            isinstance(value, dict)
-            and type(value.get(PLAY)) is str
-            and all(one is True or (isinstance(one, str) and one != "") for one in value.values())
-        )
-        rule = f"an object from an option of the start to its text, or to true for an option without one; {PLAY} is needed"
+        # The start reads them with the same check: what is written here is never refused there for its form.
+        try:
+            start_settings.check(value, name)
+        except start_settings.Wrong as exc:
+            return f"an object from an option of the start to its text, or to true for an option without one: {exc}"
+        return None
     elif name == "excluded_abilities":
         good = isinstance(value, list) and all(isinstance(one, str) and one for one in value)
         rule = "a list of names"
