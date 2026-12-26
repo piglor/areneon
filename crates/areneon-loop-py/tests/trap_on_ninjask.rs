@@ -214,8 +214,21 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
                     }
                     requests += 1;
                     let Some(input) = rows.trap_input() else {
+                        if !want["trap"].is_null() {
+                            mismatches.push(format!(
+                                "{at}: not asked where Showdown's check is: {}",
+                                lines[line]
+                            ));
+                        }
                         continue;
                     };
+                    if want["trap"].is_null() {
+                        mismatches.push(format!(
+                            "{at}: asked where Showdown's check is not: {}",
+                            lines[line]
+                        ));
+                        continue;
+                    }
                     if input.observed != levels(&want["trap"]["observed"]) {
                         mismatches.push(format!("{at}: the observation differs"));
                     }

@@ -73,7 +73,7 @@ const engine = loadEngine();
 const context: TrappingCheckContext = { engine, vocabulary: vocabulary as unknown as BridgeVocabulary, scenario_id: checkScenario(engine, loadMechanicsConfig(FORMAT)) };
 
 /** Every candidate whose species lists an ability that traps, asked at every request, with each of its abilities. */
-const stats = { battles: 0, requests: 0, answers: 0, maybe: 0, trapped: 0, varied: 0 };
+const stats = { battles: 0, requests: 0, answers: 0, maybe: 0, trapped: 0, varied: 0, focused: 0 };
 const own = new Set<string>();
 const traps = new Set(engine.sim.Dex.mod(engine.sim.Dex.formats.get(FORMAT).mod).abilities.all().filter((a) => ["onFoeTrapPokemon", "onFoeMaybeTrapPokemon", "onAnyTrapPokemon", "onTrapPokemon"].some((h) => h in a)).map((a) => a.id as string));
 const trappers = vocabulary.roster.filter((r) => r.abilities.some((a) => traps.has(a))).flatMap((r) => r.abilities.map((ability) => ({ species: r.id, ability, item: r.required_item ?? null })));
@@ -131,6 +131,12 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
 
 const pool = armPoolDetail(engine, process.env.DATASET as string).pool;
 const battles: unknown[] = [];
+const holds = (team: readonly unknown[], test: (set: PokemonSet) => boolean) => (team as PokemonSet[]).some(test);
+const idOf = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Teams with Gengar's Mega Stone; among them those that hand abilities about; teams with any Mega Stone. */
+const TAGGERS = pool.teams.filter((t) => holds(t, (x) => idOf(x.item) === "gengarite"));
+const TAGGERS_THAT_CHANGE = TAGGERS.filter((t) => holds(t, (x) => ["mummy", "wanderingspirit", "lingeringaroma"].includes(idOf(x.ability)) || x.moves.some((m) => ["skillswap", "worryseed", "simplebeam", "entrainment", "doodle", "gastroacid"].includes(idOf(m)))));
+const MEGAS = pool.teams.filter((t) => holds(t, (x) => idOf(x.item) !== "gengarite" && /ite( [xyz])?$/i.test(x.item) && idOf(x.item) !== "eviolite"));
 const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(FORMAT).mod);
 const validator = engine.sim.TeamValidator.get(FORMAT);
 const ITEMS = dex.items.all().filter((x) => !(x as { isNonstandard?: string | null }).isNonstandard && !(x as { megaStone?: unknown }).megaStone).map((x) => x.name);
@@ -148,7 +154,14 @@ function vary(teams: Record<"p1" | "p2", PokemonSet[]>, i: number): void {
 }
 for (let i = SHARD; i < COUNT && (Date.now() - T0) / 1000 < SECONDS; i += OF) {
   const spec = freshSpec(SEED, pool, i, FORMAT, 100, FRESH_MIXES);
-  if (i % 2 === 1) vary(spec.teams as unknown as Record<"p1" | "p2", PokemonSet[]>, i);
+  if (Math.floor(i / OF) % 2 === 0) {
+    const at = (list: typeof pool.teams, salt: number) => list[((Math.imul(i + salt, 2654435761) >>> 0) % list.length)] as never;
+    const foe = i % 2 === 0 ? "p1" : "p2";
+    (spec.teams as unknown as Record<string, unknown>)[foe] = at(Math.floor(i / OF) % 4 === 0 && TAGGERS_THAT_CHANGE.length > 0 ? TAGGERS_THAT_CHANGE : TAGGERS, 1);
+    (spec.teams as unknown as Record<string, unknown>)[foe === "p1" ? "p2" : "p1"] = at(MEGAS, 2);
+    stats.focused++;
+  }
+  if (Math.floor(i / OF) % 3 === 1) vary(spec.teams as unknown as Record<"p1" | "p2", PokemonSet[]>, i);
   const trace = await traceOf(engine, spec);
   const lines = (seat: "p1" | "p2") => trace.steps.flatMap((s) => s.channels[seat]);
   const file = { id: `spike-${String(i)}`, seed: trace.seed, teams: trace.teams, channels: { p1: { lines: lines("p1") }, p2: { lines: lines("p2") } } } as unknown as RandomBattleFile;
@@ -157,5 +170,5 @@ for (let i = SHARD; i < COUNT && (Date.now() - T0) / 1000 < SECONDS; i += OF) {
   stats.battles++;
 }
 writeFileSync(OUT, JSON.stringify({ prior: PRIOR_NAME, config: CONFIG_NAME, block_hash: BLOCK_HASH, battles, sweeps }));
-console.log("END reference", JSON.stringify({ ...stats, trappers, traps: [...traps], own_states: own.size, sweeps: sweeps.length, seconds: Math.round((Date.now() - T0) / 1000) }));
+console.log("END reference", JSON.stringify({ ...stats, taggers: [TAGGERS.length, TAGGERS_THAT_CHANGE.length, MEGAS.length], traps: [...traps], own_states: own.size, sweeps: sweeps.length, seconds: Math.round((Date.now() - T0) / 1000) }));
 process.exit(0);

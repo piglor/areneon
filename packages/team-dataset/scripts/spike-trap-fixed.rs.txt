@@ -16,8 +16,9 @@
 //! * both foe actives (and the foe's bench) are the candidate: its forme, an ability, the item the forme requires, the
 //!   vocabulary's first move, first nature and adjusted level, no Stat Points;
 //! * a switch-in effect of the start that changed an ability or an item that the request or the candidate declares declines;
-//! * so does a living own Pokemon in another forme than it was brought in whose ability is not that forme's own (a Mega that
-//!   traced a foe's): the TypeScript check changes the forme in its scenario, which gives the forme's ability back.
+//! * so does a living own Pokemon in another forme than it was brought in whose ability after the start is not the one the
+//!   request shows. The TypeScript check changes the forme in its scenario, which gives the forme's own ability back, so the
+//!   forme is started with that one here too: a Mega that traced a foe's ability is judged only where it traces the same again.
 //!
 //! Where the TypeScript check answers and this cannot, the block is not served ([`TrapProbe::unmodelled`]): an own Pokemon this
 //! probe cannot build (a set lacking Stat Points, nature, moves or level, or a name the dex lacks).
@@ -33,7 +34,18 @@ use areneon_loop::belief::vocab::BeliefVocabulary;
 use ninjask::Dex;
 use ninjask::battle::Battle;
 use ninjask::dex::team::MonSet;
+use ninjask::dex::types::AbilityId;
 use serde_json::Value;
+
+/// The own side of a scenario.
+struct OwnSide {
+    /// The Pokemon as the start builds them.
+    sets: Vec<MonSet>,
+    /// The ability the request shows of each.
+    held: Vec<AbilityId>,
+    /// The positions of those the engine must faint.
+    down: Vec<usize>,
+}
 
 /// The scenario seed: the draws the start makes (a gender, a speed tie) never reach a flag.
 const SEED: u64 = 0;
@@ -145,11 +157,11 @@ impl<'a> NinjaskTrap<'a> {
 
     /// The own side of the scenario: the request's Pokemon in order, and the positions of those the engine must faint. A side
     /// with a fainted active holds every Pokemon, so the positions are the request's; with none, the fainted bench is left out.
-    fn own_side(&self, input: &TrapInput) -> Option<(Vec<MonSet>, Vec<usize>)> {
+    fn own_side(&self, input: &TrapInput) -> Option<OwnSide> {
         let active = if self.dex.format.doubles { 2 } else { 1 };
         let settles = input.own.iter().take(active).any(|mon| mon.fainted);
-        let mut own = Vec::with_capacity(input.own.len());
-        let mut down = Vec::new();
+        let mut sets = Vec::with_capacity(input.own.len());
+        let (mut held, mut down) = (Vec::new(), Vec::new());
         for (at, mon) in input.own.iter().enumerate() {
             if mon.fainted {
                 if !settles {
@@ -157,31 +169,27 @@ impl<'a> NinjaskTrap<'a> {
                 }
                 down.push(at);
             }
-            own.push(self.own(mon)?);
+            let mut set = self.own(mon)?;
+            held.push(set.ability);
+            set.ability = self.started_with(mon, &set);
+            sets.push(set);
         }
-        Some((own, down))
+        Some(OwnSide { sets, held, down })
     }
 
-    /// Whether a living own Pokemon changed forme and holds another ability than the forme's first: Showdown's `formeChange`,
-    /// which the TypeScript scenario runs, sets that one, so its scenario is not the real state.
-    fn ability_moved(&self, input: &TrapInput) -> bool {
-        input.own.iter().filter(|mon| !mon.fainted).any(|mon| {
-            let Some(shown) = self.dex.species_id(&mon.species) else {
-                return false;
-            };
-            let brought = mon.set.get("species").and_then(Value::as_str);
-            if brought.and_then(|name| self.dex.species_id(name)) == Some(shown) {
-                return false;
-            }
-            let formes_own = self
-                .dex
-                .species(shown)
-                .abilities
-                .iter()
-                .find(|(slot, _)| slot == "0")
-                .and_then(|(_, name)| self.dex.ability_id(name));
-            formes_own != self.dex.ability_id(&mon.ability)
-        })
+    /// The ability a living own Pokemon starts the scenario with: the request's, or, in another forme than it was brought in,
+    /// the forme's first, which is what Showdown's `formeChange` sets in the TypeScript scenario.
+    fn started_with(&self, mon: &OwnMon, set: &MonSet) -> AbilityId {
+        let brought = mon.set.get("species").and_then(Value::as_str);
+        if mon.fainted || brought.and_then(|name| self.dex.species_id(name)) == Some(set.species) {
+            return set.ability;
+        }
+        let formes = &self.dex.species(set.species).abilities;
+        formes
+            .iter()
+            .find(|(slot, _)| slot == "0")
+            .and_then(|(_, name)| self.dex.ability_id(name))
+            .unwrap_or(set.ability)
     }
 }
 
@@ -202,10 +210,11 @@ impl TrapProbe for NinjaskTrap<'_> {
     }
 
     fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
-        let (own, down) = self.own_side(input)?;
-        if self.ability_moved(input) {
-            return None;
-        }
+        let OwnSide {
+            sets: own,
+            held,
+            down,
+        } = self.own_side(input)?;
         let foes = vec![self.foe(candidate)?; own.len()];
         let seat = input.seat;
         let teams: [&[MonSet]; 2] = if seat == 0 {
@@ -226,16 +235,19 @@ impl TrapProbe for NinjaskTrap<'_> {
             return None;
         }
         // A switch-in effect of the start (Trace, Neutralizing Gas, an item that swaps) may have changed an ability or an item that
-        // the request or the candidate declares: the scenario is then not the real state.
-        let declared: [&[MonSet]; 2] = teams;
-        for (side, sets) in declared.iter().enumerate() {
+        // the request or the candidate declares: the scenario is then not the real state. Of an own Pokemon that is the ability
+        // the request shows, which a changed forme did not start with.
+        for (side, sets) in teams.iter().enumerate() {
             let present = &battle.sides[side].mons;
-            if present.len() != sets.len()
-                || present
-                    .iter()
-                    .zip(*sets)
-                    .any(|(mon, set)| mon.ability != set.ability || mon.item != set.item)
-            {
+            let changed = present
+                .iter()
+                .zip(*sets)
+                .enumerate()
+                .any(|(at, (mon, set))| {
+                    let ability = if side == seat { held[at] } else { set.ability };
+                    mon.ability != ability || mon.item != set.item
+                });
+            if present.len() != sets.len() || changed {
                 return None;
             }
         }
