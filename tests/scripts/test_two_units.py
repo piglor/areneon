@@ -213,6 +213,7 @@ for g in (3, 4):
     (played / "episodes").mkdir(parents=True)
     (played / "episodes/a.json").write_text(f"game of {g}")
     (played / "league-run.json").write_text("{}")
+    (work / f"play/summary-g{g}.json").write_text(json.dumps({"rescore": {"sampled": g}}))
     (played / "inference-env.json").write_bytes((real / "inference-env.json").read_bytes())
     time.sleep(0.7)
 if mode == "unreadable":
@@ -299,6 +300,7 @@ def test_two_units_play_at_the_same_time_each_with_its_own_processors_and_cache(
         assert unit["full_check_seconds"] == 0 and unit["full_check_of_the_run_seconds"] == 0.3
         assert _like(_unit("x", 1, 1.0), unit) == [], "the invented units below have the real form"
         assert unit["check"]["passed"] is True and unit["check"]["batching"] == "mixed"
+        assert unit["rescore"] == [{"sampled": 3}, {"sampled": 4}]
         assert unit["episodes"].keys() == {"g3", "g4"} and unit["role_cpu_ms"]["service"] == 13900
     assert not any(unit.work.exists() for unit in units), "the games are deleted once they are read"
     for unit in units:

@@ -183,6 +183,10 @@ meanwhile, and check afterwards that it is disconnected.
   counts every pass over a decision.
 - `regimes` and `policy_requests`, in each native run: the setting it was recorded with (`apart` or `together`) and the
   batches its workers sent in each generation.
+- `rescore`, in each native run, in `learner` and, for the extra run with more threads, in `more_threads_rescore`: what the
+  re-score of each generation saw. It scores a sample of the decisions again, one at a time. `decisions` are all of the
+  generation's, `sampled` those scored again, `differing` those that took another action, `max_prior_diff_ppm` the largest
+  difference of a probability and `bound_ppm` its limit, both in parts per million, and `ms` the time.
 - `sheets`, in each run: games per generation with open and with closed team sheets. Their processor time cannot be told
   apart, because one process plays both.
 - `machines`: processor, vCPUs, main memory in all and available at the start, GPU, driver; `runs`: every generation's counts and the machine's stolen time

@@ -575,6 +575,9 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "tensor_audit": {"mode": "full", "checked": 50, "ms": 150},
     }
     (tmp_path / "metrics/g000002.json").write_text(json.dumps(two))
+    (tmp_path / "native").mkdir()
+    (tmp_path / "native/g000001.json").write_text('{"rescore": null}')
+    (tmp_path / "native/g000002.json").write_text('{"rescore": {"sampled": 256, "differing": 1}}')
     os.utime(tmp_path / "metrics/g000001.json", (1000, 1000))
     os.utime(tmp_path / "metrics/g000002.json", (1100, 1100))
     [facts, second] = st.learner_facts(tmp_path)["generations"]
@@ -588,6 +591,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "device_memory_at_end": {"in_use": 7, "total": 8},
     }
     assert facts["sheet_blocks"] is None and second["sheet_blocks"] == sheets
+    assert facts["rescore"] is None and second["rescore"] == {"sampled": 256, "differing": 1}
     assert (second["seconds"]["wall"], second["seconds"]["waiting"]) == (100.0, 12.9)
     assert facts["seconds"] == {"load": 2.0, "play": 9.0, "train": 76.1}
     assert facts["optimiser_steps"] == 4
@@ -677,10 +681,11 @@ with (work / "phases.jsonl").open("w") as log:
         log.write(json.dumps({"cpu_ms": 1, "phase": phase, "process": "play", "wall_ms": 2000}) + "\\n")
 out = pathlib.Path(args["--out"]) / args["--run-id"]
 out.mkdir(parents=True, exist_ok=True)
-for name, opened in (("g5", 3), ("g6", 4)):
+for name, opened in (("g9", 3), ("g10", 4)):
     play = pathlib.Path(args["--work-dir"]) / "play" / name
     play.mkdir(parents=True)
-    count = {"wave": {"host_stats": {"replays": opened * 100}}}
+    seen = {"attempt": 1, "decisions": opened * 1000, "sampled": 10, "max_prior_diff_ppm": 7, "note": "a word"}
+    count = {"wave": {"host_stats": {"replays": opened * 100}}, "rescore": seen}
     (play.parent / f"summary-{name}.json").write_text(json.dumps(count))
     (play / "league-run.json").write_text(json.dumps({"regimes": {"open": opened, "closed": 9}}))
 print("regimes", os.environ["ARENEON_NATIVE_REGIMES"])
@@ -714,6 +719,8 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert 0 <= done["steal_permille"] <= 1000
     assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
     assert done["policy_requests"] == [300, 400]
+    seen = {"attempt": 1, "sampled": 10, "max_prior_diff_ppm": 7}
+    assert done["rescore"] == [{**seen, "decisions": n} for n in (3000, 4000)]
     assert [list(g) for g in done["phases"]] == [["wave", "native_generation"]] * 2
     assert done["phases"][1]["wave"]["seconds"] == 2.0 and done["bad_phase_lines"] == 0
 
@@ -962,7 +969,7 @@ class Extra:
 
 def test_an_extra_run_plays_the_first_pairs_games_with_another_setting_once(tmp_path: Path) -> None:
     store, made = st.Store(tmp_path / "s"), stage(tmp_path)
-    extra = Extra(record={**native(cpu_ms=50000), "setting": 6})
+    extra = Extra(record={**native(cpu_ms=50000), "setting": 6}, rescore=[{"sampled": 9}])
     st.play_extra(made, store, "h", st.THREADS_RUN, run=extra)
     assert extra.calls == [], "there is no pair to compare it with"
     assert st.thread_figures(store) is None
@@ -979,7 +986,9 @@ def test_an_extra_run_plays_the_first_pairs_games_with_another_setting_once(tmp_
         st.play_extra(made, store, "h", st.THREADS_RUN, run=extra)
     asked = {"profile": st.MORE_THREADS_PROFILE, "name": st.THREADS_RUN}
     assert extra.calls == [(1, st.NATIVE, asked)]
-    figures = st.summarise(store, made.plan, "c")["native_threads"]
+    result = st.summarise(store, made.plan, "c")
+    assert result["more_threads_rescore"] == [{"sampled": 9}]
+    figures = result["native_threads"]
     assert figures["6"]["decisions_per_core_hour"] == 2 * figures["2"]["decisions_per_core_hour"]
 
 

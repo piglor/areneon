@@ -415,6 +415,7 @@ def read_unit(
         "play_thread_busy_percent": thread.busy_percent(start, end),
         "role_cpu_ms": {row["role"]: row["warm_cpu_ms"] for row in roles},
         "check": environment_facts(generations[-1].parent),
+        "rescore": [st.rescore_figures(path) for path in st.native_summaries(unit.work)],
         "episodes": {p.parent.name: episode_hashes(p.parent) for p in generations},
     }
 
