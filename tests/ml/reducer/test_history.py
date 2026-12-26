@@ -951,6 +951,7 @@ def test_a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_or
     for lines in (
         [fling, absorbed, berry],
         [fling, hit, berry, absorbed],
+        [fling, "|-end|p2a: Gamma|Substitute", berry],
         [fling, "|-activate|p2a: Gamma|move: Protect", berry],
         [fling, hit, berry, "|-activate|p2a: Gamma|move: Protect"],
         [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry],
@@ -971,23 +972,39 @@ def test_a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_or
     assert roster(blocked) == {"ate_berry": False, "last_item": "oranberry"}
 
 
-def test_a_berry_eaten_again_by_a_pokemon_that_holds_nothing_is_not_the_last_item() -> None:
-    eat = "|-enditem|p1a: Alpha|Oran Berry|[eat]"
-    again = ["|-activate|p1a: Alpha|ability: Cud Chew", eat]
-    knocked = [
-        eat,
-        "|-item|p1a: Alpha|Oran Berry|[from] move: Recycle",
-        "|-enditem|p1a: Alpha|Oran Berry|[from] move: Knock Off|[of] p2a: Gamma",
-    ]
-    assert roster([*knocked, *again]) == {"ate_berry": True, "last_item": None}
-    taken = "|-item|p2a: Gamma|Oran Berry|[from] ability: Pickup"
-    assert roster([eat, taken, *again])["last_item"] == UNSETTLED
-    sitrus = "|-enditem|p1a: Alpha|Sitrus Berry|[eat]"
-    stolen = "|-item|p1a: Alpha|Sitrus Berry|[from] move: Thief|[of] p2a: Gamma"
-    assert roster([*knocked, stolen, sitrus])["last_item"] == "sitrusberry"
-    for to, last in (("p1a: Alpha", "sitrusberry"), ("p2a: Gamma", None)):
-        given = f"|-activate|p1b: Beta|ability: Symbiosis|Sitrus Berry|[of] {to}"
-        assert roster([*knocked, given, sitrus])["last_item"] == last
+EAT = "|-enditem|p1a: Alpha|Oran Berry|[eat]"
+AGAIN = ("|-activate|p1a: Alpha|ability: Cud Chew", EAT)
+BACK = "|-item|p1a: Alpha|Oran Berry|[from] move: Recycle"
+KNOCKED = (EAT, BACK, "|-enditem|p1a: Alpha|Oran Berry|[from] move: Knock Off|[of] p2a: Gamma")
+SITRUS = "|-enditem|p1a: Alpha|Sitrus Berry|[eat]"
+STOLEN = "|-item|p1a: Alpha|Sitrus Berry|[from] move: Thief|[of] p2a: Gamma"
+RIPEN = "|-activate|p1a: Alpha|ability: Ripen"
+GIVEN = "|-activate|p1b: Beta|ability: Symbiosis|Lum Berry|[of] p1a: Alpha"
+LUM = "|-enditem|p1a: Alpha|Lum Berry|[eat]"
+WEAKEN = "|-enditem|p1a: Alpha|Oran Berry|[weaken]"
+BITTEN = "|-enditem|p2a: Gamma|Oran Berry|[from] stealeat|[move] Bug Bite|[of] p1a: Alpha"
+SWAPPED = "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha"
+
+
+@pytest.mark.parametrize(
+    ("lines", "last"),
+    [
+        ([*KNOCKED, *AGAIN], None),
+        ([*KNOCKED, SWAPPED, *AGAIN], None),
+        ([*KNOCKED, STOLEN, *AGAIN], None),
+        ([*KNOCKED, STOLEN, *AGAIN, SITRUS], "sitrusberry"),
+        ([EAT, BACK, *AGAIN], UNSETTLED),
+        ([EAT, BACK, *AGAIN, EAT], "oranberry"),
+        ([BITTEN, *AGAIN], UNSETTLED),
+        ([RIPEN, EAT], "oranberry"),
+        ([EAT, GIVEN, WEAKEN, LUM], "lumberry"),
+        ([EAT, GIVEN, WEAKEN, RIPEN, LUM], UNSETTLED),
+    ],
+)
+def test_a_berry_that_may_be_eaten_again_is_not_taken_for_the_last_item(
+    lines: list[str], last: str | None
+) -> None:
+    assert roster(lines) == {"ate_berry": True, "last_item": last}
 
 
 def test_a_hit_that_leaves_the_last_point_of_health_where_it_was_does_not_hurt() -> None:

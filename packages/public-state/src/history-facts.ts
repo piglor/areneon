@@ -49,7 +49,9 @@
 // - `ate_berry` and `last_item` (per Pokemon of the roster, never reset on a switch): `-enditem` with a tag in `eat_tags` (`[eat]`, `[weaken]`) sets
 //   both for the Pokemon; `[from] stealeat` sets `ate_berry` for the `[of]` Pokemon; a plain `-enditem` (or
 //   `[from] gem`, or a `[from]` in `item_use_sources` (Fling) sets `last_item`; any other `[from]` is a theft or a removal that sets neither.
-//   A berry eaten by a Pokemon known to hold nothing is one it eats again (Cud Chew): that sets `ate_berry` only. A thrown berry is eaten by its target
+//   A berry can be eaten again (Cud Chew): that sets `ate_berry` only. Its `[eat]` follows an `-activate` of an ability of the Pokemon, and so does the
+//   one of a held berry whose effect an ability changes. It is eaten again if the Pokemon is known to hold nothing, or another item; if it is known to
+//   hold the same berry, or has eaten one before and what it holds is not known, the lines cannot tell, and `last_item` is `UNSETTLED`. A thrown berry is eaten by its target
 //   only if the throw did damage to it (an ability that stops the throw still ends the item).
 // - `moves_used` (own Pokemon only) is `moveSlots[].used`: the ids of the own moves the Pokemon's own move lines
 //   used since its switch-in, among the moves its own request lists.
@@ -173,13 +175,13 @@ export type PokemonHistory =
     }
   | { name: string; unknown: true };
 
-/** The `last_item` of a Pokemon whose last item another Pokemon's Pickup may have taken: the channel cannot say. */
+/** The `last_item` of a Pokemon the channel cannot settle: another Pokemon's Pickup may have taken it, or it may have eaten a berry again. */
 export const UNSETTLED = "unsettled";
 
 export interface RosterHistory {
   /** Null when the Pokemon's facts are unknown (Illusion). */
   ate_berry: boolean | null;
-  /** The id of the last item the Pokemon used or ate, null when none; `UNSETTLED` after a Pickup that may have taken it. */
+  /** The id of the last item the Pokemon used or ate, null when none; `UNSETTLED` after a Pickup that may have taken it, or a berry that may have been eaten again. */
   last_item: string | null;
 }
 
@@ -242,7 +244,7 @@ interface SideState {
   active: Map<string, Occupant | null>;
   total_fainted: number;
   slots: Map<string, Map<string, Slot>>;
-  roster: Map<string, { ate: boolean; last_item: string; unknown: boolean; attacked: number; /** It is known to hold nothing. */ bare: boolean }>;
+  roster: Map<string, { ate: boolean; last_item: string; unknown: boolean; attacked: number; /** Null: it holds none. "": not known. Else the last item it was given, which may be gone (no line of its own says that another took it). */ holds: string | null }>;
 }
 
 interface Line {
@@ -349,6 +351,8 @@ export class HistoryFactsReader {
   #action: Action | null = null;
   /** The Pokemon whose `|cant|` was the previous line: a sleep-usable move follows it in the same action (one move action, not two). */
   #lastCant: Occupant | null = null;
+  /** The Pokemon whose ability the previous line showed at work (`-activate|MON|ability: ...`). */
+  #acting: string | undefined;
   #pending: { side: HistoryPlayer; letter: string; move: string } | null = null;
   #failure: HistoryFactsError | null = null;
   readonly #protocolStarts: Set<string>;
@@ -618,6 +622,7 @@ export class HistoryFactsReader {
         break;
       default: break;
     }
+    this.#acting = line.kind === "-activate" && a[1]?.startsWith("ability: ") === true ? a[0] : undefined;
     if (this.#action !== null && EFFECT.has(line.kind) && line.kind !== "-damage") this.#effect(line);
   }
 
@@ -712,7 +717,7 @@ export class HistoryFactsReader {
     this.#lastLetter.set(`${ref.side}:${ref.name}`, ref.letter);
     // The Pokemon that came in has not been listed by a request yet: it cannot act before the next one.
     if (ref.side === this.#player) this.#requestMoves.delete(ref.letter);
-    if (!side.roster.has(ref.name)) side.roster.set(ref.name, { ate: false, last_item: "", unknown: false, attacked: 0, bare: false });
+    if (!side.roster.has(ref.name)) side.roster.set(ref.name, { ate: false, last_item: "", unknown: false, attacked: 0, holds: "" });
   }
 
   #swap(text: string | undefined, target: string | undefined): void {
@@ -746,7 +751,7 @@ export class HistoryFactsReader {
     if (shown !== undefined) shown.unknown = true;
     occupant.unknown = true;
     occupant.name = ref.name;
-    side.roster.set(ref.name, { ate: false, last_item: "", unknown: true, attacked: 0, bare: false });
+    side.roster.set(ref.name, { ate: false, last_item: "", unknown: true, attacked: 0, holds: "" });
   }
 
   #faint(text: string | undefined): void {
@@ -893,6 +898,7 @@ export class HistoryFactsReader {
     if (action === null || target === null || target.occupant === action.occupant || line.tags.has("from")) return;
     this.#hit(action, target, false);
     action.hit = true;
+    action.absorbed = true;
   }
 
   /**
@@ -927,10 +933,14 @@ export class HistoryFactsReader {
     const item = toId(line.args[1] ?? "");
     const from = line.tags.get("from");
     const entry = side.roster.get(ref.name);
+    const byAbility = this.#acting === line.args[0];
     if ([...line.tags.keys()].some((tag) => this.#eatTags.has(tag))) {
       if (entry !== undefined) {
+        const either = byAbility && (entry.holds === item || (entry.holds === "" && entry.ate));
         entry.ate = true;
-        if (!entry.bare) entry.last_item = item;
+        if (either) entry.last_item = "?";
+        else if (!byAbility || entry.holds === "") entry.last_item = item;
+        else return; // eaten again: what it holds stays
       }
     } else if (from !== undefined && this.#stealEat.has(from)) {
       const of = line.tags.get("of");
@@ -953,19 +963,23 @@ export class HistoryFactsReader {
         }
       }
     }
-    if (entry !== undefined) entry.bare = true;
+    // The line of a berry that weakens a hit follows the one that says it was eaten: it may hold the next item by then. A line that names another item than
+    // the one it was given says nothing of that one.
+    if (entry === undefined || line.tags.has("weaken")) return;
+    if (byAbility) entry.holds = "";
+    else if (entry.holds === "" || entry.holds === item) entry.holds = null;
   }
 
-  /** The Pokemon a line names may hold an item again. */
-  #holds(text: string | undefined): void {
+  /** The Pokemon a line names was given an item ("": one the line does not surely name). */
+  #holds(text: string | undefined, item: string): void {
     const match = IDENT.exec(text ?? "");
     const entry = match === null ? undefined : this.#sides[match[1] as HistoryPlayer].roster.get(match[3] as string);
-    if (entry !== undefined) entry.bare = false;
+    if (entry !== undefined) entry.holds = item;
   }
 
   /** `-item` with a `[from]` that restores the Pokemon's `lastItem` (it is cleared) or takes another's (an unsettled one). */
   #item(line: Line): void {
-    this.#holds(line.args[0]);
+    this.#holds(line.args[0], toId(line.args[1] ?? ""));
     const from = line.tags.get("from");
     if (from === undefined) return;
     const ref = this.#ident(line.args[0]);
@@ -1010,7 +1024,7 @@ export class HistoryFactsReader {
   /** `-activate|TARGET|move: NAME` of a move that breaks Protect-like volatiles: the target's `stall` volatile is deleted. */
   #activate(line: Line): void {
     // An ability that hands its holder's item to the `[of]` Pokemon names the item, and no `-item` line follows (Symbiosis).
-    if (line.args[2] !== undefined) this.#holds(line.tags.get("of"));
+    if (line.args[2] !== undefined && line.args[1]?.startsWith("ability: ") === true) this.#holds(line.tags.get("of"), "");
     if (!(line.args[1] ?? "").startsWith("move: ") || !this.#breakers.has(effectId(line.args[1] as string))) return;
     const found = this.#at(line.args[0]);
     if (found !== null) {

@@ -294,6 +294,12 @@ fn strip_derived(id: &str) -> &str {
     id
 }
 
+/// The line names an ability as its effect (`-activate|MON|ability: ...`).
+fn names_ability(line: &Parsed<'_>) -> bool {
+    line.arg(1)
+        .is_some_and(|name| name.starts_with("ability: "))
+}
+
 /// `Number(args[2]) === 0`: a boost line whose change is 0 (a stat at its limit).
 fn zero_amount(line: &Parsed<'_>) -> bool {
     line.arg(2)
@@ -560,8 +566,8 @@ struct RosterEntry {
     unknown: bool,
     /// The `times_attacked` a fainted Pokemon keeps until it is revived.
     attacked: u32,
-    /// It is known to hold nothing.
-    bare: bool,
+    /// `None`: it holds none; an empty id: not known; else the last item it was given, which may be gone (no line of its own says that another took it).
+    holds: Option<Id>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -656,6 +662,8 @@ pub struct HistoryReader<'a> {
     last_move: Option<Id>,
     action: Option<Action>,
     last_cant: Option<u32>,
+    /// The occupant whose ability the previous line showed at work (`-activate|MON|ability: ...`).
+    acting: Option<u32>,
     pending: Option<Pending>,
     failure: Option<Refusal>,
     failed: Option<Fail>,
@@ -705,6 +713,7 @@ impl<'a> HistoryReader<'a> {
             last_move: None,
             action: None,
             last_cant: None,
+            acting: None,
             pending: None,
             failure: None,
             failed: None,
@@ -747,6 +756,7 @@ impl<'a> HistoryReader<'a> {
             return;
         }
         self.last_cant = None;
+        self.acting = None;
         for (letter, ids) in moves.iter().enumerate() {
             let Some(ids) = ids else { continue };
             let mut set: FixedVec<Id, MOVES> = FixedVec::new();
@@ -961,6 +971,11 @@ impl<'a> HistoryReader<'a> {
             "-activate" => self.activate(line)?,
             _ => {}
         }
+        self.acting = if line.kind == "-activate" && names_ability(line) {
+            self.uid_at(line.arg(0))
+        } else {
+            None
+        };
         if self.action.is_some() && line.kind != "-damage" && EFFECT.contains(&line.kind) {
             self.effect(line);
         }
@@ -1232,7 +1247,7 @@ impl<'a> HistoryReader<'a> {
                 last_item: Id::new(),
                 unknown: false,
                 attacked: 0,
-                bare: false,
+                holds: Some(Id::new()),
             };
             if let Some(side) = self.sides.get_mut(reference.side) {
                 side.roster.push(Field::Roster, entry)?;
@@ -1318,7 +1333,7 @@ impl<'a> HistoryReader<'a> {
             last_item: Id::new(),
             unknown: true,
             attacked: 0,
-            bare: false,
+            holds: Some(Id::new()),
         };
         match self.roster_index(reference.side, reference.name) {
             Some(at) => {
@@ -1697,6 +1712,7 @@ impl<'a> HistoryReader<'a> {
         self.register_hit(action, side, letter, false);
         if let Some(a) = self.action.as_mut() {
             a.hit = true;
+            a.absorbed = true;
         }
     }
 
@@ -1730,6 +1746,7 @@ impl<'a> HistoryReader<'a> {
         let item = to_id(line.arg(1).unwrap_or(""))?;
         let from = line.tag("from");
         let has_entry = self.roster_index(reference.side, reference.name).is_some();
+        let by_ability = self.acting.is_some() && self.acting == self.uid_at(line.arg(0));
         let eaten = line
             .tags
             .as_slice()
@@ -1737,10 +1754,18 @@ impl<'a> HistoryReader<'a> {
             .any(|(key, _)| listed(self.data.eat_tags, key));
         if eaten {
             if let Some(entry) = self.roster_mut(reference.side, reference.name) {
+                // Its own berry, or one eaten again (Cud Chew)? See the reference.
+                let unknown = entry.holds.is_some_and(|held| held.is_empty());
+                let either = by_ability && (entry.holds == Some(item) || (unknown && entry.ate));
                 entry.ate = true;
-                // One that holds nothing eats a berry again (Cud Chew): not its last item.
-                if !entry.bare {
+                if either {
+                    let mut unsettled = Id::new();
+                    let _ = unsettled.write_str("?");
+                    entry.last_item = unsettled;
+                } else if !by_ability || unknown {
                     entry.last_item = item;
+                } else {
+                    return Ok(()); // eaten again: what it holds stays
                 }
             }
         } else if from.is_some_and(|f| listed(self.data.steal_eat_tags, f)) {
@@ -1790,14 +1815,26 @@ impl<'a> HistoryReader<'a> {
                 }
             }
         }
+        // The line of a berry that weakens a hit follows the one that says it was eaten: it may hold the next item by then. A line that
+        // names another item than the one it was given says nothing of that one.
+        if line.tag("weaken").is_some() {
+            return Ok(());
+        }
         if let Some(entry) = self.roster_mut(reference.side, reference.name) {
-            entry.bare = true;
+            if by_ability {
+                entry.holds = Some(Id::new());
+            } else if entry
+                .holds
+                .is_some_and(|held| held.is_empty() || held == item)
+            {
+                entry.holds = None;
+            }
         }
         Ok(())
     }
 
     fn item(&mut self, line: &Parsed<'_>) -> Res {
-        self.holds(line.arg(0));
+        self.holds(line.arg(0), to_id(line.arg(1).unwrap_or(""))?);
         let Some(from) = line.tag("from") else {
             return Ok(());
         };
@@ -1891,19 +1928,25 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
-    /// The Pokemon a line names may hold an item again.
-    fn holds(&mut self, text: Option<&str>) {
+    /// The occupant a line names.
+    fn uid_at(&self, text: Option<&str>) -> Option<u32> {
+        let (side, letter) = self.at(text)?;
+        self.occupant(side, letter).map(|o| o.uid)
+    }
+
+    /// The Pokemon a line names was given an item (an empty id: one the line does not surely name).
+    fn holds(&mut self, text: Option<&str>, item: Id) {
         if let Some(named) = text.and_then(ident) {
             if let Some(entry) = self.roster_mut(named.side, named.name) {
-                entry.bare = false;
+                entry.holds = Some(item);
             }
         }
     }
 
     fn activate(&mut self, line: &Parsed<'_>) -> Res {
         // An ability that hands its holder's item to the `[of]` Pokemon names the item, and no `-item` line follows (Symbiosis).
-        if line.arg(2).is_some() {
-            self.holds(line.tag("of"));
+        if line.arg(2).is_some() && names_ability(line) {
+            self.holds(line.tag("of"), Id::new());
         }
         if line.tag("damage").is_some() {
             // A Substitute took the hit: nothing the move's `onHit` does reaches the target (a thrown berry is not eaten).
@@ -3199,6 +3242,7 @@ mod tests {
         ]));
         assert!(!ate(&[fling, absorbed, berry]));
         assert!(!ate(&[fling, hit, berry, absorbed]));
+        assert!(!ate(&[fling, "|-end|p2a: B|Substitute", berry]));
         assert!(!ate(&[fling, "|-activate|p2a: B|move: Protect", berry]));
         assert!(!ate(&[
             fling,
@@ -3225,22 +3269,42 @@ mod tests {
     }
 
     #[test]
-    fn a_berry_eaten_again_by_a_pokemon_that_holds_nothing_is_not_the_last_item() {
-        let last = |extra: &[&'static str]| -> serde_json::Value {
-            facts_json(&with_head(extra))["own"]["roster"]["A"]["last_item"].clone()
+    fn a_berry_that_may_be_eaten_again_is_not_taken_for_the_last_item() {
+        let last = |lines: &[&[&'static str]]| -> serde_json::Value {
+            let all = lines.concat();
+            facts_json(&with_head(&all))["own"]["roster"]["A"]["last_item"].clone()
         };
+        let none = serde_json::Value::Null;
         let eat = "|-enditem|p1a: A|Oran Berry|[eat]";
-        let sitrus = "|-enditem|p1a: A|Sitrus Berry|[eat]";
+        let again = ["|-activate|p1a: A|ability: Cud Chew", eat];
         let knocked = "|-enditem|p1a: A|Oran Berry|[from] move: Knock Off|[of] p2a: B";
-        assert_eq!(last(&[eat]), "oranberry");
-        assert_eq!(last(&[knocked, eat]), serde_json::Value::Null);
-        assert_eq!(last(&[eat, sitrus]), "oranberry");
+        let back = "|-item|p1a: A|Oran Berry|[from] move: Pickpocket|[of] p2a: B";
         let stolen = "|-item|p1a: A|Sitrus Berry|[from] move: Thief|[of] p2a: B";
-        assert_eq!(last(&[knocked, stolen, sitrus]), "sitrusberry");
-        let given = "|-activate|p1b: C|ability: Symbiosis|Sitrus Berry|[of] p1a: A";
-        assert_eq!(last(&[knocked, given, sitrus]), "sitrusberry");
-        let other = "|-activate|p1b: C|ability: Symbiosis|Sitrus Berry|[of] p2a: B";
-        assert_eq!(last(&[knocked, other, sitrus]), serde_json::Value::Null);
+        let sitrus = "|-enditem|p1a: A|Sitrus Berry|[eat]";
+        assert_eq!(last(&[&[knocked], &again]), none);
+        let swap = "|-activate|p1b: C|move: Skill Swap|Ripen|Cud Chew|[of] p1a: A";
+        assert_eq!(last(&[&[knocked, swap], &again]), none);
+        assert_eq!(last(&[&[knocked, stolen], &again]), none);
+        assert_eq!(
+            last(&[&[knocked, stolen], &again, &[sitrus]]),
+            "sitrusberry"
+        );
+        assert_eq!(last(&[&[knocked, back], &again]), "unsettled");
+        assert_eq!(last(&[&[knocked, back], &again, &[eat]]), "oranberry");
+        assert_eq!(
+            last(&[&["|-activate|p1a: A|ability: Ripen", eat]]),
+            "oranberry"
+        );
+        assert_eq!(
+            last(&[&[eat, "|-activate|p1b: C|ability: Ripen", sitrus]]),
+            "sitrusberry"
+        );
+        let given = "|-activate|p1b: C|ability: Symbiosis|Lum Berry|[of] p1a: A";
+        let weaken = "|-enditem|p1a: A|Oran Berry|[weaken]";
+        let lum = "|-enditem|p1a: A|Lum Berry|[eat]";
+        assert_eq!(last(&[&[eat, given, weaken, lum]]), "lumberry");
+        let ripen = "|-activate|p1a: A|ability: Ripen";
+        assert_eq!(last(&[&[eat, given, weaken, ripen, lum]]), "unsettled");
     }
 
     #[test]

@@ -101,7 +101,7 @@ describe("identity and input", () => {
     // facts come from `HistoryFactsData`. `stall` is the engine's condition id of the Baton Pass / Shed Tail copy table,
     // `recoil` and `confusion` are the `[from]` wire tokens of the engine's own damage sources, `slot` a wire word, `}` a fragment of the error-message template.
     const accepted = new Set([
-      "history-facts/7", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
+      "history-facts/7", "ability: ", "weaken", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
       "historyfactserror", "|", "|split", "|split|", "unsettled", "ok", "failed",
       "unknown", "none", "", "request", "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "replace", "swap", "win", "tie",
       "-damage", "-heal", "-boost", "-unboost", "-status", "-start", "-sidestart", "-fieldstart", "-weather", "-singleturn",
@@ -554,7 +554,7 @@ describe("berries and the last item", () => {
     const berry = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling";
     const absorbed = "|-activate|p2a: Gamma|move: Substitute|[damage]";
     const protectedBy = "|-activate|p2a: Gamma|move: Protect";
-    for (const lines of [[fling, absorbed, berry], [fling, hit, berry, absorbed], [fling, protectedBy, berry], [fling, hit, berry, protectedBy], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, hit, berry, "|-immune|p2a: Gamma"]]) {
+    for (const lines of [[fling, absorbed, berry], [fling, hit, berry, absorbed], [fling, "|-end|p2a: Gamma|Substitute", berry], [fling, protectedBy, berry], [fling, hit, berry, protectedBy], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, hit, berry, "|-immune|p2a: Gamma"]]) {
       expect(roster(lines, "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
       expect(roster(lines)).toEqual({ ate_berry: false, last_item: "oranberry" });
     }
@@ -569,16 +569,41 @@ describe("berries and the last item", () => {
     expect(roster(thrown)).toEqual({ ate_berry: false, last_item: "oranberry" });
   });
 
-  it("a berry eaten again (Cud Chew) by a Pokemon that holds nothing is eaten, but it is not the last item", () => {
+  it("a berry eaten again (Cud Chew) is eaten, but it is not the last item", () => {
     const eat = "|-enditem|p1a: Alpha|Oran Berry|[eat]";
     const again = ["|-activate|p1a: Alpha|ability: Cud Chew", eat];
-    const knocked = [eat, "|-item|p1a: Alpha|Oran Berry|[from] move: Recycle", "|-enditem|p1a: Alpha|Oran Berry|[from] move: Knock Off|[of] p2a: Gamma"];
+    const back = "|-item|p1a: Alpha|Oran Berry|[from] move: Recycle";
+    const knocked = [eat, back, "|-enditem|p1a: Alpha|Oran Berry|[from] move: Knock Off|[of] p2a: Gamma"];
+    const sitrus = "|-enditem|p1a: Alpha|Sitrus Berry|[eat]";
+    const last = (...lines: string[]) => roster(lines)?.last_item;
     expect(roster([...knocked, ...again])).toEqual({ ate_berry: true, last_item: null });
-    expect(roster([eat, "|-item|p2a: Gamma|Oran Berry|[from] ability: Pickup", ...again])?.last_item).toBe(UNSETTLED);
-    // an item it got since is its own to eat, one that another's ability handed over with no `-item` line too
-    expect(roster([...knocked, "|-item|p1a: Alpha|Sitrus Berry|[from] move: Thief|[of] p2a: Gamma", "|-enditem|p1a: Alpha|Sitrus Berry|[eat]"])?.last_item).toBe("sitrusberry");
-    expect(roster([...knocked, "|-activate|p1b: Beta|ability: Symbiosis|Sitrus Berry|[of] p1a: Alpha", "|-enditem|p1a: Alpha|Sitrus Berry|[eat]"])?.last_item).toBe("sitrusberry");
-    expect(roster([...knocked, "|-activate|p1b: Beta|ability: Symbiosis|Sitrus Berry|[of] p2a: Gamma", "|-enditem|p1a: Alpha|Sitrus Berry|[eat]"])?.last_item).toBe(null);
+    expect(last(eat, "|-item|p2a: Gamma|Oran Berry|[from] ability: Pickup", ...again)).toBe(UNSETTLED);
+    // it holds another item, which stays: only that one's end is its end
+    const stolen = "|-item|p1a: Alpha|Sitrus Berry|[from] move: Thief|[of] p2a: Gamma";
+    expect(last(...knocked, stolen, ...again)).toBe(null);
+    expect(last(...knocked, stolen, ...again, sitrus)).toBe("sitrusberry");
+    // it holds the same berry: that one, or the one of before?
+    expect(last(eat, back, ...again)).toBe(UNSETTLED);
+    expect(last(eat, back, ...again, eat)).toBe("oranberry");
+    // an ability that only makes the berry stronger shows itself the same way
+    expect(last("|-activate|p1a: Alpha|ability: Ripen", eat)).toBe("oranberry");
+    expect(last(eat, "|-activate|p1b: Beta|ability: Ripen", sitrus)).toBe("sitrusberry");
+    // the berry before was another Pokemon's, and what it holds itself is not known
+    expect(last("|-enditem|p2a: Gamma|Oran Berry|[from] stealeat|[move] Bug Bite|[of] p1a: Alpha", ...again)).toBe(UNSETTLED);
+  });
+
+  it("an item that comes before the last line of the one it replaces is not taken for gone", () => {
+    const [ripen, weaken] = ["|-activate|p1a: Alpha|ability: Ripen", "|-enditem|p1a: Alpha|Kebia Berry|[weaken]"];
+    const eat = "|-enditem|p1a: Alpha|Kebia Berry|[eat]";
+    const given = (item: string, to = "p1a: Alpha"): string => `|-activate|p1b: Beta|ability: Symbiosis|${item}|[of] ${to}`;
+    const last = (...lines: string[]) => roster(lines)?.last_item;
+    expect(last(eat, given("Lum Berry"), weaken, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe("lumberry");
+    expect(last(eat, given("Lum Berry"), weaken, ripen, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe(UNSETTLED);
+    // given to another Pokemon: it still holds nothing; two abilities that change places hand over no item
+    expect(last(eat, "|-item|p1a: Alpha|Kebia Berry|[from] move: Recycle", "|-enditem|p1a: Alpha|Kebia Berry|[from] move: Knock Off", given("Lum Berry", "p2a: Gamma"), "|-activate|p1b: Beta|move: Skill Swap|Ripen|Cud Chew|[of] p1a: Alpha", ripen, eat)).toBe(null);
+    // an item taken and taken back; the line of an item stolen and used before says nothing of the one it was given
+    const back = ["|-enditem|p1a: Alpha|Lum Berry|[silent]|[from] move: Thief", "|-item|p2a: Gamma|Lum Berry|[from] move: Thief|[of] p1a: Alpha", "|-item|p1a: Alpha|Lum Berry|[from] ability: Pickpocket|[of] p2a: Gamma"];
+    expect(last(...back, "|-enditem|p1a: Alpha|White Herb", ripen, "|-enditem|p1a: Alpha|Lum Berry|[eat]")).toBe(UNSETTLED);
   });
 
   it("Recycle and Harvest give the item back (the last item is cleared); Pickup takes an unnamed Pokemon's", () => {

@@ -146,7 +146,9 @@ class _Roster:
     last_item: str = ""
     unknown: bool = False
     attacked: int = 0  # the `times_attacked` a fainted Pokemon keeps until it is revived
-    bare: bool = False  # it is known to hold nothing
+    # None: it holds none; "": not known; else the last item it was given, which may be gone (no
+    # line of its own says that another took it)
+    holds: str | None = ""
 
 
 @dataclass
@@ -226,6 +228,8 @@ class HistoryTracker:
         self._last_move: str | None = None
         self._action: _Action | None = None
         self._last_cant: _Occupant | None = None
+        # the Pokemon whose ability the previous line showed at work
+        self._acting: str | None = None
         self._pending: tuple[str, str, str] | None = None
         self._failure: str | None = None
         self._handlers = self._build_handlers()
@@ -471,6 +475,8 @@ class HistoryTracker:
             handler = self._handlers.get(line.kind)
             if handler is not None:
                 handler(line)
+        ability = line.kind == "-activate" and (_arg(line, 1) or "").startswith("ability: ")
+        self._acting = _arg(line, 0) if ability else None
         if self._action is not None and line.kind in _EFFECT and line.kind != "-damage":
             self._effect(line)
 
@@ -846,6 +852,7 @@ class HistoryTracker:
             return
         self._hit(action, target, False)
         action.hit = True
+        action.absorbed = True
 
     def _stat(self, line: _Line, raise_: bool, nonzero: bool = False) -> None:
         # A stat at its limit prints a change of 0: the engine sets the flags only for a change.
@@ -865,12 +872,10 @@ class HistoryTracker:
         item = _to_id(line.args[1] if len(line.args) > 1 else "")
         origin = line.tags.get("from")
         entry = side.roster.get(name)
+        by_ability = self._acting is not None and self._acting == _arg(line, 0)
         if any(tag in self._eat_tags for tag in line.tags):
-            if entry is not None:
-                entry.ate = True
-                # one that holds nothing eats a berry again (Cud Chew): not its last item
-                if not entry.bare:
-                    entry.last_item = item
+            if entry is not None and not self._eat(entry, item, by_ability):
+                return
         elif origin is not None and origin in self._steal_eat:
             of = line.tags.get("of")
             eater = None if of is None else _IDENT.match(of)
@@ -882,41 +887,55 @@ class HistoryTracker:
         elif origin is None or origin in self._gem or _to_id(origin) in self._item_use:
             if entry is not None and (origin is not None or item not in self._direct_end):
                 entry.last_item = item
-            target = self._action.target if self._action is not None else None
-            if (
-                origin is not None
-                and origin not in self._gem
-                and target is not None
-                and item in self._berries
-            ):
-                eater_occ = self._sides[target[0]].active.get(target[1])
-                roster = (
-                    None if eater_occ is None else self._sides[target[0]].roster.get(eater_occ.name)
-                )
-                # it is eaten when the throw lands (the target's `onHit`), after its damage: a
-                # Substitute's absorbing or a miss, before or after this line, takes it back
-                action = self._action
-                if (
-                    roster is not None
-                    and action is not None
-                    and any(hit is eater_occ for hit in action.targets)
-                    and not action.absorbed
-                    and action.misses == 0
-                ):
-                    action.eats.append((roster, roster.ate))
-                    roster.ate = True
-        if entry is not None:
-            entry.bare = True
+            if origin is not None and origin not in self._gem and item in self._berries:
+                self._eat_thrown()
+        # the line of a berry that weakens a hit follows the one that says it was eaten: it may hold
+        # the next item by then; a line that names another item than the one it was given says
+        # nothing of that one
+        if entry is None or "weaken" in line.tags:
+            return
+        if by_ability:
+            entry.holds = ""
+        elif entry.holds in ("", item):
+            entry.holds = None
 
-    def _holds(self, text: str | None) -> None:
-        """The Pokemon a line names may hold an item again."""
+    @staticmethod
+    def _eat(entry: _Roster, item: str, by_ability: bool) -> bool:
+        """It eats a berry: its own, or one eaten before (Cud Chew: false)? See the TS module."""
+        either = by_ability and (entry.holds == item or (entry.holds == "" and entry.ate))
+        entry.ate = True
+        if either:
+            entry.last_item = "?"
+        elif not by_ability or entry.holds == "":
+            entry.last_item = item
+        else:
+            return False  # what it holds stays
+        return True
+
+    def _eat_thrown(self) -> None:
+        """A berry thrown at a target is eaten by it, without a line of the target's own."""
+        action = self._action
+        if action is None or action.target is None:
+            return
+        side_id, letter = action.target[0], action.target[1]
+        eater = self._sides[side_id].active.get(letter)
+        roster = None if eater is None else self._sides[side_id].roster.get(eater.name)
+        # it is eaten when the throw lands (the target's `onHit`), after its damage: a Substitute's
+        # absorbing or a miss, before or after this line, takes it back
+        hit = any(one is eater for one in action.targets)
+        if roster is not None and hit and not action.absorbed and action.misses == 0:
+            action.eats.append((roster, roster.ate))
+            roster.ate = True
+
+    def _holds(self, text: str | None, item: str) -> None:
+        """The Pokemon a line names was given an item ("": one the line does not surely name)."""
         match = _IDENT.match(text or "")
         entry = None if match is None else self._sides[match[1]].roster.get(match[3])
         if entry is not None:
-            entry.bare = False
+            entry.holds = item
 
     def _item(self, line: _Line) -> None:
-        self._holds(_arg(line, 0))
+        self._holds(_arg(line, 0), _to_id(_arg(line, 1) or ""))
         origin = line.tags.get("from")
         if origin is None:
             return
@@ -965,8 +984,8 @@ class HistoryTracker:
     def _activate(self, line: _Line) -> None:
         # an ability that hands its holder's item to the `[of]` Pokemon names the item, and no
         # `-item` line follows (Symbiosis)
-        if _arg(line, 2) is not None:
-            self._holds(line.tags.get("of"))
+        if _arg(line, 2) is not None and (_arg(line, 1) or "").startswith("ability: "):
+            self._holds(line.tags.get("of"), "")
         if "damage" in line.tags:
             # A Substitute took the hit: nothing the move's `onHit` does reaches the target (a
             # thrown berry is not eaten).
