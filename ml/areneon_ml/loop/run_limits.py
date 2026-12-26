@@ -1,7 +1,8 @@
 """The declared limits of a rented run, and what must hold before it starts.
 
 The limits are one JSON file, written before the run and never changed during it: every number the
-watchdog (``areneon_ml.loop.watchdog``) stops a run on is in it, none is in code. The file is
+watchdog (``areneon_ml.loop.watchdog``) stops a run on is in it, none is in code. (One rule is the
+same for every run and has its own reviewed file: :mod:`areneon_ml.loop.refused_games`.) The file is
 closed (an unknown or missing key is refused), holds integers only and is named by its hash.
 
 :func:`preflight` refuses a start whose inputs are not what the owner declared. Each refusal has a

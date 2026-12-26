@@ -28,6 +28,9 @@ from areneon_contracts.contracts import CanonicalError, jcs
 
 MANIFEST = "manifest.json"
 CONFIG = "run-config.json"
+#: The records of the games that a native engine played wrongly (``refused-games.ts`` writes them):
+#: part of their generation, never pruned, and kept when an unfinished generation is discarded.
+REFUSED_GAMES = "refused-games"
 _GENERATION = re.compile(r"g(\d{6})")
 # The bulk files the storage rule deletes from a committed generation once a run is decided:
 # the training stream, the learner state's tensors and the Episodes, at the generation root or
@@ -53,6 +56,36 @@ def generation_dir(run_dir: Path, generation: int) -> Path:
 
 def partial_dir(run_dir: Path, generation: int) -> Path:
     return generations_dir(run_dir) / f".{generation_name(generation)}.partial"
+
+
+def held_games_dir(run_dir: Path, generation: int) -> Path:
+    """Where the refused games of a discarded try wait for the next try of that generation."""
+    return generations_dir(run_dir) / f".{REFUSED_GAMES}.{generation_name(generation)}.partial"
+
+
+def begin_generation(run_dir: Path, generation: int) -> Path:
+    """The new directory a generation is built in, with the refused games of its earlier tries."""
+    work = partial_dir(run_dir, generation)
+    work.mkdir(parents=True)
+    held = held_games_dir(run_dir, generation)
+    if held.is_dir():
+        os.replace(held, work / REFUSED_GAMES)
+        sync_dir(work)
+        sync_dir(generations_dir(run_dir))
+    return work
+
+
+def _hold_games(partial: Path, held: Path) -> None:
+    """Move the refused games of an unfinished generation aside, each by one rename."""
+    records = sorted((partial / REFUSED_GAMES).glob("*.json"))
+    if not records:
+        return
+    held.mkdir(exist_ok=True)
+    for path in records:
+        # A name carries the hash of its content: one that is there already is the same record.
+        os.replace(path, held / path.name)
+    sync_dir(held)
+    sync_dir(held.parent)
 
 
 def write_file(path: Path, data: bytes) -> None:
@@ -238,11 +271,17 @@ def discard_stale_checkpoint_files(run_dir: Path) -> list[str]:
 
 
 def discard_partials(run_dir: Path) -> list[str]:
-    """Delete every unfinished generation; they are replayed from the plan."""
+    """Delete every unfinished generation; they are replayed from the plan.
+
+    Only the records of its refused games stay, for the next try (``begin_generation``).
+    """
     found = []
     base = generations_dir(run_dir)
     if base.is_dir():
         for path in sorted(base.glob(".g*.partial")):
+            name = path.name.removeprefix(".").removesuffix(".partial")
+            if (number := _GENERATION.fullmatch(name)) is not None:
+                _hold_games(path, held_games_dir(run_dir, int(number[1])))
             shutil.rmtree(path)
             found.append(path.name)
     return found
