@@ -1027,7 +1027,7 @@ class _Reducer:
         mon.types = None
         mon.temp_species = None
         mon.ability_suppressed = False
-        mon.called = None
+        mon.called = ()
         if mon.moves_base is not None:  # Transform ends with the stay on the field
             mon.moves_revealed, mon.moves_base = mon.moves_base, None
 
@@ -1381,14 +1381,16 @@ class _Reducer:
 
         A called move that goes on in the next turn (a charge, a rampage) names its caller no more
         when a choice item forbids it. Such a line has no animation (`[still]`), as the first turn
-        of a chosen charge has: it says nothing while the last move called is the same one."""
+        of a chosen charge has: it says nothing if that move was called since the Pokemon
+        entered or last chose one, whatever else was called in between (Magic Bounce)."""
         if "from" in line.tags:
-            mon.called = None if mon.own else move
+            if not mon.own and move not in mon.called:
+                mon.called = (*mon.called, move)
             return
-        if "still" in line.tags and mon.called == move:
+        if "still" in line.tags and move in mon.called:
             return
         if move != STRUGGLE:  # which no set holds: it does not end what was called
-            mon.called = None
+            mon.called = ()
         if move not in mon.moves_revealed:
             mon.moves_revealed.append(move)
 

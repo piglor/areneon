@@ -264,6 +264,7 @@ fn a_called_move_that_goes_on_is_no_own_move_of_a_foe() {
     let foe = [
         "|move|p2a: Snorlax|Copycat|p2a: Snorlax",
         "|move|p2a: Snorlax|Dig||[from] move: Copycat|[still]",
+        "|move|p2a: Snorlax|Screech|p1a: Persian|[from] ability: Magic Bounce",
         "|move|p2a: Snorlax|Struggle|p1a: Persian",
         "|move|p2a: Snorlax|Dig||[still]",
         "|-fail|p2a: Snorlax",
