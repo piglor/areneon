@@ -536,3 +536,40 @@ For both causes:
   `league-run.json` record gains the optional `reader_capacity_skips` and `refused_choice_skips` (each at least 1, written only when a game was skipped for it, so every other record keeps its bytes). The
   counts then read `played + forfeits + reader_capacity_skips + refused_choice_skips = games`, and `refused_choice_skips` cannot exceed `native.native_games`. The inspector and the progress
   report list a skipped game as neither played nor forfeited.
+
+## A game with a wrong list of switches: kept, and played on Showdown
+
+After a wave has ended, the host compares the list the native engine offered at every forced switch with the list the pinned enumerator makes from the same
+player's own channel and own choices. The cause of a difference decides what happens:
+
+| Cause | What differs | What the generation does |
+|---|---|---|
+| `candidate_list` | the native list also offers a Pokemon that the partner's own waiting switch brings in | the same attempt is played again without the game; Showdown plays it, for the rest of the generation too |
+| `refused_choice` | the engine refused a choice of its own list | the game is skipped, as described above |
+| `other_list` | anything else, also a forced switch whose list the worker did not hand over | native play ends as it does when an audited tensor differs, and the generation is played on Showdown |
+
+The games sent to Showdown this way and the skipped games count together against the cap of skipped games; more of them end the generation. The native summary names
+the games in the optional field `rerouted`; `generation.json` shows them as Showdown's. A generation without such a game has the same bytes as before.
+
+When the generation is played in shares or by several play units, each share does this for its own games and carries their records; the cap is held over all shares together
+(`shared-generation.md`).
+
+**The kept record.** Every such game is written to `refused-games/game-<n>-<hash>.json` in the generation's folder before anything is played again. If it cannot be
+written, the attempt stops. The record holds what playing the game again needs: the Showdown pin, the native engine's commit and the SHA-256 of its worker program (null when
+the engine runs in the host's process), the format, the seed, both teams and seats, all choices up to the refusal, the turn and the request, both engines' lists, the networks'
+hashes, the generation and the attempt. Showdown's list is null when Showdown does not come to that request.
+
+- It is committed with the generation, is in its manifest, and goes to the results bucket and to a new machine with it. An interrupted try hands its records to the next one, and
+  pruning never removes them.
+- It has `data_class: "synthetic"`, and a game is only kept when both teams are known to be synthetic. It holds both teams, so nothing that a policy reads may read it. Messages name the
+  cause and the place, never a value.
+- After the commit of the generation the run writes one line that starts with `ALERT native play:` to its log for each record.
+
+**Playing one again.** With the environment of a native run (`ARENEON_NINJASK_PYTHON`, `ARENEON_NINJASK_PYTHONPATH`, `ARENEON_NINJASK_DATA`):
+
+```bash
+node packages/team-dataset/scripts/compare-refused-game.ts <run>/generations/g000012/refused-games/game-7-0123456789ab.json
+```
+
+It prints the cause, what only one of the two lists holds, and the first difference between the two engines, or that there is none. It refuses a record of another Showdown pin or
+another native engine. The run itself needs neither the script nor the record.
