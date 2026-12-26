@@ -1245,20 +1245,13 @@ def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
         "outside": {"seconds": 50.0, "gpu_percent": None},
     }
     assert st.native_phases([{"record": native()}]) is None
-    busy = [
-        {name: {**cost, "cpu_percent": 40} for name, cost in one.items()} for one in two["phases"]
-    ]
-    half = {
-        "record": native(),
-        "phases": [
-            phases(999, 1),
-            {n: {**c, "cpu_percent": 61} for n, c in phases(50, None).items()},
-        ],
-    }
-    loads = st.native_phases([one, {"record": native(), "phases": busy}, half])
-    assert (
-        loads is not None and loads["wave"]["cpu_percent"] == 50
-    )  # of the generations that have one
+
+    def busy(percent: int) -> dict[str, Any]:
+        warm = {name: {**cost, "cpu_percent": percent} for name, cost in phases(50, 9).items()}
+        return {"record": native(), "phases": [phases(999, 1), warm]}
+
+    loads = st.native_phases([one, busy(40), busy(61)])
+    assert loads is not None and loads["wave"]["cpu_percent"] == 50  # of those that have one
     assert "cpu_percent" not in loads["outside"]
 
 
