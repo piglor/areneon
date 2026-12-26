@@ -113,6 +113,8 @@ def test_the_limits_need_no_bucket_and_count_the_hours(root: Path) -> None:
     assert read_limits(root / tr.FILES / "limits-trial-sheet-small.json").max_hours == 1
     assert limits.max_unpushed_generations > limits.max_generations
     assert limits.plateau_every > limits.max_generations
+    # The timed generation has a check beside its play, as every one of a real run.
+    assert (limits.collapse_generations, limits.collapse_alarms_in_a_row) == ((1, tr.TIMED), 2)
 
 
 @pytest.mark.parametrize(("games", "good"), [(768, True), (12, True), (770, False), (6, False)])

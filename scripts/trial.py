@@ -51,7 +51,7 @@ TIMED = 2
 #: The most moves one Pokemon can show: four of a disguised one, four of the one it looks like, and Struggle.
 MAX_MOVES = 9
 #: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
-NATIVE_PLAY, MICRO_BATCH = "colab-l4-v3", 256
+NATIVE_PLAY, MICRO_BATCH = "colab-l4-v4", 256
 #: The sizes that are open: games of a generation, generations of each run.
 SIZES = ((768, 40), (2304, 40), (768, 120))
 
@@ -151,7 +151,9 @@ def limits(run_key: str, hours: int) -> dict[str, Any]:
         "clip_ppm": 1_000_000,
         "kl_ppm": 1_000_000,
         "forfeit_ppm": 20_000,
-        "collapse_generations": [TIMED],
+        # As in the real runs: the check of the generation before runs beside the timed one's play.
+        "collapse_generations": list(range(1, TIMED + 1)),
+        "collapse_alarms_in_a_row": 2,
         "disk_used_permille": 900,
         "max_unpushed_generations": TIMED + 1,
         "plateau_every": TIMED + 1,

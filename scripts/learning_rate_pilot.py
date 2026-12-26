@@ -60,8 +60,12 @@ COLLAPSE_RULE = _load_collapse_rule()
 
 FORMAT = "learning-rate-pilot/3"
 DECLARATION = "config/experiments/learning-rate-pilot.json"
-#: The GPUs the pilot may be told to run on, each with the settings of its native play. Runs that are compared need the same.
-PROFILES = {"L4": st.NATIVE_PROFILE, "A100": "config/native-play/colab-a100-v1.json"}
+#: The GPUs the pilot may be told to run on, each with the settings of its native play. Runs that are compared need the same,
+#: so the L4 keeps the file the pilot was played with, whatever a new run takes.
+PROFILES = {
+    "L4": "config/native-play/colab-l4-v3.json",
+    "A100": "config/native-play/colab-a100-v1.json",
+}
 FILES = ".tmp/learning-rate-pilot"
 RUN_KEY = "rate-pilot"
 SEEDED = ("init_preview", "init_battle", "learner")
@@ -153,7 +157,7 @@ class Stage:
     #: are compared need the same number.
     micro_batch: int = st.LEARNER_MICRO_BATCH
     #: The settings of the native play, made for this machine's GPU.
-    profile: str = st.NATIVE_PROFILE
+    profile: str = PROFILES["L4"]
 
     def folder(self, run: Run) -> Path:
         """Where a run plays. Its name depends on everything that changes the networks, so that networks made with other

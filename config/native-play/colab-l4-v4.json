@@ -1,0 +1,14 @@
+{
+  "format": "native-play-profile/2",
+  "name": "colab-l4-v4",
+  "status": "provisional",
+  "basis": "Three writers, measured on an L4 with 12 CPUs on 2026-12-26: a warm generation of 768 games, open and closed at once, took 169.9 s with three, 189.1 s with two, 173.4 s with four and 170.2 s with six. With two, the play waited 19 s for the writers after the last game, with three 1 s; three used 8% more CPU time than two. At 1536 games the three writers were the limit again, with 38 s of waiting. Each setting was played in one run. The rest was not chosen by a measurement on this machine: the workers, the engine threads and the slots are those of colab-l4-v3, and more writers were not tried with damage rows, which give the writers more to do. The machine: 12 CPUs, and a GPU memory of 23034 MiB as nvidia-smi prints it; the figure below is the one of colab-l4-v3.",
+  "machine": { "logical_cpus": 12, "gpu_name": "L4", "gpu_memory_mib": 22528 },
+  "native_workers": 3,
+  "native_threads": 2,
+  "service_slots": 512,
+  "policy_workers": 1,
+  "writers": 3,
+  "seat_shadow": { "rate_ppm": 100000, "seed": 1 },
+  "audit": "full:5,sampled:13"
+}
