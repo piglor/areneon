@@ -63,8 +63,10 @@ collapsed at 300, so the watchdog refuses to start one at 300 or more, a rising 
 (`config/experiments/collapsed-learning-rates.json`). `python -m areneon_ml.loop run` without the watchdog does not check this.
 
 **The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it, and what is still
-open. `open` prints the open points. `write` makes the run config and the watchdog's limits in `.tmp/production/`; it refuses
-while anything is open, and `scripts/start_run.py` refuses the run's name as long:
+open. `open` prints the open points. `write` makes the run config, the watchdog's limits and a record of what they were made of
+in `.tmp/production/`; it refuses while anything is open. `scripts/start_run.py` starts a run of that name only from this
+config, and only while the declaration is unchanged. A machine that plays the run needs the declaration (it is in the
+checkout) and `.tmp/production/record-<run_key>.json`:
 
 ```bash
 .venv/bin/python -m scripts.production_run open config/production/gen9championsvgc2026regmd.v1.json

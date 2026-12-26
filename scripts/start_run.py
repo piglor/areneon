@@ -51,6 +51,8 @@ UNCHECKED = "collapse_unchecked"
 #: The declarations of production runs (`scripts/production_run.py`).
 PRODUCTION = "config/production"
 PRODUCTION_FORMAT = "production-run/1"
+#: Where `scripts.production_run write` puts the run config, its limits and the record of what it was made of.
+PRODUCTION_FILES = ".tmp/production"
 
 
 class Refused(Exception):
@@ -136,14 +138,30 @@ def still_open(declared: Mapping[str, Any]) -> list[str]:
 
 
 def check_production(root: Path, config: Mapping[str, Any]) -> None:
-    """A production run starts from the config made of its declaration, and only when nothing in that is open."""
+    """A production run starts from the config made of its declaration as it stands, and only when nothing in that is open."""
     if config.get("format") == PRODUCTION_FORMAT:
         raise Refused("this is a declaration: `scripts.production_run write` makes the run config")
     run_key = config.get("seeds", {}).get("run_key")
     for path in sorted((root / PRODUCTION).glob("*.json")):
         declared = read(path, "a declaration of a production run")
-        if declared.get("run_key") == run_key and (names := still_open(declared)):
-            raise Refused(f"still open: {', '.join(names)} ({path.relative_to(root)})")
+        if declared.get("run_key") != run_key:
+            continue
+        name = path.relative_to(root)
+        if names := still_open(declared):
+            raise Refused(f"still open: {', '.join(names)} ({name})")
+        record = root / PRODUCTION_FILES / f"record-{run_key}.json"
+        if not record.is_file():
+            raise Refused(
+                f"a production run needs {record.relative_to(root)}, which `scripts.production_run write` makes"
+            )
+        # Here, and not above: this file is also read where nothing is installed yet.
+        from areneon_contracts.contracts import jcs, sha256_hex  # noqa: PLC0415
+
+        made = read(record, "the record of the production run's config")
+        if made.get("declaration_hash") != sha256_hex(jcs(declared)):
+            raise Refused(f"the declaration has changed since the run config was made ({name})")
+        if made.get("run_config_hash") != sha256_hex(jcs(config)):
+            raise Refused(f"the run config is not the one made of the declaration ({name})")
 
 
 def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) -> Command:

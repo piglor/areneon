@@ -7,7 +7,9 @@ A declaration (`config/production/`) says what of the production run is decided.
 stands under `open`, with what it waits for: the sheet experiment (E1), the engine pin, a trial on the machine, or the owner.
 `open` prints that list; its exit code is 1 while there is one.
 
-`write` makes the run config and the watchdog's limits in `.tmp/production/`, and refuses while anything is open. Everything
+`write` makes the run config and the watchdog's limits in `.tmp/production/`, and refuses while anything is open. It also
+records there what they were made of: `scripts/start_run.py` starts the run only from that config, and only while the
+declaration is still the same, so a machine that plays the run needs the record too. Everything
 the declaration does not name is as in the sheet experiment (`scripts/sheet_experiment.py`): the network, the encoder's
 inputs, the opponents, and a collapse check after every generation. It writes over nothing.
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -27,6 +30,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner.config import RunConfigError, read_run_config
 
 from scripts import learning_rate_pilot, native_profile, run_host, start_run, trial
@@ -35,13 +39,31 @@ from scripts import sheet_experiment as experiment
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = start_run.PRODUCTION
 FORMAT = start_run.PRODUCTION_FORMAT
-FILES = ".tmp/production"
+FILES = start_run.PRODUCTION_FILES
 VERSIONS = ("encoder_format", "engine_data")
 KEYS = {
     *("format", "format_id", "run_key", "template", "learning_rate", "minibatch_size"),
     *("feature_sets", "closed_share_ppm", *VERSIONS, "arm", "ledger", "experiment_arm", "games"),
     *("generations", "open_only_generations", "seed", "seconds_per_generation", "open"),
 }
+#: The least each number may be.
+NUMBERS = {
+    "minibatch_size": 1,
+    "closed_share_ppm": 0,
+    "encoder_format": 1,
+    "engine_data": 1,
+    "games": 1,
+    "generations": 1,
+    "open_only_generations": 0,
+    "seed": 0,
+    "seconds_per_generation": 1,
+}
+#: What may still be undecided.
+UNDECIDED = {
+    *("arm", "ledger", "experiment_arm", "games", "generations", "open_only_generations"),
+    *("seed", "seconds_per_generation"),
+}
+OPEN_KEYS = {"name", "waits_for", "question"}
 REFUSALS = (
     start_run.Refused,
     trial.Refused,
@@ -56,10 +78,37 @@ class Refused(Exception):
     """What keeps the config from being written; the message states the rule."""
 
 
+def expected(name: str, value: Any) -> str | None:
+    """What this value has to be, or None when it is that: "768" is no number, and "no" would count as true."""
+    if name in NUMBERS:
+        good = type(value) is int and value >= NUMBERS[name]
+        rule = f"a whole number from {NUMBERS[name]}"
+    elif name == "experiment_arm":
+        good, rule = type(value) is bool, "true or false, without quotes"
+    elif name == "ledger":
+        good = isinstance(value, str) and re.fullmatch(r"[0-9a-f]{12}", value) is not None
+        rule = "12 digits of the ledger's hash, in quotes"
+    elif name == "feature_sets":
+        good = isinstance(value, dict) and set(value) == set(experiment.ARMS)
+        rule = "an object that names one set for each arm"
+    elif name == "open":
+        good = isinstance(value, list) and all(
+            isinstance(one, dict) and set(one) == OPEN_KEYS for one in value
+        )
+        rule = f"a list of points, each with {', '.join(sorted(OPEN_KEYS))}"
+    else:
+        good, rule = isinstance(value, str) and value != "", "a text"
+    return None if good else rule
+
+
 def read(path: Path) -> dict[str, Any]:
     declared = start_run.read(path, "the declaration")
     if declared.get("format") != FORMAT or set(declared) != KEYS:
         raise Refused(f"the file is not a {FORMAT} declaration with all its fields")
+    for name, value in declared.items():
+        undecided = value is None and name in UNDECIDED
+        if not undecided and (rule := expected(name, value)) is not None:
+            raise Refused(f"{name} is {rule}")
     return declared
 
 
@@ -100,17 +149,19 @@ def run_config(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
 def write(
     root: Path,
     file: Path,
-    out: Path,
     *,
     node: str = "node",
     run: Callable[..., str] | None = None,
 ) -> Path:
-    """Write the run config and its limits; where the config is."""
+    """Write the run config, its limits and the record of both hashes; where the config is."""
+    out = root / FILES
     declared = read(file)
     if names := start_run.still_open(declared):
         raise Refused(f"still open: {', '.join(names)}")
     if out.exists():
-        raise Refused("--out exists already: a config that a run may have used is not replaced")
+        raise Refused(
+            f"{FILES} exists already: move it away first, a run may have used what is in it"
+        )
     wanted = {name: declared[name] for name in VERSIONS}
     if (found := experiment.versions(root, declared["format_id"])) != wanted:
         raise Refused(f"the run is declared with {wanted}, this checkout has {found}")
@@ -133,11 +184,13 @@ def write(
         path.write_text(json.dumps(config), encoding="utf-8")
         trial.fill_sources(root, path, node, run or native_profile.shell)
         try:
-            read_run_config(json.loads(path.read_text(encoding="utf-8")))
+            made_hash = read_run_config(json.loads(path.read_text(encoding="utf-8"))).hash
         except RunConfigError as exc:
             raise Refused(f"the declaration gives not a valid run config: {exc}") from None
-        text = json.dumps(limits, indent=1) + "\n"
-        (made / f"limits-{key}.json").write_text(text, encoding="utf-8")
+        record = {"declaration_hash": sha256_hex(jcs(declared)), "run_config_hash": made_hash}
+        for name, value in (("limits", limits), ("record", record)):
+            text = json.dumps(value, indent=1) + "\n"
+            (made / f"{name}-{key}.json").write_text(text, encoding="utf-8")
         made.rename(out)
     finally:
         shutil.rmtree(made, ignore_errors=True)
@@ -149,13 +202,12 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     told = commands.add_parser("open", help="what is not decided yet, and what it waits for")
     make = commands.add_parser("write", help="the run config and the watchdog's limits")
-    make.add_argument("--out", type=Path, default=Path(FILES))
     for command in (told, make):
         command.add_argument("declaration", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "write":
-            print(write(root, args.declaration, root / args.out))
+            print(write(root, args.declaration))
             return 0
         declared = read(args.declaration)
     except (Refused, start_run.Refused) as exc:

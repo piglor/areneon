@@ -207,8 +207,8 @@ COLLAPSED_RATES = (
 def _collapsed_rate(raw: Mapping[str, Any]) -> bool:
     """Whether the run learns at a rate at which networks of its format and size collapsed, or
     does not say at which rate it learns."""
-    formats = json.loads(COLLAPSED_RATES.read_text(encoding="utf-8"))["formats"]
-    known = formats.get(raw.get("format_id"))
+    rates_known = json.loads(COLLAPSED_RATES.read_text(encoding="utf-8"))["rates"]
+    known = next((one for one in rates_known if raw.get("format_id") in one["formats"]), None)
     if known is None or raw.get("model", {}).get("d_model", 0) < known["d_model"]:
         return False
     ppo = raw.get("ppo", {})
