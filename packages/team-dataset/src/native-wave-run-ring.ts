@@ -334,9 +334,13 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
             firstEnded();
             return answer;
           });
-          const answered = await Promise.race([unlessFailed(Promise.all(readers)), aborted]);
-          ended();
-          return answered;
+          try {
+            return await Promise.race([unlessFailed(Promise.all(readers)), aborted]);
+          } finally {
+            // Also when the wave fails: a phase left open would count what comes after it as covered.
+            firstEnded();
+            ended();
+          }
         } catch (error) {
           const typed = error instanceof RunHostError ? error : new RunHostError("protocol", (error as Error).message);
           // A worker's stderr is the service's: what it said before dying is in the tail, once the service has had a moment to end.
