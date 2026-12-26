@@ -91,7 +91,7 @@ jobs:
           tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
           [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
           echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
-      - name: random battles, four processes side by side, all on the module with the fix
+      - name: start the battles, four processes side by side
         env:
           DATASET_DIR: ${{ steps.data.outputs.dir }}
           PART: ${{ matrix.part }}
@@ -99,13 +99,78 @@ jobs:
           SEED: mixed-3
         run: |
           set +e -uo pipefail
-          mkdir -p out; export PY=$(command -v python3); pids=()
+          mkdir -p out; export PY=$(command -v python3)
           for k in 0 1 2 3; do
             export MOD="$PWD/.tmp/ninjask"; name=new-$k
             export FORK=$(jq -r .fork_commit "$MOD/SOURCE.json"); at=$(( (PART * 4 + k) * 1000000 ))
-            node --max-old-space-size=3000 spike-aim/mixed.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1 & pids+=($!)
+            (node --max-old-space-size=3000 spike-aim/mixed.mjs $at $((at + 1000000)) out/$name.json > out/$name.log 2>&1; echo $? > out/$name.exit) > /dev/null 2>&1 < /dev/null &
           done
-          bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
+      - name: wait 15 minutes or until they have ended (1)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-1
+          path: out/*.log
+          retention-days: 3
+      - name: wait 15 minutes or until they have ended (2)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-2
+          path: out/*.log
+          retention-days: 3
+      - name: wait 15 minutes or until they have ended (3)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-3
+          path: out/*.log
+          retention-days: 3
+      - name: wait 15 minutes or until they have ended (4)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-4
+          path: out/*.log
+          retention-days: 3
+      - name: wait 15 minutes or until they have ended (5)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-5
+          path: out/*.log
+          retention-days: 3
+      - name: wait 15 minutes or until they have ended (6)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-6
+          path: out/*.log
+          retention-days: 3
+      - name: wait 15 minutes or until they have ended (7)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-7
+          path: out/*.log
+          retention-days: 3
+      - name: wait 15 minutes or until they have ended (8)
+        run: for _ in $(seq 30); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done; tail -n 3 out/*.log | cut -c1-300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: so-far-mixed-${{ matrix.part }}-8
+          path: out/*.log
+          retention-days: 3
+      - name: the battles have ended, and what they found
+        env:
+          DATASET_DIR: ${{ steps.data.outputs.dir }}
+          PART: ${{ matrix.part }}
+          MAX_SECONDS: "8400"
+          SEED: mixed-3
+        run: |
+          set +e -uo pipefail
+          for _ in $(seq 120); do [ "$(ls out/*.exit 2>/dev/null | wc -l)" = 4 ] && break; sleep 30; done
+          bad=0; test "$(cat out/*.exit | sort -u)" = 0 && test "$(ls out/*.exit | wc -l)" = 4 || bad=1
           for f in out/*.log; do echo "== $f"; grep -v '^\[' "$f" | cut -c1-300; { grep '^\[' "$f" || true; } | head -n 12 | cut -c1-520; done
           test "$bad" = 0 && test "$(grep -h "^END" out/new-*.log | grep -c "differences 0 ")" = "$(ls out/new-*.log | wc -l)"
       - if: always()

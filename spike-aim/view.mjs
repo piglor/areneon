@@ -61,7 +61,8 @@ const b=nativeBattleBackend(engine,{command:nativeServerCommand({repoRoot:R,pyth
 engine.sim.TeamValidator.prototype.validateTeam=()=>null;
 const nameOf=m=>dex.moves.get(m).name, ab=a=>dex.abilities.get(a).name;
 let n=0,steps=0,refused=0,bad=0; const diffs=[],why={};
-for(let i=from;i<to&&Date.now()-T0<LIM;i++){ const fresh=()=>DB.freshSpec(SEED,pool,i,F,60), spec=structuredClone({...fresh(),actors:undefined}); spec.actors=fresh().actors;
+let shown=Date.now();
+for(let i=from;i<to&&Date.now()-T0<LIM;i++){ if(Date.now()-shown>600000){shown=Date.now();console.log("SO FAR",Math.round((shown-T0)/60000)+" min, battles",n,"differences",diffs.length,"combinations under 20:",[...count.values()].filter(v=>v<20).length);for(const d of diffs.slice(0,12))console.log(JSON.stringify(d.slice(0,4)).slice(0,520))} const fresh=()=>DB.freshSpec(SEED,pool,i,F,60), spec=structuredClone({...fresh(),actors:undefined}); spec.actors=fresh().actors;
  let s=(Math.imul(i,2654435761)+7)>>>0; const draw=n=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return Math.floor(s/4294967296*n)}, pick=l=>l[draw(l.length)];
  let k=K[0],low=Infinity; for(const c of K){if(count.get(c.key)===0&&tries.get(c.key)>=CAP) continue; const v=count.get(c.key)+tries.get(c.key)/40; if(v<low){low=v;k=c}} tries.set(k.key,tries.get(k.key)+1);
  const [kind,rest]=k.rule.split(":"),id=rest.split(".")[0],N=need[k.rule]??{},field=k.w??k.t,setterAb=k.w?W[k.w][1]:T[k.t],own=kind==="move"&&!(id in T)?[id]:[],cause=k.cause;
