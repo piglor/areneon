@@ -462,7 +462,7 @@ def boosted_query() -> dict[str, Any]:
 def test_the_encoder_format_moves_with_the_format_of_the_held_facts() -> None:
     """The encoder version does not hash the held facts' format, which decides an opponent's item
     and ability features: when it moves, move ENCODER_FORMAT too and pin the new pair here."""
-    assert (ENCODER_FORMAT, HELD_FACTS_FORMAT) == (4, "held-facts/1")
+    assert (ENCODER_FORMAT, HELD_FACTS_FORMAT) == (5, "held-facts/2")
 
 
 def test_the_encoder_version_and_the_tensors_of_a_fixed_query_are_pinned() -> None:

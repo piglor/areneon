@@ -50,7 +50,7 @@
 // again without a revival was an Illusion user: the name starts over with nothing known.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
-export const HELD_FACTS_FORMAT = "held-facts/1";
+export const HELD_FACTS_FORMAT = "held-facts/2";
 
 /** Data of the pinned engine, passed by the caller. */
 export interface HeldFactsData {

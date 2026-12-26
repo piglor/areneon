@@ -30,6 +30,6 @@ describe.each(["belief.v1.json", "belief.v2.json"])("the moves of a transformed 
   });
 
   it("the reader's own list, which keeps them once it has fainted, would count one (control)", () => {
-    expect(ditto(requests.at(-1) as number, (_, opponent) => ({ ...opponent, set_facts: "held-facts/1" }))).toBe(1);
+    expect(ditto(requests.at(-1) as number, (_, opponent) => ({ ...opponent, set_facts: "held-facts/2" }))).toBe(1);
   });
 });

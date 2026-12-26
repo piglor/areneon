@@ -21,7 +21,7 @@ CONFIG_HASH = "e5a7f7e28c068b4ad6e058b66b81a237515ac8fd7f54d00a729037c280cd659b"
 # shown-species part) and SEARCH_HASH once more with WORLD_BUILDER_FORMAT 3.
 # Moved by #248's format bumps (WORLD_BUILDER_FORMAT 2, world-facts/3), by #1282 (world-facts/4;
 # sha256 of the sorted-key compact JSON of these inputs with hashlib; /3 gave 3508d46a...), and by
-# belief/5, belief/6 and belief/7 through the belief identity hash named in the config, and by #1287
+# belief/5 to belief/8 through the belief identity hash named in the config, and by #1287
 # (LEAF_FORMAT 2: value-only leaf queries; leaf_format 1 gave 17e58d7c...).
 SEARCH_HASH = "fcdfad0ebdd3ed781bcc47a23dcb2dfc9109bff044975b604bf4451bc03d91f6"
 # The policy-id vectors take a search hash as an opaque string and keep the one

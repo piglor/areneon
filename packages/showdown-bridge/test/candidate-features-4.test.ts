@@ -395,7 +395,7 @@ describe("a Pokemon that has no number", () => {
 describe("the feature set", () => {
   it("is probe-damage/1's identity with its name and the state rule, has its row shape, and the dispatch builds it", () => {
     const { shown_state_format, ...rest } = featureSetIdentity(engine, configs(), FEATURE_SET_4);
-    expect(shown_state_format).toBe("shown-state/4");
+    expect(shown_state_format).toBe("shown-state/5");
     expect({ ...rest, feature_set: "probe-damage/1" }).toEqual(featureSetIdentity(engine, configs()));
     expect(isFeatureSetId(FEATURE_SET_4)).toBe(true);
     const { lines, team } = handmade(GARCHOMP, plainSet("Aegislash", "Stance Change", ["Shadow Ball"]));

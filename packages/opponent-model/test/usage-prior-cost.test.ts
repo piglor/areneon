@@ -17,7 +17,7 @@ const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", rea
  * game, seat, request, belief digest. The digests of the cost change were taken before it; belief/5 (#1132) and belief/6 (#1133) moved them by the
  * format string and the new `damage` and `speed` blocks alone: the belief with those put back (`format` belief/4, no `damage`, no `speed`) digests to the
  * old values (d025959a..., 9fe9ac4f..., 53533000..., b4038298...). belief/7 (the held facts) moved the last three by the format string alone; in the
- * first, a Mega form's ability that a reflected move showed now counts as shown (belief/6 read it from the `-ability` line alone).
+ * first, a Mega form's ability that a reflected move showed now counts as shown (belief/6 read it from the `-ability` line alone). belief/8 (held-facts/2) moved all four by the format string alone.
  */
 const CASES: readonly (readonly [string, "p1" | "p2", number, string])[] = [
   ["random/b00", "p1", 18, "0686a2b823bb44f8a4baa740fc171e7b828a02f4990cbc96bfb5282df5198062"],

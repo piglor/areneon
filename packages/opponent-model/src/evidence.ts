@@ -18,7 +18,7 @@
 import type { PublicMon, PublicSheetMon } from "@areneon/public-state";
 
 /** What `PublicSide.set_facts` names in a half the belief reads (`HELD_FACTS_FORMAT` of the public-state package; a test holds them equal). */
-export const SET_FACTS = "held-facts/1";
+export const SET_FACTS = "held-facts/2";
 
 /** The `PublicMon` fields the belief reads. */
 export const EVIDENCE_FIELDS = [

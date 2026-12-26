@@ -35,9 +35,9 @@ const MAX_MOVES = 4;
  * Bump when the revealed-only builder alone computes a value differently for the same input. It names only the revealed-only
  * block's source hash, so the engine-sheet hash (which the native loop and the worker state as a literal) stays as it was.
  * `revealed-only-builder/2`: an evolved Mega's own ability is not stated as the set's. `/3`: it reads the held facts (`setFactsSide`), so
- * Struggle, a copied move and an item or ability from elsewhere are not stated as the set's, and an own one is once it is gone too.
+ * Struggle, a copied move and an item or ability from elsewhere are not stated as the set's, and an own one is once it is gone too. `/4`: the held facts after a Fling that failed (`held-facts/2`).
  */
-export const REVEALED_ONLY_FORMAT = "revealed-only-builder/3";
+export const REVEALED_ONLY_FORMAT = "revealed-only-builder/4";
 
 const hashOf = (feature_set: string, extra: Record<string, string> = {}): string => createHash("sha256").update(jcs({ feature_set, sheet_builders_format: SHEET_BUILDERS_FORMAT, ...extra })).digest("hex");
 export const ENGINE_SHEET_HASH = hashOf(ENGINE_SHEET_FEATURE_SET);

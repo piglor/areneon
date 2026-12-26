@@ -1,5 +1,5 @@
 {
- "format": "held-facts/1",
+ "format": "held-facts/2",
  "description": "Lines of one player's own channel and, after each step, the facts of every opposing Pokemon named so far, in the order they were first named, phantoms last. A field that is absent has its value in `absent`. `mega_abilities` is the engine data the cases use. Synthetic; every implementation reads this file.",
  "mega_abilities": {
   "gengarmega": "shadowtag"

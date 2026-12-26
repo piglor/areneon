@@ -37,7 +37,7 @@ const block = (refusal?: NonNullable<OpponentSheet["source"]["refusal"]>): Oppon
 const vocabulary = { format_id: "testformat" } as unknown as TeamVocabulary;
 const engine = {} as Engine;
 // A wait request: the trapping check declines it (null) without touching the engine.
-const input = { request: { wait: true, side: { id: "p1", pokemon: [] } }, team: [], state: { opponent: { roster: [] }, player: "p1" }, believed: { roster: [], set_facts: "held-facts/1" }, flags: [] } as unknown as SheetInput;
+const input = { request: { wait: true, side: { id: "p1", pokemon: [] } }, team: [], state: { opponent: { roster: [] }, player: "p1" }, believed: { roster: [], set_facts: "held-facts/2" }, flags: [] } as unknown as SheetInput;
 
 function portOf(results: ((OpponentSheet & { refusal_detail?: string }) | Error)[], format = "testformat"): BeliefFeaturesPort & { calls: unknown[] } {
   const calls: unknown[] = [];
@@ -63,7 +63,7 @@ describe("the sheet builder", () => {
     const port = portOf([block()]);
     const builder = createSheetBuilder({ engine, vocabulary, port, scenario_id: "scenario" });
     expect(builder.build(input)).toEqual(block());
-    expect(port.calls).toEqual([{ opponent: { roster: [], set_facts: "held-facts/1" }, flags: [], trapping: null }]);
+    expect(port.calls).toEqual([{ opponent: { roster: [], set_facts: "held-facts/2" }, flags: [], trapping: null }]);
   });
 
   it("counts blocks and refusals per code, sorted by code; a refusal is a block, not a thrown error", () => {
@@ -162,7 +162,7 @@ describe("the open-regime sheet builder (engine-sheet/1 with brought_ppm from th
   const sheetMon = { species: "alpha", item: "leftovers", ability: "intimidate", moves: ["tackle", "protect"], nature: "adamant", gender: null, level: 50 };
   const openInput = (change: { sheet?: unknown; flags?: unknown[]; roster?: unknown[] } = {}): SheetInput => {
     const opponent = { roster: change.roster ?? [{ base_species: "alpha" }], ...(change.sheet === null ? {} : { sheet: change.sheet ?? [sheetMon] }) };
-    return { ...input, flags: change.flags ?? [], state: { player: "p1", opponent }, believed: { ...opponent, set_facts: "held-facts/1" } } as unknown as SheetInput;
+    return { ...input, flags: change.flags ?? [], state: { player: "p1", opponent }, believed: { ...opponent, set_facts: "held-facts/2" } } as unknown as SheetInput;
   };
   const belief = (brought_ppm: number, brought_source: "predicted" | "revealed" | "unknown" = "predicted", species = "alpha"): OpponentSheet => ({
     source: { kind: "belief", hash: HASH },

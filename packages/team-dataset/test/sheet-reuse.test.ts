@@ -103,7 +103,7 @@ describe("a kept block and a foe that left or entered the field", () => {
   const holder = vocabulary.roster.find((entry) => entry.abilities.length > 1 && opponent.roster.some((mon) => mon.species === entry.id)) as (typeof vocabulary.roster)[number];
   const ask = (change: Partial<PublicMon>): Ask => ({
     flags: [],
-    opponent: { ...opponent, set_facts: "held-facts/1", roster: opponent.roster.map((mon) => (mon.species === holder.id ? { ...mon, ...change } : mon)) },
+    opponent: { ...opponent, set_facts: "held-facts/2", roster: opponent.roster.map((mon) => (mon.species === holder.id ? { ...mon, ...change } : mon)) },
     trapping: { observed: [0], shows: ({ ability }) => [ability === holder.abilities[0] ? 2 : 0] },
   });
   const built = (input: Ask, port = fresh().port): string => JSON.stringify(port.sheet(input));

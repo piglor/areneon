@@ -1,6 +1,6 @@
 """What each opposing Pokemon holds now, which ability is in force on it, what its set began with.
 
-The Python twin of `packages/public-state/src/held-facts.ts` (`held-facts/1`), which defines every
+The Python twin of `packages/public-state/src/held-facts.ts` (`held-facts/2`), which defines every
 fact: read ONE player's own channel, follow items and abilities by whose the line says they are and
 by how they came there, and say nothing of that player's own Pokemon (their request states them).
 `fixtures/held-facts/cases.json` holds the lines and the facts every implementation gives. One fact
@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-HELD_FACTS_FORMAT = "held-facts/1"
+HELD_FACTS_FORMAT = "held-facts/2"
 
 _NON_ID = re.compile(r"[^a-z0-9]")
 _REF = re.compile(r"(p[12])([a-c])?: (.*)")

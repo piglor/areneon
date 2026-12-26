@@ -18,7 +18,7 @@ import type { SpeedCheck, SpeedCounts } from "./speed.ts";
 import type { TrappingCheck } from "./trapping.ts";
 
 /** Bumped when the filter changes how it computes a value (as `adapter_format` is for the probe). */
-export const BELIEF_FORMAT = "belief/7";
+export const BELIEF_FORMAT = "belief/8";
 
 /**
  * The part of the pinned engine's `TeamVocabulary` the filter reads. A `TeamVocabulary` is one;

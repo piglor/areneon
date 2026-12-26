@@ -135,7 +135,7 @@ describe("a game under the uninformative mode", () => {
     const withPhantom = structuredClone(c.input.state);
     withPhantom.opponent.roster.push({ ...structuredClone(rosterMon(withPhantom)), phantom: true });
     expect(blind.sheet({ opponent: withPhantom.opponent, flags: [] }).source).toMatchObject({ refusal: "reader_flagged" });
-    expect(informative.sheet({ opponent: { ...withPhantom.opponent, set_facts: "held-facts/1" }, flags: [] }).source).toMatchObject({ refusal: "reader_flagged" });
+    expect(informative.sheet({ opponent: { ...withPhantom.opponent, set_facts: "held-facts/2" }, flags: [] }).source).toMatchObject({ refusal: "reader_flagged" });
     expect(blind.moveInclusions({ opponent: withPhantom.opponent, flags: [] })).toEqual({ refused: "reader_flagged" });
     expect(blind.moveInclusions({ opponent: c.input.believed, flags: flag })).toEqual({ refused: "reader_flagged" });
     // no other evidence: a trapping check that observes something changes nothing

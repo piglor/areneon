@@ -12,7 +12,7 @@ const parts: BeliefIdentityParts = {
 
 describe("belief_identity_hash (ADR-025 section 5)", () => {
   it("is the SHA-256 of the JCS of {prior_hash, belief_config_hash, belief_format, vocabulary_hash, reader_sha256, version_manifest} (a vector made with Python)", () => {
-    expect(BELIEF_FORMAT).toBe("belief/7");
+    expect(BELIEF_FORMAT).toBe("belief/8");
     expect(beliefIdentityHash(parts)).toBe("dabd242d107f85a285776c423711e328daf703c3fb8a48a0447f83d23e083e33");
   });
 
