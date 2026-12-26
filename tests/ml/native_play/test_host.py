@@ -329,9 +329,15 @@ def counting_rinv(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls: list[int] = []
     original = rinv.run_rinv
 
-    def run(inf: BucketedInference, items: Sequence[EncodedQuery], checks: int, seed: int) -> Any:
+    def run(
+        inf: BucketedInference,
+        items: Sequence[EncodedQuery],
+        checks: int,
+        seed: int,
+        graph_queries: Sequence[EncodedQuery],
+    ) -> Any:
         calls.append(checks)
-        return original(inf, items, checks, seed)
+        return original(inf, items, checks, seed, graph_queries)
 
     monkeypatch.setattr(rinv, "run_rinv", run)
     return calls
