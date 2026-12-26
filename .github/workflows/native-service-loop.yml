@@ -1,0 +1,178 @@
+name: native-service-loop
+
+# The training loop on one inference service, for real on the pinned engine (packages/team-dataset/test/native-service-loop.python.test.ts):
+# `loop run --native-wave` plays, trains and commits generations on one service and its Rust workers. One job builds the engine's module, the
+# Python extension and the worker; the parts run beside each other on what it built. Only for changes to what such a run is made
+# of: the loop, learner, service, worker and engine, the bridge and contracts between them, and what this workflow itself uses.
+on:
+  pull_request:
+    paths:
+      - .github/actions/pnpm-install/**
+      - .github/actions/showdown/**
+      - .github/workflows/native-service-loop.yml
+      - Makefile
+      - config/backends/**
+      - config/native/**
+      - config/native-play/**
+      - config/regulation/**
+      - crates/areneon-loop/**
+      - crates/areneon-loop-ninjask/**
+      - crates/areneon-loop-py/**
+      - crates/areneon-observe/**
+      - crates/areneon-observe-core/**
+      - ml/areneon_ml/checkpoint/**
+      - ml/areneon_ml/device.py
+      - ml/areneon_ml/learner/**
+      - ml/areneon_ml/loop/**
+      - ml/areneon_ml/model/**
+      - ml/areneon_ml/native_play/**
+      - ml/areneon_ml/reducer/**
+      - ml/areneon_ml/regulation.py
+      - ml/areneon_ml/worker/**
+      - packages/differential/src/**
+      - packages/native-engine-bridge/src/**
+      - packages/public-state/src/**
+      - packages/schema/contracts/**
+      - packages/showdown-bridge/scripts/play-generation.ts
+      - packages/showdown-bridge/src/**
+      - packages/team-dataset/scripts/native-campaign-ledger-asset.ts
+      - packages/team-dataset/scripts/play-generation.ts
+      - packages/team-dataset/src/belief-features.ts
+      - packages/team-dataset/src/differential-*.ts
+      - packages/team-dataset/src/loop-pool.ts
+      - packages/team-dataset/src/native-*.ts
+      - packages/team-dataset/src/opponent-sheet-source.ts
+      - packages/team-dataset/src/processors.ts
+      - packages/team-dataset/src/search-worlds.ts
+      - packages/team-dataset/src/share-*.ts
+      - packages/team-dataset/src/sheet-*.ts
+      - packages/team-dataset/test/native-service-loop.python.test.ts
+      - packages/team-dataset/test/native-share-real.test.ts
+      - vendor/ninjask
+      - vendor/pokemon-showdown
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-service-loop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
+        with:
+          toolchain: 1.97.1
+      - name: cargo registry and the engine's build directory, restored only (CI saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tmp/ninjask/target
+          key: cargo-${{ runner.os }}-1.97.1-${{ hashFiles('vendor/ninjask/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-1.97.1-
+      - name: pinned Showdown (cached by the submodule commit; the formats are exported from it)
+        uses: ./.github/actions/showdown
+      # `make ninjask` checks the vendored tree before it builds anything of it.
+      - run: make ninjask
+      - name: the built module names the pinned Showdown
+        run: |
+          set -euo pipefail
+          # The module and the extension are built for CPython 3.12; fail closed on any other interpreter.
+          python3 -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          built=$(PYTHONPATH=.tmp/ninjask/python python3 -c 'import ninjask; print(ninjask.SHOWDOWN_COMMIT)')
+          test "$built" = "$(git rev-parse HEAD:vendor/pokemon-showdown)"
+      - run: make native-loop-py native-loop-worker
+      - name: stage what the parts need, at the layout the make targets write
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/stage/ninjask" "$RUNNER_TEMP/stage/loop-py"
+          cp -r .tmp/ninjask/python .tmp/ninjask/data "$RUNNER_TEMP/stage/ninjask/"
+          cp -r .tmp/loop-py/python .tmp/loop-py/bin "$RUNNER_TEMP/stage/loop-py/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-loop-build
+          path: ${{ runner.temp }}/stage
+          retention-days: 1
+          if-no-files-found: error
+
+  prove:
+    needs: build
+    name: prove (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # `cases` is a pattern of test names. Every case is in exactly one part (tests/scripts/test_native_service_loop_workflow.py).
+        include:
+          - part: same bytes
+            cases: plays native games in every generation|gives the bytes of the run|plays nothing with a program
+          - part: stops and starts
+            cases: gives the same bytes after a kill|goes on when its play is moved|moves to Showdown when the run
+          - part: sheets
+            cases: audits a sheet run|does the same for a pair
+          - part: units
+            cases: gives the same bytes when|completes the generation on Showdown when
+          # Another test file, run whole: one generation against the same generation in two shares.
+          - part: shares
+            suite: native-share-real.test.ts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: service-loop-build
+          path: .tmp
+      - name: the ledger the committed routing form names (its suffix is the one ci.yml uses)
+        run: |
+          set -euo pipefail
+          chmod +x .tmp/loop-py/bin/areneon-wave-worker
+          fmt=$(jq -r .format_id config/regulation/active.json)
+          suffix=$(sed -n 's/^  NATIVE_BATTLE_LEDGER_SUFFIX: //p' .github/workflows/ci.yml)
+          test -n "$suffix"
+          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form "config/backends/${fmt}.native-battle.routing.${suffix}.jsonl" --out "$RUNNER_TEMP/native-ledger.jsonl"
+      - name: the training loop on one inference service (no skip, ARENEON_REQUIRE_NINJASK=1)
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+          CASES: ${{ matrix.cases }}
+          SUITE: ${{ matrix.suite || 'native-service-loop.python.test.ts' }}
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_PYTHON=python3
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
+          export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
+          export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
+          export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
+          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
+          pnpm exec vitest run "packages/team-dataset/test/$SUITE" --coverage.enabled=false --reporter=verbose -t "$CASES"

@@ -24,9 +24,9 @@ from areneon_ml.progress.run import (
     ProgressRequest,
     RunPair,
 )
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 from areneon_ml.report.situational import SituationalError
 
-from tests.ml.model.support import FORMAT_DIR
 from tests.ml.progress.support import (
     FakeProgressPlayer,
     committed_manifest,
@@ -34,7 +34,7 @@ from tests.ml.progress.support import (
     make_run,
 )
 
-DATA = FORMAT_DIR / "engine-data.json"
+DATA = engine_data_path(ACTIVE_FORMAT)
 
 
 @pytest.fixture(scope="module")
@@ -116,8 +116,21 @@ def test_one_generation_prints_one_canonical_line_and_builds_the_player_from_its
     assert kwargs["run_dir"] == run.resolve()
     assert kwargs["config_path"] == run.resolve() / "run-config.json"
     assert kwargs["engine_data"] == DATA.resolve()
-    assert kwargs["encoder_version"].startswith("enc1:")
+    assert kwargs["encoder_version"].startswith("enc3:")
     assert (tmp_path / "p" / "g000001" / "progress.json").is_file()
+
+
+def test_one_match_alone_is_played_when_it_is_named(
+    run: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_node(monkeypatch, run)
+    size = ("--generation", "1", "--games", "2", "--record-games", "0")
+    where = ("--progress-dir", str(tmp_path / "p"))
+    assert main(args(run, *size, *where, "--only-match", "actor-rule-argmax")) == 0
+    (found,) = json.loads(capsys.readouterr().out)["generations"]
+    assert [m["match_id"] for m in found["matches"]] == ["actor-rule-argmax"]
+    with pytest.raises(SystemExit):
+        main(args(run, *size, *where, "--only-match", "previous-argmax"))
 
 
 def test_all_evaluates_exactly_the_multiples_of_five_present_and_skips_committed_ones(
@@ -251,6 +264,8 @@ def test_the_node_player_passes_the_whole_request_and_the_run_as_flags(tmp_path:
         record_games=2,
         out_dir=tmp_path / "work",
     )
+    assert player.progress(dataclasses.replace(request, only_match="actor-rule-argmax"))
+    assert json.loads(out.read_text())[-2:] == ["--only-match", "actor-rule-argmax"]
     assert player.progress(request) == {"wall_ms": {"m": 3}}
     argv = json.loads(out.read_text())
     flags = dict(zip(argv[::2], argv[1::2], strict=True))

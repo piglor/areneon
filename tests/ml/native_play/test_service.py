@@ -411,7 +411,7 @@ def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
     ]  # fmt: skip
     assert is_ring_fd(int(command[command.index("--ring-fd") + 1]))
     assert service.worker_command(0, "/bin/worker", "e.json", ["--dex", "d"])[-2:] == ["--dex", "d"]
-    assert service.encoder_version.startswith("enc1:")
+    assert service.encoder_version.startswith("enc3:")
     assert service.params.encoder_digest.hex() == service.encoder_version.split(":")[1]
     assert not [p for p in os.listdir("/dev/shm") if p.startswith("areneon-ring-")]  # no name
 
@@ -646,6 +646,36 @@ def test_the_open_format_export_is_handed_to_every_worker(tmp_path: Path) -> Non
         "--root", "/r", "--encoder-config", str(tmp_path / "c.json"),
         "--dex", "/d/dex.json", "--open-dex", "/d/open.json", "--rows", "1",
     ]  # fmt: skip
+
+
+def test_the_largest_graphs_come_first_only_when_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    monkeypatch.delenv(service_module.LARGEST_FIRST_ENV, raising=False)
+    assert service_module.parse_args(base).largest_first is False
+    assert service_module.parse_args([*base, "--largest-first"]).largest_first is True
+    monkeypatch.setenv(service_module.LARGEST_FIRST_ENV, "1")
+    assert service_module.parse_args(base).largest_first is True
+
+
+def test_how_the_two_sheet_regimes_are_played_comes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    args = service_module.parse_args(base)
+
+    def told() -> list[str]:
+        return service_module.worker_arguments(args, tmp_path / "c.json", "/r")[4:]
+
+    monkeypatch.delenv(service_module.REGIMES_ENV, raising=False)
+    assert told() == []
+    for value, expected in (("", []), ("apart", ["--regimes", "apart"])):
+        monkeypatch.setenv(service_module.REGIMES_ENV, value)
+        assert told() == expected
+    monkeypatch.setenv(service_module.REGIMES_ENV, "together")
+    assert told() == ["--regimes", "together"]
+    monkeypatch.setenv(service_module.REGIMES_ENV, "mixed")
+    with pytest.raises(ServiceError, match="apart, together"):
+        told()
 
 
 def test_a_control_service_starts_its_workers_in_session_mode(tmp_path: Path) -> None:
@@ -1510,6 +1540,32 @@ def test_the_rows_kept_for_the_next_gate_do_not_depend_on_the_arrival_order() ->
             service.stop()
     assert kept[0] == kept[1]
     assert len(kept[0]) == 4
+
+
+def test_the_rows_kept_are_the_served_ones_when_a_worker_reuses_its_section_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker owns a section again once its answer is published, so it may write over the rows
+    before the service goes on. Here that happens inside ``complete``."""
+    index, queries = bucket_queries("battle", 4)
+    service = make_service(1)
+    real = service.rings[0].complete
+
+    def complete(section: int, probabilities: torch.Tensor) -> None:
+        views = service.sources[0].queries(section, service.rings[0].rows(section))
+        real(section, probabilities)
+        for view in views:
+            for tensor in view.tensors().values():
+                tensor.zero_()
+
+    monkeypatch.setattr(service.rings[0], "complete", complete)
+    try:
+        service.set_ready()
+        serve_rows(service, [queries[:2], queries[2:]], index)
+        kept = service._reservoirs[("battle", index)].rows()
+        assert {rinv.query_key(q) for q in kept} == {rinv.query_key(q) for q in queries}
+    finally:
+        service.stop()
 
 
 def test_the_gate_probes_the_rows_served_in_the_previous_generation(gated: Gated) -> None:

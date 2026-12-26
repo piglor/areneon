@@ -1,0 +1,246 @@
+{
+ "description": "How text that may hold a path is written in a native profile's record: a path in the repository is relative to it, one in anybody's home directory begins with ~, and a directory or file named as the machine's own user is <user> in any other absolute path outside the system's directories, so no user name is kept and the command stays readable. A case is read with the user given here, or with its own. The training loop (Python) and the throughput launcher (TypeScript) write the same.",
+ "root": "/home/ada/work/repo",
+ "user": {
+  "home": "/data/ada",
+  "name": "ada"
+ },
+ "cases": [
+  {
+   "given": "/home/ada/work/repo/ml/x.json",
+   "kept": "ml/x.json"
+  },
+  {
+   "given": "/home/ada/work/repo",
+   "kept": "."
+  },
+  {
+   "given": "/home/ada/work/repo/",
+   "kept": "."
+  },
+  {
+   "given": "PYTHONPATH=/home/ada/work/repo/ml:/home/ada/work/repo/packages/schema/python:/home/ada/work/repo",
+   "kept": "PYTHONPATH=ml:packages/schema/python:."
+  },
+  {
+   "given": "--dex=/home/ada/work/repo/d.json",
+   "kept": "--dex=d.json"
+  },
+  {
+   "given": "/home/ada/work/repo-other/ml/x.json",
+   "kept": "~/work/repo-other/ml/x.json"
+  },
+  {
+   "given": "/home/ada/cache",
+   "kept": "~/cache"
+  },
+  {
+   "given": "/home/ada",
+   "kept": "~"
+  },
+  {
+   "given": "/Users/ada lovelace/x",
+   "kept": "~/x"
+  },
+  {
+   "given": "--require /home/ada/hook.js --max=4096",
+   "kept": "--require ~/hook.js --max=4096"
+  },
+  {
+   "given": "/mnt/c/Users/ada/x",
+   "kept": "~/x"
+  },
+  {
+   "given": "file:///home/ada/x",
+   "kept": "file://~/x"
+  },
+  {
+   "given": "/content/areneon/x",
+   "kept": "/content/areneon/x"
+  },
+  {
+   "given": "/copy/home/ada/work/repo/x",
+   "kept": "~/work/repo/x"
+  },
+  {
+   "given": "512",
+   "kept": "512"
+  },
+  {
+   "given": "C:\\Users\\ada\\x",
+   "kept": "~\\x"
+  },
+  {
+   "given": "/data/ada",
+   "kept": "~"
+  },
+  {
+   "given": "/data/ada/cache",
+   "kept": "~/cache"
+  },
+  {
+   "given": "PYTHONPATH=/data/ada/a:/data/ada/b",
+   "kept": "PYTHONPATH=~/a:~/b"
+  },
+  {
+   "given": "/data/adabas/x",
+   "kept": "/data/adabas/x"
+  },
+  {
+   "given": "/data/ada-old/x",
+   "kept": "/data/ada-old/x"
+  },
+  {
+   "given": "/scratch/ada/x",
+   "kept": "/scratch/<user>/x"
+  },
+  {
+   "given": "file:///data/ada/x",
+   "kept": "file:///data/<user>/x"
+  },
+  {
+   "given": "/tmp/run_ada.json",
+   "kept": "/tmp/run_ada.json"
+  },
+  {
+   "given": "/data/canada/x",
+   "kept": "/data/canada/x"
+  },
+  {
+   "given": "--root",
+   "kept": "--root",
+   "user": {
+    "home": "/root",
+    "name": "root"
+   }
+  },
+  {
+   "given": "/root/cache",
+   "kept": "~/cache",
+   "user": {
+    "home": "/root",
+    "name": "root"
+   }
+  },
+  {
+   "given": "/scratch/ada/x",
+   "kept": "/scratch/ada/x",
+   "user": {
+    "home": "",
+    "name": ""
+   }
+  },
+  {
+   "given": "/scratch/a.b/x",
+   "kept": "/scratch/<user>/x",
+   "user": {
+    "home": "/",
+    "name": "a.b"
+   }
+  },
+  {
+   "given": "env PYTHONPATH=ml:packages/schema/python /usr/bin/python3 -m areneon_ml.native_play.service --worker-bin native/bin/worker --dex=ml/w.py --root .",
+   "kept": "env PYTHONPATH=ml:packages/schema/python /usr/bin/python3 -m areneon_ml.native_play.service --worker-bin native/bin/worker --dex=ml/w.py --root .",
+   "user": {
+    "home": "/home/py",
+    "name": "py"
+   }
+  },
+  {
+   "given": "/bin/sh /opt/ml/py/bin/x /etc/ml",
+   "kept": "/bin/sh /opt/ml/py/bin/x /etc/ml",
+   "user": {
+    "home": "/home/py",
+    "name": "py"
+   }
+  },
+  {
+   "given": "/scratch/py/py.json",
+   "kept": "/scratch/<user>/py.json",
+   "user": {
+    "home": "/home/py",
+    "name": "py"
+   }
+  },
+  {
+   "given": "env PYTHONPATH=ml:packages/schema/python /usr/bin/python3 -m areneon_ml.native_play.service --worker-bin native/bin/worker --dex=ml/w.py --root .",
+   "kept": "env PYTHONPATH=ml:packages/schema/python /usr/bin/python3 -m areneon_ml.native_play.service --worker-bin native/bin/worker --dex=ml/w.py --root .",
+   "user": {
+    "home": "/bin",
+    "name": "bin"
+   }
+  },
+  {
+   "given": "/bin/sh /opt/ml/py/bin/x /etc/ml",
+   "kept": "/bin/sh /opt/ml/py/bin/x /etc/ml",
+   "user": {
+    "home": "/bin",
+    "name": "bin"
+   }
+  },
+  {
+   "given": "/scratch/bin/bin.json",
+   "kept": "/scratch/<user>/bin.json",
+   "user": {
+    "home": "/bin",
+    "name": "bin"
+   }
+  },
+  {
+   "given": "env PYTHONPATH=ml:packages/schema/python /usr/bin/python3 -m areneon_ml.native_play.service --worker-bin native/bin/worker --dex=ml/w.py --root .",
+   "kept": "env PYTHONPATH=ml:packages/schema/python /usr/bin/python3 -m areneon_ml.native_play.service --worker-bin native/bin/worker --dex=ml/w.py --root .",
+   "user": {
+    "home": "/data/ml",
+    "name": "ml"
+   }
+  },
+  {
+   "given": "/bin/sh /opt/ml/py/bin/x /etc/ml",
+   "kept": "/bin/sh /opt/ml/py/bin/x /etc/ml",
+   "user": {
+    "home": "/data/ml",
+    "name": "ml"
+   }
+  },
+  {
+   "given": "/scratch/ml/ml.json",
+   "kept": "/scratch/<user>/ml.json",
+   "user": {
+    "home": "/data/ml",
+    "name": "ml"
+   }
+  },
+  {
+   "given": "PATH=/scratch/ada:/usr/bin:/mnt/ada/ada",
+   "kept": "PATH=/scratch/<user>:/usr/bin:/mnt/<user>/<user>"
+  },
+  {
+   "given": "/home/ada/runs/ada/x",
+   "kept": "~/runs/<user>/x"
+  },
+  {
+   "given": "D:\\ada\\x",
+   "kept": "D:\\<user>\\x"
+  },
+  {
+   "given": "runs/ada/x",
+   "kept": "runs/ada/x"
+  },
+  {
+   "given": "/usr2/ada",
+   "kept": "/usr2/<user>"
+  },
+  {
+   "given": "PYTHONPATH=ml:/home/other/x",
+   "kept": "PYTHONPATH=ml:~/x"
+  },
+  {
+   "given": "PYTHONPATH=/srv/v2:/home/other/x",
+   "kept": "PYTHONPATH=/srv/v2:~/x"
+  },
+  {
+   "given": "--dir=C:/Users/other/x",
+   "kept": "--dir=~/x"
+  }
+ ]
+}

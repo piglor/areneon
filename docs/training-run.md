@@ -44,11 +44,13 @@ node packages/team-dataset/scripts/dataset-hash.ts --dir .tmp/datasets/train-v1 
 
 `config/training/public-gpu16.json` is sized for a 16 GB GPU (6 layers of width
 256, 256 self-play games and 64 games against each scripted baseline per
-generation, 8 games in parallel). The encoder holds up to 8 moves per Pokémon
-(`max_moves`), because Mimic, Sketch and Transform can show a Pokémon more moves
-than its set holds; it refuses a Pokémon that shows more than `max_moves`, so a
-run fails closed rather than dropping a move. Copy it, then change:
+generation, 8 games in parallel). Copy it, then change:
 
+- `model.encoder.max_moves`: 9. That is the most moves an opponent can have seen
+  of one Pokémon: its own four, four of a Zoroark shown in its place, and
+  Struggle. (The file keeps the 8 that earlier runs used.) The encoder never drops
+  a move: a game with a Pokémon that shows more is left out of its generation, and
+  more than one such game in a hundred ends the run;
 - `seeds.run_key`: a fresh name for every run (it names the battle seeds, the
   team draws and each Episode's collection record);
 - `team_dataset.dataset_hash`: the hash printed above (`path` is relative to
@@ -92,6 +94,11 @@ policy worker stays on CPU torch from the root environment, unless the run's con
 `generation.inference.device: cuda` (section 11), which starts the play workers from
 the GPU environment instead.
 
+`--engine-data` names the engine-derived table of the run's format, and each format has the version
+`config/regulation/engine-data.json` gives it: `engine-data-2.json` for `gen9championsvgc2026regmd`,
+`engine-data.json` for `gen9championsvgc2026regmc` (the commands below use that one). An older table than the
+format's is refused, and the message names the file to give.
+
 ```bash
 ml/gpu-env/.venv/bin/python -m areneon_ml.loop run --config my-run.json \
   --run-dir .tmp/runs/my-run --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -123,8 +130,8 @@ and lists the SHA-256 of each metrics file among its inputs.
 
 ### Sizing a run to a machine
 
-Ten operational flags of the driver change how much memory and how many cores a generation
-uses and, but for `--learner-micro-batch` (below the table), nothing it writes: the plan, the seeds, every Episode, the stream, the tensors and the
+The operational flags below change how much memory and how many cores a generation
+uses and, but for `--learner-micro-batch` and `--learner-shared-parts` (which round the weights differently), nothing it writes: the plan, the seeds, every Episode, the stream, the tensors and the
 learner-state hashes are the same for any value (each flag has a test; the play flags were compared on a full-size generation with `diff -r`,
 the load flags by a digest over every tensor). None is in the run config.
 
@@ -138,9 +145,15 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--generation-timeout-minutes M` | wall-clock limit of a generation's play phase; past it the driver kills the Node process tree and the generation fails, nothing committed | 180 |
 | `--per-generation-process` | start one play process per generation instead of one play session for the run (see "One play session for the run"); the files are the same bytes | one session |
 | `--load-processes N\|auto` | worker processes that check and encode the stream in the load phase (and that encode the teacher draw of `ppo.imitation` in the train phase); `auto` sizes them at each load phase from the usable cores (half, at most 16) and the `MemAvailable` read at that moment (400 MB each above a 2 GB reserve; an estimate, not a guarantee), capped by `--load-memory-mb` | 1 |
+| `--learner-profile FILE` | the next four learner settings from one file of `config/learner/`: `--learner-micro-batch`, `--learner-resident-mb`, `--learner-shared-parts` and `--early-load-workers` (see "The learner's settings in one file" below) | none |
+| `--learner-shared-parts` | in the learner, score a Battle minibatch's real candidates alone and compute each different slot action of a decision once. The function is the same, but the weights round differently, as with another micro-batch, and after a few hundred steps they are clearly different weights: compare two such runs by their playing strength. Not together with `--learner-cuda-graphs`. On an L4 an update took a third of the time (see "The learner's settings in one file" below). To measure it on your card, on a played generation, with nothing else using the card: `python scripts/learner_path_check.py --run-dir RUN --engine-data FILE --micro-batches 64,128,256`. Recorded as `learner_shared_parts` in `metrics/g*.json` | off |
+| `--switch-learner-path` | a run that goes on refuses to change `--learner-shared-parts`; this allows it. Do not use it in the middle of a run that you compare with another one | off |
+| `--early-load-workers N` | for a run with natively played games: `N` worker processes (start with 4) check and encode each finished game while others are still played, so the load phase finds it ready. The trajectories and every hash are the same. `metrics/g*.json` counts in `early_load` how many Episodes were ready and why the others were read as before, and the run prints one line a generation | off |
+| `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to 400 MB for each worker beside it | 4096 |
 | `--no-teacher-prefetch` | with `ppo.imitation`, fetch the teacher draw in the train phase instead of while the generation plays. By default the draw's first indices (a quarter more than the previous generation's K, from the learner's own seed) are read and encoded in forked workers during the play and found in memory by the update, which reads only a shortfall; every file is the same bytes either way. The prefetch holds that draw, for every member of a population, in memory from the play on and runs its workers beside the play | off |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
 | `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
+| `--keep-records` | before each generation, copy the native event log and the run's records in `native/` to `<run-dir>.records/<generation>/`, for a results push that starts late ([run-results.md](run-results.md)). The push deletes the copies it has stored; without a push they stay | off |
 | `--learner-resident-mb N` | hold a role's decisions on the learner's device when they fit `N` MB and gather each minibatch there, cut to the width `collate` would pad it to, instead of collating and copying it; byte-neutral (gradients, checkpoints and reports equal the default path's bit for bit, proven on the CPU twin) | none (collate and copy) |
 | `--learner-cuda-graphs` | replay the learner's micro-batch steps and no-gradient scoring passes as CUDA graphs, captured once per input shape; bit-identical to the eager path (weights, checkpoints and reports are the same bytes), so a run in progress may turn it on. The same as `learner.cuda_graphs: true` in the run config, which is part of the run's identity, where this flag is not. Needs `learner.device` `cuda` and `--learner-micro-batch`; refused for a population run. A capture that fails stops new captures and that step runs eagerly; one that runs out of device memory also drops every captured graph and frees its memory, and the run goes on eagerly | off (eager) |
 
@@ -148,7 +161,7 @@ the load flags by a digest over every tensor). None is in the run config.
 or the hashes of anything but the learner's weights, and the chunked gradients equal the single pass's
 only up to float32 rounding (the sums are taken in another order), so a run is reproducible only for
 the same value (and, as ever, the same machine and software). Absent, the learner is the single pass of
-every earlier release, byte for byte. **Use it on a card with 24 GB or more: `--learner-micro-batch 256`**
+every earlier release, byte for byte. **Without shared parts, use it on a card with 24 GB or more and nothing else on it: `--learner-micro-batch 256`. Beside the inference service of a native run on an L4 use 64: a minibatch of the widest decisions did not fit there in one chunk**
 (the whole 256-decision minibatch in one chunk; measured on an L4 with the encoded teacher cache, a
 generation's learner step ran 825 decisions a second against 427 at 64, and the two updates agree: mean
 policy KL 6e-8, top-1 agreement 1.0). The learner stays in float32 with TF32 off: TF32 gave 7 % more
@@ -162,6 +175,43 @@ same generation trained in 53.1 s at a peak of 4.18 GB allocated and 8.09 GB res
 at 8.03 GB allocated and 15.88 GB reserved (at the edge). The no-gradient passes (frozen log-probabilities,
 anchor scores, the imitation and label evaluations) are chunked by the same size, which can change their
 padding and so their values at float rounding.
+
+#### The learner's settings in one file
+
+**On an L4, start a new run with `--learner-profile config/learner/colab-l4-shared-v1.json`.** It takes the whole minibatch of 256 at
+once with shared parts, keeps up to 4096 MB of decisions on the card, and encodes finished games early with 4 workers. An option
+typed beside the file has to agree with it. On another machine the run warns and goes on. The early loader needs natively
+played games, so a run without them refuses the file. A file that a run has used is never edited: other settings are a new file.
+
+Measured on one L4 (12 CPUs), 384 games a generation, minibatches of 256, the learner alone on the card:
+
+| learner | seconds for an update | allocated | reserved |
+| --- | --- | --- | --- |
+| shared parts, 256 at once | 14.6 | 4,069 MiB | 5,098 MiB |
+| without shared parts, the fastest setting (CUDA graphs, parts of 128) | 45.2 to 45.4 | 4,922 MiB | 12,658 MiB |
+
+In the training loop, without shared parts and in parts of 64, the train phase of the second generation took 43.7 to 44.2 s. Early loading cut the load phase
+from 13.2 to 3.4 s, and the play took 0.9 % longer. All four of those runs ended with the same checkpoints. The training loop has not
+yet run with shared parts on a GPU.
+
+**The memory beside the running inference service was not measured, only added up**: about 10,300 MiB for the service and 4,069 MiB
+for the learner of a card with 22,563 MiB. A larger generation fills more of the 4096 MB store, and wider decisions need more. So
+before a long run, start the run's own command once through the memory check, with a run directory to throw away:
+
+```bash
+python scripts/learner_memory_check.py memory.json run --run-dir .tmp/memory-check --generations 1 <the run's other options>
+```
+
+It plays and trains one generation with the service on the card, then takes minibatches as wide as a decision can be beside a full
+store. In `memory.json` the entry with `micro_batch` 256 has to say `fits: true`, and `total_mib` less
+`allocated_mib` less the larger of `others_mib` and 10,288 (the service at its fullest) has to leave at least 2,048. If it does not, use smaller parts, in a new file.
+
+**A run that is already going should keep its learner.** The file changes no format, encoder version, config hash or other
+identity, and checkpoints stay readable either way. But the weights are not the same bits: after two updates on a quarter of
+the games they were apart by 6e-5 of the way those updates had moved them, about as far as with parts of another size, and that
+grows with every update. A run that started without shared parts therefore refuses the file. `--switch-learner-path` allows it from the next
+generation on; do not use it in a run that you compare with another one. A generation trained with shared parts holds one more
+file, `learner-path.json`, which its manifest lists.
 
 What a process holds, measured on the 28-core, 24 GB, 16 GB GPU machine with the 20,000 team
 `train-v1` pool, 768 games per generation (`S` = 4, `K` = 2):
@@ -238,6 +288,12 @@ and exploiter seats are still refused.
 The run's `metrics/g<NNNNNN>.json` has the resident-set peaks of the driver, the largest game
 process and the largest policy worker (`peak_rss_bytes`, Linux, optional) and the peak reserved
 accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run reports what it used.
+`device_memory_at_end` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
+process counted, and the device's total. With `--native-workers` the inference service stays on the device while the
+learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
+`learner_passes` says what the learner's minibatches held, for each network: `padded_candidates` over `candidates` is what
+padding costs (every decision of a pass is padded to the widest one), and `store` says whether `--learner-resident-mb`
+was used (`held`), not asked for (`off`) or over its budget (`too_big`).
 The driver's figure is the process's high-water mark so far, not the generation's.
 
 ## 4. Look at a generation: the progress evaluation
@@ -274,6 +330,10 @@ and skips it.
   hidden information. It is for you to look at on a synthetic run: never a
   policy input, never training data (the training loader refuses it), and it
   stays under the progress root.
+
+**One match alone.** `--only-match actor-rule-argmax` plays that match and nothing else, in a quarter of the time; the other
+names are `actor-rule-sample`, `random-legal-argmax` and `random-legal-sample`. Its games are the ones the whole evaluation plays in
+that match. It is refused beside an option that adds or changes matches, and needs a `--progress-dir` of its own.
 
 **What is played.** Four matches per generation: `random-legal@v1` and
 `actor-rule@v1`, each against the pair in sample mode (temperature 1, as in
@@ -1269,6 +1329,11 @@ system temporary directory, removed at the end; `--profile-dir` is the internal 
 processes it starts and to the workers), and the parent prints them as one extra stdout line
 (`{"profile": ...}`) that the driver reads into the record.
 
+A native run has no such record, because its player reports no profile. Name a file in `ARENEON_PHASE_LOG`
+instead: every process appends one JSON line per phase to it, and after each load phase the loop appends
+three lines of process `load`, `validate`, `reduce` and `encode`, with the milliseconds of every load worker
+added up. It works for a Showdown run as well and changes no file of a generation.
+
 ### The loop share L
 
 ```bash
@@ -1354,9 +1419,10 @@ field is refused (exit 2). For each request it prints the lines the one-shot com
 `{"kind":"generation_end","generation":2,"code":0}`. A generation that ends with a code other than 0
 ends the session with that code: start a new process. `{"kind":"end"}` ends the session at once (a
 generation still playing is abandoned and reports code 1); the end of stdin ends it after the generation
-in play. A generation played in a session writes the same files, byte for byte, as a fresh one-shot
-process for the same checkpoints and plan. `--service-lifetime play` (the default) starts the native
-service for each generation; `run` is refused until a run-lifetime host factory exists.
+in play, or at once when it ended because the process that started the session died. A generation played in a
+session writes the same files, byte for byte, as a fresh one-shot process for the same checkpoints and plan. A
+native session with `--native-workers` keeps one inference service for all its generations;
+`--service-lifetime play` starts one for each generation instead.
 
 Every generation directory (a session's and the one-shot command's, Showdown and native) holds
 `served-weights.json`: `{"battle":{"id":ID},"format":"served-weights/1","preview":{"id":ID}}`, the
@@ -1364,7 +1430,7 @@ checkpoints the generation was played with. A checkpoint id is the SHA-256 of it
 reads each file from `RUN/checkpoints/<id>.safetensors` and refuses (the generation fails before any game)
 a missing file or bytes that hash to another id, so the id proves the bytes. A role may also carry
 `served_weights_digest`, the digest of the parameters a long-lived inference service served; it is absent
-when the service is started for each generation (`--service-lifetime play`, the only one there is), and a
+when the service is started for each generation (`--service-lifetime play`), and a
 record without it keeps its bytes. The file is in the generation's file list and therefore in its
 `manifest.json` hash.
 
@@ -1393,8 +1459,171 @@ process per generation, for comparison; a GPU-inference run (`generation.inferen
 run always start one process per generation.
 
 A native run is held to its native host: `native/host.json` in the run directory names the host of its
-generations (`engine`, or `wave-host` with `--native-wave`), and a resume that asks for another one is refused. To
+generations (`engine`; `wave-host` with `--native-wave`; `service` with `--native-workers`, or
+`service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
+
+**To move a run off the native engine, or back,** stop the driver, run one command and start the driver again:
+
+```bash
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to showdown
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to native --journal NUMBER
+```
+
+The next generation, and every later one, is played in that mode; what is already committed stays as it is. The command
+refuses while a driver is running, and when the run already plays that way. Anybody may switch to Showdown.
+**Back to native is the owner's decision:** `--journal` is the number of the journal note that holds it. The number is
+kept in `backend-events.jsonl` so that the note can be found. It does not prove who ran the command, and an automated agent
+runs it only on the owner's own words. It is refused after the check with the run's own model found a difference, and
+while that check is overdue and has not passed.
+
+**The check with the run's own model.** A run that starts from a fresh network on the native engine has to show, by a
+deadline, that both engines still agree when its own model plays. Experiment arms and runs with a warm start need no such check.
+
+1. When the generation that plays is committed, say which battles it plays, before it plays them:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop declare-check --run-dir RUN --generation 30 --first-index 400000 --last-index 423999 \
+     --campaign-commit COMMIT --team-dataset-hash HASH
+   ```
+
+2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
+3. Stop the driver, record the campaign's result file, and start the driver again:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json
+   ```
+
+The earliest generation, the deadline, the number of steps and the battles that may be used are in
+`config/differential/native-check-rule.v2.json`.
+
+- **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
+  engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
+- **No pass by the deadline:** the run goes on, but on Showdown, and says so. After a late pass, the owner switches back with
+  `switch-backend --to native --journal NUMBER`.
+- **A difference,** even in an unfinished campaign or after a pass: the run stays on Showdown for good.
+- **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
+  after that needs a new declaration with battles nobody has seen.
+- **A campaign that gave no result file** (it crashed, was stopped or never started) has to be explained, or no pair of the
+  run can be adopted: `drop-check --run-dir RUN --first-index 400000 --why crashed --last-index 407311 --journal NUMBER`.
+  `--last-index` is the last battle that was played, added ones included (leave it out with `--why never-started`); the next
+  range starts above it. `--journal` is the journal note that says what happened. **Nobody can check either of them:** they are
+  the operator's word, kept so that it can be read later.
+- **Do not edit or delete `native/own-model-check.json`.** The event log names its hash after every change. A run whose file is
+  missing or different does not start and cannot be adopted: put the file back from a copy of the run directory.
+
+**Before you adopt a pair,** ask whether the engine that played its games allows it:
+
+```bash
+.venv/bin/python -m areneon_ml.loop adoptable --run-dir RUN --generation 60
+```
+
+It reads the run and writes nothing. It refuses, with every reason, when
+
+- a tainted generation that nobody cleared is among the pair's ancestors;
+- they were played natively below the full tier, or their records do not name the engine;
+- a native generation up to the pair has no tensor audit, or its summary (`native/g<N>.json`) is gone: every generation played
+  without `--native-wave`, for example;
+- a run from a fresh network has no passed check with its own model, or that check found a difference;
+- battles were declared for that check and nobody recorded what became of them.
+
+A pair from a warm start of the Battle network alone, played natively, is always refused: its Preview network started fresh, so
+it needs that check, but a run with a warm start has none to declare.
+
+It does not say how strong the pair is.
+
+The answer also holds `event_log_head`, the position and hash of the last line of the run's event log. Keep it with your notes:
+if somebody cut the last lines off the log and removed the state file with them, the shorter log would still be a valid chain, and
+only comparing it with an earlier head shows that lines are gone.
+
+`loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
+the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export. `--mark-refused`
+does that only when the answer is no, and warns: a tool that copies runs of any kind uses it. Neither helps when a
+whole line of `backend-events.jsonl` is wrong or the chain is broken: the run cannot be exported until the log is repaired. A torn last
+line, which a crash leaves, is only a warning. A log that lacks events the newest generation still holds is a reason against adoption.
+`areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
+one that carries no answer; for a run that never played natively, ask with `--run-dir`.
+
+**Whatever you add that adopts, exports or publishes a checkpoint calls `adoptable()`** (`ml/areneon_ml/loop/adoption.py`) and
+stops when it refuses. A backup of a run's results never asks: it must not fail. But whatever restores a checkpoint from
+such a backup to use or publish it has to ask.
+
+### Native games on one inference service (`--native-profile FILE`)
+
+`loop run ... --native-profile config/native-play/<name>.json` plays the native games on one inference service and its Rust
+game workers, with the workers, engine threads, game slots and policy workers the file names. The throughput launcher
+takes the same file (`mc-generations.ts --native-profile FILE`) and refuses to start when anything it would play with
+differs, so the speed it measures is the speed of that file. They start with the first generation, stay for the whole run (they wait while the learner trains) and end with
+it. Before each generation the service loads that generation's weights and checks itself; the first check after a start,
+a resume included, is the full one.
+
+- **Which file.** One per kind of machine; `status` says whether a measurement on that machine chose its settings
+  (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
+  `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
+- **The writers.** `writers` says how many finished games are written at once. For a pair that reads the opponent sheet, as many
+  threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
+  own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
+  play with 2 writers, and so with 2 such threads and 2 audit processes.
+- **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
+  files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
+  configuration with another shadow rate or seed than the profile's, other values typed beside it, and
+  `--per-generation-process`.
+- **What is recorded.** `native/profile.json` keeps, for each start that differs from the one before, the machine, how it
+  differs from the profile's, and the environment variables that change speed (`OMP_NUM_THREADS`, `ARENEON_RINV_CACHE`
+  and similar), and the service's command with the SHA-256 of the files it names. Paths are kept relative to the
+  repository or from `~`, so no user name gets into the record. The launcher leaves the same facts in `native-profile.json` beside a run's record.
+- **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
+  `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
+  `--switch-native-profile`.
+- **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
+  a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
+  anything of the generation is kept or trained on, and the result is the same. It is refused together with
+  `--native-units` above 1, where each unit checks its own games. It is off by default, because nobody has measured yet
+  how much the two slow each other down. To measure it, name a file in `ARENEON_PHASE_LOG` and compare the
+  phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
+  and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+- **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
+  inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
+  (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
+  that began with settings typed by hand needs it again each time you resume it.
+
+Export the service's command first, a JSON list with the program and its fixed arguments:
+
+```bash
+export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
+```
+
+For a run whose encoder reads the opponent sheet, the run writes `native/sheet-config.json` itself and adds it to the
+command (`--sheet-config`). A run with `sheet_regimes` also needs the open format's export: the run takes `<open format>.json`
+from the directory of `--dex` (`--open-dex` names another), and refuses to start without it.
+
+Before anything plays, the run checks what the command names: the game worker must be the build of the run's engine commit
+(`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
+must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
+The memory guard also counts what the generation starts beside its game processes: the service (4 GB) and its game workers (1 GB each),
+and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB). These are estimates.
+
+The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
+command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
+command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.
+
+The run schedules its tensor audit: every decision until five clean generations have been audited in full, then a sample, and
+in full again (five generations) after a change of the inference environment, the worker program or the checkout, and in the
+first generation after a start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
+and what it cost (`tensor_audit`). `ARENEON_NATIVE_AUDIT` has no effect on such a run.
+A full audit costs up to about 3 ms of CPU per decision (measured on one PC for a pair that reads the opponent sheet; less without
+it, more on a slower machine) and a sampled one about a thirteenth of that, so each start of the
+driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions, spread over as many audit processes as
+the profile has writers. A start on another
+commit costs five of them, unless only tests or documents changed. So does a start on another processor model, GPU or driver. Restart a run when you need to, not as a routine.
+
+Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
+error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
+full again. Stop the run first, update, then start it again.
+
+If the service or a worker dies, the generation fails with a `PlayError` that carries the end of their error output,
+every process of the session is ended and the run stops. Start the same command again: it plays that generation again
+with a new service.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
@@ -1583,6 +1812,13 @@ operational (no record or hash changes) and training, resume and `provenance` ne
 
 A run whose config declares `generation.backends` plays its generations through the attempt machine (ADR-032). A generation that does not commit (attempts exhausted, a failed discard, a canary halt) still leaves the events it wrote (ledger revocations, taints, a mode change to Showdown): the play script writes them to its `--native-summary` file (`aborted: true`, atomically: temporary file, fsync, rename) before it exits non-zero, and the driver appends them to the run log under the run lock. A resume appends any that a crash kept out of the log (`recover_aborted`); a summary file it cannot read is refused and left in place, never deleted. If the Node process dies before it writes the summary, the events are lost and a retry replays the same plan. `--journaled-heads FILE` (a JSON list of `{seq, hash}` chain heads the owner journaled outside the run) is required once the run log holds an owner `clear`, and is refused for a run that declares no backend.
 
+**A damage row that differs from Showdown's.** Each native generation computes the damage rows of a sample of its games again on Showdown. If one differs, the attempt is thrown away and the run plays on Showdown, which is much slower, until the owner decides. Every earlier generation that played natively is marked as well.
+
+- The watchdog prints a `WARNING` with the generation, the time, the reason and the marked generations. The run report has the same sentence at the top.
+- A pair that learned from a marked generation can't be adopted: `python -m areneon_ml.loop adoptable --run-dir RUN --generation N` refuses it. `loop provenance` refuses the run as well, unless you ask for an export that is marked as no evidence for adoption (`--not-for-adoption` or `--mark-refused`). Pulling the run from the archive works, warns, and marks its export in the same way.
+- **Known limit:** the mark is an event in `backend-events.jsonl`, and the halted generation keeps a copy once it has committed. If somebody deletes the log after the halt and before that commit, the mark can be lost. Only a log head that was written down outside the run (`event_log_head`, `--journaled-heads`) shows that events are missing.
+- Only the owner may lift the mark, with a `clear` event after the cause is known. **No command writes that event yet**, so today a mark stays: `switch-backend` changes only where the run plays.
+
 ### Running a native run (the owner's M-A command)
 
 A run that declares `generation.backends` plays each generation in one game process: leave `--game-processes` at 1 (the loop refuses any other number).
@@ -1594,6 +1830,8 @@ The native backend plays training generations only (ADR-031); evaluation, progre
   "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
 ```
 
+A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. Native play does not serve it yet, so a run that names one is refused at the start.
+
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
@@ -1601,9 +1839,11 @@ node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
-  --generations N --backend-ledger .tmp/native-ledger.jsonl \
+  --generations N --backend-ledger .tmp/native-ledger.jsonl --unaudited-experiment \
   --worker-python .venv/bin/python --node node   # the flags the end-to-end test passes
 ```
+
+This command is for an experiment. It plays without `--native-wave`, so no tensor audit compares what the policy saw in its native games with the reference encoder, and no pair of the run may be adopted; without `--unaudited-experiment` the loop refuses it. A training run plays with `--native-wave` ("Native games on one inference service"), which audits every generation. A run that reads `candidate_features` cannot use it, because no wave host builds them: leave the option out, or play the run on Showdown.
 
 Trust model of `fetch-native-module.sh`: it accepts the artifact of a `workflow_dispatch` run of any branch whose head SHA equals the requested commit, so for a commit that is not on main, that commit's own `native-module.yml` built the module (its code ran in CI and produced what lands in `.tmp/ninjask` and `.tmp/loop-py`). Fetch only commits you trust: your own reviewed branches or main. The script warns on stderr when the commit is not an ancestor of `origin/main`. An older commit whose workflow predates the input-less `native-module.yml` cannot be built this way. The installer sets mode 0755 on `ninjask-probe` and on `areneon-wave-worker` (the artifact zip drops mode bits).
 
@@ -1748,7 +1988,7 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
-To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`.
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`. To compare two learning-rate settings there, see `docs/colab-learning-rate-pilot.md`.
 
 #### The M-C measurement window (runbook, #1539, #1538)
 
@@ -1856,11 +2096,13 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
 **3a. The same window with Rust game workers.** The native arm can play through one per-GPU inference service (`areneon_ml.native_play.service`) and N Rust game workers (`areneon-wave-worker`) instead of the one in-process wave host. The worker count is the plan's `native_workers` in `config/throughput/mc-window.json` (a whole number: `0` is the in-process host above, `1` to `999` is the service with that many workers per run); it is part of the plan and its hash, the same for every native run of the window, and `preconditions` and `verdict` print the plan hash. Pick the count to fit the cores the machine leaves free beside the service and the GPU process (the harness measures whatever is chosen); set it, review the edit, and run the window with the same count in the harness:
 
 1. The worker is installed by the same fetch as the extension (`scripts/fetch-native-module.sh`): `.tmp/loop-py/bin/areneon-wave-worker`, with `.tmp/loop-py/build.json` naming the fork commit it was built for. `preconditions` (with the same `--wave-extension-dir .tmp/loop-py/python`) refuses a worker that is missing, not executable, or of another fork commit than `.tmp/ninjask/build.json` and the pin.
-2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host:
+2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host. This form is for a run without `--native-profile`: with a profile, leave out `--run-dir`, `--preview` and `--battle` (the play adds them), or the launcher refuses the command:
 
 ```bash
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
+
+   A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 
@@ -1984,6 +2226,8 @@ Each run leaves one file in `.tmp/mc/out/<run id>/`:
 - `generation-void.json`: the run's id and the reason it has no measurement. The reason names the rule that broke (not idle before the run, a session that died or took too long, an unreadable generation, a shadow difference, a CPU total that does not agree, a process left behind). When the session's output did not close after its processes were ended, the reason also says so and lists the session pids still present: look for them with `ps`.
 - `generation-cost-run.json`: the full-audit cost run's record (reported apart in the verdict).
 
+If `mc-generations.ts` itself is ended (Ctrl-C, a kill, a crash), it does not end the play session it started: on a machine of your own, look for processes that are left (`ps -eo pid,sid,args | grep -E 'play-generation|native_play|wave-worker'`, and `nvidia-smi`) and end them before the next run.
+
 The exit code of `mc-generations.ts` is 0 for a record, 1 for a void run and 2 when a rule refused it before anything started (a usage error, a checkpoint or config rule; nothing is written).
 
 **A void run.** A void window gives no verdict, so a void run is run again, alone, with the same command and the same `--run-id` (the loop above does it once). Running an id again replaces whatever record that id left, a good one included, so never repeat an id whose `generation-run.json` you want to keep. The guard runs first, so wait until the host is idle again. If the reason names a leftover process, end it by its pid and check with the preflight. A run that is void twice for the same reason is a finding to journal, not something to retry.
@@ -1996,7 +2240,7 @@ node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out --plan confi
 
 It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, each native run's start-up breakdown, and the full-audit cost run apart.
 
-**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
+**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. A native play also writes the phases of every generation: `wave` (until the slowest worker is done), `wave_first_worker` (until the first one is), `writing`, `stream`, `audit_floor`, `rescore`, `shadow` and `native_generation` (all of it); these may overlap, so their times do not add up. The training loop writes its own as process `loop` when the variable is set. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
 
 > K1: warm ratio at or above the floor 10.000x (target 20.000x); amortised ratio at 200 generations at or above 9.500x; ceilings hold: pass.
 

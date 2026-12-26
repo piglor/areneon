@@ -33,6 +33,7 @@ import {
   damageAwareActor,
   damageAwareSetup,
   engineDataHash,
+  engineDataPath,
   featureSetup,
   goldenWorldFactsData,
   loadEngine,
@@ -52,7 +53,7 @@ import {
   teamHash,
 } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../public-state/src/index.ts";
-import { GOLDEN_DIR, GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
+import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
@@ -86,7 +87,7 @@ const vocabulary = goldenTeamVocabulary();
 const snapshot = loadRulesSnapshot(engine.commit);
 const features = runConfig === undefined ? undefined : featureSetup(engine, runConfig);
 const manifest = resolveFormat(engine, GOLDEN_FORMAT, snapshot).manifest;
-const dataFile = join(GOLDEN_DIR, "engine-data.json");
+const dataFile = engineDataPath(GOLDEN_FORMAT);
 
 // The pool is the loop's own function over the verified committed dataset (Illusion excluded, as the run configs do).
 const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>);

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.loop.records import features_hash, policy_id
+from areneon_ml.model import encoder
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import sheet_set
@@ -33,6 +35,12 @@ from areneon_ml.progress.run import ProgressError, _source
 
 class PairIdentityError(ValueError):
     """The pair cannot be named: the run, the generation or a record is not a public pair's."""
+
+
+def _format_of(version: str) -> int | None:
+    """The encoder format an ``enc<N>:<hash>`` version names, or None for any other text."""
+    match = re.fullmatch(r"enc(\d+):[0-9a-f]+", version)
+    return None if match is None else int(match.group(1))
 
 
 def _encoder_version_at(
@@ -48,6 +56,14 @@ def _encoder_version_at(
     current = encoder_version(game, config.model.encoder)
     if stored == current:
         return current
+    written = _format_of(stored)
+    if written is not None and written < encoder.ENCODER_FORMAT:
+        raise PairIdentityError(
+            f"the pair's encoder version was written under encoder format {written}, this "
+            f"checkout's is {encoder.ENCODER_FORMAT}: a pair written under an older format can "
+            "be read only by the code of the last commit that has that format (see "
+            "docs/architecture/reducer-encoder.md, 'An older encoder format')"
+        )
     try:
         rebinds = None if rebind_dir is None else load_rebinds(rebind_dir)
         rebound = stored in old_versions(game, config.model.encoder, rebinds)
@@ -69,12 +85,12 @@ def pair_identity(
 ) -> dict[str, Any]:
     raw = layout.read_json(run_dir / "run-config.json")
     config = read_run_config(raw)
-    if sheet_set(config.model.encoder.options) is not None:
-        raise PairIdentityError("the pair reads an opponent sheet, which the campaign cannot play")
     try:
         source = _source(run_dir, config, generation, needs_dataset=False, member=member)
     except (ProgressError, layout.RunDirError) as error:
         raise PairIdentityError(str(error)) from error
+    if source.member is not None and member is None:
+        raise PairIdentityError("the run is a population: name the member")
     records = (
         run_dir / "generations" / f"g{generation:06d}" / "members" / str(source.member) / "records"
         if source.member is not None
@@ -85,7 +101,11 @@ def pair_identity(
     if battle.encoder_version != preview.encoder_version:
         raise PairIdentityError("the pair's two records name different encoder versions")
     play = config.generation.temperature_ppm
+    sheet = sheet_set(config.model.encoder.options)
     return {
+        # Only a pair that reads the opponent sheet has the key: the campaign then holds each of its
+        # battles to the blocks it read.
+        **({} if sheet is None else {"sheet_hash": sheet.feature_set_hash}),
         "lineage_id": config.lineage_id,
         "run_config_hash": config.hash,
         "generation": generation,

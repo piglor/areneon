@@ -13,6 +13,7 @@ export {
   enumerateCandidates,
   EnumerationError,
 } from "./choices.ts";
+export { CANDIDATE_RULE, decisionWaiting, episodeWaiting, type OwnChoice, turnChoiceKnown, waitingSlots, withoutTurnChoice, withRecordedSwitches, withTakenSlots, withTurnChoice, withWaitingSwitches } from "./waiting-switches.ts";
 export {
   type ChoiceJudge,
   CloneJudge,
@@ -31,6 +32,7 @@ export {
   type EngineData,
   EngineDataError,
   engineDataHash,
+  engineDataPath,
   engineDataSummary,
   exportEngineData,
   readEngineData,
@@ -81,6 +83,11 @@ export {
   type TrainingSet,
   type TrainingStream,
   type TrainSetup,
+  buildSheets,
+  episodeSheets,
+  type EpisodeSheets,
+  sheetTask,
+  type SheetTask,
   trainingExample,
   writeStoredTrainingStream,
   writeTrainingStream,
@@ -93,27 +100,31 @@ export {
   type PrivateTrainingInput,
   PrivateTrainingLoaderError,
 } from "./private-training-loader.ts";
-export { interimPoolSource, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type PoolSource, closeOnSignals, runGenerationCli, type ServedPair, ServiceLifetimeError, UsageError } from "./generation-cli.ts";
+export { interimPoolSource, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type PoolSource, closeOnSignals, runGenerationCli, type ServedPair, ServiceLifetimeError, UsageError } from "./generation-cli.ts";
 export { GENERATION_SESSION_FORMAT, parseSessionLine, SessionRequestError } from "./generation-session.ts";
 export { SERVED_WEIGHTS_FILE, SERVED_WEIGHTS_FORMAT, type ServedWeights, servedWeights } from "./served-weights.ts";
 export { ALLOWED_DIFFERING_FIELDS, approvedFeatureSetRebind, FEATURE_SET_REBIND_FILE, type FeatureSetRebind, FeatureSetRebindError, featureSetRebindSha256, readFeatureSetRebind, unchangedHash, withoutFields } from "./feature-set-rebind.ts";
 export { DAMAGE_AWARE_V2_POLICY_ID, DAMAGE_AWARE_V3_POLICY_ID, DAMAGE_AWARE_V4_POLICY_ID, DAMAGE_AWARE_V5_POLICY_ID, DAMAGE_AWARE_V6_POLICY_ID, DAMAGE_AWARE_V7_POLICY_ID, type DamageAwareSetup, damageAwareSetup, damageAwareSetupV2, type ComputedFeatureSetup, computedFeatureSetup, type FeatureSetup, featureSetup, GenerationError, LABEL_CONFIG_NAME, labelSetup, type RunSheetSetup, type SearchSetupFactory, sheetSetup, type PoolRequest, type PoolShape, type PrivateComponent, poolShape, gameSheetByOpponent, planGeneration, type TrainingPool as GenerationTeamPool, playGeneration } from "./league-generation.ts";
-export { readTrainingRunConfig, runConfigHash, type TrainingRunConfig, TrainingRunConfigError } from "./training-run-config.ts";
+export { battleBackendOf, readTrainingRunConfig, runConfigHash, type TrainingRunConfig, TrainingRunConfigError } from "./training-run-config.ts";
 export { type CloneRunConfig, CloneRunConfigError, cloneRunConfigHash, readCloneRunConfig } from "./clone-run-config.ts";
 export { decisionObservations, EpisodeError, episodeFromRecord, type EpisodeOptions, type EpisodeSource, readEpisode, readEpisodeObserved } from "./episode-io.ts";
 export {
   NativeRecordError,
   nativeEpisodeSource,
   nativeSeatEpisodes,
+  NATIVE_CANDIDATE_RULE,
   type NativeForfeit,
   type NativeGameRecord,
   type NativePool,
   type NativeSkip,
+  SKIP_CAUSES,
   SKIP_READER_CAPACITY,
+  SKIP_REFUSED_CHOICE,
+  type SkipCause,
   skipCap,
 } from "./native-episode.ts";
-export { NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, writeNativeAttempt } from "./native-writer.ts";
-export { auditNativeTensors, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
+export { NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
+export { type AuditDigest, type AuditExtras, type AuditSheet, auditNativeTensors, nativePlayRows, playedSheetsEqual, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,
   type BattleClass,
@@ -177,6 +188,7 @@ export {
   type DecodedRequest,
   decodeRequest,
   type JsonObject,
+  type ListedRequest,
   type ParsedRequest,
   parseRequest,
   RequestDecodeError,
@@ -426,7 +438,14 @@ export {
   readLeagueRunRecord,
   readLeagueRunRecordV2,
 } from "./league-run-record.ts";
+export { ARCHIVED_RUN_CONFIG, generationName, isArchivedRunFile, isGrowingRunFile, readRunArchiveIndex, type RunArchiveFile, type RunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, type RunArchivePart, sameArchive } from "./run-archive-index.ts";
+export { assertCampaignEvidence, campaignCanGoOn, isUnlistedCampaignFile, readRunCampaignFiles, type RunCampaignFiles, RunCampaignFilesError, runCampaignFilesBytes } from "./run-campaign-files.ts";
+export { readRunClaim, type RunClaim, runClaimBytes, RunClaimError } from "./run-claim.ts";
+export { checkFollows, readRunWatchRecord, readRunWatchRecords, type RunWatchRecord, RunWatchRecordError, runWatchRecordBytes, runWatchRecordHash } from "./run-watch-record.ts";
 export { isSafeRelativePath, readRunInputManifest, type RunInputFile, type RunInputManifest, RunInputManifestError, runInputManifestBytes, runInputManifestHash } from "./run-input-manifest.ts";
+export { readShareFailure, type ShareFailure, shareFailureBytes, ShareFailureError } from "./share-failure.ts";
+export { readShareManifest, type ShareManifest, ShareManifestError, shareManifestBytes, shareManifestHash, type SharePart } from "./share-manifest.ts";
+export { gamesOfShare, readShareOrder, type ShareOrder, ShareOrderError, shareOrderBytes, shareOrderHash } from "./share-order.ts";
 export { checkLadderRecord, type LadderRecord, LadderRecordError, LADDER_REFERENCE_ANCHOR, LADDER_REFERENCE_STRENGTH, ladderRecordHash, readLadderRecord } from "./ladder-record.ts";
 export { type AssumedSet, type AssumedSetContext, AssumedSetError, assumedHp, buildAssumedSet, buildWorldAssumedSet, WorldMismatchError, type WorldSetLike } from "./damage-aware-assumed-set.ts";
 export { type LegalityWorldSet, type SetLegalityPort, createSetLegality } from "./set-legality.ts";
@@ -516,7 +535,7 @@ export {
 } from "./progress-evaluation.ts";
 export { type ExtraPlay, matchSuffix, modeName, parseExtraMode, parseModes, ProgressModeError } from "./progress-modes.ts";
 export { EVAL_DATASET_FLAGS, type EvalDataset, readEvalDataset, withEvalDataset } from "./eval-dataset.ts";
-export { committedPlanSeeds, frozenPairClient, openFormatOf, pairFeatureSetup, type ProgressPoolSource, type ProgressPorts, runProgressCli } from "./progress-cli.ts";
+export { committedPlanSeeds, frozenPairClient, openFormatOf, pairFeatureSetup, pairSheetSetup, type ProgressPoolSource, type ProgressPorts, runProgressCli } from "./progress-cli.ts";
 export { controlSeat, searchCountsRecord, searchSeat } from "./search-progress.ts";
 export { solveControlSeat, solveCountsRecord, solveSeat } from "./preview-solve-progress.ts";
 export { H2H_FILE, runScriptedH2HCli } from "./scripted-h2h-cli.ts";
@@ -872,7 +891,7 @@ export {
 export { readPreviewChannel, startPreviewWorlds } from "./preview-worlds.ts";
 export { type BeliefFeaturesContext, BELIEF_REFUSAL_CODES, type BeliefMoveInclusion, type BeliefMoveInclusions, type BeliefRefusalCode, type BeliefThreatsPort, type BeliefFeaturesFactory, type BeliefFeaturesFactoryContext, type BeliefEvidenceMode, BELIEF_EVIDENCE_MODES, type BeliefFeaturesPort, BeliefFeaturesError, createSheetBuilder, SHEET_FEATURE_SET, SheetInputError, SheetTotals, sheetForChannel, sheetStatement, type SheetBuilder, type SheetCounts, type SheetInput, type SheetKValues, type SheetSetup } from "./belief-features.ts";
 export { OpponentSheetError, opponentSheetProblem, readOpponentSheet } from "./opponent-sheet.ts";
-export { ENGINE_SHEET_FEATURE_SET, ENGINE_SHEET_HASH, engineSheetHashOf, engineSheetOf, REVEALED_ONLY_FEATURE_SET, REVEALED_ONLY_HASH, revealedOnlySheet, SHEET_BUILDERS_FORMAT, SheetBuildError, sheetFromChannel, sheetSourceFits, sheetWithBrought } from "./sheet-builders.ts";
+export { ENGINE_SHEET_FEATURE_SET, ENGINE_SHEET_HASH, engineSheetHashOf, engineSheetOf, REVEALED_ONLY_FEATURE_SET, REVEALED_ONLY_FORMAT, REVEALED_ONLY_HASH, revealedOnlySheet, SHEET_BUILDERS_FORMAT, SheetBuildError, sheetFromChannel, sheetSourceFits, sheetWithBrought } from "./sheet-builders.ts";
 export { type SheetByOpponent, sheetCountsByOpponent, teamIsPrivate } from "./sheet-by-opponent.ts";
 export { MAX_REFUSED_PPM, refusedSharePpm, sheetCountsProblem, sheetCountsValid, sumSheetCounts } from "./sheet-counts.ts";
 export * from "./s0-measures.ts";
@@ -896,13 +915,14 @@ export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } fro
 export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
 export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
 export { PINNED_NINJASK_COMMIT } from "./ninjask-pin.ts";
-export { battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, type NativeLedgerFile } from "./native-ledger-names.ts";
+export { battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_DAMAGE_LEDGER, NATIVE_DAMAGE_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, type NativeLedgerFile } from "./native-ledger-names.ts";
 export { nativeAbstained, nativeCase, nativeOutcomeCases, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
 export { nativeBatchRunnerOf, type NativeRowCounts } from "./native-probe-rows.ts";
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
 export { hasHistory, type NativeOutcome, NativeProtocolError, wireQuery, type WireQuery, type WireSet, wireSet } from "./native-probe-wire.ts";
 export { exportFormTable, FORM_TABLE_FILE, type FormTable, FormTableError, readFormTable } from "./form-table.ts";
-export { type GamePlan, type GenerationOptions, type GenerationResult, type NativeKept, type NativePlay, type NativeTools, type PlayedEntry, trainingTeamPool, type TrainingPool, writeGeneration } from "./league-generation.ts";
+export { type GamePlan, type GenerationOptions, type GenerationResult, type NativeKept, type NativePlay, type NativeTools, type PlayedEntry, playEntries, trainingTeamPool, type TrainingPool, writeGeneration } from "./league-generation.ts";
+export { readShardFile, writeShardFile } from "./shard-process.ts";
 // The pinned probe as a line service and the games recorder behind the native damage-aware seat's equality tests and admission (ADR-032 L4b-2b-ii, #1588).
 export { failureReply, type ProbeServiceOptions, type Reply as ProbeReply, replyTo, serveLine, slimReply } from "./probe-service.ts";
 export { type GameDecision, type GameSpec, type GamesRecord, newRecordedInto, playRecorded, type RecordedGame, type RecordedInto, type RecorderContext, recordedTables } from "./damage-aware-games.ts";
@@ -913,4 +933,4 @@ export { loadSampleEngine } from "./sample-engine.ts";
 export { sampleFormat } from "./sample-format.ts";
 export { loadUnsupportedSet, readUnsupportedSet, restrictVocabulary, UNSUPPORTED_SET_FILE, UnsupportedSetError, type UnsupportedSet } from "./unsupported-set.ts";
 // Start-up phase marks of a process, read back by the M-C window's launcher (`team-dataset/src/throughput/startup.ts`).
-export { PHASE_LOG_ENV, phased, recordPhase, recordStarted } from "./phase-log.ts";
+export { PHASE_LOG_ENV, phased, phasedAsync, recordPhase, recordStarted, startPhase } from "./phase-log.ts";

@@ -18,6 +18,7 @@ from typing import Any
 from areneon_ml.inspector.page import esc
 from areneon_ml.loop.metrics import answered_on
 from areneon_ml.loop.share import loop_share
+from areneon_ml.loop.state_rows import UNPRICED_CAUSES
 from areneon_ml.progress.gap import GAP_LABEL, SAME_MODE_NOTE
 from areneon_ml.progress.records import (
     ORACLE_NOTICE,
@@ -602,6 +603,31 @@ def _sheet_section(model: ReportModel) -> str:
         body,
         "A refused belief is the unknown block with a fixed code, never a rule fallback. "
         "A refused share above 1% of the requests invalidates the experiment (ADR-025 erratum E4).",
+    )
+
+
+def _state_rows_section(model: ReportModel) -> str:
+    """The damage rows without a number by cause, per generation (empty for a set that counts none)."""
+    rows = [g for g in model.generations if g.state_rows is not None]
+    if not rows:
+        return ""
+    body = []
+    for g in rows:
+        counts = g.state_rows
+        assert counts is not None
+        by_cause = dict(counts.unpriced)
+        missing = counts.without_number
+        share = 0 if counts.rows == 0 else missing * 1_000_000 // counts.rows
+        body.append(
+            [f"g{g.number}", str(counts.rows), str(missing), pct(share)]
+            + [str(by_cause.get(cause, 0)) for cause in UNPRICED_CAUSES]
+        )
+    return "<h2>Damage rows without a number</h2>" + _table(
+        [("Generation", False), ("Damage rows", True), ("Without a number", True), ("Share", True)]
+        + [(cause.replace("_", " ").capitalize(), True) for cause in UNPRICED_CAUSES],
+        body,
+        "The rows the state of a Pokemon, or a sheet without a set, leaves without a number, by "
+        "cause. A row without a number for another reason is not counted here.",
     )
 
 
@@ -1252,6 +1278,7 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
             else f'<p class="note">Policy family: {esc(model.family)}. Its decision latency includes the probe; '
             "a comparison with damage-aware@v1 is between two users of the same probe.</p>"
         )
+        + showdown_banner(model)
     )
     body = "".join(
         [
@@ -1261,6 +1288,7 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
             _training_section(model, tips),
             _forfeit_section(model, tips),
             _sheet_section(model),
+            _state_rows_section(model),
             _private_sheet_section(model),
             _progress_sheet_section(model),
             _counts_section(model, tips),
@@ -1278,6 +1306,14 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
         tips.items,
         f"{esc(BANNER)} Built by <code>python -m areneon_ml.loop report</code> from the files listed above; it reads no Episode content beyond counts.",
     )
+
+
+def showdown_banner(model: ReportModel) -> str:
+    """The warnings of a run that has a native engine and plays on Showdown, and of an event log
+    that is not whole; empty without either."""
+    halted = None if model.on_showdown is None else model.on_showdown.text()
+    said = [text for text in (halted, model.event_log_warning) if text is not None]
+    return "".join(f'<p class="banner"><b>Warning:</b> {esc(text)}.</p>' for text in said)
 
 
 def signed_pct(ppm: int, *, up: bool = False, down: bool = False) -> str:

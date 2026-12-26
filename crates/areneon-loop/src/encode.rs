@@ -13,8 +13,8 @@
 //!   `areneon-observe`, held equal to the Python `Encoder` by the encoder-view gate; `tests/rows_gate.rs` holds this
 //!   path (incremental feed, arena layout) equal to a fresh Python run in CI.
 //! * **Fail closed.** An option set outside the native predicate ([`EncodeError::Options`], from the encoder's own
-//!   refusal) and `candidate_features` ([`EncodeError::Features`]: the `probe-outcome/1` rows arrive with the probe
-//!   service, step L4b) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
+//!   refusal) and every feature set with more than the damage rows ([`EncodeError::Features`]: this arena has no
+//!   tensors for them) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
 //!   request the encoder cannot read and an arena that is too small fail the attempt.
 //! * **Layout.** The state tensors have a fixed stride per row ordinal (`mon_*` hold [`MAX_ROWS`] token rows of
 //!   which the first `mon_rows` are written, the rest zero); the candidate tensors are ragged, a row's candidates
@@ -25,7 +25,8 @@
 //! The one place the module differs from a plain use of the observation crates: the encoder is built once and leaked
 //! (`Box::leak`) so that per-game readers can hold it across waves; its vocabulary is a deep copy of the reducer
 //! data's, made once per process for each engine-data root and configuration (a later [`RowEncoder::load`] of the same
-//! root and configuration shares it and takes only its own teams; [`static_loads`] counts the builds).
+//! root and configuration shares it and takes only its own teams; [`static_loads`] counts the builds). The sheet belief is
+//! shared in the same way but not leaked: a process holds at most [`SERVINGS_LIMIT`] of them ([`SheetServing::shared`]).
 
 #![allow(clippy::pedantic)]
 
@@ -34,13 +35,14 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use areneon_observe::encoder_driver::EncoderData;
 use areneon_observe::history_driver::Record;
 use areneon_observe::player_view::Regime;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe::reducer_driver::{feed_line, make_reducer};
+use areneon_observe_core::encoder::options::FeatureSetId;
 use areneon_observe_core::encoder::sha256::first4;
 use areneon_observe_core::encoder::sheet::Sheet;
 use areneon_observe_core::encoder::{
@@ -54,14 +56,16 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::engine::Request;
+use crate::features::{FeatureError, FeatureServing, SeatFeatures};
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
-use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
+use crate::belief::recent::MemoCounts;
+use crate::belief::sheet::{BeliefSetup, SheetBelief, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
-use crate::belief::solve::{OpponentMon, Outcome, Trapping, belief};
+use crate::belief::solve::{BeliefSolver, OpponentMon, Outcome, SlotShares, Trapping};
 use crate::belief::trapping::TrapCandidate;
 use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
 use crate::routing::RoutingLedger;
@@ -75,8 +79,7 @@ pub enum EncodeError {
     Data(String),
     /// The encoder options are outside the native predicate (the encoder's own refusal).
     Options(String),
-    /// `candidate_features` is set: the feature rows come with the probe service (step L4b), so no feature set is
-    /// served yet. Carries the set's id.
+    /// The `candidate_features` set is not one the arena has tensors for. Carries the set's id.
     Features(&'static str),
     /// The seat is not `p1` or `p2`.
     Seat(String),
@@ -86,9 +89,9 @@ pub enum EncodeError {
     Channel(SeatLogError),
     /// The reducer refused a line or the channel shrank. Carries the reader's record of the refusal.
     Reader(String),
-    /// The reducer refused a line for want of capacity (the refusal class `CapacityOverflow`: a Pokemon past a fixed
-    /// bound of the reader). The one reader refusal a wave may skip a game for, within its cap; any other fails closed.
-    /// Carries the reader's record of the refusal.
+    /// The game holds more than there is a place for: the reducer refused a line for want of capacity (the refusal class
+    /// `CapacityOverflow`), or a Pokemon has shown more moves than the encoder's `max_moves`. The one refusal of either a wave
+    /// may skip a game for, within its cap; any other fails closed. Carries the record of the refusal.
     ReaderCapacity(String),
     /// The seat's last request is missing or not one the encoder reads.
     Request(&'static str),
@@ -107,6 +110,11 @@ pub enum EncodeError {
     /// fallback to another block or to Showdown for the one game): the engine declined a scenario the routing ledger had
     /// admitted, or the block is of another shape than the option names. Carries the rule that failed.
     Sheet(String),
+    /// The feature rows of a request could not be built (a service, a table or the reader failed): a loud failure of the attempt.
+    /// Carries the rule.
+    FeatureRows(String),
+    /// The feature builder refuses the request, so the seat forfeits the game, as it does in the reference. Carries the code.
+    FeatureRefused(&'static str),
     /// A game is not guaranteed servable: the routing ledger does not admit an engine entity of the game's blocks (carries
     /// the entity's id) or the block's belief cannot name the opponent's formes. Raised only for a game that was not
     /// screened out at its start.
@@ -131,6 +139,8 @@ impl fmt::Display for EncodeError {
                 write!(f, "rows: {what}: {want} wanted, {have} held")
             }
             Self::Sheet(why) => write!(f, "rows: opponent sheet: {why}"),
+            Self::FeatureRows(why) => write!(f, "rows: {why}"),
+            Self::FeatureRefused(code) => write!(f, "rows: no candidate features: {code}"),
             Self::Unrouted(why) => write!(f, "rows: opponent sheet: game is not servable: {why}"),
         }
     }
@@ -200,6 +210,36 @@ fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
         protect_breaker_moves: leak_list(h.protect_breaker_moves),
         volatile_not_copied: leak_list(h.volatile_not_copied),
         shed_tail_copies: leak_list(h.shed_tail_copies),
+        smart_target_moves: leak_list(h.smart_target_moves),
+        multiaccuracy_moves: Box::leak(
+            h.multiaccuracy_moves
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
+        field_activations: Box::leak(
+            h.field_activations
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
+        protocol_starts: leak_list(h.protocol_starts),
+        volatile_overwrites: Box::leak(
+            h.volatile_overwrites
+                .iter()
+                .map(|(m, ids)| (leak_str(m), leak_list(ids)))
+                .collect::<Vec<(&'static str, &'static [&'static str])>>()
+                .into_boxed_slice(),
+        ),
+        field_removals: Box::leak(
+            h.field_removals
+                .iter()
+                .map(|(m, ids)| (leak_str(m), leak_list(ids)))
+                .collect::<Vec<(&'static str, &'static [&'static str])>>()
+                .into_boxed_slice(),
+        ),
     }))
 }
 
@@ -399,18 +439,64 @@ pub struct RowEncoder {
     teams: Vec<Vec<Value>>,
     regime: Regime,
     candidate_budget: usize,
-    sheets: Option<SheetServing>,
+    sheets: Option<Arc<SheetServing>>,
+    features: Option<Arc<FeatureServing>>,
 }
 
 /// What a run needs to give the encoder the `opponent_sheet` block: the belief's setup, the engine probe the own trapping check
 /// reads, and the routing ledger that decides, per game, whether every request of the game can be served natively.
 pub struct SheetServing {
-    setup: BeliefSetup,
+    belief: SheetBelief,
     probe: Box<dyn TrapProbe + Send + Sync>,
     ledger: RoutingLedger,
 }
 
+/// A serving this process holds, with the key of everything it was read from.
+type HeldServing = (String, Arc<SheetServing>);
+
+/// At most this many servings are held by a process: a mixed run uses one per sheet regime.
+pub const SERVINGS_LIMIT: usize = 4;
+
+/// The servings of this process, the most recently asked for last. A process that serves many requests (the worker's session mode)
+/// builds an encoder for each: they share the serving of their configuration, so its records are read into memory once and what
+/// its solver has worked out in one generation is there in the next. Past [`SERVINGS_LIMIT`] the one unused for longest is
+/// dropped, and its memory is freed with the last encoder that uses it.
+static SERVINGS: Mutex<Vec<HeldServing>> = Mutex::new(Vec::new());
+
+/// How many servings this process has built.
+static SERVING_BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many servings this process has built, and how many it holds.
+#[must_use]
+pub fn serving_counts() -> (usize, usize) {
+    let held = SERVINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    (SERVING_BUILDS.load(Ordering::Relaxed), held.len())
+}
+
 impl SheetServing {
+    /// The process's serving under `key`, built by `build` when it holds none. The key names everything `build` reads: the
+    /// engine-data root, the configuration and the content of every file.
+    ///
+    /// # Errors
+    /// Those of `build`: a serving that could not be built is not held.
+    pub fn shared<E>(key: &str, build: impl FnOnce() -> Result<Self, E>) -> Result<Arc<Self>, E> {
+        // Held while building: two requests of one configuration at once build it once.
+        let mut held = SERVINGS.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = held.iter().position(|(known, _)| known == key);
+        let (key, serving) = match found {
+            Some(at) => held.remove(at),
+            None => (key.to_owned(), Arc::new(build()?)),
+        };
+        if found.is_none() {
+            SERVING_BUILDS.fetch_add(1, Ordering::Relaxed);
+            if held.len() == SERVINGS_LIMIT {
+                held.remove(0);
+            }
+        }
+        held.push((key, Arc::clone(&serving)));
+        Ok(serving)
+    }
+
     #[must_use]
     pub fn new(
         setup: BeliefSetup,
@@ -418,7 +504,7 @@ impl SheetServing {
         ledger: RoutingLedger,
     ) -> Self {
         Self {
-            setup,
+            belief: SheetBelief::new(setup),
             probe,
             ledger,
         }
@@ -432,8 +518,8 @@ impl SheetServing {
     /// The belief's feature set hash is not a SHA-256 in lower-case hexadecimal.
     pub fn source_hash(&self, regime: Regime) -> Result<String, EncodeError> {
         match regime {
-            Regime::Closed => Ok(self.setup.features_hash.clone()),
-            Regime::Open => engine_sheet_hash_of(&self.setup.features_hash)
+            Regime::Closed => Ok(self.belief.features_hash.clone()),
+            Regime::Open => engine_sheet_hash_of(&self.belief.features_hash)
                 .map_err(|_| EncodeError::Sheet("the belief feature set hash is a SHA-256".into())),
         }
     }
@@ -470,14 +556,16 @@ impl SheetServing {
             )
         };
         let species = species_id(set).ok_or_else(unknown)?;
-        let formes: Vec<&str> = match self.setup.prior.species_of(&species) {
+        let formes: Vec<&str> = match self.belief.solver.records().prior.species_of(&species) {
             Some(found) => found.formes.iter().map(|f| f.id.as_str()).collect(),
             None => vec![species.as_str()],
         };
         let mut found = BTreeSet::new();
         for id in formes {
             let entry = self
-                .setup
+                .belief
+                .solver
+                .records()
                 .vocabulary
                 .roster
                 .iter()
@@ -545,7 +633,7 @@ impl RowEncoder {
     /// widest the half could need).
     ///
     /// # Errors
-    /// The data cannot be loaded, `config` sets `candidate_features` ([`EncodeError::Features`]) or an option the
+    /// The data cannot be loaded, `config` names a feature set the arena has no tensors for ([`EncodeError::Features`]) or an option the
     /// native encoder refuses ([`EncodeError::Options`]).
     pub fn load(
         root: &Path,
@@ -554,7 +642,10 @@ impl RowEncoder {
         regime: Regime,
         candidate_budget: usize,
     ) -> Result<Self, EncodeError> {
-        if let Some(set) = &config.options.candidate_features {
+        // the rows alone have a tensor here: not the arrays of the wider sets, nor the belief's rows, which no builder here makes
+        if let Some(set) = &config.options.candidate_features
+            && (set.id.reads_arrays() || set.id == FeatureSetId::DamageBelief1)
+        {
             return Err(EncodeError::Features(set.id.name()));
         }
         let shared = statics(root, config)?;
@@ -565,7 +656,36 @@ impl RowEncoder {
             regime,
             candidate_budget,
             sheets: None,
+            features: None,
         })
+    }
+
+    /// Serve the `candidate_features` option: each query carries the rows `serving` builds. An encoder with the option and no
+    /// serving fails every row with [`EncodeError::FeatureRows`].
+    ///
+    /// # Errors
+    /// The configuration has no such option, or it names another feature set or hash.
+    pub fn with_features(mut self, serving: Arc<FeatureServing>) -> Result<Self, EncodeError> {
+        let Some(named) = &self.encoder.config().options.candidate_features else {
+            return Err(EncodeError::Options(
+                "a feature serving needs the candidate_features encoder option".to_owned(),
+            ));
+        };
+        let (set, hash) = serving.names();
+        if named.id.name() != set || hash.map(str::as_bytes) != Some(named.hash.as_slice()) {
+            return Err(EncodeError::Options(
+                "the candidate_features option names another feature set than the one served"
+                    .to_owned(),
+            ));
+        }
+        self.features = Some(serving);
+        Ok(self)
+    }
+
+    /// Whether this encoder has a feature set.
+    #[must_use]
+    pub const fn reads_features(&self) -> bool {
+        self.encoder.config().options.candidate_features.is_some()
     }
 
     /// Serve the `opponent_sheet` option: each request's block is built from the belief (closed regime) or the engine's
@@ -574,13 +694,17 @@ impl RowEncoder {
     ///
     /// # Errors
     /// The configuration has no `opponent_sheet` option, or the option names another hash than the blocks' source.
-    pub fn with_sheets(mut self, serving: SheetServing) -> Result<Self, EncodeError> {
+    pub fn with_sheets(
+        mut self,
+        serving: impl Into<Arc<SheetServing>>,
+    ) -> Result<Self, EncodeError> {
+        let serving = serving.into();
         let Some(named) = self.encoder.config().options.opponent_sheet else {
             return Err(EncodeError::Options(
                 "a sheet belief needs the opponent_sheet encoder option".to_owned(),
             ));
         };
-        if named.as_slice() != serving.setup.features_hash.as_bytes() {
+        if named.as_slice() != serving.belief.features_hash.as_bytes() {
             return Err(EncodeError::Options(
                 "the opponent_sheet hash is not the sheet belief's feature set hash".to_owned(),
             ));
@@ -593,6 +717,13 @@ impl RowEncoder {
     #[must_use]
     pub const fn serves_sheets(&self) -> bool {
         self.sheets.is_some()
+    }
+
+    /// How often the blocks' belief asked for a Pokemon's evidence work and made it, `None` without blocks (a diagnostic, in no
+    /// record).
+    #[must_use]
+    pub fn sheet_memo(&self) -> Option<MemoCounts> {
+        self.sheets.as_ref().map(|s| s.belief.solver.memo())
     }
 
     /// Per-game routing: `Ok(None)` when every block of a game between the pool's teams `own` and `foe` is guaranteed servable
@@ -701,6 +832,8 @@ pub struct RowOut<'o> {
     pub cand_tok: &'o mut [i64],
     pub team_tok: &'o mut [i64],
     pub pending: &'o mut [f32],
+    /// The numbers of the candidate slots; empty without a feature set.
+    pub cand_num: &'o mut [f32],
 }
 
 impl RowOut<'_> {
@@ -714,6 +847,7 @@ impl RowOut<'_> {
         self.cand_tok.fill(0);
         self.team_tok.fill(0);
         self.pending.fill(0.0);
+        self.cand_num.fill(0.0);
     }
 }
 
@@ -786,6 +920,8 @@ pub struct RowArena {
     cand_tok: Vec<i64>,
     team_tok: Vec<i64>,
     pending: Vec<f32>,
+    /// Empty without a feature set, and then no tensor of the arena.
+    cand_num: Vec<f32>,
 }
 
 impl RowArena {
@@ -807,6 +943,7 @@ impl RowArena {
             cand_tok: vec![0; candidates * SLOTS * layout.cand_tok],
             team_tok: vec![0; candidates * picks],
             pending: vec![0.0; candidates],
+            cand_num: vec![0.0; candidates * SLOTS * layout.cand_num],
         }
     }
 
@@ -842,7 +979,7 @@ impl RowArena {
             stride,
             per,
         };
-        vec![
+        let mut tensors = vec![
             int("mon_cat", &self.mon_cat, MAX_ROWS * l.mon_cat, Per::Row),
             float("mon_num", &self.mon_num, MAX_ROWS * l.mon_num, Per::Row),
             int("field_cat", &self.field_cat, l.field_cat, Per::Row),
@@ -861,7 +998,17 @@ impl RowArena {
             ),
             int("team_tok", &self.team_tok, self.picks, Per::Candidate),
             float("pending", &self.pending, 1, Per::Candidate),
-        ]
+        ];
+        // the one tensor a feature set adds, last: an arena without one is the arena it was
+        if l.cand_num > 0 {
+            tensors.push(float(
+                "cand_num",
+                &self.cand_num,
+                SLOTS * l.cand_num,
+                Per::Candidate,
+            ));
+        }
+        tensors
     }
 
     /// The row's slices, cleared. A row is written whole each time it is parked.
@@ -891,6 +1038,7 @@ impl RowArena {
         }
         let (mc, mn) = (MAX_ROWS * l.mon_cat, MAX_ROWS * l.mon_num);
         let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
+        let cn = SLOTS * l.cand_num;
         Ok(RowOut {
             mon_cat: part(&mut self.mon_cat, "mon_cat", ordinal * mc, mc)?,
             mon_num: part(&mut self.mon_num, "mon_num", ordinal * mn, mn)?,
@@ -915,6 +1063,7 @@ impl RowArena {
                 candidates * self.picks,
             )?,
             pending: part(&mut self.pending, "pending", offset, candidates)?,
+            cand_num: part(&mut self.cand_num, "cand_num", offset * cn, candidates * cn)?,
         })
     }
 
@@ -940,6 +1089,8 @@ impl RowArena {
         let mut cand_tok = carve(&mut self.cand_tok, "cand_tok", per(ct))?.into_iter();
         let mut team_tok = carve(&mut self.team_tok, "team_tok", per(picks))?.into_iter();
         let mut pending = carve(&mut self.pending, "pending", per(1))?.into_iter();
+        let mut cand_num =
+            carve(&mut self.cand_num, "cand_num", per(SLOTS * l.cand_num))?.into_iter();
         let mut out = Vec::with_capacity(candidates.len());
         while let (
             Some(mon_cat),
@@ -950,6 +1101,7 @@ impl RowArena {
             Some(cand_tok),
             Some(team_tok),
             Some(pending),
+            Some(cand_num),
         ) = (
             mon_cat.next(),
             mon_num.next(),
@@ -959,6 +1111,7 @@ impl RowArena {
             cand_tok.next(),
             team_tok.next(),
             pending.next(),
+            cand_num.next(),
         ) {
             out.push(RowOut {
                 mon_cat,
@@ -969,6 +1122,7 @@ impl RowArena {
                 cand_tok,
                 team_tok,
                 pending,
+                cand_num,
             });
         }
         Ok(out)
@@ -1010,6 +1164,12 @@ impl RowArena {
                 rows * l.mon_num,
             )?,
             pending: held(&self.pending, "pending", offset, n)?,
+            cand_num: held(
+                &self.cand_num,
+                "cand_num",
+                offset * SLOTS * l.cand_num,
+                n * SLOTS * l.cand_num,
+            )?,
             team_tok: held(
                 &self.team_tok,
                 "team_tok",
@@ -1031,6 +1191,7 @@ struct RowTensors<'a> {
     mon_num: &'a [f32],
     pending: &'a [f32],
     team_tok: &'a [i64],
+    cand_num: &'a [f32],
 }
 
 /// The whole-query digest of `row` over its own tensors.
@@ -1049,7 +1210,8 @@ fn digest_row(
     let mon_num = [rows, l.mon_num];
     let pending = [n];
     let team_tok = [n, picks];
-    let tensors = [
+    let cand_num = [n, SLOTS, l.cand_num];
+    let mut tensors = vec![
         Tensor {
             name: "cand_cat",
             shape: &cand_cat,
@@ -1091,6 +1253,13 @@ fn digest_row(
             data: Data::I64(held_row.team_tok),
         },
     ];
+    if l.cand_num > 0 {
+        tensors.push(Tensor {
+            name: "cand_num",
+            shape: &cand_num,
+            data: Data::F32(held_row.cand_num),
+        });
+    }
     query_digest(&tensors).map_err(|error: DigestError| EncodeError::Digest(error.to_string()))
 }
 
@@ -1131,12 +1300,18 @@ fn request_parts(body: &Value) -> Option<Parts<'_>> {
     Some((idents, moves, targets))
 }
 
+/// The preview entries a belief was asked about, and what it gave.
+type Believed = (Vec<OpponentMon>, Result<Outcome<SlotShares>, BeliefError>);
+
 /// What one encoded row is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Encoded {
     /// The whole-query digest, lowercase hex.
     pub digest: String,
     pub row: RowRef,
+    /// The SHA-256 of the canonical bytes of the `opponent_sheet` block the row was encoded over, lowercase hex; `None` without
+    /// the option.
+    pub sheet_sha256: Option<String>,
 }
 
 /// One seat's reader of its own channel: the validated lines and the reducer fed from them, kept for the game.
@@ -1153,6 +1328,15 @@ pub struct SeatRows {
     /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
     /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
     shown: Vec<String>,
+    /// The seat's feature rows, for an encoder with a feature set.
+    features: Option<SeatFeatures>,
+}
+
+fn feature_error(error: &FeatureError) -> EncodeError {
+    match error {
+        FeatureError::Refused(code) => EncodeError::FeatureRefused(code),
+        FeatureError::Failed(_) => EncodeError::FeatureRows(error.to_string()),
+    }
 }
 
 /// Why the block of a request was not given.
@@ -1179,6 +1363,22 @@ impl fmt::Display for BlockError {
     }
 }
 
+fn sha256_hex(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
+}
+
+/// The SHA-256 of a block's canonical bytes, lowercase hex: what the record names the played block by.
+fn block_sha256(block: &Value) -> Result<String, EncodeError> {
+    let text = areneon_observe::jcs::canonicalize(block)
+        .map_err(|_| EncodeError::Sheet("the block has no canonical form".into()))?;
+    Ok(sha256_hex(&text))
+}
+
 /// The source hash of an open-regime block whose share brought comes from the belief (`engineSheetHashOf`): the SHA-256 of the
 /// JCS of the belief's feature set hash, the feature set and the builders format.
 fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError> {
@@ -1194,12 +1394,7 @@ fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError
     let text = format!(
         "{{\"belief_features_hash\":\"{belief_features_hash}\",\"feature_set\":\"engine-sheet/1\",\"sheet_builders_format\":\"sheet-builders/1\"}}"
     );
-    Ok(Sha256::digest(text.as_bytes())
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, b| {
-            let _ = write!(hex, "{b:02x}");
-            hex
-        }))
+    Ok(sha256_hex(&text))
 }
 
 /// The id of a forme name (`toId`): lower-case letters and digits only.
@@ -1229,7 +1424,48 @@ impl SeatRows {
             last: None,
             last_at: None,
             shown: Vec::new(),
+            features: encoder
+                .features
+                .as_ref()
+                .map(|serving| SeatFeatures::open(serving, player))
+                .transpose()
+                .map_err(|e| feature_error(&e))?,
         })
+    }
+
+    /// The turn the seat's channel has come to, 0 before the first.
+    #[must_use]
+    pub fn turn(&self) -> u32 {
+        self.channel
+            .lines()
+            .iter()
+            .rev()
+            .find_map(|line| line.strip_prefix("|turn|")?.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// The `candidate_features` object of the request the channel ends in, `None` for an encoder without a feature set.
+    /// `candidates` are the request's choices in the engine's order, the pending ones too.
+    ///
+    /// # Errors
+    /// [`EncodeError::FeatureRefused`] when the seat forfeits, [`EncodeError::FeatureRows`] when the rows cannot be built.
+    pub fn features(
+        &mut self,
+        encoder: &RowEncoder,
+        candidates: &[EncCandidate<'_>],
+    ) -> Result<Option<Value>, EncodeError> {
+        if !encoder.reads_features() {
+            return Ok(None);
+        }
+        let (Some(serving), Some(seat)) = (&encoder.features, &mut self.features) else {
+            return Err(EncodeError::FeatureRows(
+                "the encoder has a feature set and no serving".to_owned(),
+            ));
+        };
+        let choices = candidates.iter().map(|c| c.choice.to_owned()).collect();
+        seat.next(serving, self.channel.lines(), &self.team, choices)
+            .map(Some)
+            .map_err(|e| feature_error(&e))
     }
 
     /// Keep the opponent's preview formes: a `|poke|` line of the other seat adds one, `|clearpoke` clears them.
@@ -1323,7 +1559,7 @@ impl SeatRows {
         engine_sheet_of(opponent, &self.shown)
     }
 
-    /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the setup's
+    /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the run's
     /// prior, or a refused block with the fixed code of the belief's refusal.
     ///
     /// A move request's block reads the own request's trapping flags through the engine (`probe`, see [`SeatRows::trap_input`]):
@@ -1337,7 +1573,7 @@ impl SeatRows {
     /// move request whose trapping check needs an engine and no `probe` was given); a defect of the run.
     pub fn belief_sheet(
         &self,
-        setup: &BeliefSetup,
+        belief: &SheetBelief,
         probe: Option<&dyn TrapProbe>,
     ) -> Result<Value, BlockError> {
         if !self.ends_in_request() {
@@ -1350,11 +1586,11 @@ impl SeatRows {
                 "an engine-sent sheet belongs to the open regime's builder",
             ));
         }
-        let (mons, found) = self.believe(setup, probe, opponent)?;
+        let (mons, found) = self.believe(&belief.solver, probe, opponent)?;
         Ok(match found {
-            Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
+            Ok(outcome) => belief.block(&outcome, &mons),
             Err(e) => match refusal_of(e) {
-                Ok(code) => refused_block(&mons, code, &setup.features_hash),
+                Ok(code) => refused_block(&mons, code, &belief.features_hash),
                 Err(defect) => return Err(BlockError::Defect(defect)),
             },
         })
@@ -1373,13 +1609,13 @@ impl SeatRows {
     /// engine and no `probe` was given, or the engine declined a candidate; a defect of the run.
     pub fn open_sheet(
         &self,
-        setup: &BeliefSetup,
+        belief: &SheetBelief,
         probe: Option<&dyn TrapProbe>,
     ) -> Result<Value, BlockError> {
         let sheet = self.engine_sheet().map_err(BlockError::Sheet)?;
         let (_, sides) = self.reducer.view();
         let opponent = sides.get(1).ok_or(BlockError::NotAtRequest)?;
-        let (mons, found) = self.believe(setup, probe, opponent)?;
+        let (mons, found) = self.believe(&belief.solver, probe, opponent)?;
         let believed = match found {
             Ok(Outcome::Slots(slots)) => Some(slots),
             // A disguise mixture is refused by the block (`disguise_unsettled`): every share unknown.
@@ -1390,7 +1626,7 @@ impl SeatRows {
             },
         };
         let mut block = sheet.to_json();
-        block["source"]["hash"] = Value::String(engine_sheet_hash_of(&setup.features_hash)?);
+        block["source"]["hash"] = Value::String(engine_sheet_hash_of(&belief.features_hash)?);
         if let Some(slots) = believed {
             if slots.len() != sheet.slots.len()
                 || slots
@@ -1417,10 +1653,10 @@ impl SeatRows {
     /// preview entries it was given.
     fn believe(
         &self,
-        setup: &BeliefSetup,
+        solver: &BeliefSolver,
         probe: Option<&dyn TrapProbe>,
         opponent: &areneon_observe_core::reducer::state::Side,
-    ) -> Result<(Vec<OpponentMon>, Result<Outcome, BeliefError>), BlockError> {
+    ) -> Result<Believed, BlockError> {
         let input = self.trap_input();
         let check = match (&input, probe) {
             (None, _) => None,
@@ -1530,13 +1766,7 @@ impl SeatRows {
             })
             .collect();
         let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
-        let found = belief(
-            &setup.prior,
-            &setup.vocabulary,
-            &setup.config,
-            &mons,
-            trapping,
-        );
+        let found = solver.values(&mons, trapping);
         // A candidate the engine would not judge showed what was observed: that can differ from the TypeScript block, so the
         // block is not served (the game's routing keeps such a request out of a native game).
         if check.as_ref().is_some_and(ProbedCheck::declined) {
@@ -1715,8 +1945,8 @@ impl SeatRows {
         })?;
         let probe: &dyn TrapProbe = serving.probe.as_ref();
         let built = match encoder.regime {
-            Regime::Closed => self.belief_sheet(&serving.setup, Some(probe)),
-            Regime::Open => self.open_sheet(&serving.setup, Some(probe)),
+            Regime::Closed => self.belief_sheet(&serving.belief, Some(probe)),
+            Regime::Open => self.open_sheet(&serving.belief, Some(probe)),
         };
         let block = built.map_err(|e| EncodeError::Sheet(format!("{e}")))?;
         let want = serving.source_hash(encoder.regime)?;
@@ -1745,16 +1975,36 @@ impl SeatRows {
         self.encode_into(encoder, kind, candidates, out, ordinal, offset)
     }
 
-    /// [`SeatRows::encode`] into the slices of one row ([`RowArena::slices`] or [`RowArena::split`]), which is
-    /// cleared first. Reads the seat, writes only `out`: rows of different seats may be encoded from several threads.
+    /// [`SeatRows::encode_with`] of a query that carries no feature rows.
     ///
     /// # Errors
-    /// The request is unreadable, the encoder refuses or the digest does not exist.
+    /// As [`SeatRows::encode_with`].
     pub fn encode_into(
         &self,
         encoder: &RowEncoder,
         kind: &str,
         candidates: &[EncCandidate<'_>],
+        out: RowOut<'_>,
+        ordinal: usize,
+        offset: usize,
+    ) -> Result<Encoded, EncodeError> {
+        self.encode_with(encoder, kind, candidates, None, out, ordinal, offset)
+    }
+
+    /// [`SeatRows::encode`] into the slices of one row ([`RowArena::slices`] or [`RowArena::split`]), which is
+    /// cleared first. Reads the seat, writes only `out`: rows of different seats may be encoded from several threads.
+    /// `features` is the query's `candidate_features` object ([`crate::features`]), which a move request of an encoder with a
+    /// feature set needs and any other query must not carry: the encoder refuses either.
+    ///
+    /// # Errors
+    /// The request is unreadable, the encoder refuses or the digest does not exist.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_with(
+        &self,
+        encoder: &RowEncoder,
+        kind: &str,
+        candidates: &[EncCandidate<'_>],
+        features: Option<&Value>,
         mut out: RowOut<'_>,
         ordinal: usize,
         offset: usize,
@@ -1800,6 +2050,15 @@ impl SeatRows {
                 ..sheet
             }
         });
+        let rows = features
+            .map(areneon_observe::feature_rows::parse)
+            .transpose()
+            .map_err(|_| {
+                EncodeError::Request("the feature rows are not of the contract's closed shape")
+            })?;
+        let rows = rows
+            .as_ref()
+            .map(areneon_observe::feature_rows::Parsed::features);
         let (state, sides) = self.reducer.view();
         let input = Input {
             state,
@@ -1807,8 +2066,8 @@ impl SeatRows {
             request: Some(&request),
             kind,
             candidates,
-            features_sent: false,
-            features: None,
+            features_sent: features.is_some(),
+            features: rows.as_ref(),
             sheet_sent: sheet.is_some(),
             sheet: sheet.as_ref(),
             value_only: false,
@@ -1825,7 +2084,7 @@ impl SeatRows {
                 cand_tok: &mut *out.cand_tok,
                 team_tok: &mut *out.team_tok,
                 pending: &mut *out.pending,
-                cand_num: &mut [],
+                cand_num: &mut *out.cand_num,
                 thr_idx: &mut [],
                 thr_cat: &mut [],
                 thr_num: &mut [],
@@ -1833,10 +2092,14 @@ impl SeatRows {
                 foe_cat: &mut [],
                 foe_num: &mut [],
             };
-            encoder
-                .encoder
-                .encode(&input, &mut sink)
-                .map_err(|fail| EncodeError::Encoder(format!("{fail:?}")))?
+            encoder.encoder.encode(&input, &mut sink).map_err(|fail| {
+                let why = format!("{fail:?}");
+                if encoder.encoder.holds(sides) {
+                    EncodeError::Encoder(why)
+                } else {
+                    EncodeError::ReaderCapacity(why)
+                }
+            })?
         };
         let row = RowRef {
             ordinal,
@@ -1863,10 +2126,12 @@ impl SeatRows {
                 0,
                 n * encoder.config().max_picks,
             )?,
+            cand_num: held(&*out.cand_num, "cand_num", 0, n * SLOTS * l.cand_num)?,
         };
         Ok(Encoded {
             digest: digest_row(l, encoder.config().max_picks, &row, &tensors)?,
             row,
+            sheet_sha256: block.as_ref().map(block_sha256).transpose()?,
         })
     }
 }

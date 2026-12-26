@@ -23,20 +23,40 @@ for tool in git curl tar sha256sum; do
   command -v "$tool" >/dev/null || die tool_missing "install $tool first (Ubuntu: apt-get install -y git curl make xz-utils)"
 done
 
+# The driver first, before anything is downloaded: a rented machine with the wrong image is given back in its first minute.
+# `scripts/run_host.py` checks it again against the locked torch; a test holds this number to that lock.
+cuda_needed=13.0
+if [[ " ${rest[*]} " != *" --without-gpu "* ]]; then
+  header=$(nvidia-smi 2>/dev/null) || die gpu_missing "nvidia-smi does not work here: on Google Cloud install the driver first (docs/run-host.md), anywhere else give the machine back and rent one with an NVIDIA GPU and its driver installed"
+  cuda=$(sed -nE 's/.*CUDA (UMD )?Version: *([0-9]+\.[0-9]+).*/\2/p' <<<"$header" | head -n 1)
+  [[ -n "$cuda" && "$(printf '%s\n' "$cuda_needed" "$cuda" | sort -V | head -n 1)" == "$cuda_needed" ]] ||
+    die driver_old "this machine's NVIDIA driver is too old (it runs CUDA ${cuda:-?}, training needs $cuda_needed): give the machine back and rent one whose image has driver 580 or newer"
+fi
+
 repo="${RUN_HOST_REPO_URL:-https://github.com/piglor/areneon}"
 if [[ ! -e "$dir" ]]; then
-  mkdir -p -- "$dir"
-  git -C "$dir" init -q
-  git -C "$dir" remote add origin "$repo"
-  git -C "$dir" fetch -q --depth 1 origin "$commit" || die commit_missing "the repository has no such commit (remove the new directory before a retry)"
-  git -C "$dir" checkout -q --detach FETCH_HEAD
+  # Made beside its place and moved there when it is whole, so an interrupted start leaves no half checkout under --dir.
+  mkdir -p -- "$(dirname -- "$dir")"
+  part=$(mktemp -d "$dir.partial-XXXXXX")
+  trap 'rm -rf -- "$part"' EXIT
+  git -C "$part" init -q
+  git -C "$part" remote add origin "$repo"
+  git -C "$part" fetch -q --depth 1 origin "$commit" || die fetch_failed "the commit could not be fetched: the repository does not have it or cannot be reached; run the script again"
+  git -C "$part" checkout -q --detach FETCH_HEAD
+  chmod 755 "$part"
+  mv -T -- "$part" "$dir"
+  trap - EXIT
 elif [[ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$(cd -- "$dir" && pwd -P)" ]]; then
   die directory_in_use "--dir exists and is not a checkout this script made"
+elif ! git -C "$dir" rev-parse -q --verify HEAD >/dev/null; then
+  die checkout_incomplete "--dir holds a checkout that was never finished: remove it and run the script again"
 fi
 cd -- "$dir"
 [[ "$(git rev-parse HEAD)" == "$commit" ]] || die commit_mismatch "the checkout is at another commit"
 git submodule update -q --init --depth 1 vendor/pokemon-showdown
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die tree_dirty "the checkout has changed tracked files"
+# Python is started here, so a stray module of this directory or of scripts/ could be imported in place of the real one.
+[[ -z "$(git ls-files --others --exclude-standard -- '*.py' '*.pyc' '*.so' | head -n 1)" ]] || die untracked_code "the checkout holds Python files that are not the commit's"
 
 pin() { sed -n "s/^  \"$1\": \"\([0-9a-f.]*\)\",\$/\1/p" config/run-host/requirements.json; }
 version=$(pin uv_version) digest=$(pin uv_sha256)

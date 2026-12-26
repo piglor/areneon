@@ -234,6 +234,9 @@ NATIVE_FILES = {
 }
 
 
+PROBE_LEDGER = "config/backends/x.native-probe.admission.aaaaaaaa-ffffffff.jsonl"
+
+
 class Host:
     """A checkout, download sites and an install that only writes what the real one would."""
 
@@ -255,6 +258,8 @@ class Host:
             f"config/backends/x.native-battle.routing.y-{LEDGER}.jsonl",
             json.dumps({"header": HEADER}) + "\n",
         )
+        self.probe_ledger = self.root / PROBE_LEDGER
+        self._write(PROBE_LEDGER, json.dumps({"header": HEADER}) + "\n")
         self._write(
             "packages/showdown-bridge/src/ninjask-pin.ts",
             f'export const PINNED_NINJASK_COMMIT = "{FORK}";\n',
@@ -344,9 +349,10 @@ def test_a_setup_installs_from_the_locks_then_the_assets_and_reports_hashes(
     assert facts["commit"] == SHA
     assert facts["gpu_torch"] == "2.14.1+cu130"
     assert facts["native"]["ledger_tier"] == "full"
-    assert facts["native"]["sha256"] == {
-        n: hashlib.sha256(n.encode()).hexdigest() for n in NATIVE_FILES
-    }
+    assert facts["native"]["files"] == {
+        f".tmp/{path}": hashlib.sha256(name.encode()).hexdigest()
+        for name, path in NATIVE_FILES.items()
+    } | {PROBE_LEDGER: hashlib.sha256(host.probe_ledger.read_bytes()).hexdigest()}
     host.steps.clear()
     assert host.main() == 0  # a second run on the same checkout is fine
     assert len(host.steps) == 7
@@ -409,11 +415,75 @@ def test_a_ledger_of_another_engine_or_an_unknown_one_is_refused(
     assert "expected one committed routing form" in capsys.readouterr().err
 
 
+def test_the_probe_ledger_is_the_one_of_the_engine_pair(
+    host: Host, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = HEADER | {"showdown_commit": "b" * 40}
+    host.probe_ledger.write_text(json.dumps({"header": other}) + "\n")
+    assert "probe_ledger_other" in refusal(host, capsys)
+    host.probe_ledger.unlink()
+    assert "probe_ledger_missing" in refusal(host, capsys)
+    assert host.steps == []
+
+
+def test_ready_checks_the_commit_and_not_the_machine(
+    host: Host, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host.machine = replace(GOOD, vcpus=1, gpus=())
+    words = ["--ready", "--ledger", LEDGER]
+    assert rh.main(words, root=host.root, seams=host.seams) == 1
+    assert "ledger_release_missing" in capsys.readouterr().err
+    folder = host.manifest.parent.parent / f"native-battle-ledger-{LEDGER}"
+    folder.mkdir()
+    (folder / f"x.native-battle.admission-{LEDGER}.jsonl.gz").touch()
+    assert rh.main(words, root=host.root, seams=host.seams) == 0
+    facts, block = capsys.readouterr().out.split("\nThe trial's first block:\n")
+    assert json.loads(facts)["ready"] is True
+    commit = json.loads(facts)["commit"]
+    assert block.count(f"--commit {commit} ") == 2
+    assert block.count(f"--ledger {LEDGER}") == 2
+    assert f"/{commit}/scripts/setup-run-host.sh\n" in block
+    assert "<" not in block
+    assert subprocess.run(["bash", "-n", "-c", block], check=False).returncode == 0
+    host.manifest.unlink()
+    assert rh.main(words, root=host.root, seams=host.seams) == 1
+    assert "module_release_missing" in capsys.readouterr().err
+    assert host.steps == []
+
+
+@pytest.mark.parametrize("args", [["--ready", "--without-native"], ["--ledger", LEDGER]])
+def test_ready_needs_a_ledger_and_a_setup_needs_its_plan(args: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        rh.main(args)
+    assert caught.value.code == 2
+
+
 def test_a_changed_node_download_is_refused(host: Host, capsys: pytest.CaptureFixture[str]) -> None:
     path = host.root / rh.REQUIREMENTS
     path.write_text(path.read_text().replace('"node_sha256": "', '"node_sha256": "0'))
     assert "hash_mismatch" in refusal(host, capsys)
     assert host.steps == []
+
+
+def test_an_interrupted_node_unpack_is_done_again(host: Host) -> None:
+    broken = host.root / rh.STATE / f"node-v{NEEDS['node_version']}-linux-x64"
+    (broken / "lib").mkdir(parents=True)
+    assert host.main() == 0
+    assert (broken / "bin/node").read_text() == "node"
+    assert not (broken / "lib").exists()
+    left = [p.name for p in (host.root / rh.STATE).iterdir()]
+    assert sorted(left)[:2] == ["installed.json", native_module_release.asset_names(SHA)[1]]
+    assert len(left) == 3
+
+
+def test_a_failed_rerun_leaves_no_record_of_the_earlier_setup(host: Host) -> None:
+    record = host.root / rh.STATE / rh.INSTALLED
+    assert host.main() == 0
+    host.machine = replace(GOOD, vcpus=1)
+    assert host.main("--ledger", LEDGER, "--check-only") == 1
+    assert record.exists()  # a check changes nothing
+    assert host.main() == 1
+    assert not record.exists()
 
 
 def test_mixed_environments_are_refused_after_the_install(
@@ -485,6 +555,15 @@ def git(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
+def with_driver(folder: Path, cuda: str, label: str = "CUDA Version") -> Path:
+    """A directory whose `nvidia-smi` prints a header like the real one's."""
+    folder.mkdir()
+    program = folder / "nvidia-smi"
+    program.write_text(f"#!/bin/sh\necho '| Driver Version: 1.2   {label}: {cuda}     |'\n")
+    program.chmod(0o755)
+    return folder
+
+
 @pytest.fixture
 def origin(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
     """A repository with a Showdown submodule, a `run_host` that prints its arguments, and a uv that runs python3."""
@@ -518,7 +597,7 @@ def origin(tmp_path: Path) -> tuple[Path, str, dict[str, str]]:
     git(repo, "commit", "-qm", "x")
     git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
     env = {
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "PATH": f"{with_driver(tmp_path / 'good', '13.0')}:/usr/local/bin:/usr/bin:/bin",
         "HOME": str(tmp_path),
         "RUN_HOST_REPO_URL": repo.as_uri(),
         "RUN_HOST_UV_URL": site.as_uri(),
@@ -554,7 +633,8 @@ def test_the_script_refuses_a_wrong_commit_directory_or_tree(
     repo, commit, env = origin
     host = tmp_path / "host"
     missing = setup(env, "--commit", "0" * 40, "--dir", str(tmp_path / "other"))
-    assert "commit_missing" in missing.stderr
+    assert "fetch_failed" in missing.stderr
+    assert not list(tmp_path.glob("other*"))  # a retry starts afresh
     assert setup(env, "--commit", commit, "--dir", str(host)).returncode == 0
     (host / ".gitignore").write_text("changed\n")
     assert "tree_dirty" in setup(env, "--commit", commit, "--dir", str(host)).stderr
@@ -566,6 +646,65 @@ def test_the_script_refuses_a_wrong_commit_directory_or_tree(
         "directory_in_use"
         in setup(env, "--commit", commit, "--dir", str(tmp_path / "plain")).stderr
     )
+
+
+@pytest.mark.parametrize(
+    ("cuda", "label", "code"),
+    [
+        ("12.8", "CUDA Version", "driver_old"),
+        ("9.9", "CUDA Version", "driver_old"),
+        ("N/A", "CUDA Version", "driver_old"),
+        ("13.0", "CUDA UMD Version", None),
+        ("13.10", "CUDA Version", None),
+    ],
+)
+def test_an_old_driver_is_refused_before_anything_is_downloaded(
+    origin: tuple[Path, str, dict[str, str]],
+    tmp_path: Path,
+    cuda: str,
+    label: str,
+    code: str | None,
+) -> None:
+    _, commit, env = origin
+    env = env | {"PATH": f"{with_driver(tmp_path / 'driver', cuda, label)}:/usr/bin:/bin"}
+    host = tmp_path / "host"
+    done = setup(env, "--commit", commit, "--dir", str(host))
+    assert (done.returncode, host.exists()) == ((0, True) if code is None else (1, False))
+    assert code is None or f"{code}: " in done.stderr
+
+
+def test_a_machine_without_a_driver_is_refused_unless_it_needs_none(
+    origin: tuple[Path, str, dict[str, str]], tmp_path: Path
+) -> None:
+    _, commit, env = origin
+    broken = with_driver(tmp_path / "broken", "13.0")
+    (broken / "nvidia-smi").write_text("#!/bin/sh\nexit 9\n")
+    env = env | {"PATH": f"{broken}:/usr/bin:/bin"}
+    words = ["--commit", commit, "--dir", str(tmp_path / "host")]
+    done = setup(env, *words)
+    assert (done.returncode, "gpu_missing" in done.stderr) == (1, True)
+    assert setup(env, *words, "--without-gpu").returncode == 0
+
+
+def test_the_script_asks_for_the_cuda_version_of_the_lock() -> None:
+    _, cuda = rh.locked_cuda(ROOT)
+    assert f"\ncuda_needed={cuda[0]}.{cuda[1]}\n" in SCRIPT.read_text()
+
+
+@pytest.mark.parametrize("path", ["json.py", "scripts/argparse.py", "tomllib/__init__.py"])
+def test_the_script_refuses_python_files_the_commit_does_not_have(
+    origin: tuple[Path, str, dict[str, str]], tmp_path: Path, path: str
+) -> None:
+    _, commit, env = origin
+    host = tmp_path / "host"
+    assert setup(env, "--commit", commit, "--dir", str(host)).returncode == 0
+    (host / "inputs").mkdir()
+    (host / "inputs/data.json").write_text("{}")  # other untracked files are the owner's
+    assert setup(env, "--commit", commit, "--dir", str(host)).returncode == 0
+    (host / path).parent.mkdir(exist_ok=True)
+    (host / path).write_text("")
+    done = setup(env, "--commit", commit, "--dir", str(host))
+    assert (done.returncode, "untracked_code" in done.stderr) == (1, True)
 
 
 def test_the_script_refuses_a_changed_or_missing_uv(

@@ -18,10 +18,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use areneon_observe::assumed_driver::{AssumedError, Oracle};
 use areneon_observe::cache::{Key, LegalityCache, LegalityError, Limits, Outcome, Source};
 use areneon_observe::feature_rows;
 use areneon_observe::jcs::canonicalize;
-use areneon_observe::rows_driver::{Exporter, Game, Probe, Query, Reply, RowsEnv, records};
+use areneon_observe::rows_driver::{
+    AssumedSets, Built, Exporter, FoeRequest, FoeSet, FoeSets, Game, Kept, Probe, Query, Reply,
+    RowsEnv, SeatRows, Sets, records,
+};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -200,6 +204,48 @@ fn replies(file: &Value) -> HashMap<String, Reply> {
 }
 
 fn run(env: &RowsEnv, file: &Value) -> Result<Run, String> {
+    run_with(
+        env,
+        file,
+        Sets::Both,
+        &mut |_, _| {},
+        |game, seat, lines, team| records(game, seat, lines, team).map_err(|e| e.to_string()),
+    )
+    .map(|(records, run)| Run {
+        records: records.into_iter().map(|r| (r.index, r.jcs)).collect(),
+        ..run
+    })
+}
+
+/// The change a test makes to a source's answer for the request at a line.
+type Change<'s> = &'s mut dyn FnMut(usize, &mut Vec<FoeSet>);
+
+/// The assumed sets, `change` applied to what they answer.
+struct Changed<'s> {
+    inner: AssumedSets<'s>,
+    change: Change<'s>,
+}
+
+impl FoeSets for Changed<'_> {
+    fn sets(
+        &mut self,
+        request: &FoeRequest<'_>,
+        blocked: &mut dyn Oracle,
+    ) -> Result<Vec<FoeSet>, AssumedError> {
+        let mut sets = self.inner.sets(request, blocked)?;
+        (self.change)(request.index, &mut sets);
+        Ok(sets)
+    }
+}
+
+/// Build with the recorded answers behind the game `play` is handed, the opposing sets changed by `change`.
+fn run_with<T>(
+    env: &RowsEnv,
+    file: &Value,
+    sets: Sets,
+    change: Change<'_>,
+    play: impl FnOnce(&mut Game<'_>, &str, &[String], &[Value]) -> Result<T, String>,
+) -> Result<(T, Run), String> {
     let (mut lines, team) = lines_of(file);
     // A refusal at a request the engine could not enumerate (or whose channel the reference refused) is the reference's alone:
     // the candidates are an input of the builders, so the stream is held to the records before it.
@@ -258,33 +304,93 @@ fn run(env: &RowsEnv, file: &Value) -> Result<Run, String> {
         LegalityCache::in_memory(&env.tables.format_id, &env.tables.commit, Limits::default())
             .unwrap();
     let seat = file["seat"].as_str().unwrap();
-    let (records, asked, rounds) = env
-        .tables
-        .with(|data| {
-            let mut game = Game {
-                env,
+    let mut kept = Kept::default();
+    let out = env.tables.with(|data| {
+        let mut foe_sets = Changed {
+            inner: AssumedSets {
                 data,
                 cache: &mut cache,
                 source: &mut source,
-                probe: &mut probe,
-                exporter: &mut exporter,
-                hashes: &hashes,
-                candidates: &candidates,
-                memo: HashMap::new(),
-                pastes: HashMap::new(),
-                rounds: 0,
-                asked: 0,
-            };
-            let out = records(&mut game, seat, &lines, &team);
-            out.map(|r| (r, game.asked, game.rounds))
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(Run {
-        records: records.into_iter().map(|r| (r.index, r.jcs)).collect(),
-        used: probe.used,
-        asked,
-        rounds,
+            },
+            change,
+        };
+        let mut game = Game {
+            env,
+            sets,
+            foe_sets: &mut foe_sets,
+            probe: &mut probe,
+            exporter: &mut exporter,
+            hashes: &hashes,
+            candidates: &candidates,
+            kept: &mut kept,
+        };
+        play(&mut game, seat, &lines, &team)
+    })?;
+    Ok((
+        out,
+        Run {
+            records: Vec::new(),
+            used: probe.used,
+            asked: kept.asked,
+            rounds: kept.rounds,
+        },
+    ))
+}
+
+/// Every request of the seat's channel, the lines handed over as they come: one more request each time.
+fn step_by_step(
+    env: &RowsEnv,
+    game: &mut Game<'_>,
+    seat: &str,
+    lines: &[String],
+    team: &[Value],
+) -> Result<Vec<Built>, String> {
+    env.public.with(|data| {
+        let mut rows = SeatRows::new(seat, data).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            if !line.starts_with("|request|") {
+                continue;
+            }
+            let seen = &lines[..=at];
+            if let Some(built) = rows
+                .next_request(game, seen, team)
+                .map_err(|e| e.to_string())?
+            {
+                assert_eq!(built.index, at, "a request is built when its line has come");
+                // The reference has candidates up to its first refusal, so its stream is the longest one to hold a set to.
+                let last = game.candidates.keys().next_back().copied();
+                let done = built.features.is_err() || last == Some(at);
+                out.push(built);
+                if done {
+                    break;
+                }
+            }
+            assert!(
+                rows.next_request(game, seen, team)
+                    .map_err(|e| e.to_string())?
+                    .is_none(),
+                "a line is read once"
+            );
+        }
+        Ok(out)
     })
+}
+
+/// The reference's records as `(line, features by set)`, to the first refusal.
+fn reference_values(file: &Value) -> Vec<(usize, Value)> {
+    let skip = usize::from(unenumerated(file).is_some());
+    let records = file["records"].as_array().unwrap();
+    records[..records.len() - skip]
+        .iter()
+        .take_while(|r| r.get("refusal").is_none())
+        .map(|r| {
+            (
+                usize::try_from(r["index"].as_u64().unwrap()).unwrap(),
+                r["value"].clone(),
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -428,4 +534,294 @@ fn a_missing_answer_is_an_error_never_a_row() {
         return;
     }
     panic!("no reference file has an answer");
+}
+
+/// The refusal the reference's stream ends in: its line, class and words.
+fn reference_refusal(file: &Value) -> Option<(usize, String, String)> {
+    if unenumerated(file).is_some() {
+        return None;
+    }
+    let last = file["records"].as_array().unwrap().last()?;
+    let refusal = last.get("refusal")?;
+    Some((
+        usize::try_from(last["index"].as_u64().unwrap()).unwrap(),
+        refusal["class"].as_str().unwrap().to_owned(),
+        refusal["message"].as_str().unwrap().to_owned(),
+    ))
+}
+
+/// One set alone, its channel read forward request by request, gives the reference's object of that set and asks no other query.
+#[test]
+fn one_set_read_forward_equals_the_reference_and_asks_less() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let (mut compared, mut refusals, mut asked_1, mut asked_both) = (0, 0, 0, 0);
+    for fixture in fixtures(&dir) {
+        let want = reference_values(&fixture.file);
+        let table: BTreeSet<String> = replies(&fixture.file).into_keys().collect();
+        for (sets, name) in [(Sets::One, "probe-damage/1"), (Sets::Two, "probe-damage/2")] {
+            let (got, run) = run_with(
+                &env,
+                &fixture.file,
+                sets,
+                &mut |_, _| {},
+                |game, seat, lines, team| step_by_step(&env, game, seat, lines, team),
+            )
+            .unwrap_or_else(|e| panic!("{} {name}: {e}", fixture.name));
+            // A stream that ends in a refusal ends in the same one for a set alone. Every refusal of the corpora is of the state,
+            // which both sets read; one of a single set would need the reference's word on the other set and fails here.
+            let refusal = reference_refusal(&fixture.file);
+            assert_eq!(
+                got.len(),
+                want.len() + usize::from(refusal.is_some()),
+                "{} {name}: another number of requests",
+                fixture.name
+            );
+            if let Some((index, class, message)) = refusal {
+                let last = got.last().unwrap();
+                let have = last.features.as_ref().unwrap_err();
+                assert_eq!(
+                    (last.index, have.class.as_str(), have.message.as_str()),
+                    (index, class.as_str(), message.as_str()),
+                    "{} {name}: another refusal",
+                    fixture.name
+                );
+                refusals += 1;
+            }
+            for (built, (index, value)) in got.iter().zip(&want) {
+                let expected = serde_json::json!({name: value[name]});
+                assert_eq!(built.index, *index, "{} {name}", fixture.name);
+                assert_eq!(
+                    built
+                        .features
+                        .as_ref()
+                        .map(|features| canonicalize(features).unwrap()),
+                    Ok(canonicalize(&expected).unwrap()),
+                    "{} {name}: line {index}",
+                    fixture.name
+                );
+                compared += 1;
+            }
+            assert!(
+                run.used.is_subset(&table),
+                "{} {name}: a query the reference never asked",
+                fixture.name
+            );
+            assert_eq!(run.asked, run.used.len(), "{} {name}", fixture.name);
+            if sets == Sets::One {
+                asked_1 += run.asked;
+                asked_both += table.len();
+            }
+        }
+    }
+    println!(
+        "rows gate, one set: {compared} objects and {refusals} refusals; /1 asks {asked_1} of {asked_both} queries"
+    );
+    assert!(compared > 0);
+    assert!(refusals > 0, "no refusal was compared for a set alone");
+    assert!(asked_1 < asked_both / 2, "/1 alone asks /2's queries");
+}
+
+/// The rows are of the sets the source gives: without a set the request is refused in the reference's words, and another set asks
+/// other queries.
+#[test]
+fn the_rows_follow_the_source_of_the_opposing_sets() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    for fixture in fixtures(&dir) {
+        if reference_values(&fixture.file).is_empty() {
+            continue;
+        }
+        let build = |change: Change<'_>| {
+            run_with(
+                &env,
+                &fixture.file,
+                Sets::One,
+                change,
+                |game, seat, lines, team| step_by_step(&env, game, seat, lines, team),
+            )
+        };
+        let mut seen = 0;
+        let (none, _) = build(&mut |_, sets| {
+            seen += sets.len();
+            for entry in sets.iter_mut() {
+                entry.set = None;
+            }
+        })
+        .unwrap();
+        if seen == 0 {
+            continue; // no request of this seat needs an opposing set
+        }
+        let refusal = none.last().unwrap().features.as_ref().unwrap_err();
+        assert_eq!(refusal.class, "FeatureBuildError");
+        assert_eq!(
+            refusal.message,
+            "no legal assumed opponent set could be built"
+        );
+        let other = build(&mut |_, sets| {
+            for set in sets.iter_mut().filter_map(|s| s.set.as_mut()) {
+                set.paste.push_str("- Another\n");
+            }
+        });
+        assert!(
+            other.unwrap_err().contains("no recorded answer"),
+            "another set is asked about"
+        );
+        // A source that names no entry for an active is a defect of the source, never a row.
+        let missing = build(&mut |_, sets| sets.clear());
+        assert!(missing.unwrap_err().contains("has no set entry"));
+        return;
+    }
+    panic!("no reference file needs an opposing set");
+}
+
+#[test]
+fn a_seat_reads_one_growing_channel_of_a_known_player() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let fixture = fixtures(&dir).swap_remove(0);
+    run_with(
+        &env,
+        &fixture.file,
+        Sets::One,
+        &mut |_, _| {},
+        |game, seat, lines, team| {
+            env.public.with(|data| {
+                assert!(SeatRows::new("p3", data).is_err());
+                let mut rows = SeatRows::new(seat, data).unwrap();
+                assert!(rows.next_request(game, lines, team).unwrap().is_some());
+                let error = rows.next_request(game, &lines[..1], team).unwrap_err();
+                assert!(error.to_string().contains("growing channel"));
+            });
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+/// The source is asked for one whole answer per request, whatever the rounds and the sets.
+#[test]
+fn a_request_takes_its_opposing_sets_once() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let mut answers = 0;
+    for fixture in fixtures(&dir).iter().take(20) {
+        let mut given: BTreeMap<usize, usize> = BTreeMap::new();
+        let (built, _) = run_with(
+            &env,
+            &fixture.file,
+            Sets::Both,
+            &mut |index, _| *given.entry(index).or_default() += 1,
+            |game, seat, lines, team| step_by_step(&env, game, seat, lines, team),
+        )
+        .unwrap();
+        assert!(
+            given.values().all(|answers| *answers == 1),
+            "{}: a request asked its source for another answer",
+            fixture.name
+        );
+        assert!(given.keys().all(|at| built.iter().any(|b| b.index == *at)));
+        answers += given.len();
+    }
+    assert!(answers > 0);
+}
+
+/// A call that failed may have read its request already: the reader says so instead of going on behind it.
+#[test]
+fn a_reader_that_failed_reads_no_further() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let mut fixture = fixtures(&dir)
+        .into_iter()
+        .find(|f| !f.file["answers"].as_array().unwrap().is_empty())
+        .unwrap();
+    fixture.file["answers"].as_array_mut().unwrap().remove(0);
+    run_with(
+        &env,
+        &fixture.file,
+        Sets::Both,
+        &mut |_, _| {},
+        |game, seat, lines, team| {
+            env.public.with(|data| {
+                let mut rows = SeatRows::new(seat, data).unwrap();
+                let error = loop {
+                    match rows.next_request(game, lines, team) {
+                        Ok(built) => assert!(built.is_some(), "a missing answer is an error"),
+                        Err(error) => break error.to_string(),
+                    }
+                };
+                assert!(error.contains("no recorded answer"), "{error}");
+                for _ in 0..2 {
+                    let again = rows.next_request(game, lines, team).unwrap_err();
+                    assert!(again.to_string().contains("failed before"), "{again}");
+                }
+            });
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+/// An own species the exported table lacks is an error: the reference reads its base species from the engine.
+#[test]
+fn an_own_species_the_table_lacks_is_an_error() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let fixture = fixtures(&dir)
+        .into_iter()
+        .find(|f| !reference_values(&f.file).is_empty())
+        .unwrap();
+    let error = run_with(
+        &env,
+        &fixture.file,
+        Sets::One,
+        &mut |_, _| {},
+        |game, seat, lines, team| {
+            let mut team = team.to_vec();
+            team[0]["species"] = Value::from("Florges-Blue");
+            step_by_step(&env, game, seat, lines, &team)
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("not in the exported table"), "{error}");
+}
+
+/// A refused request ends the seat's rows, as it ends the reference's stream.
+#[test]
+fn a_refused_request_ends_the_seats_rows() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let fixture = fixtures(&dir)
+        .into_iter()
+        .find(|f| reference_refusal(&f.file).is_some())
+        .unwrap();
+    run_with(
+        &env,
+        &fixture.file,
+        Sets::One,
+        &mut |_, _| {},
+        |game, seat, lines, team| {
+            let mut rows = SeatRows::new(seat, env.public.leaked()).unwrap();
+            loop {
+                let built = rows.next_request(game, lines, team).unwrap().unwrap();
+                if built.features.is_err() {
+                    break;
+                }
+            }
+            let again = rows.next_request(game, lines, team).unwrap_err();
+            assert!(again.to_string().contains("ended at a refused"), "{again}");
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+/// The tables for the life of the process are the tables a call borrows.
+#[test]
+fn the_leaked_tables_are_the_borrowed_ones() {
+    let env = RowsEnv::load(&root()).unwrap();
+    env.public
+        .with(|data| assert_eq!(format!("{data:?}"), format!("{:?}", env.public.leaked())));
+    env.tables
+        .with(|data| assert_eq!(format!("{data:?}"), format!("{:?}", env.tables.leaked())));
 }

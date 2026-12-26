@@ -157,7 +157,10 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 - **The opponent sheet.** With the `opponent_sheet` option the rows carry the sheet block of each request, built from the seat's own channel
   and its own team: the closed regime's belief block, or the open regime's engine-sent sheet with the belief's share brought. The encoder
   configuration's `sheet` member names the files (relative to the data root) the blocks are built from: `prior`, `vocabulary`,
-  `belief_config`, `features_hash` and `routing_ledger` (the vocabulary's shown-species table is the `shown-species.json` beside it); the option names the belief's feature set hash (`features_hash`) in both regimes, and
+  `belief_config`, `features_hash` and `routing_ledger` (the vocabulary's shown-species table is the `shown-species.json` beside it), and
+  `sha256` holds the SHA-256 of each of these files, the shown-species table included: a file with other bytes is refused when the encoder is built.
+  `packages/team-dataset/scripts/native-sheet-config.ts --config RUN_CONFIG --out FILE` writes the member for a run config, from the files the TypeScript belief
+  reads and the live ledger, and the service takes it as `--sheet-config FILE`; it refuses a run that names another belief or another ledger's backend. The option names the belief's feature set hash (`features_hash`) in both regimes, and
   the open regime's blocks name it through the derived engine-sheet hash, as the Python encoder and the worker check it. The own trapping check
   is answered by the native engine. A game starts natively only when the routing ledger admits every engine entity its blocks can ask about
   (both teams' entities and every forme the opponent's species can show): `RowEncoder::unadmitted` names the first one that is not. A game
@@ -167,6 +170,20 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   backstop: a game that reaches it unguaranteed fails the attempt with `EncodeError::Unrouted`, never started natively and never dropped. A request whose block still
   cannot be served (a probe that cannot model the own side, or a sheet the builder does not serve) is `EncodeError::Sheet`, which fails the
   attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
+- **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
+  the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
+  `ms` (milliseconds spent building them again, without the hash comparison, summed over the threads that build them).
+- **Where they are built.** The writers hand each Episode's channel, team and regime to a pool of worker threads (`sheet-pool.ts`, one
+  thread for each writer; `sheet-service.ts` is what a thread runs) and wait for its blocks, so the thread that plays goes on. The blocks
+  are a pure function of the Episode, so the number of threads changes no byte. A thread that fails or ends fails the generation, and
+  nothing of the attempt is committed. A session keeps its threads for the next generation; they end with their process.
+- **A helper that hangs.** A sheet thread and an audit digest process each have a limit for loading and for one piece of work (one Episode's
+  blocks, one digest), and a sheet thread has a limit for its heap. Past a limit the helper is ended and the generation fails as it does when
+  the helper dies; the error names the limit. The time a task waits for its turn, and the time in which the play process itself stands
+  still, do not count. The limits are in `config/native/helper-limits.v1.json`: for each the longest healthy piece of work that was measured,
+  and the factor it is multiplied by. For a machine that needs more, add a new file with new measurements and name it in
+  `packages/team-dataset/src/native-helper-limits.ts`. The heap limit counts objects, not buffers; a heap that fills very fast can still end
+  the whole play process.
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
   `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
   `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
@@ -305,7 +322,8 @@ drops in later. `packages/team-dataset/src`:
 - **`native-wave-host.ts`**: `WaveHost.play(request)` answers one attempt's natively routed plan entries as JSON-line events (`record` with
   its recorded steps when it has them, `forfeit`, `sample`, `done`); `waveBackend` is a `NativeBackend`, so `playNativeGeneration` hands its records to the
   existing L4 writers under the attempt machine (#531), the shadow sample and forced replay are the existing ones, and routed games stay on
-  Showdown. Records are handed on in plan order whatever order the games finished in. Fail closed (`WaveHostError`): a record or forfeit the
+  Showdown. Records are handed on as they come, so the writers work beside the play, and what is made of them is put in plan order: the files do not depend on the
+  order the games end in. A failure, however late, ends the attempt, and the writer discards all it wrote. Fail closed (`WaveHostError`): a record or forfeit the
   plan did not ask for, a game twice, a record of another attempt, ledger, seed or team pair, a stream without its `done` line, with a wrong
   count or short of a game, a line after `done`, a host that dies. A game the host did not finish never becomes a record, so never an Episode.
 - **`native-wave-process.ts`**: the host as a child process; the request is one JSON line on stdin, the answer is lines on stdout, stderr goes
@@ -313,7 +331,7 @@ drops in later. `packages/team-dataset/src`:
 - **`native-wave-counters.ts`**: G-c (busy share and the share of wall time with fewer than a quarter of the slots live, from the host's
   per-cycle samples) and G-d (the time the writers hold each record, per decision and as a share of the play wall time). Integers, operational,
   outside every hash.
-- **`native-wave-budget.ts`**: `T_rust = 24 - 2 - W - ceil(1.4 R)` and the choice of R (0 to 8, default 4 without metrics) so the routed games
+- **`native-wave-budget.ts`**: `T_rust = T - 2 - W - ceil(1.4 R)`, with `T` = 24 threads unless `--native-unit-threads` says otherwise, and the choice of R (0 to 8, default 4 without metrics) so the routed games
   and the native waves are expected to finish together.
 - **`native-wave-parking.ts`**: a miss parks its slot for one cycle, below a live-slot threshold the half-wave blocks instead. The #1596
   batch-invariance test plays the same plan with no parking, random forced parking, a pre-warmed cache and every miss blocked, and requires
@@ -323,7 +341,15 @@ drops in later. `packages/team-dataset/src`:
   holds the cases both languages must agree on.
 
 Tests: `test/native-wave-*.test.ts`, on a fake host (`test/support/fake-wave-host.ts`), a fake host process, and one generation through
-`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host commits nothing).
+`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host moves the generation to Showdown).
+
+**A host that fails in play** (it had started, and dies or answers something invalid) voids the attempt: none of its files stay, a `mode` event with cause
+`host_failure` goes into the run's event log, and the generation is played again on Showdown at once. The run stays on Showdown, which is slow, until the owner moves it back
+(`areneon_ml.loop switch-backend`), and a service that was lost is not asked again. The training loop says it on stderr, the report and the watchdog show it, and `native/g<N>.json` keeps
+the host's own words in `host_failures`. These end the run instead, with the reason:
+a host that never started (no such program, a missing module, another ABI, a check of its start that fails), the run's one service failing at a reload between two generations, and too many
+skipped games. A host has started when it answered something or wrote its `inference-env.json`, which hosts and game workers do after the checks of their start and before the first game; the run's
+one service also when it has played a wave or answered a second reload. A new start of the run starts the service again, also when the run is on Showdown.
 
 ### L5a-2: `--native-wave` through the play script and the driver
 
@@ -346,7 +372,7 @@ committed example `fixtures/native-loop/wave-request.json`) carries them:
 - `entries`: per plan entry `game`, `seed`, `teams {p1,p2}`, `seats {p1,p2}` and `baseline_seed`. Seat codes: 0 policy, 1 actor-rule, 2 random-legal; any other value
   is refused (a damage-aware baseline is not a wave seat and is refused while the request is built). Self-play is 0 and 0; a baseline game gives the policy seat 0.
 - `sampling`: `mode` (`sample` or `argmax`), `temperature_ppm` (1 to 1,000,000) and `truncation_min_ppm` (0 for none) from the run config (`generation.play`).
-- `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`.
+- `inference_env_path`: where the host writes `inference-env.json` (ADR-032 section 4), `<generation out>/inference-env.json`. The file names what the played numbers may depend on: the GPU with its driver and libraries, torch and its settings, and `processor` (the model, its vector instruction sets and the one torch's kernels use). A file written before `processor` existed is still read, and counts as another environment. The current clock, the microcode, the number of cores and the host's name are not in it, so a move between two machines with the same processor, GPU and software keeps the environment. A move to another processor model starts the five full-audit generations again.
 - `max_turns` (optional): the turn at which the engine stops a game, the run config's `generation.max_turns`; the request builder always sends it, so the
   config is the one source (it reaches `Setup.max_turns` and the adapter's `batch.turn_limit`; the worker's `DEFAULT_MAX_TURNS` only supplies the default of an absent field, as the TS and Python readers do, and never the limit of a configured run). A request without the field is byte for byte
   a `wave-request/1` as it was written before the field, and plays 100, the default of that earlier protocol. A non-integer or a value below 1 is refused. The engine stops a battle once its turn counter reaches the limit and writes no result line, so a game the limit stops has no `|tie` in its channels (the Showdown runner's cap writes one); the adapter never types protocol lines (`tests/producer_rule.rs`), so ending such a game as the runner does needs the fork to write the tie itself. The Rust game worker (`crates/areneon-loop-py/src/worker/request.rs`) reads the field the same way as `wave_host.py` (same rule wording, `DEFAULT_MAX_TURNS` 100 when absent) and sets `Setup.max_turns` from it.
@@ -363,6 +389,9 @@ The host's `done` line may also carry `stats` (whole numbers under lowercase nam
 `wave.threads.rust`). It is an operational flag: no hashed record, identity, plan, seed or Episode reads it, and a test plays a generation with and without it and
 requires the same training set hash and the same summary outside the `wave` block.
 
+`--native-unit-threads N` (3 to 1024, only with `--native-wave`) says how many processor threads this play process may count on; the default is 24. The thread budget splits
+that number. When several play processes share a machine, give each its own part. It is operational like `--native-threads`, which replaces the Rust pool's share of the result.
+
 `--native-workers N` (1 to 999, only with `--native-wave`) plays each attempt through the per-GPU inference service and N Rust game workers (`areneon-wave-worker`)
 instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`)
 names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. Leave the checkpoints out of either command: the play adds
@@ -372,9 +401,13 @@ service's start-up (networks, row-invariance gate, cross-worker check) runs besi
 
 **Worker request mode.** `areneon-wave-worker --requests single` (the default) reads one `wave-request/1` line, plays it, writes its events and exits; the input must end after that
 line. `--requests session` keeps the process: the policy is set up once before the first request (for a ring worker, the mapped and validated ring and its liveness watch), then each
-request line is played in turn, its record events and `done` are written and flushed as soon as it is finished, and the process exits 0 when the input ends. An empty request (no
-entries) gets its `done` with no games; a malformed request ends the session with exit 2, a failed one with exit 1, after the output of the requests before it (a failed request writes
-nothing of its own). The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
+request line is played in turn, and the process exits 0 when the input ends. An empty request (no
+entries) gets its `done` with no games; a malformed request ends the session with exit 2, a failed one with exit 1, after the output of the requests before it. In
+both modes each `record` event is written as soon as its game has ended (by a thread of its own, so a slow reader does not hold up the play) and `done` only when every game of the
+plan is accounted for: a failed request may have written records, never a `done`, and its records are not used. A request with closed and open-sheet entries has one
+host for each regime. They play one after the other, or with `--regimes together` at the same time on the request's threads: the rows they have parked then go to the policy in one call (in
+the same ring sections, so the ring and the graphs keep their size), which takes fewer calls and more memory in the worker. For a run on the inference service, set
+`ARENEON_NATIVE_REGIMES=together` in its environment; `apart` is the default. What a game plays does not depend on the games beside it. The run-lifetime host passes them on at once. The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
 request's environment); the encoder's tables are built once per process; the ring's sequence numbers go on across requests. Each request's output is that of a process of its own
 (its `done` counters count that request alone); the tests play two real requests, one seating the damage-aware seat, in one session and compare them to separate processes. The
 service does not start workers in session mode yet: the consumer that keeps one worker per run and sends it a request per generation is a separate change.
@@ -443,7 +476,7 @@ On the wave path it is always on; the other native paths record no digest (`tens
 - **Comparison and fail closed.** The comparison is `auditNativeTensors` (unchanged): each audited decision's recorded digest against the recomputed one. A mismatch is a
   `NativeAuditError`: the attempt's files are removed, nothing of it reaches a stream, and the generation takes the existing canary path (backend mode `showdown`, replayed on
   Showdown). A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
-  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt.
+  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt. The run metrics carry it when the audit was on, with `checked` 0 when every game went to Showdown.
 - **A full audit that checks nothing fails closed.** If native games were played in `full` mode and no decision was compared (no seat accepted, no decision recorded),
   `NativeAuditEmptyError` ends the generation and the attempt's files are removed. `auditNativeTensors` also refuses a record holding a decision the Episode has no observation
   for (it would never be compared). Every Policy seat of the wave records a digest (`wave.rs`, `encode.rs`); scripted seats record none and are not audited.
@@ -452,6 +485,13 @@ On the wave path it is always on; the other native paths record no digest (`tens
   plan index is a multiple of the stride; the plan, and so the sample, is a function of the run's seed, so the same decisions are audited on every run of the plan). `off` is refused.
   **Owner decision for the M-C window:** ADR-032 says full in the first clean generations and sampled after (the run-metrics contract says the same), but no config field or
   ADR rule names the stride or the generation at which to switch. The default is full; a sampled steady state needs the owner to choose the stride.
+- **Schedule of a training run.** `loop run --native-workers` sets the mode of each generation itself (`audit` in the standing file, which wins over
+  `ARENEON_NATIVE_AUDIT`): full until five clean generations have been audited in full, then every 13th game. The count starts again when the inference environment, the worker
+  program or the checkout's code and data change (every file under `config`, `fixtures`, `ml/areneon_ml`, `packages` and `rules`, tests left out), and the first generation of every process is audited in full. It is read from the
+  committed generations, so a resume goes on with it (`ml/areneon_ml/loop/audit_schedule.py`).
+- **Floor of a sample.** A sampled audit compares at least 5% of the auditable decisions and at least 1,024 (all of them when there are fewer). What the
+  sampled games lack is audited from further games, in plan order, before the attempt can commit (`native-audit-floor.ts`); the summary's `audit_floor`
+  gives the auditable decisions, the floor and what the sample itself held.
 - **Limits.** The audit query carries no candidate feature rows, so an encoder config with `candidate_features` makes the service refuse (the audit fails closed): the wave path does not
   record rows yet (L3c, probe service). The candidates the service encodes are the TypeScript enumeration's; a difference from the Rust enumeration is a mismatch, found
   by this audit (and held by `tests/rows_gate.rs` on the Rust side).
@@ -460,24 +500,35 @@ Tests: `test/native-audit-port.test.ts` (the query and the process, over `test/s
 a flipped digest voids the attempt, a sampled audit checks exactly the sampled games' decisions), `test/native-run.test.ts` (the wiring), `tests/ml/loop/test_digest_service.py`
 (the digest equals the reference encoder's and the recorded value of `fixtures/native-loop/audit-queries.json`, the queries the Node port builds, the service refuses what is not the seat's own view).
 
-## A game the reader refuses for capacity
+## A game that is skipped: a reader refusal for capacity, or a refused choice
 
 The rule for a native attempt is to fail closed: any refusal of the reader on a game's channel ends the attempt and no generation is committed. One class is
 handled differently, because a single game with more than the reader can hold (a Pokemon that has shown more distinct moves than the reducer's per-Pokemon capacity)
 would otherwise void the whole generation. When the reader refuses a game with the class `CapacityOverflow` (matched on the typed refusal, never on its text), the
-worker skips that game and counts it:
+worker skips that game and counts it. The network encoder's own limits (`max_moves`, `max_team`) are treated the same way.
+
+A game played on Showdown is skipped for that second reason too: the policy worker marks its refusal with `cause: "encoder_capacity"`, the game is
+written to the log (`game N (seed) skipped: reader_capacity: ...`) and counted in `reader_capacity_skips`. Every other fault of a Showdown game ends the generation.
+
+One other defect is handled the same way: the native engine refuses, as invalid, a candidate its own list offered as legal. The game cannot go on, because the engine
+is the authority and there is no other answer to give for it, but the games beside it are not touched. Its cause word is `refused_choice` and it has a counter of its
+own, `refused_choice_skips`. It is not a forfeit: a forfeit would score the defect as a loss of the seat. A choice the engine refuses because of something the player
+could not know (a trapped Pokemon) is not this: that one is an ordinary refusal and the seat is asked again.
+
+For both causes:
 
 - The game produces no record, no Episode and no training row. Its slot is refilled from the plan, and the games that did play are byte-identical to a run whose plan
   never held the skipped game (rows, offsets and places are rebuilt without it).
 - The worker writes one `skipped` line per skipped game, after the `record` lines and before `done`:
-  `{"kind":"skipped","skipped":{"cause":"reader_capacity","plan_index":N}}`. The `done` line's `games` counts records plus skips, and its `stats` carry
-  `reader_capacity_skips` when there is at least one.
+  `{"kind":"skipped","skipped":{"cause":"reader_capacity","plan_index":N}}` (or `"refused_choice"`). The `done` line's `games` counts records plus skips, and its `stats` carry
+  `reader_capacity_skips` and `refused_choice_skips`, each when there is at least one.
 - Skipping is an opt-in of the host (`Host::skipping`); the worker opts in, the Python binding does not, so the legacy Python wave path still fails closed.
-- The cap is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skip_cap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
+- The cap, shared by the two causes and by both engines, is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skip_cap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
   One game is the smallest skip that can matter at any size; beyond one in a hundred the refusals are no longer an outlier and the attempt fails closed as before
-  (`skipped for a reader capacity refusal: more games than the attempt's cap`). The TypeScript host and `playNative` hold the same cap.
-- Any other refusal class (an unknown id, an unknown line, a malformed field) still voids the attempt.
-- In the generation's files the skipped game keeps its row in `generation.json` with `outcome: "skipped"`, no winner, 0 turns and no Episode, and the
-  `league-run.json` record gains the optional `reader_capacity_skips` (at least 1, written only when a game was skipped, so every other record keeps its bytes). The
-  counts then read `played + forfeits + reader_capacity_skips = games`, and `reader_capacity_skips` cannot exceed `native.native_games`. The inspector and the progress
+  (`N games were skipped, over the cap of M`). The TypeScript host and `playNative` hold the same cap.
+- Any other refusal class of the reader (an unknown id, an unknown line, a malformed field) still voids the attempt.
+- In the generation's files the skipped game keeps its row in `generation.json` with `outcome: "skipped"`, no winner, 0 turns and no Episode, and for a
+  refused choice `skip_cause: "refused_choice"` (a skipped row without it met the capacity of the reader or the encoder). The
+  `league-run.json` record gains the optional `reader_capacity_skips` and `refused_choice_skips` (each at least 1, written only when a game was skipped for it, so every other record keeps its bytes). The
+  counts then read `played + forfeits + reader_capacity_skips + refused_choice_skips = games`, and `refused_choice_skips` cannot exceed `native.native_games`. The inspector and the progress
   report list a skipped game as neither played nor forfeited.

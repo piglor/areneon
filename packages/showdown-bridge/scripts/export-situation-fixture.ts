@@ -6,6 +6,7 @@
 // recomputes the verdicts with `learner/situation.py` from the stored rows and requires them equal; `test/situation-fixture.test.ts`
 // requires the stored verdicts to equal `classifySlot` on the stored rows. Heavy (one probe-backed feature build per request): run
 // at low priority.
+import { withRecordedSwitches } from "../src/waiting-switches.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { candidateFeatures2 } from "../src/candidate-features-2.ts";
@@ -80,7 +81,7 @@ for (const { b, dir } of battles) {
       if (!wantMore) continue;
       let features;
       try {
-        const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+        const candidates = enumerateCandidates(withRecordedSwitches(decoded, log.lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
         const channel = playerChannel({ ...log, lines: log.lines.slice(0, i + 1) });
         features = candidateFeatures2(engine, configs, channel, team, candidates);
         built++;

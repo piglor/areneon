@@ -9,7 +9,7 @@ and encode the drawn teacher examples from a stream file), the frozen scoring pa
 micro-batched forward and backward are all in the measured step. Nothing is re-implemented: the
 code under test is ``Learner.train`` and ``TeacherSet.fetch``.
 
-The data are synthetic: the committed random-play corpus of the Reg M-C format (``fixtures``),
+The data are synthetic: the committed random-play corpus of the active format (``fixtures``),
 repeated, for both the generation's decisions and the teacher's stream (written to a temporary
 directory, with a manifest that says ``synthetic``). No real team, no run directory and nothing
 under ``private-data/`` is read or written, nothing is downloaded and no weight or checkpoint is
@@ -60,7 +60,7 @@ import statistics
 import tempfile
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -82,11 +82,12 @@ from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, init_network
 from areneon_ml.model.options import sheet_set
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
 from tests.ml.learner.support import episode_lines, stream_of
-from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
+from tests.ml.model.support import RANDOM, SAMPLES
 
 ROOT = base.ROOT
 BenchmarkError = base.BenchmarkError
@@ -127,6 +128,10 @@ PRODUCTION_PPO: dict[str, Any] = {
         "schedule": {"kind": "constant"},
     },
 }
+#: The run config the ``md`` recipe takes its ``ppo``, ``learner`` and ``model`` blocks from: the
+#: M-D run's, which trains two fresh networks and has no anchor, no teacher and no shared trunk.
+MD_CONFIG = base.MD_CONFIG
+RECIPES = ("lineage", "md")
 #: The warm start the lineage run's config names; a placeholder id here (no checkpoint is read:
 #: the networks are seeded and the anchor is a second copy of the Battle network).
 WARM_START = {"battle": "b" * 64}
@@ -149,6 +154,11 @@ PHASES = (
     "collate_copy",
     "optimiser",
 )
+#: What must be equal for an earlier run's result to stand for this one's (``run_matrix``).
+STAMPED_FACTS = ("commit", "gpu_name", "driver_version", "torch", "cuda", "device")
+#: The statuses of a case or pair that was really measured. Running out of memory is a finding; a
+#: case skipped for time, one the device cannot run and an error are none, and are tried again.
+MEASURED = ("ok", "resident_over_budget", "out_of_memory")
 #: The directory name the benchmark never touches.
 PRIVATE_DIRECTORY = "private-data"
 
@@ -237,12 +247,18 @@ def teacher_stream(
 
 
 def build_inputs(
-    model: str, decisions: int, directory: Path, teacher_examples: int | None = None
+    model: str,
+    decisions: int,
+    directory: Path,
+    teacher_examples: int | None = None,
+    recipe: str = "lineage",
 ) -> Inputs:
     """The generation's encoded set and the teacher's stream (written under ``directory``)."""
     refuse_private_path(directory)
-    config = base.benchmark_config(model, PRODUCTION_PPO["minibatch_size"], 1, "cpu")
-    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    config = base.benchmark_config(
+        model, PRODUCTION_PPO["minibatch_size"], 1, "cpu", source=recipe_config(recipe)
+    )
+    game = GameData.from_table(json.loads(engine_data_path(ACTIVE_FORMAT).read_text()))
     steps, per_role = base.synthetic_set(config, game, decisions)
     count = teacher_examples_for(steps, PRODUCTION_PPO["imitation"]["share_ppm"], teacher_examples)
     sheets = game if sheet_set(config.model.encoder.options) is not None else None
@@ -256,6 +272,19 @@ def build_inputs(
     return Inputs(game, steps, per_role, teacher, digest, len(teacher))
 
 
+def recipe_config(recipe: str) -> str:
+    """The committed run config a recipe's sizes and learner block come from."""
+    return MD_CONFIG if recipe == "md" else base.PUBLIC_CONFIG
+
+
+def recipe_ppo(recipe: str, root: Path = ROOT) -> dict[str, Any]:
+    """The ``ppo`` block of a recipe, a copy."""
+    if recipe == "md":
+        ppo: dict[str, Any] = json.loads((root / MD_CONFIG).read_text(encoding="utf-8"))["ppo"]
+        return ppo
+    return copy.deepcopy(PRODUCTION_PPO)
+
+
 def production_config(  # noqa: PLR0913, PLR0917
     model: str,
     minibatch: int,
@@ -263,21 +292,29 @@ def production_config(  # noqa: PLR0913, PLR0917
     device: str,
     teacher_hash: str,
     root: Path = ROOT,
+    recipe: str = "lineage",
 ) -> RunConfig:
     """The lineage run's learner config on the repo's model sizes (``model="public"``) or the tiny
     sample's: shared trunk, warm start, anchor, imitation, only the minibatch, epochs and device
-    set for the measurement."""
+    set for the measurement. The ``md`` recipe takes ``ppo``, ``learner`` and ``model`` from
+    ``MD_CONFIG`` (a tiny model keeps its own sizes)."""
+    if recipe not in RECIPES:
+        raise BenchmarkError(f"the recipe is one of {RECIPES}, not {recipe!r}")
     raw = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
-    raw["model"] = base.model_block(model, raw["model"], root)
+    source = recipe_config(recipe)
+    raw["model"] = base.model_block(model, raw["model"], root, source)
     if base.MODELS[model][0] == "public":
-        public = json.loads((root / "config/training/public-gpu16.json").read_text())
-        raw["learner"] = public["learner"]
-    raw["model"] = {**raw["model"], "options": {"shared_trunk": True}}
-    raw["ppo"] = copy.deepcopy(PRODUCTION_PPO)
-    raw["ppo"]["imitation"]["training_set_hash"] = teacher_hash
+        committed = json.loads((root / source).read_text(encoding="utf-8"))
+        raw["learner"] = committed["learner"]
+    if recipe == "md":
+        raw["ppo"] = recipe_ppo(recipe, root)
+    else:
+        raw["model"] = {**raw["model"], "options": {"shared_trunk": True}}
+        raw["ppo"] = recipe_ppo(recipe, root)
+        raw["ppo"]["imitation"]["training_set_hash"] = teacher_hash
+        raw["warm_start"] = dict(WARM_START)
     raw["ppo"]["minibatch_size"] = minibatch
     raw["ppo"]["epochs"] = epochs
-    raw["warm_start"] = dict(WARM_START)
     raw["learner"] = {**raw["learner"], "device": device}
     return read_run_config(raw)
 
@@ -298,14 +335,15 @@ def build_learner(  # noqa: PLR0913, PLR0917
     Battle network, the micro-batch and the resident budget, at the lineage run's update index."""
     seeds = {"preview": config.init_preview, "battle": config.init_battle}
     networks = {r: init_network(r, game, config.model, seeds[r]) for r in ROLES}
+    anchored = sorted(WARM_START) if config.ppo.anchor is not None else []
     anchors: dict[str, PolicyNetwork] = {
-        role: init_network(role, game, config.model, seeds[role]) for role in sorted(WARM_START)
+        role: init_network(role, game, config.model, seeds[role]) for role in anchored
     }
     learner = Learner(
         config,
         networks,
         device,
-        anchors,
+        anchors or None,
         micro_batch,
         resident_bytes,
         score_batch,
@@ -569,6 +607,7 @@ def measure(  # noqa: PLR0913
     fused_adam: bool = False,
     cuda_graphs: bool = False,
     graph_scoring: bool = True,
+    recipe: str = "lineage",
 ) -> dict[str, Any]:
     """One configuration on a fresh seeded learner: timed, then profiled; an out-of-memory
     on the device is a result, and so is a precision the device cannot run. With
@@ -581,9 +620,12 @@ def measure(  # noqa: PLR0913
         raise BenchmarkError(f"the placement is one of {PLACEMENTS}, not {placement_name!r}")
     if load_processes < 1:
         raise BenchmarkError("load_processes must be at least 1")
-    config = production_config(model, minibatch, epochs, device_name, inputs.teacher_hash)
+    config = production_config(
+        model, minibatch, epochs, device_name, inputs.teacher_hash, recipe=recipe
+    )
     device = configure_learner(config)
     entry: dict[str, Any] = {
+        "recipe": recipe,
         "model": model,
         "minibatch_size": minibatch,
         "micro_batch": micro_batch,
@@ -624,7 +666,8 @@ def measure(  # noqa: PLR0913
         def train_step(teacher: Any = teacher_set) -> TrainReport:
             assert learner is not None
             with precision_context(precision, device):
-                return learner.train(inputs.steps, None, teacher)
+                drawn = teacher if config.ppo.imitation is not None else None
+                return learner.train(inputs.steps, None, drawn)
 
         entry |= base.time_iterations(
             train_step,
@@ -725,9 +768,10 @@ def parse_variant(text: str) -> Variant:
 
 def probe_steps(inputs: Inputs, config: RunConfig, size: int) -> tuple[Step, ...]:
     """Held-out decisions: teacher examples the update's draw does not take (all of them if the
-    draw takes every one), at most ``size``."""
+    draw takes every one), at most ``size``. A config with no teacher draws none of them."""
     settings = config.ppo.imitation
-    assert settings is not None
+    if settings is None:
+        return inputs.teacher.fetch(range(min(size, len(inputs.teacher))))
     battle = sum(len(t.steps) for t in inputs.steps if t.role == "battle")
     available = len(inputs.teacher)
     taken = set(
@@ -823,10 +867,13 @@ def equivalence(  # noqa: PLR0913
     second: Variant,
     load_processes: int = 1,
     probe: int = 512,
+    recipe: str = "lineage",
 ) -> dict[str, Any]:
     """One ``Learner.train`` under each variant from the same initial weights, data and seeds, and
     how far apart the two updated networks are, set against how far one update moves the policy."""
-    config = production_config(model, minibatch, epochs, device_name, inputs.teacher_hash)
+    config = production_config(
+        model, minibatch, epochs, device_name, inputs.teacher_hash, recipe=recipe
+    )
     device = configure_learner(config)
     inputs.teacher.processes = load_processes
     held_out = probe_steps(inputs, config, probe)
@@ -847,7 +894,9 @@ def equivalence(  # noqa: PLR0913
         start_params = _floats(learner)
         start_rows, start_values = probe_outputs(learner, held_out)
         with precision_context(variant.precision, device):
-            learner.train(inputs.steps, None, inputs.teacher)
+            learner.train(
+                inputs.steps, None, inputs.teacher if config.ppo.imitation is not None else None
+            )
         rows, values = probe_outputs(learner, held_out)
         runs.append((start_params, start_rows, start_values, _floats(learner), rows, values))
     (p0, r0, v0, pa, ra, va), (p1, _r1, _v1, pb, rb, vb) = runs
@@ -943,7 +992,7 @@ def run_sweep(  # noqa: PLR0913
     return {
         "result_format": RESULT_FORMAT,
         "data": (
-            "synthetic: the committed random-play corpus of the Reg M-C format, repeated, for the "
+            "synthetic: the committed random-play corpus of the active format, repeated, for the "
             "generation's decisions and for the teacher stream"
         ),
         "environment": environment(device, commit),
@@ -965,6 +1014,16 @@ def run_sweep(  # noqa: PLR0913
     }
 
 
+def stamped_facts(facts: Mapping[str, Any], checkout: str | None) -> dict[str, Any] | None:
+    """What a result was measured on, or None when it must not stand for another run's: the
+    checkout is not exactly its commit, or a fact is unknown (two unknown values are not equal).
+    Without a GPU its name and driver are known to be none."""
+    known = {key: facts[key] for key in STAMPED_FACTS}
+    if known["device"] != "cuda":
+        known |= {key: "no GPU" for key in ("gpu_name", "driver_version", "cuda")}
+    return None if checkout != "clean" or None in known.values() else known
+
+
 def run_matrix(  # noqa: PLR0913
     *,
     commit: str,
@@ -973,8 +1032,8 @@ def run_matrix(  # noqa: PLR0913
     device_name: str = "cuda",
     model: str = "public",
     placement: str = "resident",
-    minibatch: int = PRODUCTION_PPO["minibatch_size"],
-    epochs: int = PRODUCTION_PPO["epochs"],
+    minibatch: int | None = None,
+    epochs: int | None = None,
     resident_mb: int = 8192,
     decisions: int = 9654,
     teacher_examples: int | None = None,
@@ -988,19 +1047,70 @@ def run_matrix(  # noqa: PLR0913
     work_dir: Path | None = None,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
+    pair_model: str | None = None,
+    done: Mapping[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Every case of the matrix, then every equivalence pair, on one set of synthetic inputs.
+
+    ``progress`` gets each case and each pair as it finishes. One that was really measured
+    (``MEASURED``) is stamped with what it was measured under (``measured_under``: the commit, GPU,
+    driver, torch, recipe and settings), unless the checkout has changes or a fact is unknown.
+    ``done`` holds results of an earlier run, by case name or pair. One is taken as it is only when
+    it was measured and its stamp is this run's; any other is measured again.
 
     The teacher cache is built once and timed before the first case, so a cache-on case measures
     the steady state. Cases still waiting when ``budget_seconds`` has passed are recorded as
     skipped; a pair that needs a precision the device lacks, or that does not fit its memory, is
-    recorded with that status. The result is the raw record ``matrix.summarise`` reads.
+    recorded with that status. ``minibatch`` and ``epochs`` default to the profile's recipe. The
+    result is the raw record ``matrix.summarise`` reads; ``settings.ppo`` holds the values used (a
+    case with its own minibatch says so in its row).
     """
+    recipe = matrix.profile_recipe(profile)
+    ppo = recipe_ppo(recipe)
+    epochs = ppo["epochs"] if epochs is None else epochs
+    minibatch = ppo["minibatch_size"] if minibatch is None else minibatch
+    ppo |= {"minibatch_size": minibatch, "epochs": epochs}
     if work_dir is not None:
         refuse_private_path(work_dir)
-    device = configure_learner(production_config(model, minibatch, epochs, device_name, "0" * 64))
+    device = configure_learner(
+        production_config(model, minibatch, epochs, device_name, "0" * 64, recipe=recipe)
+    )
     torch.manual_seed(0)
-    pair_model = matrix.profile_model(profile) or model
+    pair_model = pair_model or matrix.profile_model(profile) or model
+    facts = environment(device, commit)
+    measured_on = stamped_facts(facts, base.checkout_state())
+    stamp = (
+        None
+        if measured_on is None
+        else {
+            **measured_on,
+            "recipe": recipe,
+            "model": model,
+            "ppo_sha256": sha256_hex(jcs(ppo)),
+            "placement": placement,
+            "resident_mb": resident_mb,
+            "decisions": decisions,
+            "teacher_examples": teacher_examples,
+            "iterations": iterations,
+            "warmup": warmup,
+            "profile_runs": profile_runs,
+            "probe": probe,
+            "pair_model": pair_model,
+            "pair_load_processes": equivalence_load_processes,
+        }
+    )
+    done = {
+        name: entry
+        for name, entry in (done or {}).items()
+        if stamp is not None
+        and entry.get("status") in MEASURED
+        and entry.get("measured_under") == stamp
+    }
+
+    def stamped(entry: dict[str, Any]) -> dict[str, Any]:
+        measured = stamp is not None and entry["status"] in MEASURED
+        return {**entry, "measured_under": stamp} if measured else entry
+
     models = list(dict.fromkeys([*(case.model or model for case in cases), pair_model]))
     with tempfile.TemporaryDirectory(dir=work_dir, prefix="learner-production-") as directory:
         # One set of inputs per model measured (a sheet model reads blocks the others refuse);
@@ -1009,13 +1119,18 @@ def run_matrix(  # noqa: PLR0913
         build_seconds = 0.0
         for name in models if cases or equivalences else []:
             (Path(directory) / name).mkdir()
-            by_model[name] = build_inputs(name, decisions, Path(directory) / name, teacher_examples)
+            by_model[name] = build_inputs(
+                name, decisions, Path(directory) / name, teacher_examples, recipe
+            )
             built = clock()
             by_model[name].teacher.fetch([0])  # the one-time encode of the stream into its cache
             build_seconds += clock() - built
         started = clock()
         results: list[dict[str, Any]] = []
         for case in cases:
+            if case.name in done:
+                results.append(done[case.name])
+                continue
             if budget_seconds is not None and clock() - started > budget_seconds:
                 entry: dict[str, Any] = {
                     "model": case.model or model,
@@ -1048,44 +1163,54 @@ def run_matrix(  # noqa: PLR0913
                     teacher_cache=case.teacher_cache,
                     cuda_graphs=case.cuda_graphs,
                     graph_scoring=case.graph_scoring,
+                    recipe=recipe,
                 )
-            entry["case"] = case.name
+            entry = stamped({**entry, "case": case.name})
             results.append(entry)
             progress(entry)
-        compared = [
-            _pair_record(
-                pair,
-                device,
-                lambda first, second: equivalence(
-                    inputs=by_model[pair_model],
-                    model=pair_model,
-                    minibatch=minibatch,
-                    epochs=epochs,
-                    device_name=device_name,
-                    first=first,
-                    second=second,
-                    load_processes=equivalence_load_processes,
-                    probe=probe,
-                ),
+        compared: list[dict[str, Any]] = []
+        for pair in equivalences:
+            name = ",".join(pair)
+            if name in done:
+                compared.append(done[name])
+                continue
+            found = stamped(
+                _pair_record(
+                    pair,
+                    device,
+                    lambda first, second: equivalence(
+                        inputs=by_model[pair_model],
+                        model=pair_model,
+                        minibatch=minibatch,
+                        epochs=epochs,
+                        device_name=device_name,
+                        first=first,
+                        second=second,
+                        load_processes=equivalence_load_processes,
+                        probe=probe,
+                        recipe=recipe,
+                    ),
+                )
             )
-            for pair in equivalences
-        ]
+            compared.append(found)
+            progress(found)
         first_inputs = next(iter(by_model.values()), None)
         per_role = first_inputs.per_role if first_inputs else {}
         teacher_size = first_inputs.teacher_examples if first_inputs else 0
     return {
         "result_format": RESULT_FORMAT,
         "data": (
-            "synthetic: the committed random-play corpus of the Reg M-C format, repeated, for the "
+            "synthetic: the committed random-play corpus of the active format, repeated, for the "
             "generation's decisions and for the teacher stream; freshly initialised seeded networks"
         ),
         "profile": profile,
-        "environment": environment(device, commit),
+        "environment": facts,
         "synthetic_decisions_per_role": per_role,
         "teacher_battle_examples": teacher_size,
         "teacher_cache_build_seconds": build_seconds,
         "placement": placement,
-        "settings": {"ppo": PRODUCTION_PPO, "learner_generation": PRODUCTION_GENERATION},
+        "recipe": recipe,
+        "settings": {"ppo": ppo, "learner_generation": PRODUCTION_GENERATION},
         "iterations": iterations,
         "warmup": warmup,
         "results": results,
@@ -1197,7 +1322,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model", default="public", choices=sorted(base.MODELS))
     parser.add_argument("--placements", nargs="+", default=list(PLACEMENTS), choices=PLACEMENTS)
     parser.add_argument("--load-processes", type=int, nargs="+", default=[1, 4])
-    parser.add_argument("--minibatch", type=int, default=PRODUCTION_PPO["minibatch_size"])
+    parser.add_argument(
+        "--minibatch",
+        type=int,
+        default=None,
+        help="decisions a minibatch (default: the recipe's)",
+    )
     parser.add_argument("--micro-batch", type=int, default=MICRO_BATCH)
     parser.add_argument(
         "--score-batch",
@@ -1219,7 +1349,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--resident-mb", type=int, default=8192)
     parser.add_argument("--decisions", type=int, default=9654)
     parser.add_argument("--teacher-examples", type=int, default=None)
-    parser.add_argument("--epochs", type=int, default=PRODUCTION_PPO["epochs"])
+    parser.add_argument(
+        "--epochs", type=int, default=None, help="passes over the data (default: the recipe's)"
+    )
     parser.add_argument("--iterations", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--profile-runs", type=int, default=1)
@@ -1244,6 +1376,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.matrix is not None:
         return _matrix_main(args)
+    if args.epochs is None:
+        args.epochs = PRODUCTION_PPO["epochs"]
+    if args.minibatch is None:
+        args.minibatch = PRODUCTION_PPO["minibatch_size"]
     if args.equivalence is not None:
         return _equivalence_main(args)
     record = run_sweep(

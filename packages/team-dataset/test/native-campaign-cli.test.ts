@@ -1,21 +1,21 @@
 // The campaign's shard and ledger commands: the shard loop (resumable only within its own corpus and shard, torn lines cut), the ledger
 // from shards held to the corpus, the code checks (fork HEAD, build record, judged backends), the usage errors, and the real command
 // against the built module where it is given.
-import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, loadEngine, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, PINNED_NINJASK_COMMIT, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
-import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource, shownSpeciesHash } from "../src/native-campaign.ts";
+import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource, shownSpeciesHash, targetedCorpus, UNPLAYABLE_ENGINE_ERROR } from "../src/native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
-import { assertBuildRecord, assertForkCheckout, assertJudged, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
+import { assertBuildRecord, assertForkCheckout, assertJudged, campaignHost, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 import { armPool, parsePoolSpec, PoolSpecError } from "../src/native-engine-arm-cli.ts";
+import { commitFork } from "./support/fork-repo.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -33,11 +33,7 @@ function fakeFork(): { dir: string; commit: string } {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), `artifact ${file}`);
   }
-  const git = (...args: string[]): string => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("add", ".");
-  git("commit", "-q", "-m", "x");
-  return { dir, commit: git("rev-parse", "HEAD") };
+  return { dir, commit: commitFork(dir) };
 }
 const FORK = fakeFork();
 const COMMIT = FORK.commit;
@@ -190,6 +186,97 @@ describe("the commands over a stand-in backend", () => {
   }, 600_000);
 });
 
+describe("the targeted battles of a campaign", () => {
+  const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+  const seams = { native: stand as never, regression_limit: 1, targeted_limit: 2 };
+  const run = (...argv: string[]): Promise<unknown> => runCampaign(argv, ROOT, undefined, seams);
+  const common = ["--fork-commit", COMMIT, "--max-turns", "15"];
+  const CAP = "80";
+  const d = tmp();
+  const [fresh, one, two] = [join(d, "s.jsonl"), join(d, "t0.jsonl"), join(d, "t1.jsonl")];
+  const targeted = `${one},${two}`;
+  const linesOf = (): CampaignBattle[] => [one, two].flatMap((f) => readShard(f) as CampaignBattle[]);
+  beforeAll(async () => {
+    await run("shard", ...common, "--shard", "0/1", "--battles", "2", "--out", fresh);
+    await run("shard", "--targeted", ...common, "--shard", "0/2", "--battles", CAP, "--out", one);
+    await run("shard", "--targeted", ...common, "--shard", "1/2", "--battles", CAP, "--out", two);
+  }, 300_000);
+
+  it("are a corpus of their own: each line names the list and says what it reached, and the fresh lines are as they were", () => {
+    const lines = linesOf();
+    // Each shard plays its combination (every second battle) until the fifth that reached it, and no further.
+    for (const [at, file] of [one, two].entries()) {
+      const own = readShard(file) as CampaignBattle[];
+      expect(own.map((b) => b.battle_id)).toEqual(own.map((_, k) => `targeted/${at + 2 * k}`));
+      expect(own.filter((b) => b.targeted?.reached)).toHaveLength(5);
+      expect(own.at(-1)?.targeted?.reached).toBe(true);
+    }
+    for (const b of lines) {
+      expect(b.source.targeted).toEqual({ format: "targeted-battles/3", list_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect(b.targeted).toEqual({ reached: expect.any(Boolean), fired: expect.any(Boolean) });
+    }
+    for (const b of readShard(fresh)) expect(Object.keys(b.source)).not.toContain("targeted");
+  });
+
+  it("a shard goes on where it stopped, with the same battles", async () => {
+    const cut = join(d, "cut.jsonl");
+    const text = readFileSync(one, "utf8");
+    writeFileSync(cut, `${text.split("\n").slice(0, 3).join("\n")}\n`);
+    const shard = (out: string, k = "0/2", ...more: string[]) => run("shard", "--targeted", ...common, "--shard", k, "--battles", CAP, "--out", out, ...more);
+    await shard(cut);
+    const seeds = (file: string) => (readShard(file) as CampaignBattle[]).map((b) => [b.index, b.seed, b.targeted]);
+    expect(seeds(cut)).toEqual(seeds(one));
+    expect(await shard(cut)).toEqual({ written: 0 });
+    await expect(shard(cut, "1/2")).rejects.toThrow("not of shard 1/2");
+    await expect(shard(cut, "0/2", "--from", "2")).rejects.toThrow("start at the first one");
+  }, 300_000);
+
+  it("coverage reports them alone, per combination", async () => {
+    const summary = (await run("coverage", ...common, "--shards", targeted, "--battles", CAP, "--out", join(d, "c.json"))) as { battles: number; differences: number; combinations: number };
+    expect([summary.battles, summary.differences]).toEqual([linesOf().length, 0]);
+    const { coverage } = JSON.parse(readFileSync(join(d, "c.json"), "utf8")) as { coverage: { rows: [string, number, number, number][] } };
+    expect(coverage.rows).toHaveLength(summary.combinations);
+    expect(coverage.rows.reduce((n, r) => n + r[1], 0)).toBe(linesOf().length);
+  }, 120_000);
+
+  it("the ledger takes them as regression battles, and its fresh corpus is the same with and without them", async () => {
+    const ledger = (name: string, ...more: string[]): Promise<unknown> => run("ledger", ...common, "--shards", fresh, "--battles", "2", "--out", join(d, `${name}.jsonl`), "--report", join(d, `${name}.json`), "--fork-dir", FORK.dir, ...more);
+    await ledger("without");
+    await ledger("with", "--targeted-shards", targeted, "--targeted-battles", CAP);
+    const read = (name: string) => readAdmissionLines(readFileSync(join(d, `${name}.jsonl`), "utf8"), { showdown_commit: engine.commit });
+    const [without, withThem] = [read("without"), read("with")];
+    expect(withThem.corpora.map((c) => [c.id.startsWith("regression-targeted"), c.kind, c.battles])).toEqual(expect.arrayContaining([[true, "regression", linesOf().length]]));
+    expect(withThem.corpora.find((c) => c.kind === "fresh")).toEqual(without.corpora[0]);
+    const report = JSON.parse(readFileSync(join(d, "with.json"), "utf8")) as { targeted: { battles: number } };
+    expect(report.targeted.battles).toBe(linesOf().length);
+    expect((JSON.parse(readFileSync(join(d, "without.json"), "utf8")) as { targeted: null }).targeted).toBeNull();
+    await expect(ledger("gap", "--targeted-shards", one, "--targeted-battles", CAP)).rejects.toThrow("1 of 2 combinations are not played to their end");
+    // Three battles hold both combinations, but not five times each.
+    const few = join(d, "few.jsonl");
+    writeFileSync(few, `${linesOf().filter((b) => b.index < 3).map((b) => JSON.stringify(b)).join("\n")}\n`);
+    await expect(ledger("few", "--targeted-shards", few, "--targeted-battles", "3")).rejects.toThrow("at least 10 are needed");
+    await expect(ledger("half", "--targeted-shards", targeted)).rejects.toThrow("go together");
+    await expect(ledger("fresh", "--targeted-shards", fresh, "--targeted-battles", "2")).rejects.toThrow("at least 10 are needed");
+  }, 300_000);
+
+  it("a scripted corpus that could admit gets no ledger without them, and they go with no pair", async () => {
+    await expect(run("ledger", ...common, "--shards", fresh, "--battles", "20000", "--out", join(d, "x"), "--report", join(d, "y"), "--fork-dir", FORK.dir)).rejects.toThrow("needs the campaign's targeted battles");
+    await expect(run("ledger", "--targeted", ...common, "--shards", fresh, "--battles", "2", "--out", join(d, "x"), "--report", join(d, "y"))).rejects.toThrow("--targeted goes with");
+    await expect(run("coverage", ...common, "--battles", "2", "--out", join(d, "x"))).rejects.toThrow("coverage needs --shards");
+  }, 120_000);
+
+  it("a line that does not say what it reached is refused, and an unplayable one is left out only when it was recorded again", () => {
+    const lines = linesOf().slice(0, 3);
+    const base = { fork_commit: COMMIT, pool_hash: "a".repeat(64), list_sha256: "b".repeat(64), reasons_sha256: "c".repeat(64), classes: loadInteractionClasses(), verify: () => undefined, verifyUnplayable: () => undefined };
+    const source = (lines[0] as CampaignBattle).source;
+    const dead = (index: number) => ({ source, index, unplayable: { phase: "record" as const, engine_error: UNPLAYABLE_ENGINE_ERROR as typeof UNPLAYABLE_ENGINE_ERROR } });
+    expect(targetedCorpus({ ...base, lines: [dead(0), ...lines.slice(1)] }).corpus.battles).toBe(2);
+    expect(() => targetedCorpus({ ...base, lines: [dead(0), dead(1), dead(2)] })).toThrow("no compared battle");
+    const { targeted: _said, ...silent } = lines[0] as CampaignBattle;
+    expect(() => targetedCorpus({ ...base, lines: [silent as CampaignBattle, ...lines.slice(1)] })).toThrow("does not say whether it reached");
+  });
+});
+
 describe("the real native backend of the shard command", () => {
   it("fails when the module has no build record", async () => {
     const args = ["shard", "--fork-commit", COMMIT, "--shard", "0/1", "--battles", "1", "--out", join(tmp(), "s.jsonl"), "--native-python", "/bin/false", "--native-data", "/nonexistent", "--native-module", join(tmp(), "python")];
@@ -206,8 +293,8 @@ describe("the real native backend of the shard command", () => {
 
 describe("usage", () => {
   it.each([
-    [[], "campaign: shard | ledger"],
-    [["bogus"], "campaign: shard | ledger"],
+    [[], "campaign: shard | ledger | coverage | host"],
+    [["bogus"], "campaign: shard | ledger | coverage | host"],
     [["shard", "--battles", "3", "--out", "x"], "--fork-commit is 40"],
     [["shard", "--fork-commit", COMMIT, "--out", "x"], "--battles must be an integer"],
     [["shard", "--fork-commit", COMMIT, "--battles", "3"], "--out is required"],
@@ -377,4 +464,30 @@ describe("the teams the native engine refuses", () => {
     const [line] = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     expect(line?.difference?.kind).toBe("refusal");
   }, 300_000);
+});
+
+describe("the host step, by which a command that starts shards learns what it plays with", () => {
+  it("names the pinned commit and one hash over the module and its data", async () => {
+    const root = mkdtempSync(join(tmpdir(), "campaign-host-"));
+    await expect(runCampaign(["host"], root)).rejects.toThrow("the native module is not installed");
+    const at = (path: string, text: string): void => {
+      mkdirSync(dirname(join(root, ".tmp/ninjask", path)), { recursive: true });
+      writeFileSync(join(root, ".tmp/ninjask", path), text);
+    };
+    at("python/engine/core.so", "one build");
+    at("data/format/x.json", "{}");
+    const host = campaignHost(root);
+    expect(await runCampaign(["host"], root)).toEqual(host);
+    expect(Object.keys(host)).toEqual(["fork_commit", "native_sha256"]);
+    expect(host.fork_commit).toBe(PINNED_NINJASK_COMMIT);
+    expect(host.native_sha256).toMatch(/^[0-9a-f]{64}$/);
+    // what a start leaves behind is no part of it; another build, or other data, is another hash
+    at("python/engine/__pycache__/x.pyc", "compiled");
+    expect(campaignHost(root)).toEqual(host);
+    at("data/format/x.json", "[]");
+    expect(campaignHost(root).native_sha256).not.toBe(host.native_sha256);
+    at("data/format/x.json", "{}");
+    at("python/engine/core.so", "another build");
+    expect(campaignHost(root).native_sha256).not.toBe(host.native_sha256);
+  });
 });

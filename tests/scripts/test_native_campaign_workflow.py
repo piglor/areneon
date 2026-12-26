@@ -64,12 +64,20 @@ def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         "SHARDS": "8",
         "GROUPS_IN": "6",
         "COUNT": "1000",
+        "TARGETED": "0",
         "LEDGER_SIZE": "100",
+        "FEATURE_SETS": "probe-damage/2,probe-outcome/1",
+        "FIRST_BATTLE": "0",
+        "KNOWN_ERRORS": "",
         "COMMIT": "",
         "SHA": "0" * 40,
         "PAIR": "",
+        "PAIR_TESTS": "",
         "GITHUB_OUTPUT": str(out),
     }
+    if env.get("PAIR"):
+        found = {"format": "pair-tests/1", "policy_id": json.loads(env["PAIR"]).get("policy_id")}
+        full["PAIR_TESTS"] = json.dumps(found)
     full.update(env)
     script = step("plan", "the shard plan")["run"]
     return subprocess.run(
@@ -106,12 +114,17 @@ def test_the_plan_accepts_a_pair_identity() -> None:
         {"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
     )
     assert result.returncode == 0, result.stderr
+    sheet = {"PAIR": json.dumps(pair(sheet_hash=HASH))}
+    result = plan({"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3"} | sheet)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(
     "bad",
     [
         pair(extra="x"),
+        pair(sheet_hash="x"),
+        pair(sheet_hash=None),
         pair(lineage_id="/home/someone/run"),
         pair(lineage_id="C:\\runs\\one"),
         pair(lineage_id="../run"),
@@ -127,6 +140,25 @@ def test_the_plan_refuses_a_pair_identity_that_is_not_the_allow_list(bad: dict[s
     result = plan({"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(bad)})
     assert result.returncode != 0
     assert "not a pair identity" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "tests",
+    [
+        "",
+        "{}",
+        "not json",
+        json.dumps({"format": "pair-tests/2", "policy_id": pair()["policy_id"]}),
+        json.dumps({"format": "pair-tests/1", "policy_id": "policy:" + "0" * 64}),
+        json.dumps({"format": "pair-tests/1", "policy_id": pair()["policy_id"], "path": "/x"}),
+    ],
+)
+@needs_tools
+def test_a_campaign_with_a_pair_needs_the_passed_tests_of_that_pair(tests: str) -> None:
+    env = {"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
+    result = plan(env | {"PAIR_TESTS": tests})
+    assert result.returncode != 0
+    assert "needs pair_tests: the passed tests of this pair" in result.stderr
 
 
 def matrix_of(result: subprocess.CompletedProcess[str]) -> list[int]:
@@ -173,11 +205,47 @@ def test_a_pair_keeps_the_multiple_of_four_rule() -> None:
     assert "multiple of 4" in result.stderr
 
 
+@needs_tools
+def test_the_targeted_battles_run_alone_or_beside_a_battle_campaign_without_a_pair() -> None:
+    env = {"SHARDS": "6", "GROUPS_IN": "2"}
+    alone = plan(env | {"CAMPAIGN": "targeted"})
+    assert alone.returncode == 0, alone.stderr
+    assert matrix_of(alone) == list(range(6))
+    beside = plan(env | {"CAMPAIGN": "battle", "TARGETED": "50"})
+    assert beside.returncode == 0, beside.stderr
+    paired = {"CAMPAIGN": "battle", "SHARDS": "4", "PAIR": json.dumps(pair()), "TARGETED": "50"}
+    for refused in ({"CAMPAIGN": "probe", "TARGETED": "50"}, {"TARGETED": "x"}, paired):
+        result = plan(env | refused)
+        assert result.returncode != 0
+        assert "targeted_count" in result.stderr
+
+
+@needs_tools
+@pytest.mark.parametrize(("differences", "passes"), [(0, True), (1, False), (None, False)])
+def test_a_targeted_run_fails_on_a_difference(
+    differences: int | None, passes: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAMPAIGN", "targeted")
+    report = {} if differences is None else {"differences": differences}
+    assert (report_check(report, tmp_path).returncode == 0) is passes
+
+
+def test_the_ledger_takes_every_targeted_shard() -> None:
+    shard = step("shard", "the shards of this group")
+    ledger = step("ledger", "the ledger from the shards")
+    for s in (shard, ledger):
+        assert s["env"]["TARGETED"] == "${{ inputs.targeted_count }}"
+    assert "shard --targeted" in shard["run"]
+    assert "--targeted-shards" in ledger["run"]
+    assert re.search(r'\[\[ -s "targeted/targeted-\$k.jsonl" \]\] \|\| \{.*exit 1', ledger["run"])
+
+
 def test_the_shard_run_passes_the_pair_identity_only_when_a_pair_is_given() -> None:
     run = step("shard", "the shards of this group")["run"]
     assert re.search(r'-n "\$PAIR" \]\]', run)
     assert "--pair-identity" in run
     assert run.count("--pair-identity") == 1
+    assert run.count("--pair-tests") == 1
 
 
 def test_the_dataset_pins_are_one_marked_env_block_in_the_file() -> None:
@@ -267,3 +335,57 @@ def test_every_dataset_download_checks_the_manifest_is_synthetic() -> None:
     for job in ("shard", "ledger"):
         data = step(job, "the dataset train-md-v1")
         assert 'data_class")" == "synthetic"' in data["run"], job
+
+
+@needs_tools
+@pytest.mark.parametrize("sets", ["", "probe-damage/2,", "a b", "$(id)"])
+def test_the_plan_refuses_feature_sets_that_are_not_a_list_of_ids(sets: str) -> None:
+    done = plan({"CAMPAIGN": "probe", "SHARDS": "8", "GROUPS_IN": "8", "FEATURE_SETS": sets})
+    assert done.returncode != 0
+    assert "feature_sets" in done.stderr
+
+
+@needs_tools
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("FIRST_BATTLE", "-1"),
+        ("FIRST_BATTLE", "1e6"),
+        ("KNOWN_ERRORS", "x"),
+        ("KNOWN_ERRORS", "$(id)"),
+    ],
+)
+def test_the_plan_refuses_a_scope_that_is_no_number_or_no_entities(name: str, value: str) -> None:
+    done = plan({"CAMPAIGN": "probe", "SHARDS": "8", "GROUPS_IN": "8", name: value})
+    assert done.returncode != 0
+    assert name.lower() in done.stderr
+
+
+@needs_tools
+def test_the_class_sweep_has_its_shards_and_no_ledger_is_built_without_them() -> None:
+    record = "config/native/probe-known-errors.v1.json"
+    asked = {"CAMPAIGN": "classes", "SHARDS": "8", "GROUPS_IN": "8", "KNOWN_ERRORS": record}
+    done = plan(asked)
+    assert done.returncode == 0, done.stderr
+    jobs = doc()["jobs"]
+    runs = [s["run"] for s in jobs["shard"]["steps"] if "run" in s]
+    assert any('--out "shards/shard-$k.jsonl"' in r and '&& class_shard "$k"' in r for r in runs)
+    assert any('--classes "$classes"' in s.get("run", "") for s in jobs["ledger"]["steps"])
+    assert "inputs.campaign != 'classes'" in jobs["ledger"]["if"]
+
+
+def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
+    loaded = doc()
+    # YAML 1.1 reads the bare key `on` as true.
+    triggers: dict[str, Any] = {str(key).lower(): value for key, value in loaded.items()}["true"]
+    default = triggers["workflow_dispatch"]["inputs"]["feature_sets"]["default"]
+    assert default == "probe-damage/2,probe-outcome/1"
+    runs = [s for job in loaded["jobs"].values() for s in job["steps"] if "run" in s]
+    using = [s for s in runs if '--feature-sets "$FEATURE_SETS"' in s["run"]]
+    assert len(using) == 2
+    for s in using:
+        assert s["env"]["FEATURE_SETS"] == "${{ inputs.feature_sets }}"
+        # The same battles, and the same entities kept out of the evidence.
+        assert '--first "$FIRST_BATTLE" --known-errors "$KNOWN_ERRORS"' in s["run"]
+        assert s["env"]["FIRST_BATTLE"] == "${{ inputs.first_battle }}"
+        assert s["env"]["KNOWN_ERRORS"] == "${{ inputs.known_errors }}"

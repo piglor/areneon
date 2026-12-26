@@ -9,11 +9,16 @@ import {
   type FeatureConfigs,
   type PolicyClient,
   type PokemonSet,
+  type SheetBuilder,
+  type SheetSetup,
   type SyntheticTeamHashes,
+  ACTIVE_OPEN_FORMAT,
   battleClass,
+  createSheetBuilder,
   type PlaySettings,
   policyActor,
   resolveFormat,
+  sheetRegimeOf,
   stampTeam,
   teamHash,
 } from "@areneon/showdown-bridge";
@@ -25,6 +30,9 @@ type Seat = "p1" | "p2";
 
 /** The mixes of a corpus with the learned pair: battle `i` takes them in turn (only battles 0 to 2 keep the draws of a three-mix corpus). */
 export const PAIR_MIXES: readonly FreshMix[] = [...FRESH_MIXES, "pair"];
+
+/** The open-sheet format half of the pair's battles are played in: a pair that reads the opponent sheet has one, any other plays closed games only. */
+export const openFormatOfPair = (pair: Pick<PairIdentity, "sheet_hash">): string | undefined => (pair.sheet_hash === undefined ? undefined : ACTIVE_OPEN_FORMAT);
 
 /** Who the pair is: enough to name it again, never a path. */
 export interface PairIdentity {
@@ -41,6 +49,8 @@ export interface PairIdentity {
   /** The policy id of the pair's sampled play, exactly the loop's (`areneon_ml.loop.records.policy_id`). */
   policy_id: string;
   mode: "sample";
+  /** The source hash of the opponent sheet the pair reads. Absent: it reads none, and the identity is today's bytes. */
+  sheet_hash?: string;
 }
 
 export class PairError extends Error {
@@ -52,7 +62,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 /**
  * The pair of a run's committed generation, read by the progress evaluation's own rules in Python (`areneon_ml.loop.pair_identity`):
  * the generation's manifest verified against its files, the run config hash, both checkpoint records synthetic and naming the
- * manifest's checkpoints, a pair that reads no opponent sheet. Nothing under the run directory is written. `python` is the
+ * manifest's checkpoints. Nothing under the run directory is written. `python` is the
  * interpreter of the policy worker (an environment with `areneon_ml`). With `engineData` the identity states the encoder version
  * the worker will state at that table: a checkpoint of the old cut is played at this one through the approved encoder rebind (#1636).
  */
@@ -86,6 +96,7 @@ function wellFormed(found: unknown): found is PairIdentity {
     typeof f.encoder_version === "string" &&
     /^policy:[0-9a-f]{64}$/.test(f.policy_id) &&
     f.mode === "sample" &&
+    (f.sheet_hash === undefined || HEX64.test(f.sheet_hash)) &&
     (f.member === null || typeof f.member === "string")
   );
 }
@@ -114,7 +125,6 @@ export function readPairIdentityFile(path: string): PairIdentity {
 
 export interface PairActorOptions {
   engine: Engine;
-  formatId: string;
   /** A started client (the worker has stated its feature set); the caller calls `beginGame()` before each pair battle. */
   client: PolicyClient;
   policy_id: string;
@@ -122,15 +132,26 @@ export interface PairActorOptions {
   features?: FeatureConfigs;
   /** The run's `generation.play` (absent: temperature 1): put in each query, as the loop's seats do. */
   play?: PlaySettings;
+  /** What builds the opponent sheet blocks of a pair that reads them (absent: it reads none): a fresh builder for each battle and seat. */
+  sheet?: SheetSetup;
+  /** Each builder as it is made, so the caller can count the blocks built and refused. */
+  on_builder?: (builder: SheetBuilder) => void;
   known_synthetic: SyntheticTeamHashes;
 }
 
 /** The two seats of a pair battle: the pair's sampled play, named per game and seat, seeded by the battle's seed and its index. */
 export function pairActorFactory(options: PairActorOptions): PairActors {
-  const { engine, formatId, client, policy_id, features, play, known_synthetic } = options;
-  const manifest = resolveFormat(engine, formatId).manifest;
-  return (index: number, seed: string, teams: Record<Seat, PokemonSet[]>): Record<Seat, Actor> => {
+  const { engine, client, policy_id, features, play, sheet, on_builder, known_synthetic } = options;
+  return (index: number, seed: string, teams: Record<Seat, PokemonSet[]>, formatId: string): Record<Seat, Actor> => {
+    // The regime of a seat's channel and blocks follows from the battle's own format (its rules record), never from the channel.
+    const manifest = resolveFormat(engine, formatId).manifest;
     const channel_class = battleClass({ p1: teamHash(teams.p1), p2: teamHash(teams.p2) }, known_synthetic);
+    const sheetSeat = (): { sheet?: { builder: SheetBuilder } } => {
+      if (sheet === undefined) return {};
+      const builder = createSheetBuilder(sheet, sheetRegimeOf(manifest.showdown_commit, manifest.format_id));
+      on_builder?.(builder);
+      return { sheet: { builder } };
+    };
     const seat = (player: Seat): Actor =>
       policyActor({
         client,
@@ -145,6 +166,7 @@ export function pairActorFactory(options: PairActorOptions): PairActors {
         sampling: "sample",
         ...(play === undefined ? {} : { play }),
         ...(features === undefined ? {} : { features: { configs: features } }),
+        ...sheetSeat(),
         engine,
       });
     return { p1: seat("p1"), p2: seat("p2") };

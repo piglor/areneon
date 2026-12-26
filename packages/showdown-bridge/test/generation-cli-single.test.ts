@@ -4,12 +4,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/engine.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { writeCheckpoint } from "./checkpoint-store.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
+import { engineDataPath } from "../src/engine-data.ts";
 
 /** The options each stubbed worker client was made with (the handshake statement is among them). */
 /** How many times a stubbed worker client was started. */
@@ -56,7 +57,7 @@ describe("the single-lineage flow of play-generation, in process", () => {
   const file = join(dir, "tiny.json");
   writeFileSync(file, JSON.stringify(activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")))));
   readTrainingRunConfig(JSON.parse(readFileSync(file, "utf8")));
-  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
+  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", engineDataPath(GOLDEN_FORMAT), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
   const source = (engine: Parameters<typeof trainingTeamPool>[0]) => trainingTeamPool(engine);
 
   it("plays a generation, writes it and prints the summary and the peak memory", async () => {
@@ -291,12 +292,18 @@ describe("the single-lineage flow of play-generation, in process", () => {
     expect(seen[5]?.native_wave).toEqual({ routed: 1, threads: 1 });
     expect(await run([...nativeArgs(join(dir, "w3f"), "w3f"), "--native-wave", "--native-workers", "3"])).toBe(0);
     expect(seen[6]?.native_wave).toEqual({ workers: 3 });
+    expect(await run([...nativeArgs(join(dir, "w3i"), "w3i"), "--native-wave", "--native-unit-threads", "12"])).toBe(0);
+    expect(seen[7]?.native_wave).toEqual({ unit_threads: 12 });
     const before = seen.length;
     await expect(run([...nativeArgs(join(dir, "w3g"), "w3g"), "--native-workers", "3"])).rejects.toThrow(/--native-workers is for a --native-wave/);
     for (const bad of ["0", "-1", "x", "1.5", "1000"]) {
       await expect(run([...nativeArgs(join(dir, "w3h"), "w3h"), "--native-wave", `--native-workers=${bad}`])).rejects.toThrow(/--native-workers is a whole number from 1 to 999/);
     }
     await expect(run([...nativeArgs(join(dir, "w3d"), "w3d"), "--native-threads", "5"])).rejects.toThrow(/--native-threads is for a --native-wave/);
+    await expect(run([...nativeArgs(join(dir, "w3j"), "w3j"), "--native-unit-threads", "12"])).rejects.toThrow(/--native-unit-threads is for a --native-wave/);
+    for (const bad of ["2", "-1", "x", "1.5", "1025"]) {
+      await expect(run([...nativeArgs(join(dir, "w3k"), "w3k"), "--native-wave", `--native-unit-threads=${bad}`])).rejects.toThrow(/--native-unit-threads is a whole number from 3 to 1024/);
+    }
     for (const bad of ["0", "-1", "x", "1.5", "1025"]) {
       await expect(run([...nativeArgs(join(dir, "w3e"), "w3e"), "--native-wave", `--native-threads=${bad}`])).rejects.toThrow(/--native-threads is a whole number from 1 to 1024/);
     }

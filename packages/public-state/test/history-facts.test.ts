@@ -44,6 +44,11 @@ const data: HistoryFactsData = {
   ],
   volatile_not_copied: ["torment"],
   shed_tail_copies: ["substitute"],
+  smart_target_moves: ["dragondarts"],
+  multiaccuracy_moves: [{ move: "populationbomb", hits: 10 }],
+  protocol_starts: ["fallen", "typeadd", "typechange"],
+  volatile_overwrites: [{ move: "psychup", volatiles: ["dragoncheer", "focusenergy"] }],
+  field_removals: [{ id: "gravity", volatiles: ["magnetrise", "telekinesis"] }],
 };
 
 const HEAD = [
@@ -79,7 +84,7 @@ const code = (fn: () => unknown): string => {
 
 describe("identity and input", () => {
   it("has a format id and a file hash of its own, and leaves the reader's and the world facts' bytes alone", () => {
-    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/3");
+    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/6");
     expect(historyFactsSha256()).toBe(createHash("sha256").update(readFileSync(HISTORY_FACTS_PATH)).digest("hex"));
     expect(historyFactsSha256()).not.toBe(readerSha256());
     expect(historyFactsSha256()).not.toBe(worldFactsSha256());
@@ -96,7 +101,7 @@ describe("identity and input", () => {
     // facts come from `HistoryFactsData`. `stall` is the engine's condition id of the Baton Pass / Shed Tail copy table,
     // `recoil` and `confusion` are the `[from]` wire tokens of the engine's own damage sources, `slot` a wire word, `}` a fragment of the error-message template.
     const accepted = new Set([
-      "history-facts/3", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
+      "history-facts/6", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
       "historyfactserror", "|", "|split", "|split|", "unsettled", "ok", "failed",
       "unknown", "none", "", "request", "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "replace", "swap", "win", "tie",
       "-damage", "-heal", "-boost", "-unboost", "-status", "-start", "-sidestart", "-fieldstart", "-weather", "-singleturn",
@@ -104,7 +109,9 @@ describe("identity and input", () => {
       "-clearpositiveboost", "-copyboost", "-swapboost", "-invertboost", "-cureteam", "-sethp", "-transform", "-formechange",
       "-prepare", "-mustrecharge", "-sideend", "-fieldend", "-end", "-enditem", "pending_slot", "?", "-fail", "-notarget", "-miss",
       "-immune", "-activate", "from", "string", "number", "baton pass", "shed tail", "slot", "of", "move: ", "|request|",
-      "stall", "recoil", "confusion", "}",
+      "stall", "recoil", "confusion", "damage", "-hitcount", "}",
+      // the five stat ids a volatile id can end in (`protosynthesisatk`): protocol wire tokens, as in a `-boost` line
+      "atk", "def", "spa", "spd", "spe",
     ]);
     const unexpected = literals.filter((l) => !accepted.has(l) && !l.includes("${"));
     expect(unexpected).toEqual([]);
@@ -171,6 +178,16 @@ describe("move actions", () => {
     ]);
     expect(mon(facts, "own", "b").move_actions).toBe(1);
     expect(mon(facts, "opponent", "b").move_actions).toBe(1);
+  });
+
+  it("counts a sleeping Pokemon's move once when lines of effect come between its cant and the move (a forme change, a confusion that ends)", () => {
+    for (const between of [["|-formechange|p2b: Delta|Delta-Blade|"], ["|-end|p2b: Delta|confusion"], []]) {
+      const facts = run([...HEAD, ...TURN(1), "|move|p1a: Alpha|Tackle|p2a: Gamma", "|cant|p2b: Delta|slp", ...between, "|move|p2b: Delta|Snore|p1a: Alpha", ...END]);
+      expect(mon(facts, "opponent", "b").move_actions).toBe(1);
+    }
+    // another action in between is another action: the cant and a later move of the same Pokemon are two
+    const two = run([...HEAD, ...TURN(1), "|cant|p2b: Delta|slp", "|move|p2a: Gamma|Tackle|p1a: Alpha", "|move|p2b: Delta|Snore|p1a: Alpha", ...END]);
+    expect(mon(two, "opponent", "b").move_actions).toBe(2);
   });
 
   it("resets at a switch-in", () => {
@@ -307,6 +324,83 @@ describe("hits, hurt and attackers", () => {
     expect(mon(facts, "own", "b").move_actions).toBe(1);
   });
 
+  describe("the hits a Substitute takes (the engine adds a move's hits once, when its last hit dealt number damage)", () => {
+    const foe = "p2a: Gamma";
+    const attacked = (action: string[]): number => mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|Double Hit|${foe}`, ...action, ...END, ...TURN(2)]), "opponent", "a").times_attacked;
+    const absorbed = `|-activate|${foe}|move: Substitute|[damage]`;
+    const broken = `|-end|${foe}|Substitute`;
+    const dealt = `|-damage|${foe}|60/100`;
+
+    it("counts the hit that broke a Substitute when the last hit dealt damage", () => {
+      expect(attacked([broken, dealt, `|-hitcount|${foe}|2`])).toBe(2);
+      expect(attacked([absorbed, dealt, `|-hitcount|${foe}|2`])).toBe(2);
+    });
+    it("counts none when the last hit was a Substitute's, whatever the earlier hits dealt", () => {
+      expect(attacked([dealt, absorbed, `|-hitcount|${foe}|2`])).toBe(0);
+      expect(attacked([absorbed, broken])).toBe(0);
+      expect(attacked([absorbed])).toBe(0);
+    });
+    it("is unchanged for plain hits, and a Substitute's own cost or a move [from] tag is no hit", () => {
+      expect(attacked([dealt, dealt, `|-hitcount|${foe}|2`])).toBe(2);
+      expect(attacked([`|-end|${foe}|Substitute|[from] move: Tidy Up`])).toBe(0);
+    });
+    it("counts a hit a Substitute took as an effect on a target: the move did not fail", () => {
+      const result = (action: string[]): boolean | null => mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|Earthquake|${foe}|[spread] p1b`, ...action, ...END, ...TURN(2)]), "own", "a").last_move_failed;
+      expect(result([`|-immune|p2b: Delta`, absorbed])).toBe(false);
+      expect(result([`|-immune|p2b: Delta`, `|-immune|${foe}`])).toBe(true);
+    });
+  });
+
+  describe("the moves whose Substitute hits count (the engine's smartTarget and multiaccuracy flags)", () => {
+    const foeA = "p2a: Gamma";
+    const foeB = "p2b: Delta";
+    const absorbed = (who: string): string => `|-activate|${who}|move: Substitute|[damage]`;
+    const dealt = (who: string): string => `|-damage|${who}|60/100`;
+    const counts = (move: string, action: string[], who: string): number =>
+      mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|${move}|${foeA}`, ...action, ...END, ...TURN(2)]), "opponent", who === foeA ? "a" : "b").times_attacked;
+
+    it("a smart-target move that hit two Pokemon counts one hit on each, a Substitute's too", () => {
+      const both = (first: string, second: string): string[] => [first, `|-anim|p1a: Alpha|Dragon Darts|${foeB}`, second];
+      expect(counts("Dragon Darts", both(dealt(foeA), absorbed(foeB)), foeA)).toBe(1);
+      expect(counts("Dragon Darts", both(dealt(foeA), absorbed(foeB)), foeB)).toBe(1);
+      expect(counts("Dragon Darts", both(absorbed(foeA), absorbed(foeB)), foeA)).toBe(1);
+      expect(counts("Dragon Darts", both(absorbed(foeA), absorbed(foeB)), foeB)).toBe(1);
+      expect(counts("Dragon Darts", both(absorbed(foeA), `|-end|${foeB}|Substitute`), foeB)).toBe(1);
+    });
+    it("the attackers this turn follow the hits that count: a Substitute's hit of a smart-target move, or of a move that ended at a failed check, names the user", () => {
+      const attackers = (move: string, action: string[], who: string): string[] | null =>
+        mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|${move}|${foeA}`, ...action]), "opponent", who === foeA ? "a" : "b").attackers_this_turn;
+      const both = [absorbed(foeA), `|-anim|p1a: Alpha|Dragon Darts|${foeB}`, absorbed(foeB)];
+      expect(attackers("Dragon Darts", both, foeA)).toEqual(["own:a"]);
+      expect(attackers("Dragon Darts", both, foeB)).toEqual(["own:a"]);
+      expect(attackers("Dragon Darts", [absorbed(foeA), absorbed(foeA)], foeA)).toEqual([]);
+      expect(attackers("Double Hit", [dealt(foeA), absorbed(foeB)], foeB)).toEqual([]);
+      expect(attackers("Population Bomb", [absorbed(foeA), absorbed(foeA), `|-hitcount|${foeA}|2`], foeA)).toEqual(["own:a"]);
+      expect(attackers("Population Bomb", [absorbed(foeA), `|-hitcount|${foeB}|1`], foeA)).toEqual([]);
+    });
+    it("a smart-target move that hit one Pokemon twice counts a Substitute's hits as any move's, and a move not marked counts none", () => {
+      expect(counts("Dragon Darts", [absorbed(foeA), absorbed(foeA)], foeA)).toBe(0);
+      expect(counts("Dragon Darts", [dealt(foeA), absorbed(foeA)], foeA)).toBe(0);
+      expect(counts("Double Hit", [dealt(foeA), absorbed(foeB)], foeA)).toBe(1);
+      expect(counts("Double Hit", [dealt(foeA), absorbed(foeB)], foeB)).toBe(0);
+    });
+    it("a multiaccuracy move that ended at a failed check counts the hits it made, the last one a Substitute's too", () => {
+      const run3 = [absorbed(foeA), absorbed(foeA), absorbed(foeA)];
+      expect(counts("Population Bomb", [...run3, `|-hitcount|${foeA}|3`], foeA)).toBe(3);
+      expect(counts("Population Bomb", [absorbed(foeA), absorbed(foeA), `|-end|${foeA}|Substitute`, `|-hitcount|${foeA}|3`], foeA)).toBe(3);
+    });
+    it("a multiaccuracy move that ran to its last hit counts none when that hit was a Substitute's, and every hit when it dealt damage", () => {
+      const all = Array.from({ length: 10 }, () => absorbed(foeA));
+      expect(counts("Population Bomb", [...all, `|-hitcount|${foeA}|10`], foeA)).toBe(0);
+      expect(counts("Population Bomb", [absorbed(foeA), dealt(foeA), `|-hitcount|${foeA}|2`], foeA)).toBe(2);
+      expect(counts("Double Hit", [absorbed(foeA), absorbed(foeA), absorbed(foeA), `|-hitcount|${foeA}|3`], foeA)).toBe(0);
+    });
+    it("a -hitcount that is not a number or outside the move's own target is refused or left alone", () => {
+      expect(code(() => counts("Population Bomb", [absorbed(foeA), `|-hitcount|${foeA}|many`], foeA))).toBe("malformed_line");
+      expect(counts("Population Bomb", [absorbed(foeA), `|-hitcount|${foeB}|1`], foeA)).toBe(0);
+    });
+  });
+
   it("a faint keeps only the hits of the fatal action, and a revived Pokemon returns with them (the engine resets at the faint, before the move adds its hits)", () => {
     const hits = (n: number): string[] => Array.from({ length: n }, () => "|-damage|p2a: Gamma|50/100");
     const faint = (...fatal: string[]): string[] => [...HEAD, ...TURN(1), ...hit(), ...END, ...TURN(2), "|move|p1a: Alpha|Double Hit|p2a: Gamma", ...fatal, "|faint|p2a: Gamma"];
@@ -367,6 +461,24 @@ describe("the last move's result", () => {
   });
 });
 
+describe("a blocking ability's cant", () => {
+  const blocked = [...HEAD, ...TURN(1), "|move|p2a: Gamma|Self-Destruct||[still]", "|cant|p1b: Beta|ability: Damp|Self-Destruct|[of] p2a: Gamma", ...END, ...TURN(2)];
+
+  it("is the failure of the Pokemon whose move it stopped, not an action of the holder", () => {
+    const facts = run(blocked);
+    expect(mon(facts, "own", "b").move_actions).toBe(0);
+    expect(mon(facts, "own", "b").last_move_failed).toBe(false);
+    expect(mon(facts, "opponent", "a").move_actions).toBe(1);
+    expect(mon(facts, "opponent", "a").last_move_failed).toBe(true);
+  });
+
+  it("leaves a cant that names the Pokemon itself as it was", () => {
+    const facts = run([...HEAD, ...TURN(1), "|cant|p1b: Beta|par", ...END, ...TURN(2)]);
+    expect(mon(facts, "own", "b").move_actions).toBe(1);
+    expect(mon(facts, "own", "b").last_move_failed).toBe(true);
+  });
+});
+
 describe("stat changes this turn", () => {
   it("flags a boost and an unboost, resets at a turn but not at turn 1, and at a switch", () => {
     const facts = run([...HEAD, "|-unboost|p1a: Alpha|atk|1", ...TURN(1), "|-boost|p1b: Beta|spe|1"]);
@@ -377,6 +489,18 @@ describe("stat changes this turn", () => {
     const out = run([...HEAD, "|-unboost|p1a: Alpha|atk|1", "|switch|p1a: Alpha|Alpha, L50|100/100"]);
     expect(mon(out, "own", "a").stats_lowered_this_turn).toBe(false);
     expect(run([...HEAD, "|-boost|p2: Nobody|atk|1"]).turn).toBe(0);
+  });
+
+  it("a change of 0 (a stat at its limit) sets neither flag", () => {
+    const facts = run([...HEAD, ...TURN(1), "|-boost|p1a: Alpha|evasion|0", "|-unboost|p1b: Beta|def|0"]);
+    expect(mon(facts, "own", "a").stats_raised_this_turn).toBe(false);
+    expect(mon(facts, "own", "b").stats_lowered_this_turn).toBe(false);
+    const both = run([...HEAD, ...TURN(1), "|-boost|p1a: Alpha|atk|1", "|-boost|p1a: Alpha|def|0"]);
+    expect(mon(both, "own", "a").stats_raised_this_turn).toBe(true);
+    // a set boost (Belly Drum, Anger Point) is a raise
+    const set = run([...HEAD, ...TURN(1), "|-setboost|p1a: Alpha|atk|6|[from] move: Belly Drum"]);
+    expect(mon(set, "own", "a").stats_raised_this_turn).toBe(true);
+    expect(mon(set, "own", "a").stats_lowered_this_turn).toBe(false);
   });
 });
 
@@ -389,6 +513,7 @@ describe("berries and the last item", () => {
     expect(roster(["|-enditem|p1a: Alpha|White Herb"])).toEqual({ ate_berry: false, last_item: "whiteherb" });
     expect(roster(["|-enditem|p1a: Alpha|Normal Gem|[from] gem"])).toEqual({ ate_berry: false, last_item: "normalgem" });
     expect(roster(["|-enditem|p1a: Alpha|Air Balloon"])).toEqual({ ate_berry: false, last_item: null });
+    expect(roster(["|move|p1a: Alpha|Fling|p2a: Gamma", "|-enditem|p1a: Alpha|Air Balloon|[from] move: Fling"])).toEqual({ ate_berry: false, last_item: "airballoon" });
   });
 
   it("a theft or a removal sets neither, a stolen berry is eaten by the thief, a thrown item is the thrower's last item", () => {
@@ -401,6 +526,20 @@ describe("berries and the last item", () => {
     expect(roster(["|move|p1a: Alpha|Fling|p2a: Gamma", "|-enditem|p1a: Alpha|Leppa Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
     expect(roster(["|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
     expect(roster(["|move|p1a: Alpha|Fling|p2: Fainted", "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
+  });
+
+  it("a berry thrown at a Substitute or at a target that is missed is not eaten, whichever line comes first", () => {
+    const fling = "|move|p1a: Alpha|Fling|p2a: Gamma";
+    const berry = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling";
+    const absorbed = "|-activate|p2a: Gamma|move: Substitute|[damage]";
+    const protectedBy = "|-activate|p2a: Gamma|move: Protect";
+    for (const lines of [[fling, absorbed, berry], [fling, berry, absorbed], [fling, protectedBy, berry], [fling, berry, protectedBy], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, berry, "|-immune|p2a: Gamma"]]) {
+      expect(roster(lines, "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
+      expect(roster(lines)).toEqual({ ate_berry: false, last_item: "oranberry" });
+    }
+    // a Pokemon that had eaten one before keeps that, and the next throw that lands is eaten
+    expect(roster([`|-enditem|p2a: Gamma|Oran Berry|[eat]`, fling, absorbed, berry], "opponent", "Gamma")?.ate_berry).toBe(true);
+    expect(roster([fling, berry, "|", "|move|p1b: Beta|Tackle|p2a: Gamma", "|-miss|p1b: Beta|p2a: Gamma"], "opponent", "Gamma")?.ate_berry).toBe(true);
   });
 
   it("Recycle and Harvest give the item back (the last item is cleared); Pickup takes an unnamed Pokemon's", () => {
@@ -463,6 +602,16 @@ describe("faints, the field's last move, pending slots and volatiles", () => {
     expect(run([...HEAD, ...TURN(1), "|move|p1a: Alpha|Tackle|p2a: Gamma", "|move|p2a: Gamma|Growl|p1a: Alpha|[from] move: Metronome"]).field_last_move).toBe("growl");
   });
 
+  it("a slot move that another move called (Wish through Sleep Talk) opens its slot unless a fail follows", () => {
+    const called = [...HEAD, ...TURN(1), "|cant|p1a: Alpha|slp", "|move|p1a: Alpha|Sleep Talk|p1a: Alpha", "|move|p1a: Alpha|Wish|p1a: Alpha|[from] move: Sleep Talk"];
+    expect(run([...called, ...END, ...TURN(2)]).own.pending_slot).toEqual({ a: { wish: { started_turn: 1, after_residual: false, remaining: 1 } } });
+    expect(run([...called, "|-fail|p1a: Alpha", ...END, ...TURN(2)]).own.pending_slot).toEqual({});
+    // a called move that creates no slot opens none, and a Future Sight called by Metronome lands on its target's slot
+    expect(run([...HEAD, ...TURN(1), "|move|p1a: Alpha|Metronome|p1a: Alpha", "|move|p1a: Alpha|Tackle|p2a: Gamma|[from] move: Metronome", ...END, ...TURN(2)]).own.pending_slot).toEqual({});
+    const future = [...HEAD, ...TURN(1), "|move|p1a: Alpha|Metronome|p1a: Alpha", "|move|p1a: Alpha|Future Sight|p2a: Gamma|[from] move: Metronome", "|-start|p1a: Alpha|move: Future Sight", ...END, ...TURN(2), ...END, ...TURN(3)];
+    expect(run(future).opponent.pending_slot.a?.futuremove?.remaining).toBe(1);
+  });
+
   it("a Wish lasts two turn residuals from its start and a Future Sight three; a failure cancels it; a landing is a hit of its user", () => {
     const wish = [...HEAD, ...TURN(1), "|move|p1a: Alpha|Wish|p1a: Alpha", ...END];
     expect(run([...wish, ...TURN(2)]).own.pending_slot).toEqual({ a: { wish: { started_turn: 1, after_residual: false, remaining: 1 } } });
@@ -492,13 +641,66 @@ describe("faints, the field's last move, pending slots and volatiles", () => {
     expect(early.own.pending_slot.a?.wish).toEqual({ started_turn: 0, after_residual: true, remaining: 2 });
   });
 
+  it("forgets the volatiles a field condition's start takes off every Pokemon on the field (Gravity ends Magnet Rise), and no others", () => {
+    const lines = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|Magnet Rise", "|-start|p2a: Gamma|Telekinesis", "|-start|p2b: Delta|move: Taunt", "|-start|p1b: Beta|Magnet Rise"];
+    const before = run(lines);
+    expect(Object.keys(mon(before, "own", "a").volatile_started)).toEqual(["magnetrise"]);
+    const after = run([...lines, "|-fieldstart|move: Gravity", "|-activate|p1a: Alpha|move: Gravity"]);
+    expect(mon(after, "own", "a").volatile_started).toEqual({});
+    expect(mon(after, "own", "b").volatile_started).toEqual({});
+    expect(mon(after, "opponent", "a").volatile_started).toEqual({});
+    expect(Object.keys(mon(after, "opponent", "b").volatile_started)).toEqual(["taunt"]);
+    // another field condition removes nothing
+    expect(Object.keys(mon(run([...lines, "|-fieldstart|move: Trick Room"]), "own", "a").volatile_started)).toEqual(["magnetrise"]);
+  });
+
   it("dates volatiles from their start line and forgets them at the end", () => {
     const facts = run([...HEAD, ...TURN(1), "|-start|p1a: Alpha|move: Taunt", ...END, ...TURN(2), "|-start|p1a: Alpha|confusion", "|-end|p1a: Alpha|confusion", "|-start|p1b: Beta|typechange|Fire"]);
     expect(mon(facts, "own", "a").volatile_started).toEqual({ taunt: { started_turn: 1, after_residual: false } });
-    expect(mon(facts, "own", "b").volatile_started.typechange).toEqual({ started_turn: 2, after_residual: false });
+    // the type message is protocol text, no volatile of the engine
+    expect(mon(facts, "own", "b").volatile_started).toEqual({});
     expect(code(() => run([...HEAD, "|-start|p1a: Alpha|"]))).toBe("malformed_line");
     expect(run([...HEAD, "|-start|p1c: Nobody|confusion", "|-end|p1c: Nobody|confusion"]).turn).toBe(0);
     expect(mon(run([...HEAD, "|-start|p1a: Alpha|move: Taunt", "|-start|p1a: Alpha|move: Taunt"]), "own", "a").volatile_started.taunt?.after_residual).toBe(true);
+  });
+
+  it("ends every numbered or stat-suffixed form of a volatile at its end line", () => {
+    const stock = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|stockpile1", ...END, ...TURN(2), "|-start|p1a: Alpha|stockpile2", "|-start|p1a: Alpha|perish3", "|-start|p1b: Beta|stockpile1"];
+    expect(Object.keys(mon(run(stock), "own", "a").volatile_started)).toEqual(["perish", "stockpile"]);
+    const ended = run([...stock, "|-end|p1a: Alpha|Stockpile"]);
+    expect(Object.keys(mon(ended, "own", "a").volatile_started)).toEqual(["perish"]);
+    expect(Object.keys(mon(ended, "own", "b").volatile_started)).toEqual(["stockpile"]);
+    const stat = run([...HEAD, "|-start|p1a: Alpha|protosynthesisatk", "|-end|p1a: Alpha|Protosynthesis"]);
+    expect(mon(stat, "own", "a").volatile_started).toEqual({});
+  });
+
+  it("keeps a numbered volatile under one name, with its first start", () => {
+    const facts = run([...HEAD, ...TURN(1), "|-start|p1a: Alpha|perish3", ...END, ...TURN(2), "|-start|p1a: Alpha|perish2", "|-start|p1a: Alpha|perish1", "|-start|p1a: Alpha|perish0"]);
+    expect(mon(facts, "own", "a").volatile_started).toEqual({ perish: { started_turn: 1, after_residual: false } });
+  });
+
+  it("keeps out what the engine does not call a volatile: the type messages, an ability's count and a slot condition's start", () => {
+    const lines = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|typechange|Fire", "|-start|p1a: Alpha|typeadd|Ghost", "|-start|p1a: Alpha|fallen3|[silent]", "|move|p1b: Beta|Future Sight|p2a: Gamma", "|-start|p1b: Beta|move: Future Sight", "|-start|p1b: Beta|move: Taunt", ...END];
+    expect(mon(run(lines), "own", "a").volatile_started).toEqual({});
+    expect(Object.keys(mon(run(lines), "own", "b").volatile_started)).toEqual(["taunt"]);
+    // the target's slot condition ends with its own line, which names the target
+    expect(Object.keys(mon(run([...lines, ...TURN(2), ...END, ...TURN(3), "|-end|p2a: Gamma|move: Future Sight"]), "own", "b").volatile_started)).toEqual(["taunt"]);
+  });
+
+  it("a move that removes volatiles takes them off its user unless it has just copied them", () => {
+    const held = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|move: Focus Energy", "|-start|p1a: Alpha|move: Dragon Cheer", ...END, ...TURN(2)];
+    // copying nothing: both are gone, with no line of their own
+    const none = run([...held, "|move|p1a: Alpha|Psych Up|p2a: Gamma", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"]);
+    expect(mon(none, "own", "a").volatile_started).toEqual({});
+    // copying one of them back: that one stays (the silent start comes before the copy line)
+    const copied = run([...held, "|move|p1a: Alpha|Psych Up|p2a: Gamma", "|-start|p1a: Alpha|move: Focus Energy|[silent]", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"]);
+    expect(Object.keys(mon(copied, "own", "a").volatile_started)).toEqual(["focusenergy"]);
+    // another volatile is not the move's to remove, and the same line from a move that is not listed removes nothing
+    const other = run([...held, "|-start|p1a: Alpha|move: Taunt", "|move|p1a: Alpha|Psych Up|p2a: Gamma", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"]);
+    expect(Object.keys(mon(other, "own", "a").volatile_started)).toEqual(["taunt"]);
+    const unlisted = run([...held, "|move|p1a: Alpha|Skill Swap|p2a: Gamma", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Skill Swap"]);
+    expect(Object.keys(mon(unlisted, "own", "a").volatile_started)).toEqual(["dragoncheer", "focusenergy"]);
+    expect(run([...held, "|-copyboost|p1a: Alpha|p2a: Gamma"]).turn).toBe(2);
   });
 });
 

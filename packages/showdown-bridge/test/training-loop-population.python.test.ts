@@ -8,15 +8,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { checkLadderRecord, type LadderRecord, readLadderRecord } from "../src/ladder-record.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
+import { engineDataPath } from "../src/engine-data.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 const GENERATIONS = 3;
 const LABELS = ["m0", "m1"] as const;
 

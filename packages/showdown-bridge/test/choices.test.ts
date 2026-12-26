@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,7 +27,7 @@ type Edit = (request: { [key: string]: any }) => void;
 function enumerate(file: string, edit: Edit = () => {}): Candidate[] {
   const decoded = decodeRequest(JSON.stringify(golden(file)));
   edit(decoded.request);
-  return enumerateCandidates(decoded).candidates;
+  return enumerateCandidates(withoutTurnChoice(decoded)).candidates;
 }
 
 const choices = (candidates: Candidate[]): string[] => candidates.map((c) => c.choice);
@@ -422,7 +423,7 @@ describe("wait", () => {
     const request = golden("turn.request.json");
     delete request.active;
     request.wait = true;
-    expect(enumerateCandidates(decodeRequest(JSON.stringify(request))).candidates).toEqual([]);
+    expect(enumerateCandidates(withoutTurnChoice(decodeRequest(JSON.stringify(request)))).candidates).toEqual([]);
   });
 });
 

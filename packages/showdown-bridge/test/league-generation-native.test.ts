@@ -5,11 +5,13 @@ import { activeFormatSample } from "../src/active-sample.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { GOLDEN_FORMAT, firstLegal } from "../src/golden.ts";
-import { type Engine, loadEngine, type NativeGameRecord, type NativeSkip, type PolicyClient } from "../src/index.ts";
-import { type GamePlan, type GenerationOptions, planGeneration, playEntries, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
+import { type Engine, loadEngine, type NativeGameRecord, type NativeSkip, type PolicyClient, skipCap } from "../src/index.ts";
+import { type GamePlan, type GenerationOptions, planGeneration, playEntries, playGeneration, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
+import { buildLeagueRunRecord } from "../src/league-run-record.ts";
+import { EncoderCapacityError, PolicyProtocolError } from "../src/policy-protocol.ts";
 import { runBattle } from "../src/runner.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
@@ -121,11 +123,10 @@ describe("the native play seam", () => {
     expect(existsSync(join(dir, "dead", "episodes"))).toBe(false);
   }, 300_000);
 
-  it("refuses sheets and labels with the seam (candidate features are played: test/native-features.test.ts)", async () => {
+  it("refuses search labels with the seam (candidate features are played: test/native-features.test.ts; opponent sheets: the team-dataset package)", async () => {
     const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
     const base = { routed_policy_id: ROUTED, native };
-    await expect(playEntries(opts("s", { ...base, sheet: {} as never }))).rejects.toThrow(/sheets or labels/);
-    await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/sheets or labels/);
+    await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/search labels/);
   });
 
   it("plays a sheet_regimes generation's games natively, each under its own format's manifest", async () => {
@@ -192,10 +193,10 @@ describe("the native play seam", () => {
 
 describe("a native game the backend skipped for a reader capacity refusal", () => {
   /** The backend plays every routed game but the ones named, which it says it skipped. */
-  const skipping = (skip: ReadonlySet<number>) =>
+  const skipping = (skip: ReadonlySet<number>, cause: NativeSkip["skipped"] = "reader_capacity") =>
     async function* (entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord | NativeSkip> {
       for (const entry of entries) {
-        if (skip.has(entry.game)) yield { plan_index: entry.game, skipped: "reader_capacity" };
+        if (skip.has(entry.game)) yield { plan_index: entry.game, skipped: cause };
         else yield* nativePlay([entry]);
       }
     };
@@ -214,6 +215,11 @@ describe("a native game the backend skipped for a reader capacity refusal", () =
     expect(played.filter((e) => e.game !== target)).toEqual(whole.filter((e) => e.game !== target));
     const files = readdirSync(join(dir, "skipped", "episodes")).filter((n) => n.endsWith(".json")).map((n) => n.replace(".json", "")).sort();
     expect(files).toEqual(stored(played));
+    expect(skipped?.row).not.toHaveProperty("skip_cause");
+    // the same game skipped because the engine refused a listed choice: its row says so, and nothing else changes
+    const refused = await playEntries(opts("refused", { routed_policy_id: ROUTED, native: { ...route, play: skipping(new Set([target]), "refused_choice") } }));
+    expect(refused.find((e) => e.game === target)?.row).toEqual({ ...skipped?.row, skip_cause: "refused_choice" });
+    expect(refused.filter((e) => e.game !== target)).toEqual(whole.filter((e) => e.game !== target));
   }, 300_000);
 
   it("is held to the cap: one game in a hundred, at least one; a second skip in a small generation fails it and leaves no Episode", async () => {
@@ -222,6 +228,31 @@ describe("a native game the backend skipped for a reader capacity refusal", () =
     const two = new Set([(plan[0] as GamePlan).game, (plan[1] as GamePlan).game]);
     await expect(playEntries(opts("over-cap", { routed_policy_id: ROUTED, native: { route: () => all, play: skipping(two), writers: 2 } }))).rejects.toThrow(/more games than the attempt's cap/);
     expect(existsSync(join(dir, "over-cap", "episodes"))).toBe(false);
+  }, 300_000);
+
+  it("is held to the cap of the whole generation when this process plays a part of it", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const all = new Set(plan.map((e) => e.game));
+    const two = new Set([(plan[0] as GamePlan).game, (plan[1] as GamePlan).game]);
+    const native = { route: () => all, play: skipping(two), writers: 2 };
+    const played = await playEntries(opts("whole-cap", { routed_policy_id: ROUTED, native, skips_of: { planned: 200, native: 101 } }));
+    expect(played.filter((e) => e.row.outcome === "skipped")).toHaveLength(2);
+    await expect(playEntries(opts("native-cap", { routed_policy_id: ROUTED, native, skips_of: { planned: 200, native: 100 } }))).rejects.toThrow(/more games than the attempt's cap/);
+    await expect(playEntries(opts("planned-cap", { routed_policy_id: ROUTED, native, skips_of: { planned: 100, native: 101 } }))).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
+  }, 300_000);
+
+  it("of a damage-aware game still counts as a game of that baseline, so the run record stays whole", async () => {
+    const raw = sample("tiny") as { generation: Record<string, unknown> };
+    const withDamage = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, baseline_games: [{ actor: "damage-aware", policy_id: "damage-aware@v3", games: 2 }] } });
+    const plan = planGeneration(withDamage, 1, poolShape(pool));
+    const target = (plan.find((e) => e.opponent !== "self") as GamePlan).game;
+    const zeros = { decisions: 0, preview_decisions: 0, scored_decisions: 0, queries: 0, probe_runs: 0, unsupported_queries: 0, reader_fallbacks: 0, assumed_set_fallbacks: 0, epsilon_plays: 0, probe_refusals: 0 };
+    const native = { route: () => new Set(plan.map((e) => e.game)), play: skipping(new Set([target])), writers: 2, seat_counts: (game: number) => (game === target ? undefined : zeros) };
+    const played = await playEntries({ ...opts("skipped-da", { routed_policy_id: ROUTED, native }), config: withDamage });
+    expect(played.find((e) => e.game === target)).toMatchObject({ row: { outcome: "skipped" }, baseline: { policy_id: "damage-aware@v3", counts: zeros } });
+    const record = await buildLeagueRunRecord({ config: withDamage, generation: 1, pair_policy_id: POLICY, plan, games: played.map((e) => e.row), baseline_reports: played.flatMap((e) => (e.baseline === undefined ? [] : [e.baseline])) });
+    expect(record.baselines?.[0]?.games).toBe(2);
+    expect(record.reader_capacity_skips).toBe(1);
   }, 300_000);
 
   it("is neither played twice nor also given a record", async () => {
@@ -270,5 +301,67 @@ describe("a native game against the damage-aware seat", () => {
     await expect(playEntries(dOpts("da-bad", { native: { route: everything, play: nativePlay, writers: 2, seat_counts: () => short } }))).rejects.toThrow(/whole number for decisions/);
     const plain = await playEntries(dOpts("da-plain", { native: { route: everything, play: nativePlay, writers: 2 } }));
     expect(plain.every((e) => e.baseline === undefined)).toBe(true);
+  }, 300_000);
+});
+
+describe("a game on Showdown the encoder has no place for", () => {
+  /** A worker that refuses every query of the first `most` battle names that ask it (each seat of a game has its own). */
+  const refusing = (most: number, error: Error): ReturnType<typeof client> => {
+    const inner = client();
+    const refused = new Set<string>();
+    return {
+      ...inner,
+      ask(battle, query) {
+        if (refused.has(battle) || refused.size < most) {
+          refused.add(battle);
+          return Promise.reject(error);
+        }
+        return inner.ask(battle, query);
+      },
+    };
+  };
+  const full = new EncoderCapacityError("the worker refused the query: EncodingError: a Pokemon shows 9 moves, more than max_moves");
+
+  it.each([false, true])("is skipped alone and named in the log, and the others are as in a run without it (batch seam %s)", async (batch_seam) => {
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((text) => (written.push(String(text)), true));
+    let played: Awaited<ReturnType<typeof playEntries>>;
+    try {
+      played = await playEntries(opts(`full-${batch_seam}`, { batch_seam, client: refusing(1, full) }));
+    } finally {
+      spy.mockRestore();
+    }
+    const whole = await playEntries(opts(`whole-${batch_seam}`, { batch_seam }));
+    const skipped = played.filter((e) => e.row.outcome === "skipped");
+    expect(skipped).toHaveLength(1);
+    const { game } = skipped[0] as (typeof skipped)[number];
+    expect(skipped[0]).toMatchObject({ row: { game, winner: null, turns: 0 }, episodes: [], stored: [] });
+    expect(played.filter((e) => e.game !== game)).toEqual(whole.filter((e) => e.game !== game));
+    expect(written.filter((line) => line.includes(`game ${game} `) && line.includes("skipped: reader_capacity: ") && line.includes("shows 9 moves"))).toHaveLength(1);
+  }, 300_000);
+
+  it("shares the cap with the native games: one on each engine is one too many in a small generation", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const first = (plan[0] as GamePlan).game;
+    async function* skip(): AsyncGenerator<NativeSkip> {
+      yield await Promise.resolve({ plan_index: first, skipped: "reader_capacity" as const });
+    }
+    const native = { route: () => new Set([first]), play: skip, writers: 1 };
+    await expect(playEntries(opts("both-engines", { routed_policy_id: ROUTED, client: refusing(1, full), native }))).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
+    expect(existsSync(join(dir, "both-engines", "episodes"))).toBe(false);
+    await expect(playEntries(opts("two-on-showdown", { client: refusing(4, full) }))).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
+  }, 300_000);
+
+  it("is counted over the whole generation where the shares are joined, however many processes played them", async () => {
+    expect([skipCap(768), skipCap(2304)]).toEqual([8, 24]);
+    const share = (index: number): GenerationOptions => ({ ...opts(`share-${index}`, { client: refusing(1, full) }), shard: { index, of: 2 } });
+    const other = await playEntries(share(1), { index: 1, of: 2 });
+    const mine = await playEntries(share(0), { index: 0, of: 2 });
+    for (const entries of [mine, other]) expect(entries.filter((e) => e.row.outcome === "skipped")).toHaveLength(1); // each is within its own cap
+    await expect(playGeneration({ ...share(0), others: Promise.resolve(other) })).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
+  }, 300_000);
+
+  it("is the only refusal that is: any other harness fault still ends the generation", async () => {
+    await expect(playEntries(opts("broken", { client: refusing(1, new PolicyProtocolError("the worker refused the query: EncodingError: x")) }))).rejects.toThrow(/policy_protocol/);
   }, 300_000);
 });

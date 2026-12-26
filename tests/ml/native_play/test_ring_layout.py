@@ -11,24 +11,33 @@ from pathlib import Path
 import pytest
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.native_play import ring_layout as rl
-from areneon_ml.native_play.arena import TENSORS, expected_strides
+from areneon_ml.native_play.arena import FEATURE_TENSOR, TENSORS, expected_strides
 
 from tests.ml.model.support import TINY_ENCODER, game
 
 REPO = Path(__file__).resolve().parents[3]
 GOLDEN = REPO / "fixtures" / "native-loop" / "ring-v1-tiny"
+GOLDEN_FEATURES = GOLDEN.with_name("ring-v2-tiny")
+GOLDENS = [(GOLDEN, rl.GOLDEN_PARAMS), (GOLDEN_FEATURES, rl.GOLDEN_FEATURE_PARAMS)]
 
 
-def test_golden_image_is_the_checked_in_fixture() -> None:
-    text = GOLDEN.with_suffix(".hex").read_text()
-    assert text == rl.golden_hex()
-    assert bytes.fromhex(text) == bytes(rl.golden_image())
-    expected = json.loads(GOLDEN.with_suffix(".json").read_text())
-    assert expected == json.loads(json.dumps(rl.golden_description()))
+@pytest.mark.parametrize(("stem", "params"), GOLDENS)
+def test_golden_image_is_the_checked_in_fixture(stem: Path, params: rl.RingParams) -> None:
+    text = stem.with_suffix(".hex").read_text()
+    assert text == rl.golden_hex(params)
+    assert bytes.fromhex(text) == bytes(rl.golden_image(params))
+    expected = json.loads(stem.with_suffix(".json").read_text())
+    assert expected == json.loads(json.dumps(rl.golden_description(params)))
 
 
-def test_golden_parses_and_matches_expectation() -> None:
-    assert rl.parse_ring(rl.golden_image(), rl.GOLDEN_PARAMS) == rl.GOLDEN_PARAMS
+@pytest.mark.parametrize(("stem", "params"), GOLDENS)
+def test_golden_parses_and_matches_expectation(stem: Path, params: rl.RingParams) -> None:
+    image = bytes.fromhex(stem.with_suffix(".hex").read_text())
+    assert rl.parse_ring(image, params) == params
+    others = [other for _, other in GOLDENS if other != params]
+    for other in others:
+        with pytest.raises(rl.RingFormatError):
+            rl.parse_ring(image, other)
 
 
 def test_sections_are_aligned_and_disjoint() -> None:
@@ -145,6 +154,10 @@ def test_params_refuse_nonsense(bad: dict[str, object]) -> None:
 def test_main_writes_the_files(tmp_path: Path) -> None:
     assert rl.main([str(tmp_path / "ring")]) == 0
     assert bytes.fromhex((tmp_path / "ring.hex").read_text()) == bytes(rl.golden_image())
+    assert rl.main(["--features", str(tmp_path / "two")]) == 0
+    for kind in (".hex", ".json"):
+        committed = GOLDEN_FEATURES.with_suffix(kind).read_text()
+        assert (tmp_path / "two").with_suffix(kind).read_text() == committed
     with pytest.raises(SystemExit):
         rl.main([])
 
@@ -155,12 +168,13 @@ def test_main_writes_the_files(tmp_path: Path) -> None:
 def test_ring_carries_only_arena_and_protocol_fields() -> None:
     names = rl.ring_fields()
     rl.check_allowlist(names)
-    assert {n for n, _, _ in TENSORS} <= set(names)
-    assert set(names) - {n for n, _, _ in TENSORS} == rl.STRUCTURE_FIELDS | {"probabilities"}
+    buffers = {n for n, _, _ in (*TENSORS, FEATURE_TENSOR)}
+    assert buffers <= set(names)
+    assert set(names) - buffers == rl.STRUCTURE_FIELDS | {"probabilities"}
     assert len(names) == len(set(names))
 
 
-@pytest.mark.parametrize("fake", ["opponent_team", "seed", "log", "foe_cat", "cand_num"])
+@pytest.mark.parametrize("fake", ["opponent_team", "seed", "log", "foe_cat", "thr_num"])
 def test_allowlist_negative_control(fake: str) -> None:
     with pytest.raises(rl.RingFormatError, match="allowlist"):
         rl.check_allowlist([*rl.ring_fields(), fake])
@@ -178,7 +192,7 @@ def test_ring_tensors_match_the_rust_source() -> None:
         r'(int|float)\(\s*"(\w+)",\s*&self\.\w+,\s*([^,]+?),\s*Per::(Row|Candidate)', body
     )
     dtype = {"int": "int64", "float": "float32"}
-    assert [(n, dtype[d], p.lower()) for d, n, _, p in found] == list(TENSORS)
+    assert [(n, dtype[d], p.lower()) for d, n, _, p in found] == [*TENSORS, FEATURE_TENSOR]
     expected = {
         "mon_cat": "MAX_ROWS * l.mon_cat",
         "mon_num": "MAX_ROWS * l.mon_num",
@@ -188,6 +202,7 @@ def test_ring_tensors_match_the_rust_source() -> None:
         "cand_tok": "SLOTS * l.cand_tok",
         "team_tok": "self.picks",
         "pending": "1",
+        "cand_num": "SLOTS * l.cand_num",
     }
     assert {n: e for _, n, e, _ in found} == expected
     assert re.search(
@@ -215,6 +230,27 @@ def test_params_for_a_layout_use_the_arena_strides() -> None:
     for bad in ("enc1:ab", "x1:" + "ab" * 32, "encx:" + "ab" * 32):
         with pytest.raises(rl.RingFormatError):
             rl.RingParams.for_layout(encoder.layout, bad, 2, ((16, 4),), 12, 4)
+
+
+def test_a_feature_set_makes_a_ring_of_the_second_format() -> None:
+    layout = replace(Encoder(game(), TINY_ENCODER).layout, cand_num=("mean", "max"))
+    version = "enc1:" + "ab" * 32
+    two = rl.RingParams.for_layout(layout, version, 2, ((16, 4),), 12, 4)
+    one = replace(two, strides=two.strides[:-1])
+    assert (one.format, two.format) == (1, 2)
+    assert two.strides[-1] == 2 * 2
+    image = two.image()
+    assert rl.parse_ring(image, two) == two
+    assert rl.parse_ring(one.image(), one) == one
+    # The earlier buffers stand where a ring/1 has them; the numbers come before the probabilities.
+    (a, b) = (one.sections()[0], two.sections()[0])
+    assert a.tensor_blocks(one.strides) == b.tensor_blocks(two.strides)[:-1]
+    assert b.tensor_blocks(two.strides)[-1][0] == a.probs_offset
+    assert b.probs_offset == a.probs_offset + rl.align(4 * 16 * 4 * 4)
+    with pytest.raises(rl.RingFormatError):
+        rl.parse_ring(image, one)
+    with pytest.raises(rl.RingFormatError):
+        replace(one, strides=one.strides[:-1])
 
 
 def _spec() -> str:

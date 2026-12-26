@@ -27,10 +27,21 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from areneon_ml.device import GPU_DEVICE
 from areneon_ml.loop import memory_guard as guard
-from areneon_ml.loop.native_run import NativeRequest
+from areneon_ml.loop.native_run import SUMMARY_DIR, NativeRequest
+from areneon_ml.loop.native_service import (
+    PlayFiles,
+    native_environment,
+    native_flags,
+    service_command,
+    sheet_flags,
+)
 
 if TYPE_CHECKING:  # play_session imports this module; it is imported where it is used
     from areneon_ml.loop.play_session import PlaySession, SessionGeneration
+
+
+#: The sheet belief of the run's inference service, in the run's ``native/``.
+SHEET_CONFIG = "sheet-config.json"
 
 
 class PlayError(RuntimeError):
@@ -104,7 +115,7 @@ class SessionSlot:
 
     def __init__(self) -> None:
         self.session: PlaySession | None = None
-        self.shape: tuple[bool, bool, int | None] | None = None
+        self.shape: tuple[bool, tuple[str, ...]] | None = None
 
 
 def _session_request(request: PlayRequest) -> SessionGeneration:
@@ -156,6 +167,9 @@ class NodePlayer:
     #: Refuse a play phase whose game processes do not fit the memory available (#1394).
     #: Operational; ``--no-memory-guard`` turns it off.
     memory_guard: bool = True
+    #: What the driver's early load workers may take beside a native play, for the memory guard.
+    early_load_workers: int = 0
+    early_load_mb: int = 0
     #: Where the guard reads the memory available; a test points it at a fake file.
     meminfo: Path = guard.MEMINFO
     #: Ask the play script to time its phases, its processes and its workers (ADR-028 section 1,
@@ -212,6 +226,7 @@ class NodePlayer:
         *args: str,
         heap_mb: int | None = None,
         timeout_s: float | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> str:
         cap = () if heap_mb is None else (f"--max-old-space-size={heap_mb}",)
         command = [self.node, *cap, str(self.repo / script), *args]
@@ -223,6 +238,7 @@ class NodePlayer:
                 stderr=subprocess.PIPE,
                 text=True,
                 stdin=subprocess.DEVNULL,
+                env=env,
             )
         except OSError as exc:
             raise PlayError(f"cannot start {self.node}: {exc}") from exc
@@ -246,7 +262,22 @@ class NodePlayer:
             raise PlayError(f"{script} failed (exit {child.returncode}): {stderr[-_STDERR_TAIL:]}")
         return stdout
 
-    def _guard(self, members: int) -> None:
+    def _native_starts(self, native: NativeRequest) -> guard.NativePlay:
+        """What this generation's play starts: a session that is up has its service and its sheet
+        threads already, and the audit's processes are new ones in every generation."""
+        up = self.slot.session is not None
+        return guard.NativePlay(
+            None if up else native.workers,
+            native.writers if native.sheet and not up else 0,
+            native.writers if native.wave else 0,
+            self.early_load_workers,
+            self.early_load_mb,
+            native.units,
+            0 if native.units == 1 else self.policy_workers,
+            up,
+        )
+
+    def _guard(self, members: int, native: NativeRequest | None = None) -> None:
         if not self.memory_guard:
             return
         try:
@@ -257,6 +288,7 @@ class NodePlayer:
                 metrics_dir=self.run_dir / "metrics",
                 meminfo=self.meminfo,
                 gpu_workers=self._cuda_workers(),
+                native=None if native is None else self._native_starts(native),
             )
         except guard.MemoryGuardError as exc:
             raise PlayError(str(exc)) from None
@@ -285,8 +317,23 @@ class NodePlayer:
             raise PlayError("format-manifest.ts did not print an object")
         return found
 
+    def revocation(self, state_path: Path, result: Path, at: int) -> dict[str, Any]:
+        """What a difference in the check with the run's own model revokes and taints: an aborted
+        generation's summary (``packages/team-dataset/src/own-model-check.ts``)."""
+        found = json.loads(
+            self._run(
+                "packages/team-dataset/scripts/own-model-check.ts",
+                *("--state", str(state_path)),
+                *("--result", str(result)),
+                *("--at", str(at)),
+            )
+        )
+        if not isinstance(found, dict) or found.get("aborted") is not True:
+            raise PlayError("own-model-check.ts did not print a revocation")
+        return found
+
     def play(self, request: PlayRequest) -> None:
-        self._guard(1)
+        self._guard(1, request.native)
         self.resource_usage.clear()
         self.last_profile.clear()
         self.last_divergence.clear()
@@ -338,25 +385,58 @@ class NodePlayer:
                     *("--native-state", str(request.native.state_path)),
                     *("--native-summary", str(request.native.summary_path)),
                     *("--routed-policy-id", request.native.routed_policy_id),
-                    *(("--native-wave",) if request.native.wave else ()),
-                    *(
-                        ("--native-routed", str(request.native.routed))
-                        if request.native.wave and request.native.routed is not None
-                        else ()
-                    ),
                 )
             ),
-            # Absent at one worker, so the default command line is the one it always was.
-            *(("--policy-workers", str(self.policy_workers)) if self.policy_workers != 1 else ()),
-            *(("--game-processes", str(self.game_processes)) if self.game_processes != 1 else ()),
+            *self._counts(request.native),
+            *native_flags(request.native),
             *(("--profile",) if self.profile else ()),
             *(("--batch-seam",) if self.batch_seam else ()),
             *self._starts(),
             *gpu,
             heap_mb=self.node_heap_mb,
             timeout_s=self.generation_timeout_s,
+            env=self._environment(request.native),
         )
         self._note(out)
+
+    def _counts(self, native: NativeRequest | None) -> tuple[str, ...]:
+        """The process counts. Absent at one, so the default command line is the one it always
+        was; a run on the inference service names both, as the window's launcher does."""
+        named = native is not None and native.workers is not None
+        return (
+            *(
+                ("--policy-workers", str(self.policy_workers))
+                if named or self.policy_workers != 1
+                else ()
+            ),
+            *(
+                ("--game-processes", str(self.game_processes))
+                if named or self.game_processes != 1
+                else ()
+            ),
+        )
+
+    def _environment(self, native: NativeRequest | None) -> dict[str, str] | None:
+        sheet = self._sheet(native)
+        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet)
+        return native_environment(native, files, os.environ)
+
+    def _sheet(self, native: NativeRequest | None) -> dict[str, str]:
+        """The sheet arguments of a run on the inference service, with the file they name written
+        from the run's config. The script refuses a config the native blocks do not answer to."""
+        if native is None or native.workers is None:
+            return {}
+        out = self.run_dir / SUMMARY_DIR / SHEET_CONFIG
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        flags = sheet_flags(config, service_command(os.environ, native.slots), out)
+        if "--sheet-config" in flags:
+            out.parent.mkdir(exist_ok=True)
+            self._run(
+                "packages/team-dataset/scripts/native-sheet-config.ts",
+                *("--config", str(self.config_path)),
+                *("--out", str(out)),
+            )
+        return flags
 
     def _note(self, out: str) -> None:
         """Keep what the play script reported about its processes (never an input to a file)."""
@@ -372,11 +452,7 @@ class NodePlayer:
         generation, and the driver stops (a new driver process starts a new session).
         """
         native = request.native
-        shape = (
-            native is not None,
-            native is not None and native.wave,
-            None if native is None else native.routed,
-        )
+        shape = (native is not None, native_flags(native))
         if self.slot.session is not None:
             if self.slot.shape != shape:
                 raise PlayError("the play session was started for other native flags")
@@ -384,14 +460,18 @@ class NodePlayer:
         from areneon_ml.loop.play_session import PlaySession  # noqa: PLC0415 (import cycle)
 
         start_wait = self.session_start_wait_s or self.generation_timeout_s or START_WAIT_S
-        session = PlaySession(self._session_command(request), self.generation_timeout_s, start_wait)
+        session = PlaySession(
+            self._session_command(request),
+            self.generation_timeout_s,
+            start_wait,
+            self._environment(native),
+        )
         session.start()
         self.slot.session, self.slot.shape = session, shape
         return session
 
     def _session_command(self, request: PlayRequest) -> list[str]:
         cap = () if self.node_heap_mb is None else (f"--max-old-space-size={self.node_heap_mb}",)
-        native = request.native
         return [
             self.node,
             *cap,
@@ -402,14 +482,8 @@ class NodePlayer:
             *("--engine-data", str(self.engine_data)),
             *("--encoder-version", self.encoder_version),
             *("--worker-python", self.worker_python),
-            *(("--native-wave",) if native is not None and native.wave else ()),
-            *(
-                ("--native-routed", str(native.routed))
-                if native is not None and native.wave and native.routed is not None
-                else ()
-            ),
-            *(("--policy-workers", str(self.policy_workers)) if self.policy_workers != 1 else ()),
-            *(("--game-processes", str(self.game_processes)) if self.game_processes != 1 else ()),
+            *self._counts(request.native),
+            *native_flags(request.native),
             *(("--profile",) if self.profile else ()),
             *(("--batch-seam",) if self.batch_seam else ()),
             *self._starts(),

@@ -11,7 +11,7 @@ import type { BattleStepOutput } from "@areneon/differential/battle";
 /** What the generation host needs of a native backend. */
 export interface NativeBackend {
   /** Play the routed games; each record's steps and choices stay available to `steps` and `replay` until `forget`. */
-  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string }): AsyncIterable<NativeGameRecord | NativeForfeit | NativeSkip>;
+  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string; /** The native games the cap on skipped games is a share of, when `entries` are a part of a generation's (default: `entries`). */ skips_of?: number }): AsyncIterable<NativeGameRecord | NativeForfeit | NativeSkip>;
   /** The id the shadow check names a played game by. */
   id(entry: Pick<GamePlan, "game">): string;
   /** Whether the game was played to an end (a forfeited game has no steps to shadow). */
@@ -21,6 +21,8 @@ export interface NativeBackend {
   forced(id: string): Promise<ForcedOutcome>;
   /** The counts of a game's native damage-aware seat, once the attempt's play has ended (the wave host reports them in its done line); absent for a backend that seats none. */
   seat_counts?(game: number): Readonly<Record<string, number>> | undefined;
+  /** Whether its records name the opponent sheet block of every policy decision by its hash (the wave loop's do; seats this process builds have none). */
+  sheet_hashes?: boolean;
   /** Drop what the attempt kept. */
   forget(): void;
   backend_commit: string;

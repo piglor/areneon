@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import ctypes
 import hashlib
 import json
 import os
@@ -78,19 +77,24 @@ from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
 from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
+from areneon_ml.parent_death import set_pdeathsig as _set_pdeathsig
 from areneon_ml.phase_log import phase, started
 
 WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3 + 2i and 4 + 2i
 IDLE_SECONDS = 1.0
 STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
 MIN_MIXED_ROWS = 2
+#: How every worker plays a generation with open and closed team sheets: one regime after the other
+#: (``apart``, also when it is unset) or both at the same time. The games are the same either way.
+REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
+LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
+REGIMES = ("apart", "together")
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
 RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
 CONTROL_PROTOCOL = "service-control/1"
 CONTROL_POLL_SECONDS = 0.05  # how often an ``until_idle`` loop looks at the clock
 CONTROL_MAX_LINE = 1 << 20  # a request line longer than this ends the service
-PR_SET_PDEATHSIG = 1  # prctl(2) option: the signal the kernel sends when the parent thread dies
 
 
 SERVICE_EVIDENCE_PREFIX = "areneon inference service: evidence "
@@ -189,6 +193,7 @@ class InferenceService:
         mix_workers: bool = True,
         gpus: int = 1,
         stdio_base: int | None = None,
+        largest_first: bool = False,
     ) -> None:
         if workers < 1:
             raise ServiceError("a service needs at least one worker")
@@ -214,6 +219,7 @@ class InferenceService:
             candidate_widths=widths,
             rows=rows,
             temperature_ppm=temperature_ppm,
+            largest_first=largest_first,
         )
         self.game = game
         self.networks = networks
@@ -819,15 +825,16 @@ class InferenceService:
         queries = [q for item in batch for q in item.queries]
         _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
         self.replays_served += 1
+        # before the answers are out: the queries are views of the sections' memory, which a worker
+        # may overwrite as soon as it has its answer. Only a row that is kept is copied.
+        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
+        for query in queries:
+            reservoir.offer(query)
         at = 0
         for item in batch:
             n = len(item.queries)
             self.rings[item.ring].complete(item.section, probabilities[at : at + n])
             at += n
-        # after the answers are out: sampling the rows never delays a worker
-        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
-        for query in queries:
-            reservoir.offer(query)
 
     # -- workers ------------------------------------------------------------------------------
 
@@ -967,15 +974,6 @@ def parse_control(line: bytes) -> dict[str, Any]:
     return request
 
 
-def _set_pdeathsig(signum: int = signal.SIGKILL) -> None:
-    """Ask the kernel to send this process ``signum`` when its parent thread dies."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    if (
-        libc.prctl(PR_SET_PDEATHSIG, signum, 0, 0, 0) != 0
-    ):  # pragma: no cover (prctl cannot fail here)
-        raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
-
-
 def exit_on_signal(active: list[InferenceService]) -> Callable[[int, Any], None]:
     """The SIGTERM/SIGHUP handler of a control-mode service: leave the main flow with
     ``SystemExit(128 + signal)`` so that ``stop()`` runs, unless ``active``'s service is already
@@ -1005,13 +1003,22 @@ class _NoSource:
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="areneon_ml.native_play.service", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="areneon_ml.native_play.service", description=__doc__, allow_abbrev=False
+    )
     parser.add_argument("--run-id", required=True, help="lowercase hex, at most 32 characters")
     parser.add_argument("--workers", type=int, required=True)
     parser.add_argument("--worker-bin", required=True, help="areneon-wave-worker")
     parser.add_argument("--environment-dir", required=True, help="where inference-env.json goes")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--rows", type=int, default=None)
+    parser.add_argument(
+        "--largest-first",
+        action="store_true",
+        default=os.environ.get(LARGEST_FIRST_ENV) == "1",
+        help="capture the graphs of the largest batches first (less GPU memory, the same answers); "
+        f"also with {LARGEST_FIRST_ENV}=1",
+    )
     parser.add_argument("--temperature-ppm", type=int, default=FULL_TEMPERATURE_PPM)
     parser.add_argument("--run-dir")
     parser.add_argument("--preview")
@@ -1041,8 +1048,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--sheet-config",
         help=(
             "a JSON file naming the sheet belief the workers build the opponent_sheet block from "
-            "(prior, vocabulary, belief_config, features_hash, routing_ledger); needed exactly "
-            "when the encoder has the opponent_sheet option"
+            "(prior, vocabulary, belief_config, features_hash, routing_ledger, and sha256: the "
+            "SHA-256 of every file read); written by packages/team-dataset/scripts/"
+            "native-sheet-config.ts; needed exactly when the encoder has the opponent_sheet option"
         ),
     )
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))
@@ -1080,6 +1088,11 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
         out += ["--slots", str(args.slots)]
     if args.regime is not None:
         out += ["--regime", args.regime]
+    regimes = os.environ.get(REGIMES_ENV, "")
+    if regimes not in ("", *REGIMES):
+        raise ServiceError(f"{REGIMES_ENV} is one of {', '.join(REGIMES)}")
+    if regimes:
+        out += ["--regimes", regimes]
     if args.damage_aware_config is not None:
         out += ["--damage-aware-config", args.damage_aware_config]
     if args.control:  # a run-lifetime service: a worker serves one request line per generation
@@ -1135,6 +1148,7 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
                 temperature_ppm=args.temperature_ppm,
                 gpus=args.gpus,
                 stdio_base=args.stdio_base,
+                largest_first=args.largest_first,
             )
         running.append(service)
     except BaseException:

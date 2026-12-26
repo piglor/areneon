@@ -80,6 +80,7 @@ async function playMode(mode: "off" | "random" | "warm" | "blocked", options: { 
   const records: NativeGameRecord[] = [];
   const plan = entries(24);
   for await (const item of backend.play(plan, null as never, { generation: 1, attempt: 1, ledger_hash: "ledger" })) records.push(item as NativeGameRecord);
+  records.sort((a, b) => a.plan_index - b.plan_index);
   const steps = plan.map((entry) => backend.steps(backend.id(entry)));
   return { bytes: JSON.stringify({ records, steps }), arrival: (host.arrivals[0] ?? []).join(","), host, counters };
 }

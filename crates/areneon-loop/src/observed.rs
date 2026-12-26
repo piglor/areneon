@@ -45,7 +45,7 @@ use crate::seat_log::SeatChannel;
 
 /// The exported tables of the format (species, items, moves, terrains), relative to the repository root.
 fn engine_data_file() -> Result<String, ObservedError> {
-    active::fixture_file("engine-data.json").map_err(ObservedError::Data)
+    active::engine_data_file().map_err(ObservedError::Data)
 }
 
 /// The committed volatile-copy table the public-state wrapper adds to the reader's data.
@@ -194,7 +194,7 @@ static SHARED: OnceLock<SeatTables> = OnceLock::new();
 const BUILD_STACK: usize = 32 << 20;
 
 /// Run `build` on a thread with a stack of its own and give its result back.
-fn on_big_stack<R: Send>(build: impl FnOnce() -> R + Send) -> Result<R, String> {
+pub(crate) fn on_big_stack<R: Send>(build: impl FnOnce() -> R + Send) -> Result<R, String> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(BUILD_STACK)

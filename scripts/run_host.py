@@ -6,6 +6,7 @@
   --ledger HEX12 | --without-native      the battle ledger (first 12 digits of its hash), or no native engine at all
   --without-gpu                          a host for Showdown-only runs with a CPU learner
   --check-only                           the machine checks alone
+  --ready                                before a machine is rented, anywhere: does this commit have all it needs?
 
 Order: every machine rule is checked first and all broken ones are listed together; then the public Release of this
 commit's native module is looked up; only then is anything installed, and only what the lockfiles and
@@ -26,7 +27,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +42,12 @@ from scripts.native_profile import Step
 ROOT = Path(__file__).resolve().parent.parent
 REQUIREMENTS = "config/run-host/requirements.json"
 GPU_ENV = "ml/gpu-env"
+#: Games of a generation in the trial (docs/rented-run.md).
+TRIAL_GAMES = 2304
 STATE = ".tmp/run-host"
+INSTALLED = "installed.json"
+#: The inference service of a native run, as `areneon_ml/loop/native_service.py` has it: this script cannot import that.
+SERVICE_MODULE = "areneon_ml.native_play.service"
 MODULE = ".tmp/ninjask"
 LEDGER = ".tmp/native-ledger.jsonl"
 MIB = 1 << 20
@@ -210,13 +218,17 @@ def machine_refusals(
     if not plan.gpu:
         return out
     if not machine.gpus or machine.driver_cuda is None:
-        out.append(Refusal("gpu_missing", "nvidia-smi shows no CUDA GPU with a working driver"))
+        out.append(
+            Refusal(
+                "gpu_missing",
+                "nvidia-smi shows no CUDA GPU with a working driver (on Google Cloud you install it: docs/run-host.md)",
+            )
+        )
         return out
     if machine.driver_cuda < cuda:
         have, need = (".".join(map(str, v)) for v in (machine.driver_cuda, cuda))
-        out.append(
-            Refusal("driver_old", f"the driver runs CUDA {have}; the locked torch needs {need}")
-        )
+        rule = f"the driver runs CUDA {have} and the locked torch needs {need}: give the machine back and rent one whose image has a newer driver"
+        out.append(Refusal("driver_old", rule))
     memory = plan.runs * share["gpu_mib_per_run"]
     # Every process of a run uses torch's default card, so the first one is what counts.
     least("gpu_memory_low", "memory of the first GPU in MiB", machine.gpus[0].memory_mib, memory)
@@ -294,6 +306,33 @@ def check_ledger_form(root: Path, ledger: str) -> tuple[Path, dict[str, Any]]:
     return form, header
 
 
+def check_probe_ledger(root: Path, form: Path, header: Mapping[str, Any]) -> Path:
+    """The one committed probe ledger of the battle ledger's engine pair, which prices a run's damage rows."""
+    fork, showdown = header["backend"]["backend_commit"], header["showdown_commit"]
+    name = f"{form.name.partition('.')[0]}.native-probe.admission.{showdown[:8]}-{fork[:8]}.jsonl"
+    path = form.with_name(name)
+    try:
+        with path.open(encoding="utf-8") as lines:
+            found = json.loads(lines.readline())["header"]
+    except OSError:
+        rule = "this commit holds no probe ledger of the battle ledger's engine commits"
+        raise refuse("probe_ledger_missing", rule) from None
+    if (found["backend"]["backend_commit"], found["showdown_commit"]) != (fork, showdown):
+        raise refuse("probe_ledger_other", "the probe ledger is of other engine commits")
+    return path
+
+
+def check_ledger_release(base: str, form: Path, admission_hash: str) -> None:
+    """Refuses when the full battle ledger has no public Release (`native-campaign-ledger-asset.ts` downloads it)."""
+    short = admission_hash[:12]
+    name = f"{form.name.partition('.')[0]}.native-battle.admission-{short}.jsonl.gz"
+    try:
+        with urllib.request.urlopen(f"{base}/native-battle-ledger-{short}/{name}", timeout=60):
+            pass
+    except OSError:
+        raise refuse("ledger_release_missing", "the battle ledger has no Release") from None
+
+
 def check_release(base: str, commit: str, fork: str, scratch: Path) -> None:
     """Refuses before the long install when this commit has no published native module."""
     name = native_module_release.asset_names(commit)[1]
@@ -321,10 +360,13 @@ def install_node(needs: Mapping[str, Any], dest: Path, base: str) -> Path:
         if hashlib.sha256(data).hexdigest() != needs["node_sha256"]:
             raise refuse("hash_mismatch", "the Node download does not match its pinned SHA-256")
         dest.mkdir(parents=True, exist_ok=True)
-        archive = dest / f"{name}.tar.xz"
-        archive.write_bytes(data)
-        native_profile.shell(["tar", "-xJf", str(archive), "-C", str(dest)])
-        archive.unlink()
+        # Unpacked beside its place and moved there whole: an interrupted unpack is never taken for an install.
+        with tempfile.TemporaryDirectory(prefix=".node-", dir=dest) as scratch:
+            archive = Path(scratch) / f"{name}.tar.xz"
+            archive.write_bytes(data)
+            native_profile.shell(["tar", "-xJf", str(archive), "-C", scratch])
+            shutil.rmtree(dest / name, ignore_errors=True)
+            os.replace(Path(scratch) / name, dest / name)
     return dest / name / "bin"
 
 
@@ -364,7 +406,9 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def native_facts(root: Path, header: Mapping[str, Any], run: Run) -> dict[str, Any]:
+def native_facts(
+    root: Path, header: Mapping[str, Any], probe_ledger: Path, run: Run
+) -> dict[str, Any]:
     """The installed native files by hash, once the module and the extension load in the shipped interpreter."""
     module, loop = root / MODULE, root / MODULE / "../loop-py"
     files = {
@@ -373,6 +417,7 @@ def native_facts(root: Path, header: Mapping[str, Any], run: Run) -> dict[str, A
         "extension": loop / "python/areneon_loop_py.abi3.so",
         "worker": loop / "bin/areneon-wave-worker",
         "ledger": root / LEDGER,
+        "probe_ledger": probe_ledger,
     }
     absent = sorted(name for name, path in files.items() if not path.is_file())
     if absent:
@@ -388,7 +433,7 @@ def native_facts(root: Path, header: Mapping[str, Any], run: Run) -> dict[str, A
         "showdown_commit": built_for,
         "ledger_hash": header["admission_hash"],
         "ledger_tier": header["tier"],
-        "sha256": {name: _sha256(path) for name, path in files.items()},
+        "files": {os.path.relpath(path, root): _sha256(path) for path in files.values()},
     }
 
 
@@ -403,10 +448,48 @@ class Seams:
     node_site: str = "https://nodejs.org/dist"
 
 
+def check_commit(
+    root: Path, commit: str, ledger: str, seams: Seams
+) -> tuple[Path, dict[str, Any], Path]:
+    """What a native run needs of the commit itself, whatever the machine: its ledgers and its module's Release."""
+    form, header = check_ledger_form(root, ledger)
+    probe_ledger = check_probe_ledger(root, form, header)
+    check_release(seams.releases, commit, header["backend"]["backend_commit"], root / STATE)
+    return form, header, probe_ledger
+
+
+def trial_setup(commit: str, ledger: str) -> str:
+    """The trial's first commands on the rented machine, whole, to paste as they are."""
+    address = "https://raw.githubusercontent.com/piglor/areneon"
+    script = "setup-run-host.sh"
+    options = f"--commit {commit} --dir ~/areneon --generations 4 --games {TRIAL_GAMES}"
+    return "\n".join(
+        (
+            "SUDO=$(command -v sudo)  # empty in a container, where you are root already",
+            "$SUDO apt-get update &&",
+            "  $SUDO apt-get install -y ca-certificates git curl make xz-utils",
+            f"curl -fsSLO {address}/{commit}/scripts/{script}",
+            f"bash {script} {options} --ledger {ledger} --check-only &&",
+            f"  bash {script} {options} --ledger {ledger}",
+        )
+    )
+
+
+def ready(root: Path, ledger: str, seams: Seams) -> dict[str, Any]:
+    """The checks of the commit alone, for the day before the renting."""
+    commit = seams.run(["git", "-C", str(root), "rev-parse", "HEAD"]).strip()
+    form, header, _ = check_commit(root, commit, ledger, seams)
+    check_ledger_release(seams.releases, form, header["admission_hash"])
+    return {"ready": True, "commit": commit, "ledger_hash": header["admission_hash"]}
+
+
 def set_up(
     root: Path, plan: Plan, ledger: str | None, seams: Seams, *, check_only: bool = False
 ) -> dict[str, Any]:
     """Checks, installs and checks again; returns what was installed."""
+    # The record of an earlier setup says nothing about this one: without it, no run starts.
+    if not check_only:
+        (root / STATE / INSTALLED).unlink(missing_ok=True)
     needs = json.loads((root / REQUIREMENTS).read_text(encoding="utf-8"))
     locked, cuda = locked_cuda(root)
     machine = seams.machine(root, needs["tools"])
@@ -422,10 +505,9 @@ def set_up(
         "ram_mib": machine.ram_mib,
         "gpus": [gpu.name for gpu in machine.gpus],
     }
-    form, header = (None, None) if ledger is None else check_ledger_form(root, ledger)
-    if header is not None:
-        fork = header["backend"]["backend_commit"]
-        check_release(seams.releases, commit, fork, root / STATE)
+    form, header, probe_ledger = (
+        (None, None, None) if ledger is None else check_commit(root, commit, ledger, seams)
+    )
     if check_only:
         return facts
     node_bin = install_node(needs, root / STATE, seams.node_site)
@@ -448,9 +530,11 @@ def set_up(
         "node": seams.run([str(node_bin / "node"), "--version"]).strip(),
         "node_bin": str(node_bin),
         "shipped_torch": shipped["torch"],
-        "native": None if header is None else native_facts(root, header, seams.run),
+        "native": None
+        if header is None or probe_ledger is None
+        else native_facts(root, header, probe_ledger, seams.run),
     }
-    (root / STATE / "installed.json").write_text(json.dumps(facts, indent=1, sort_keys=True) + "\n")
+    (root / STATE / INSTALLED).write_text(json.dumps(facts, indent=1, sort_keys=True) + "\n")
     return facts
 
 
@@ -465,22 +549,31 @@ def main(
     argv: Sequence[str] | None = None, *, root: Path = ROOT, seams: Seams | None = None
 ) -> int:
     parser = argparse.ArgumentParser(prog="setup-run-host.sh", allow_abbrev=False)
-    parser.add_argument("--generations", type=_positive, required=True, help="of each run")
-    parser.add_argument(
-        "--games", type=_positive, required=True, help="of one generation, all kinds"
-    )
+    parser.add_argument("--generations", type=_positive, help="of each run")
+    parser.add_argument("--games", type=_positive, help="of one generation, all kinds")
     parser.add_argument("--runs", type=_positive, default=1, help="runs side by side")
     native = parser.add_mutually_exclusive_group(required=True)
     native.add_argument("--ledger", help="the battle ledger: 12 hex digits of its hash")
     native.add_argument("--without-native", action="store_true", help="no native engine")
     parser.add_argument("--without-gpu", action="store_true", help="a CPU learner, Showdown play")
     parser.add_argument("--check-only", action="store_true", help="check the machine and stop")
+    parser.add_argument(
+        "--ready", action="store_true", help="check the commit, not the machine, and stop"
+    )
     args = parser.parse_args(argv)
+    if args.ready and args.ledger is None:
+        parser.error("--ready needs --ledger")
+    if not args.ready and (args.generations is None or args.games is None):
+        parser.error("--generations and --games are required")
     if args.without_gpu and args.ledger is not None:
         parser.error("native play needs a GPU: give --without-native with --without-gpu")
-    plan = Plan(args.generations, args.games, args.runs, not args.without_gpu)
+    seams = seams or Seams()
     try:
-        facts = set_up(root, plan, args.ledger, seams or Seams(), check_only=args.check_only)
+        if args.ready:
+            facts = ready(root, args.ledger, seams)
+        else:
+            plan = Plan(args.generations, args.games, args.runs, not args.without_gpu)
+            facts = set_up(root, plan, args.ledger, seams, check_only=args.check_only)
     except Refused as exc:
         for refusal in exc.refusals:
             print(f"run-host: {refusal.code}: {refusal.rule}", file=sys.stderr)
@@ -497,6 +590,8 @@ def main(
         print(f"run-host: install_failed: {type(exc).__name__}", file=sys.stderr)
         return 1
     print(json.dumps(facts, indent=1, sort_keys=True))
+    if args.ready:
+        print(f"\nThe trial's first block:\n\n{trial_setup(facts['commit'], args.ledger)}")
     return 0
 
 

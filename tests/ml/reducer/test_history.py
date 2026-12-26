@@ -43,6 +43,11 @@ DATA: dict[str, Any] = {
     ],
     "volatile_not_copied": ["torment"],
     "shed_tail_copies": ["substitute"],
+    "smart_target_moves": ["dragondarts"],
+    "multiaccuracy_moves": [{"move": "populationbomb", "hits": 10}],
+    "protocol_starts": ["fallen", "typeadd", "typechange"],
+    "volatile_overwrites": [{"move": "psychup", "volatiles": ["dragoncheer", "focusenergy"]}],
+    "field_removals": [{"id": "gravity", "volatiles": ["magnetrise", "telekinesis"]}],
 }
 HEAD = [
     "|player|p1|Ann|1|",
@@ -93,7 +98,7 @@ def protect(n: int, user: str = "p1a: Alpha") -> list[str]:
 
 def test_the_state_carries_the_facts_and_the_format() -> None:
     state = facts(HEAD)
-    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/3"
+    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/6"
     assert STATE_SCHEMA_VERSION == 3
     assert state["turn"] == 0
     assert state["field_last_move"] is None
@@ -375,6 +380,127 @@ def test_hits_hurt_and_attackers() -> None:
     assert mon(direct, "own", "b")["hurt_this_turn"] is True
 
 
+_FOE = "p2a: Gamma"
+_ABSORBED = f"|-activate|{_FOE}|move: Substitute|[damage]"
+_BROKEN = f"|-end|{_FOE}|Substitute"
+_DEALT = f"|-damage|{_FOE}|60/100"
+
+
+def _attacked(action: list[str]) -> int:
+    state = facts([*HEAD, *turn(1), f"|move|p1a: Alpha|Double Hit|{_FOE}", *action, *END, *turn(2)])
+    return int(mon(state, "opponent", "a")["times_attacked"])
+
+
+def test_a_hit_a_substitute_takes_counts_when_the_last_hit_dealt_damage() -> None:
+    assert _attacked([_BROKEN, _DEALT, f"|-hitcount|{_FOE}|2"]) == 2
+    assert _attacked([_ABSORBED, _DEALT, f"|-hitcount|{_FOE}|2"]) == 2
+
+
+def test_a_hit_a_substitute_takes_counts_none_when_it_was_the_last_hit() -> None:
+    assert _attacked([_DEALT, _ABSORBED, f"|-hitcount|{_FOE}|2"]) == 0
+    assert _attacked([_ABSORBED, _BROKEN]) == 0
+    assert _attacked([_ABSORBED]) == 0
+
+
+def test_plain_hits_are_unchanged_and_a_from_tagged_end_is_no_hit() -> None:
+    assert _attacked([_DEALT, _DEALT, f"|-hitcount|{_FOE}|2"]) == 2
+    assert _attacked([f"|-end|{_FOE}|Substitute|[from] move: Tidy Up"]) == 0
+
+
+def test_a_hit_a_substitute_took_is_an_effect_on_a_target() -> None:
+    def result(action: list[str]) -> bool | None:
+        state = facts(
+            [
+                *HEAD,
+                *turn(1),
+                f"|move|p1a: Alpha|Earthquake|{_FOE}|[spread] p1b",
+                *action,
+                *END,
+                *turn(2),
+            ]
+        )
+        return mon(state, "own", "a")["last_move_failed"]  # type: ignore[no-any-return]
+
+    assert result(["|-immune|p2b: Delta", _ABSORBED]) is False
+    assert result(["|-immune|p2b: Delta", f"|-immune|{_FOE}"]) is True
+
+
+_FOE_B = "p2b: Delta"
+
+
+def _absorbed(who: str) -> str:
+    return f"|-activate|{who}|move: Substitute|[damage]"
+
+
+def _dealt(who: str) -> str:
+    return f"|-damage|{who}|60/100"
+
+
+def _counts(move: str, action: list[str], who: str) -> int:
+    state = facts([*HEAD, *turn(1), f"|move|p1a: Alpha|{move}|{_FOE}", *action, *END, *turn(2)])
+    return int(mon(state, "opponent", "a" if who == _FOE else "b")["times_attacked"])
+
+
+def _attackers(move: str, action: list[str], who: str) -> list[str] | None:
+    state = facts([*HEAD, *turn(1), f"|move|p1a: Alpha|{move}|{_FOE}", *action])
+    return mon(state, "opponent", "a" if who == _FOE else "b")["attackers_this_turn"]  # type: ignore[no-any-return]
+
+
+def test_the_attackers_follow_the_hits_that_count() -> None:
+    both = [_absorbed(_FOE), f"|-anim|p1a: Alpha|Dragon Darts|{_FOE_B}", _absorbed(_FOE_B)]
+    assert _attackers("Dragon Darts", both, _FOE) == ["own:a"]
+    assert _attackers("Dragon Darts", both, _FOE_B) == ["own:a"]
+    assert _attackers("Dragon Darts", [_absorbed(_FOE), _absorbed(_FOE)], _FOE) == []
+    assert _attackers("Double Hit", [_dealt(_FOE), _absorbed(_FOE_B)], _FOE_B) == []
+    ended = [_absorbed(_FOE), _absorbed(_FOE), f"|-hitcount|{_FOE}|2"]
+    assert _attackers("Population Bomb", ended, _FOE) == ["own:a"]
+    assert _attackers("Population Bomb", [_absorbed(_FOE), f"|-hitcount|{_FOE_B}|1"], _FOE) == []
+
+
+def test_a_smart_target_move_that_hit_two_pokemon_counts_one_hit_on_each() -> None:
+    def both(first: str, second: str) -> list[str]:
+        return [first, f"|-anim|p1a: Alpha|Dragon Darts|{_FOE_B}", second]
+
+    for first, second in [
+        (_dealt(_FOE), _absorbed(_FOE_B)),
+        (_absorbed(_FOE), _absorbed(_FOE_B)),
+        (_absorbed(_FOE), f"|-end|{_FOE_B}|Substitute"),
+    ]:
+        assert _counts("Dragon Darts", both(first, second), _FOE) == 1
+        assert _counts("Dragon Darts", both(first, second), _FOE_B) == 1
+
+
+def test_a_smart_target_move_that_hit_one_pokemon_and_an_unmarked_move_count_as_any_move() -> None:
+    assert _counts("Dragon Darts", [_absorbed(_FOE), _absorbed(_FOE)], _FOE) == 0
+    assert _counts("Dragon Darts", [_dealt(_FOE), _absorbed(_FOE)], _FOE) == 0
+    assert _counts("Double Hit", [_dealt(_FOE), _absorbed(_FOE_B)], _FOE) == 1
+    assert _counts("Double Hit", [_dealt(_FOE), _absorbed(_FOE_B)], _FOE_B) == 0
+
+
+def test_a_multiaccuracy_move_that_ended_at_a_failed_check_counts_the_hits_it_made() -> None:
+    three = [_absorbed(_FOE)] * 3
+    assert _counts("Population Bomb", [*three, f"|-hitcount|{_FOE}|3"], _FOE) == 3
+    broken = [_absorbed(_FOE), _absorbed(_FOE), _BROKEN, f"|-hitcount|{_FOE}|3"]
+    assert _counts("Population Bomb", broken, _FOE) == 3
+
+
+def test_a_multiaccuracy_move_that_ran_to_its_last_hit_counts_by_its_last_hit() -> None:
+    every = [_absorbed(_FOE)] * 10
+    assert _counts("Population Bomb", [*every, f"|-hitcount|{_FOE}|10"], _FOE) == 0
+    assert (
+        _counts("Population Bomb", [_absorbed(_FOE), _dealt(_FOE), f"|-hitcount|{_FOE}|2"], _FOE)
+        == 2
+    )
+    three = [_absorbed(_FOE)] * 3
+    assert _counts("Double Hit", [*three, f"|-hitcount|{_FOE}|3"], _FOE) == 0
+
+
+def test_a_hit_count_that_is_no_number_is_refused_and_another_target_is_left_alone() -> None:
+    lines = [*HEAD, *turn(1), f"|move|p1a: Alpha|Population Bomb|{_FOE}", _absorbed(_FOE)]
+    assert facts([*lines, f"|-hitcount|{_FOE}|many"]) == {"refused": "malformed_line"}
+    assert _counts("Population Bomb", [_absorbed(_FOE), f"|-hitcount|{_FOE_B}|1"], _FOE) == 0
+
+
 def test_a_transform_copies_the_count_and_clears_the_moves_used() -> None:
     state = facts(
         [
@@ -471,6 +597,11 @@ def test_berries_and_the_last_item() -> None:
         "last_item": "normalgem",
     }
     assert roster(["|-enditem|p1a: Alpha|Air Balloon"]) == {"ate_berry": False, "last_item": None}
+    flung_balloon = [
+        "|move|p1a: Alpha|Fling|p2a: Gamma",
+        "|-enditem|p1a: Alpha|Air Balloon|[from] move: Fling",
+    ]
+    assert roster(flung_balloon) == {"ate_berry": False, "last_item": "airballoon"}
     none = {"ate_berry": False, "last_item": None}
     assert roster(["|-enditem|p1a: Alpha|Leftovers|[from] move: Knock Off|[of] p2a: Gamma"]) == none
     assert roster(
@@ -698,16 +829,150 @@ def test_faints_the_last_move_pending_slots_and_volatiles() -> None:
     assert mon(vol, "own", "a")["volatile_started"] == {
         "taunt": {"started_turn": 1, "after_residual": False}
     }
-    assert mon(vol, "own", "b")["volatile_started"]["typechange"] == {
-        "started_turn": 2,
-        "after_residual": False,
-    }
+    # the type message is protocol text, no volatile of the engine
+    assert mon(vol, "own", "b")["volatile_started"] == {}
     assert facts([*HEAD, "|-start|p1a: Alpha|"]) == {"refused": "malformed_line"}
+
+
+def test_an_end_line_ends_every_numbered_or_stat_suffixed_form_of_a_volatile() -> None:
+    stock = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|stockpile1",
+        *END,
+        *turn(2),
+        "|-start|p1a: Alpha|stockpile2",
+        "|-start|p1a: Alpha|perish3",
+        "|-start|p1b: Beta|stockpile1",
+    ]
+    assert sorted(mon(facts(stock), "own", "a")["volatile_started"]) == ["perish", "stockpile"]
+    ended = facts([*stock, "|-end|p1a: Alpha|Stockpile"])
+    assert sorted(mon(ended, "own", "a")["volatile_started"]) == ["perish"]
+    assert sorted(mon(ended, "own", "b")["volatile_started"]) == ["stockpile"]
+    stat = facts([*HEAD, "|-start|p1a: Alpha|protosynthesisatk", "|-end|p1a: Alpha|Protosynthesis"])
+    assert mon(stat, "own", "a")["volatile_started"] == {}
     assert (
         facts([*HEAD, "|-start|p1c: Nobody|confusion", "|-end|p1c: Nobody|confusion"])["turn"] == 0
     )
     twice = facts([*HEAD, "|-start|p1a: Alpha|move: Taunt", "|-start|p1a: Alpha|move: Taunt"])
     assert mon(twice, "own", "a")["volatile_started"]["taunt"]["after_residual"] is True
+
+
+def test_a_numbered_volatile_is_one_entry_with_its_first_start() -> None:
+    state = facts(
+        [
+            *HEAD,
+            *turn(1),
+            "|-start|p1a: Alpha|perish3",
+            *END,
+            *turn(2),
+            "|-start|p1a: Alpha|perish2",
+            "|-start|p1a: Alpha|perish1",
+            "|-start|p1a: Alpha|perish0",
+        ]
+    )
+    assert mon(state, "own", "a")["volatile_started"] == {
+        "perish": {"started_turn": 1, "after_residual": False}
+    }
+
+
+def test_what_the_engine_does_not_call_a_volatile_is_kept_out() -> None:
+    lines = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|typechange|Fire",
+        "|-start|p1a: Alpha|typeadd|Ghost",
+        "|-start|p1a: Alpha|fallen3|[silent]",
+        "|move|p1b: Beta|Future Sight|p2a: Gamma",
+        "|-start|p1b: Beta|move: Future Sight",
+        "|-start|p1b: Beta|move: Taunt",
+        *END,
+    ]
+    assert mon(facts(lines), "own", "a")["volatile_started"] == {}
+    assert sorted(mon(facts(lines), "own", "b")["volatile_started"]) == ["taunt"]
+    # the target's slot condition ends with its own line, which names the target
+    landed = [*lines, *turn(2), *END, *turn(3), "|-end|p2a: Gamma|move: Future Sight"]
+    assert sorted(mon(facts(landed), "own", "b")["volatile_started"]) == ["taunt"]
+
+
+def test_a_move_that_removes_volatiles_takes_them_off_its_user_unless_it_just_copied_them() -> None:
+    held = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|move: Focus Energy",
+        "|-start|p1a: Alpha|move: Dragon Cheer",
+        *END,
+        *turn(2),
+    ]
+    psych = ["|move|p1a: Alpha|Psych Up|p2a: Gamma"]
+    copy = "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"
+    assert mon(facts([*held, *psych, copy]), "own", "a")["volatile_started"] == {}
+    kept = facts([*held, *psych, "|-start|p1a: Alpha|move: Focus Energy|[silent]", copy])
+    assert sorted(mon(kept, "own", "a")["volatile_started"]) == ["focusenergy"]
+    other = facts([*held, "|-start|p1a: Alpha|move: Taunt", *psych, copy])
+    assert sorted(mon(other, "own", "a")["volatile_started"]) == ["taunt"]
+    swap = [
+        "|move|p1a: Alpha|Skill Swap|p2a: Gamma",
+        "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Skill Swap",
+    ]
+    assert sorted(mon(facts([*held, *swap]), "own", "a")["volatile_started"]) == [
+        "dragoncheer",
+        "focusenergy",
+    ]
+    assert facts([*held, "|-copyboost|p1a: Alpha|p2a: Gamma"])["turn"] == 2
+
+
+def test_a_blocking_abilitys_cant_is_the_failure_of_the_move_it_stopped() -> None:
+    blocked = [
+        *HEAD,
+        *turn(1),
+        "|move|p2a: Gamma|Self-Destruct||[still]",
+        "|cant|p1b: Beta|ability: Damp|Self-Destruct|[of] p2a: Gamma",
+        *END,
+        *turn(2),
+    ]
+    state = facts(blocked)
+    assert mon(state, "own", "b")["move_actions"] == 0
+    assert mon(state, "own", "b")["last_move_failed"] is False
+    assert mon(state, "opponent", "a")["move_actions"] == 1
+    assert mon(state, "opponent", "a")["last_move_failed"] is True
+    own = facts([*HEAD, *turn(1), "|cant|p1b: Beta|par", *END, *turn(2)])
+    assert mon(own, "own", "b")["move_actions"] == 1
+    assert mon(own, "own", "b")["last_move_failed"] is True
+
+
+def test_a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_order() -> None:
+    fling = "|move|p1a: Alpha|Fling|p2a: Gamma"
+    berry = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"
+    absorbed = "|-activate|p2a: Gamma|move: Substitute|[damage]"
+    for lines in (
+        [fling, absorbed, berry],
+        [fling, berry, absorbed],
+        [fling, "|-activate|p2a: Gamma|move: Protect", berry],
+        [fling, berry, "|-activate|p2a: Gamma|move: Protect"],
+        [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry],
+        [fling, berry, "|-immune|p2a: Gamma"],
+    ):
+        assert roster(lines, "opponent", "Gamma") == {"ate_berry": False, "last_item": None}
+        assert roster(lines) == {"ate_berry": False, "last_item": "oranberry"}
+    eaten = roster(
+        ["|-enditem|p2a: Gamma|Oran Berry|[eat]", fling, absorbed, berry], "opponent", "Gamma"
+    )
+    assert eaten["ate_berry"] is True
+    later = [fling, berry, "|", "|move|p1b: Beta|Tackle|p2a: Gamma", "|-miss|p1b: Beta|p2a: Gamma"]
+    assert roster(later, "opponent", "Gamma")["ate_berry"] is True
+
+
+def test_a_change_of_zero_sets_neither_stat_flag() -> None:
+    state = facts([*HEAD, *turn(1), "|-boost|p1a: Alpha|evasion|0", "|-unboost|p1b: Beta|def|0"])
+    assert mon(state, "own", "a")["stats_raised_this_turn"] is False
+    assert mon(state, "own", "b")["stats_lowered_this_turn"] is False
+    both = facts([*HEAD, *turn(1), "|-boost|p1a: Alpha|atk|1", "|-boost|p1a: Alpha|def|0"])
+    assert mon(both, "own", "a")["stats_raised_this_turn"] is True
+    # a set boost (Belly Drum, Anger Point) is a raise
+    drum = facts([*HEAD, *turn(1), "|-setboost|p1a: Alpha|atk|6|[from] move: Belly Drum"])
+    assert mon(drum, "own", "a")["stats_raised_this_turn"] is True
+    assert mon(drum, "own", "a")["stats_lowered_this_turn"] is False
 
 
 def test_an_illusion_makes_the_position_unknown_until_it_leaves() -> None:
@@ -887,3 +1152,89 @@ def test_an_instructed_stall_move_counts_as_one_more_use_like_the_ts_module() ->
         *END,
     ]
     assert facts(silent) == {"refused": "stall_unresolved"}
+
+
+def test_a_sleeping_pokemons_move_counts_once_with_effect_lines_between_cant_and_move() -> None:
+    for between in (["|-formechange|p2b: Delta|Delta-Blade|"], ["|-end|p2b: Delta|confusion"], []):
+        state = facts(
+            [
+                *HEAD,
+                *turn(1),
+                "|move|p1a: Alpha|Tackle|p2a: Gamma",
+                "|cant|p2b: Delta|slp",
+                *between,
+                "|move|p2b: Delta|Snore|p1a: Alpha",
+                *END,
+            ]
+        )
+        assert mon(state, "opponent", "b")["move_actions"] == 1
+    # another action in between is another action
+    two = facts(
+        [
+            *HEAD,
+            *turn(1),
+            "|cant|p2b: Delta|slp",
+            "|move|p2a: Gamma|Tackle|p1a: Alpha",
+            "|move|p2b: Delta|Snore|p1a: Alpha",
+            *END,
+        ]
+    )
+    assert mon(two, "opponent", "b")["move_actions"] == 2
+
+
+def test_a_field_start_takes_its_volatiles_off_every_pokemon_on_the_field() -> None:
+    lines = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|Magnet Rise",
+        "|-start|p2a: Gamma|Telekinesis",
+        "|-start|p2b: Delta|move: Taunt",
+        "|-start|p1b: Beta|Magnet Rise",
+    ]
+    before = facts(lines)
+    assert list(mon(before, "own", "a")["volatile_started"]) == ["magnetrise"]
+    after = facts([*lines, "|-fieldstart|move: Gravity", "|-activate|p1a: Alpha|move: Gravity"])
+    assert mon(after, "own", "a")["volatile_started"] == {}
+    assert mon(after, "own", "b")["volatile_started"] == {}
+    assert mon(after, "opponent", "a")["volatile_started"] == {}
+    assert list(mon(after, "opponent", "b")["volatile_started"]) == ["taunt"]
+    # another field condition removes nothing
+    other = facts([*lines, "|-fieldstart|move: Trick Room"])
+    assert list(mon(other, "own", "a")["volatile_started"]) == ["magnetrise"]
+
+
+def test_a_slot_move_that_another_move_called_opens_its_slot_unless_a_fail_follows() -> None:
+    called = [
+        *HEAD,
+        *turn(1),
+        "|cant|p1a: Alpha|slp",
+        "|move|p1a: Alpha|Sleep Talk|p1a: Alpha",
+        "|move|p1a: Alpha|Wish|p1a: Alpha|[from] move: Sleep Talk",
+    ]
+    assert facts([*called, *END, *turn(2)])["own"]["pending_slot"] == {
+        "a": {"wish": {"started_turn": 1, "after_residual": False, "remaining": 1}}
+    }
+    assert facts([*called, "|-fail|p1a: Alpha", *END, *turn(2)])["own"]["pending_slot"] == {}
+    # a called move that creates no slot opens none
+    plain = [
+        *HEAD,
+        *turn(1),
+        "|move|p1a: Alpha|Metronome|p1a: Alpha",
+        "|move|p1a: Alpha|Tackle|p2a: Gamma|[from] move: Metronome",
+        *END,
+        *turn(2),
+    ]
+    assert facts(plain)["own"]["pending_slot"] == {}
+    # a Future Sight that Metronome called lands on its target's slot
+    future = [
+        *HEAD,
+        *turn(1),
+        "|move|p1a: Alpha|Metronome|p1a: Alpha",
+        "|move|p1a: Alpha|Future Sight|p2a: Gamma|[from] move: Metronome",
+        "|-start|p1a: Alpha|move: Future Sight",
+        *END,
+        *turn(2),
+        *END,
+        *turn(3),
+    ]
+    assert facts(future)["opponent"]["pending_slot"]["a"]["futuremove"]["remaining"] == 1

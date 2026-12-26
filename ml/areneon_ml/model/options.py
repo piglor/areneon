@@ -136,15 +136,21 @@ MAX_OUTPUT_SCALE_PPM = 999_999  # 1,000,000 is the default: leave the option out
 #: The feature sets the encoder can read (ADR-022 §3, erratum E-22.3: ``/2`` also carries the
 #: threat, speed and priority arrays, which the encoder attaches to the own and foe tokens;
 #: ``probe-damage-belief/1``, ADR-025 slice 5, has ``/1``'s rows over sampled belief worlds, so
-#: the encoder reads it exactly as it reads ``/1``; ``probe-outcome/1``, ADR-022 erratum E-22.5.3,
+#: the encoder reads it exactly as it reads ``/1``; so it does ``/4`` (``/1`` corrected, no more
+#: arrays than ``/1``) and ``probe-damage-sheet/1`` (``/4`` with the opponent's sheet in an open
+#: game, only beside the ``opponent_sheet`` option); ``probe-outcome/1``, ADR-022 erratum E-22.5.3,
 #: has ``/2``'s five arrays read exactly as ``/2`` reads them and the ``outcomes`` array).
 FEATURE_SETS = (
     "probe-damage/1",
     "probe-damage/2",
     "probe-damage/3",
+    "probe-damage/4",
+    "probe-damage-sheet/1",
     "probe-damage-belief/1",
     "probe-outcome/1",
 )
+#: The one of them that reads the opponent's sheet.
+SHEET_ROWS = "probe-damage-sheet/1"
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 
@@ -219,7 +225,22 @@ def read_options(scope: str, source: object) -> Options:
         if not isinstance(value, bool | int | str) or spec.check is None or not spec.check(value):
             raise OptionError(f"{scope} option {name!r} has an invalid value")
         found.append((name, value))
+    _check_sheet_rows(dict(found))
     return tuple(found)
+
+
+def _check_sheet_rows(found: Mapping[str, OptionValue]) -> None:
+    """The set that reads the opponent's sheet into the damage rows goes with the option that lets
+    the network read that sheet (TS ``checkSheetRows``): a run without it learns nothing from it."""
+    rows = found.get(CANDIDATE_FEATURES)
+    if (
+        isinstance(rows, FeatureSetOption)
+        and rows.feature_set == SHEET_ROWS
+        and OPPONENT_SHEET not in found
+    ):
+        raise OptionError(
+            f"candidate_features {SHEET_ROWS} needs the opponent_sheet encoder option"
+        )
 
 
 def options_dict(options: Options) -> dict[str, Any]:

@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GOLDEN_SEED } from "../src/golden.ts";
 import {
@@ -92,7 +93,7 @@ describe("Tatsugiri commanding Dondozo", () => {
       expect(pokemon.pokemon[1]?.commanding).not.toBe(true);
 
       const legal = legalChoiceSet({
-        request,
+        request: withoutTurnChoice(request),
         showdown_commit: engine.commit,
         judge: new CloneJudge(engine, battle, "p1"),
       });

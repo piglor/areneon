@@ -1,5 +1,5 @@
 //! The history facts reader (ADR-033 section 3, step A2b): a port of `packages/public-state/src/history-facts.ts`
-//! (`history-facts/3`). One player's own channel goes in line by line; the facts the engine reads from battle history
+//! (`history-facts/4`). One player's own channel goes in line by line; the facts the engine reads from battle history
 //! that neither the public view nor the world facts track come out as the reference's JSON document.
 //!
 //! The reference is the definition; this is the third one. The names and the order of the steps follow it, a JS
@@ -37,7 +37,7 @@ use crate::refusal::Refusal;
 use crate::view::View;
 
 /// The format of the derivation, as the reference states it.
-pub const FORMAT: &str = "history-facts/3";
+pub const FORMAT: &str = "history-facts/6";
 /// The longest Pokemon name (nickname) kept; 18 UTF-16 units are at most 54 bytes.
 pub const NAME_BYTES: usize = 64;
 /// The longest id (move, item, volatile) kept.
@@ -56,6 +56,8 @@ pub const SLOT_CONDITIONS: usize = 4;
 pub const TAGS: usize = 8;
 /// Side-condition stall guards in one turn.
 pub const GUARDS: usize = 8;
+/// How many volatile starts one run of lines between action boundaries keeps (a move that removes volatiles copies at most four).
+const FRESH: usize = 32;
 
 pub(crate) type Name = FixedStr<NAME_BYTES>;
 pub(crate) type Id = FixedStr<ID_BYTES>;
@@ -98,6 +100,18 @@ pub struct HistoryData<'a> {
     pub protect_breaker_moves: &'a [&'a str],
     pub volatile_not_copied: &'a [&'a str],
     pub shed_tail_copies: &'a [&'a str],
+    /// The moves the engine marks `smartTarget` (Dragon Darts): hit twice on two targets, they count one hit on each.
+    pub smart_target_moves: &'a [&'a str],
+    /// The moves that check their accuracy on each hit (Population Bomb) with the most hits they make.
+    pub multiaccuracy_moves: &'a [(&'a str, i64)],
+    /// The field conditions the engine announces only as `-fieldactivate`, with their duration in turns: the reducer's field reads them.
+    pub field_activations: &'a [(&'a str, i64)],
+    /// The ids a `-start` line prints that are no volatile of the engine (the type messages, an ability's count): never kept in `volatile_started`.
+    pub protocol_starts: &'a [&'a str],
+    /// The moves that take some volatiles off their user and copy the target's (Psych Up): the removal prints no line.
+    pub volatile_overwrites: &'a [(&'a str, &'a [&'a str])],
+    /// The field conditions whose start takes these volatiles off every Pokemon on the field (Gravity), by condition id.
+    pub field_removals: &'a [(&'a str, &'a [&'a str])],
 }
 
 /// The reference's refusal codes.
@@ -265,6 +279,26 @@ pub(crate) fn to_id(text: &str) -> Res<Id> {
 }
 
 /// The reference's `effectId`: `toId` of the text without a leading `[a-z ]+: `.
+/// `_DERIVED_SUFFIX.sub("", id)`: the id without a trailing number or stat suffix.
+fn strip_derived(id: &str) -> &str {
+    if id.bytes().last().is_some_and(|b| b.is_ascii_digit()) {
+        return id.trim_end_matches(|c: char| c.is_ascii_digit());
+    }
+    for suffix in ["atk", "def", "spa", "spd", "spe"] {
+        if let Some(stripped) = id.strip_suffix(suffix) {
+            return stripped;
+        }
+    }
+    id
+}
+
+/// `Number(args[2]) === 0`: a boost line whose change is 0 (a stat at its limit).
+fn zero_amount(line: &Parsed<'_>) -> bool {
+    line.arg(2)
+        .map_or(f64::NAN, |a| js_number(a).unwrap_or(f64::NAN))
+        == 0.0
+}
+
 pub(crate) fn effect_id(text: &str) -> Res<Id> {
     let run = text
         .char_indices()
@@ -483,6 +517,8 @@ struct Occupant {
     /// same action leaves (`Battle.faintMessages` runs before the move adds its hits).
     hit_action: u32,
     hit_base: u32,
+    /// The hits the action's move made on this Pokemon so far (a Substitute's included) and whether the latest dealt number damage.
+    hit_count: u32,
     hurt: bool,
     /// Attackers this turn: `3 * own + letter`, so that the numeric order is the reference's string order.
     attackers: FixedVec<u8, 6>,
@@ -566,6 +602,14 @@ struct Action {
     nested: bool,
     self_target: bool,
     slot: Option<SlotMake>,
+    /// A Substitute took a hit of this action.
+    absorbed: bool,
+    /// The roster entry (side, name) a thrown berry has been eaten by, with its `ate` before: a Substitute's absorbing or a miss in the action takes it back.
+    eat: Option<(usize, Name, bool)>,
+    /// The move's id, and the positions (side, letter) this action hit, at most four distinct ones.
+    mv: Id,
+    targets: [(usize, usize); 4],
+    target_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -596,6 +640,9 @@ pub struct HistoryReader<'a> {
     sides: [SideState; 2],
     request_moves: [Option<FixedVec<Id, MOVES>>; LETTERS],
     guards: FixedVec<Guard, GUARDS>,
+    /// The volatiles a `-start` gave since the last action boundary, as (occupant uid, key): a move that removes volatiles keeps the ones it has just copied.
+    /// At most `FRESH` are kept (a longer run of `-start` lines is not a run a copying move is in).
+    fresh: FixedVec<(u32, Id), FRESH>,
     last_letter: FixedVec<LastLetter, { 2 * ROSTER }>,
     turn: i64,
     fed: usize,
@@ -644,6 +691,7 @@ impl<'a> HistoryReader<'a> {
             sides: [SideState::new(), SideState::new()],
             request_moves: [None; LETTERS],
             guards: FixedVec::new(),
+            fresh: FixedVec::new(),
             last_letter: FixedVec::new(),
             turn: 0,
             fed: 0,
@@ -834,10 +882,22 @@ impl<'a> HistoryReader<'a> {
     // ---- the line ----
 
     fn line(&mut self, line: &Parsed<'_>) -> Res {
-        let just_cant = self.last_cant.take();
+        // The Pokemon whose `cant` came just before: a sleeping one's move (Snore, Sleep Talk) follows it as one action, with lines of effect between;
+        // an action of anyone, or the move itself, ends the pair.
+        let just_cant = self.last_cant;
+        if ACTION_END.contains(&line.kind) {
+            self.last_cant = None;
+        }
         self.resolve_stall(line)?;
-        if ACTION_END.contains(&line.kind) && self.action.is_some() && !self.nested_move(line)? {
-            self.end_action()?;
+        // A blocking ability's `cant` (it has an `[of]`) is part of the move it stops: that action is still open when it comes.
+        if ACTION_END.contains(&line.kind)
+            && !(line.kind == "cant" && line.tag("of").is_some())
+            && !self.nested_move(line)?
+        {
+            if self.action.is_some() {
+                self.end_action()?;
+            }
+            self.fresh.clear();
         }
         match line.kind {
             "request" => {} // a request line fed as text: no moves (the caller parses the JSON)
@@ -860,23 +920,34 @@ impl<'a> HistoryReader<'a> {
             "replace" => self.replace(line.arg(0))?,
             "faint" => self.faint(line.arg(0))?,
             "move" => self.move_line(line, just_cant)?,
-            "cant" => self.cant(line.arg(0), line.arg(1)),
+            "cant" => self.cant(line),
             "-fail" | "-notarget" => self.fail(line.arg(0)),
             "-miss" | "-immune" => {
                 if let Some(action) = self.action.as_mut() {
                     action.misses += 1;
                 }
+                self.uneat();
             }
+            "-hitcount" => self.hit_count(line)?,
             "-damage" => self.damage(line),
-            "-boost" => self.stat(line.arg(0), true),
-            "-unboost" => self.stat(line.arg(0), false),
+            "-boost" => self.stat(line, true),
+            "-unboost" => self.stat(line, false),
+            // The engine prints `-setboost` only from its boost step, after a boost that went through (Belly Drum, Anger Point): the stat was raised.
+            "-setboost" => self.set_boost(line),
+            "-copyboost" => self.copy_boost(line)?,
             "-enditem" => self.end_item(line)?,
             "-item" => self.item(line)?,
             "-transform" => self.transform(line.arg(0), line.arg(1))?,
             "-start" => self.volatile_start(line.arg(0), line.arg(1))?,
+            "-fieldstart" => self.field_start(line.arg(0))?,
             "-end" => {
                 self.volatile_end(line.arg(0), line.arg(1))?;
                 self.slot_lands(line.arg(0), line.arg(1))?;
+                if let Some(name) = line.arg(1).filter(|n| !n.starts_with("move: ")) {
+                    if listed(self.data.shed_tail_copies, effect_id(name)?.as_str()) {
+                        self.substitute_hit(line);
+                    }
+                }
             }
             "-activate" => self.activate(line)?,
             _ => {}
@@ -888,11 +959,7 @@ impl<'a> HistoryReader<'a> {
     }
 
     fn effect(&mut self, line: &Parsed<'_>) {
-        let zero = (line.kind == "-boost" || line.kind == "-unboost")
-            && line
-                .arg(2)
-                .map_or(f64::NAN, |a| js_number(a).unwrap_or(f64::NAN))
-                == 0.0;
+        let zero = (line.kind == "-boost" || line.kind == "-unboost") && zero_amount(line);
         let own_line = self.self_line(line.arg(0));
         if let Some(action) = self.action.as_mut() {
             if !zero && action.self_target && own_line {
@@ -1116,6 +1183,7 @@ impl<'a> HistoryReader<'a> {
             times_attacked: attacked,
             hit_action: 0,
             hit_base: 0,
+            hit_count: 0,
             hurt: false,
             attackers: FixedVec::new(),
             attackers_unsettled: false,
@@ -1326,9 +1394,7 @@ impl<'a> HistoryReader<'a> {
             .slot_conditions
             .iter()
             .position(|c| listed(c.moves, mv.as_str()));
-        if let (Some(condition), false, Some(t), Some(letter)) =
-            (creating, called, target, slot_letter)
-        {
+        if let (Some(condition), Some(t), Some(letter)) = (creating, target, slot_letter) {
             slot = Some(SlotMake {
                 side: t.side,
                 letter,
@@ -1339,6 +1405,11 @@ impl<'a> HistoryReader<'a> {
         if called && !source_listed {
             if let Some(open) = self.action.as_mut().map(|a| {
                 a.nested = true;
+                // A slot move another move called (Wish through Sleep Talk) opens its slot with the action it runs in, unless a failure
+                // follows.
+                if a.slot.is_none() {
+                    a.slot = slot;
+                }
                 a.occupant != uid
             }) {
                 if open {
@@ -1368,6 +1439,11 @@ impl<'a> HistoryReader<'a> {
             nested: false,
             self_target: target.is_some_and(|t| t.side == side && t.letter == Some(letter)),
             slot,
+            absorbed: false,
+            eat: None,
+            mv,
+            targets: [(0, 0); 4],
+            target_count: 0,
         });
         if called && !source_listed {
             if stalls {
@@ -1405,7 +1481,22 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
-    fn cant(&mut self, text: Option<&str>, reason: Option<&str>) {
+    fn cant(&mut self, line: &Parsed<'_>) {
+        // A blocking ability (Damp, Armor Tail, Dazzling, Queenly Majesty) prints the holder first and the Pokemon whose move it stopped as `[of]`: the move
+        // that was blocked is that Pokemon's, still open as its action, which failed. Any other `cant` names the Pokemon that could not act.
+        if let Some(of) = line.tag("of") {
+            if let Some((side, letter)) = self.at(Some(of)) {
+                let uid = self.occupant(side, letter).map(|o| o.uid);
+                if uid.is_some() && self.action.is_some_and(|a| Some(a.occupant) == uid) {
+                    if let Some(o) = self.occupant_mut(side, letter) {
+                        o.result = Outcome::Failed;
+                    }
+                    self.action = None;
+                }
+            }
+            return;
+        }
+        let (text, reason) = (line.arg(0), line.arg(1));
         let Some((side, letter)) = self.at(text) else {
             return;
         };
@@ -1454,23 +1545,7 @@ impl<'a> HistoryReader<'a> {
         }
         if from.is_none() && !own {
             if let Some(action) = self.action {
-                let seen = action.letter.map(|l| self.seen(action.side, l));
-                if let Some(o) = self.occupant_mut(side, letter) {
-                    if o.hit_action != action.serial {
-                        o.hit_action = action.serial;
-                        o.hit_base = o.times_attacked;
-                    }
-                    o.times_attacked += 1;
-                    match seen {
-                        None => o.attackers_unsettled = true,
-                        Some(code) => {
-                            if !o.attackers.as_slice().contains(&code) {
-                                // at most six distinct positions exist, so this cannot overflow
-                                let _ = o.attackers.push(Field::Moves, code);
-                            }
-                        }
-                    }
-                }
+                self.register_hit(action, side, letter, true);
                 if let Some(a) = self.action.as_mut() {
                     a.hit = true;
                 }
@@ -1478,7 +1553,142 @@ impl<'a> HistoryReader<'a> {
         }
     }
 
-    fn stat(&mut self, text: Option<&str>, raise: bool) {
+    /// A hit of the action's move on a Pokemon. Every hit counts toward the total, which stands only while the latest hit
+    /// dealt number damage (the engine adds a move's hits once, after the move, when its last hit's result is a number).
+    fn register_hit(&mut self, action: Action, side: usize, letter: usize, damaged: bool) {
+        let seen = action.letter.map(|l| self.seen(action.side, l));
+        {
+            let Some(o) = self.occupant_mut(side, letter) else {
+                return;
+            };
+            if o.hit_action != action.serial {
+                o.hit_action = action.serial;
+                o.hit_base = o.times_attacked;
+                o.hit_count = 0;
+            }
+            o.hit_count += 1;
+            o.times_attacked = o.hit_base + if damaged { o.hit_count } else { 0 };
+            if damaged {
+                Self::add_attacker(o, seen);
+            }
+        }
+        self.note_target(action, side, letter);
+    }
+
+    /// The target's attackers this turn take the move's user (`None`: a user the channel cannot place): the engine's `gotAttacked`
+    /// records it for every hit it counts, with damage 0 for a Substitute's.
+    fn add_attacker(o: &mut Occupant, seen: Option<u8>) {
+        match seen {
+            None => o.attackers_unsettled = true,
+            Some(code) => {
+                if !o.attackers.as_slice().contains(&code) {
+                    // at most six distinct positions exist, so this cannot overflow
+                    let _ = o.attackers.push(Field::Moves, code);
+                }
+            }
+        }
+    }
+
+    /// A move marked `smartTarget` that hit two Pokemon counts its hit on each of them, a Substitute's too (the engine puts the
+    /// whole target list back after the hit loop and reads each target's own result, which is a number for a Substitute's).
+    fn note_target(&mut self, action: Action, side: usize, letter: usize) {
+        let smart = listed(self.data.smart_target_moves, action.mv.as_str());
+        let Some(current) = self.action.as_mut() else {
+            return;
+        };
+        if current.serial != action.serial {
+            return;
+        }
+        let position = (side, letter);
+        let count = current.target_count;
+        let known = current.targets.iter().take(count).any(|p| *p == position);
+        if !known {
+            if let Some(slot) = current.targets.get_mut(count) {
+                *slot = position;
+                current.target_count += 1;
+            }
+        }
+        let (targets, count) = (current.targets, current.target_count);
+        if !smart || count < 2 {
+            return;
+        }
+        let seen = action.letter.map(|l| self.seen(action.side, l));
+        for (s, l) in targets.iter().take(count).copied() {
+            if let Some(o) = self.occupant_mut(s, l) {
+                if o.hit_action == action.serial {
+                    o.times_attacked = o.hit_base + o.hit_count;
+                    Self::add_attacker(o, seen);
+                }
+            }
+        }
+    }
+
+    /// `-hitcount|TARGET|N`: a move that checks its accuracy on each hit and made fewer hits than it can ended at a failed check, after
+    /// the target list was put back whole, so the engine counts the hits it made even when the last one was a Substitute's.
+    fn hit_count(&mut self, line: &Parsed<'_>) -> Res {
+        let Some(action) = self.action else {
+            return Ok(());
+        };
+        let mv = action.mv.as_str();
+        let Some(&(_, hits)) = self.data.multiaccuracy_moves.iter().find(|(m, _)| *m == mv) else {
+            return Ok(());
+        };
+        let Some((side, letter)) = self.at(line.arg(0)) else {
+            return Ok(());
+        };
+        if self
+            .occupant(side, letter)
+            .is_none_or(|o| o.hit_action != action.serial)
+        {
+            return Ok(());
+        }
+        let made = line
+            .arg(1)
+            .and_then(js_number)
+            .and_then(js_integer)
+            .ok_or_else(malformed)?;
+        if made >= hits {
+            return Ok(());
+        }
+        let seen = action.letter.map(|l| self.seen(action.side, l));
+        if let Some(o) = self.occupant_mut(side, letter) {
+            o.times_attacked = o.hit_base + o.hit_count;
+            Self::add_attacker(o, seen);
+        }
+        Ok(())
+    }
+
+    /// A hit a Substitute took (absorbed, or broken): a hit of the action and an effect on a target.
+    fn substitute_hit(&mut self, line: &Parsed<'_>) {
+        let Some((side, letter)) = self.at(line.arg(0)) else {
+            return;
+        };
+        let target_uid = self.occupant(side, letter).map_or(0, |o| o.uid);
+        let Some(action) = self.action else {
+            return;
+        };
+        if action.occupant == target_uid || line.tag("from").is_some() {
+            return;
+        }
+        self.register_hit(action, side, letter, false);
+        if let Some(a) = self.action.as_mut() {
+            a.hit = true;
+        }
+    }
+
+    fn stat(&mut self, line: &Parsed<'_>, raise: bool) {
+        // A stat at its limit prints a change of 0: the engine sets the flags only for a change.
+        if zero_amount(line) {
+            return;
+        }
+        self.flag_stat(line.arg(0), raise);
+    }
+
+    fn set_boost(&mut self, line: &Parsed<'_>) {
+        self.flag_stat(line.arg(0), true);
+    }
+
+    fn flag_stat(&mut self, text: Option<&str>, raise: bool) {
         let Some((side, letter)) = self.at(text) else {
             return;
         };
@@ -1519,7 +1729,9 @@ impl<'a> HistoryReader<'a> {
             };
             let gem = from.is_some_and(|f| listed(self.data.gem_tags, f));
             if from.is_none() || gem || use_source {
-                if has_entry && !listed(self.data.direct_end_items, item.as_str()) {
+                if has_entry
+                    && (from.is_some() || !listed(self.data.direct_end_items, item.as_str()))
+                {
                     if let Some(entry) = self.roster_mut(reference.side, reference.name) {
                         entry.last_item = item;
                     }
@@ -1528,9 +1740,16 @@ impl<'a> HistoryReader<'a> {
                 if let (Some(_), false, Some((tside, tletter))) = (from, gem, target) {
                     if listed(self.data.eaten_berries, item.as_str()) {
                         let name = self.occupant(tside, tletter).map(|o| o.name);
-                        if let Some(name) = name {
+                        // It is eaten when the throw lands (the target's `onHit`): a Substitute's absorbing or a miss, before or after this
+                        // line, takes it back.
+                        let open = self.action.is_some_and(|a| !a.absorbed && a.misses == 0);
+                        if let (Some(name), true) = (name, open) {
                             if let Some(entry) = self.roster_mut(tside, name.as_str()) {
+                                let was = entry.ate;
                                 entry.ate = true;
+                                if let Some(a) = self.action.as_mut() {
+                                    a.eat = Some((tside, name, was));
+                                }
                             }
                         }
                     }
@@ -1625,15 +1844,41 @@ impl<'a> HistoryReader<'a> {
             nested: false,
             self_target: false,
             slot: None,
+            absorbed: false,
+            eat: None,
+            mv: Id::default(),
+            targets: [(0, 0); 4],
+            target_count: 0,
         });
         Ok(())
     }
 
     fn activate(&mut self, line: &Parsed<'_>) -> Res {
+        if line.tag("damage").is_some() {
+            // A Substitute took the hit: nothing the move's `onHit` does reaches the target (a thrown berry is not eaten).
+            if let Some(a) = self.action.as_mut() {
+                a.absorbed = true;
+            }
+            self.uneat();
+            self.substitute_hit(line);
+        }
         let Some(second) = line.arg(1).filter(|a| a.starts_with("move: ")) else {
             return Ok(());
         };
         let id = effect_id(second)?;
+        // A stalling move that blocks the action's move stops what the move's `onHit` would do to the target, as a Substitute does: a thrown berry is
+        // not eaten.
+        if listed(self.data.stall_moves, id.as_str()) {
+            let blocked = self
+                .at(line.arg(0))
+                .and_then(|(side, letter)| self.occupant(side, letter).map(|o| o.uid));
+            if let Some(a) = self.action.as_mut() {
+                if blocked != Some(a.occupant) {
+                    a.absorbed = true;
+                    self.uneat();
+                }
+            }
+        }
         if !listed(self.data.protect_breaker_moves, id.as_str()) {
             return Ok(());
         }
@@ -1646,23 +1891,107 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
+    /// A thrown berry the action's target did not eat after all.
+    fn uneat(&mut self) {
+        let Some((side, name, was)) = self.action.and_then(|a| a.eat) else {
+            return;
+        };
+        if let Some(a) = self.action.as_mut() {
+            a.eat = None;
+        }
+        if let Some(entry) = self.roster_mut(side, name.as_str()) {
+            entry.ate = was;
+        }
+    }
+
     fn volatile_start(&mut self, text: Option<&str>, name: Option<&str>) -> Res {
         let found = self.at(text);
         let id = effect_id(name.unwrap_or(""))?;
         if id.is_empty() {
             return Err(malformed());
         }
+        // One engine volatile prints under several derived names (`stockpile1`, `stockpile2`, `perish3`..`perish0`): it is one entry, kept under the name
+        // without the number. What the engine does not call a volatile is kept out: the type messages and an ability's count (`protocol_starts`), and the
+        // condition a move puts on the target's slot (Future Sight), which ends with its own line for the target, never for the user.
+        let key = to_id(strip_derived(id.as_str()))?;
+        let slot_move = self
+            .data
+            .slot_conditions
+            .iter()
+            .any(|c| listed(c.moves, id.as_str()));
+        if listed(self.data.protocol_starts, key.as_str()) || slot_move {
+            return Ok(());
+        }
         let started = Volatile {
-            id,
+            id: key,
             started_turn: self.turn,
             after_residual: self.residual_ran(),
         };
         if let Some((side, letter)) = found {
             if let Some(o) = self.occupant_mut(side, letter) {
-                if !o.volatiles.as_slice().iter().any(|v| v.id == id) {
+                let uid = o.uid;
+                let held = o.volatiles.as_slice().iter().any(|v| v.id == key);
+                if !held {
                     o.volatiles.push(Field::Volatiles, started)?;
                 }
+                let _ = self.fresh.push(Field::Volatiles, (uid, key));
             }
+        }
+        Ok(())
+    }
+
+    /// `-fieldstart|move: NAME` of a field condition whose start takes volatiles off the Pokemon on the field: they are gone, with no line of their own
+    /// (Gravity).
+    fn field_start(&mut self, name: Option<&str>) -> Res {
+        let name = effect_id(name.unwrap_or(""))?;
+        let data = self.data;
+        let Some(&(_, removed)) = data
+            .field_removals
+            .iter()
+            .find(|(f, _)| *f == name.as_str())
+        else {
+            return Ok(());
+        };
+        for side in &mut self.sides {
+            for active in &mut side.active {
+                if let Active::Held(o) = active {
+                    if !o.unknown {
+                        o.volatiles.remove_where(|v| listed(removed, v.id.as_str()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `-copyboost|USER|TARGET|[from] move: NAME` of a move that removes some of its user's volatiles and copies the target's: the ones it did not just
+    /// copy are gone, with no line.
+    fn copy_boost(&mut self, line: &Parsed<'_>) -> Res {
+        let Some(from) = line.tag("from") else {
+            return Ok(());
+        };
+        let name = effect_id(from)?;
+        let data = self.data;
+        let Some(&(_, removed)) = data
+            .volatile_overwrites
+            .iter()
+            .find(|(m, _)| *m == name.as_str())
+        else {
+            return Ok(());
+        };
+        let Some((side, letter)) = self.at(line.arg(0)) else {
+            return Ok(());
+        };
+        let fresh = self.fresh;
+        if let Some(o) = self.occupant_mut(side, letter) {
+            let uid = o.uid;
+            o.volatiles.remove_where(|v| {
+                listed(removed, v.id.as_str())
+                    && !fresh
+                        .as_slice()
+                        .iter()
+                        .any(|(u, k)| *u == uid && *k == v.id)
+            });
         }
         Ok(())
     }
@@ -1671,7 +2000,10 @@ impl<'a> HistoryReader<'a> {
         let id = effect_id(name.unwrap_or(""))?;
         if let Some((side, letter)) = self.at(text) {
             if let Some(o) = self.occupant_mut(side, letter) {
-                o.volatiles.remove_where(|v| v.id == id);
+                // The engine has one volatile (`stockpile`) that the lines print as `stockpile1`, `stockpile2` and end as
+                // `-end|Stockpile`: the end line ends every numbered or stat-suffixed form of the name.
+                o.volatiles
+                    .remove_where(|v| v.id == id || strip_derived(v.id.as_str()) == id.as_str());
             }
         }
         Ok(())
@@ -2205,14 +2537,23 @@ mod tests {
             null_cant_reasons: &["recharge"],
             protect_breaker_moves: NONE,
             volatile_not_copied: NONE,
-            shed_tail_copies: NONE,
+            shed_tail_copies: &["substitute"],
+            smart_target_moves: &["dragondarts"],
+            multiaccuracy_moves: &[("populationbomb", 10)],
+            field_activations: &[("fairylock", 2)],
+            protocol_starts: &["fallen", "typeadd", "typechange"],
+            volatile_overwrites: &[("psychup", &["dragoncheer", "focusenergy"])],
+            field_removals: &[("gravity", &["magnetrise", "telekinesis"])],
         }
     }
 
     /// The facts after `lines` for p1 (as a JSON text), or the refusal.
     fn run(lines: &[&str]) -> Result<std::string::String, Refusal> {
-        let data = data();
-        let mut reader = HistoryReader::new(0, &data).unwrap();
+        run_with(&data(), lines)
+    }
+
+    fn run_with(data: &HistoryData<'_>, lines: &[&str]) -> Result<std::string::String, Refusal> {
+        let mut reader = HistoryReader::new(0, data).unwrap();
         for line in lines {
             reader.feed(line);
         }
@@ -2437,6 +2778,521 @@ mod tests {
         assert!(failed.contains("\"stall_counter\":null"), "{failed}");
     }
 
+    /// The Pokemon at `p2a` after a two-hit move whose lines are `action`, then a turn: its facts as JSON.
+    fn attacked_after(action: &[&str]) -> std::string::String {
+        let mut lines = std::vec![
+            "|switch|p1a: A|x",
+            "|switch|p1b: C|x",
+            "|switch|p2a: B|y",
+            "|switch|p2b: D|y",
+            "|turn|1",
+            "|move|p1a: A|Double Hit|p2a: B",
+        ];
+        lines.extend_from_slice(action);
+        lines.extend_from_slice(&["|", "|upkeep", "|turn|2"]);
+        run(&lines).unwrap()
+    }
+
+    #[test]
+    fn a_hit_a_substitute_takes_counts_when_the_last_hit_dealt_damage() {
+        let absorbed = "|-activate|p2a: B|move: Substitute|[damage]";
+        let broken = "|-end|p2a: B|Substitute";
+        let dealt = "|-damage|p2a: B|60/100";
+        let count = "|-hitcount|p2a: B|2";
+        for lines in [[broken, dealt, count], [absorbed, dealt, count]] {
+            assert!(attacked_after(&lines).contains("\"times_attacked\":2"));
+        }
+        // a Substitute's hit last: none, whatever the earlier hits dealt
+        for lines in [
+            std::vec![dealt, absorbed, count],
+            std::vec![absorbed, broken],
+            std::vec![absorbed],
+        ] {
+            assert!(attacked_after(&lines).contains("\"times_attacked\":0"));
+        }
+        // plain hits are unchanged, and a `[from]`-tagged end is no hit
+        assert!(attacked_after(&[dealt, dealt, count]).contains("\"times_attacked\":2"));
+        assert!(
+            attacked_after(&["|-end|p2a: B|Substitute|[from] move: Tidy Up"])
+                .contains("\"times_attacked\":0")
+        );
+    }
+
+    /// The `times_attacked` of the opposing Pokemon at `letter` after `mv` aimed at `p2a` with the lines `action`, then a turn.
+    fn counts(mv: &str, action: &[&str], letter: &str) -> i64 {
+        let line = std::format!("|move|p1a: A|{mv}|p2a: B");
+        let mut lines = std::vec![
+            "|switch|p1a: A|x",
+            "|switch|p1b: C|x",
+            "|switch|p2a: B|y",
+            "|switch|p2b: D|y",
+            "|turn|1",
+            line.as_str(),
+        ];
+        lines.extend_from_slice(action);
+        lines.extend_from_slice(&["|", "|upkeep", "|turn|2"]);
+        let facts: serde_json::Value = serde_json::from_str(&run(&lines).unwrap()).unwrap();
+        facts["opponent"]["active"][letter]["times_attacked"]
+            .as_i64()
+            .unwrap()
+    }
+
+    #[test]
+    fn an_end_line_ends_every_numbered_or_stat_suffixed_form_of_a_volatile() {
+        let held = |extra: &[&str]| -> std::vec::Vec<std::string::String> {
+            let mut lines = std::vec![
+                "|switch|p1a: A|x",
+                "|switch|p1b: C|x",
+                "|switch|p2a: B|y",
+                "|turn|1",
+                "|-start|p1a: A|stockpile1",
+                "|-start|p1a: A|stockpile2",
+                "|-start|p1a: A|perish3",
+                "|-start|p1a: A|protosynthesisatk",
+                "|-start|p1b: C|stockpile1",
+            ];
+            lines.extend_from_slice(extra);
+            let facts: serde_json::Value = serde_json::from_str(&run(&lines).unwrap()).unwrap();
+            let mut keys: std::vec::Vec<std::string::String> =
+                facts["own"]["active"]["a"]["volatile_started"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(held(&[]), ["perish", "protosynthesis", "stockpile"]);
+        assert_eq!(
+            held(&["|-end|p1a: A|Stockpile"]),
+            ["perish", "protosynthesis"]
+        );
+        assert_eq!(held(&["|-end|p1a: A|Protosynthesis"]).len(), 2);
+        assert_eq!(held(&["|-end|p1b: C|Stockpile"]).len(), 3);
+    }
+
+    fn facts_json(lines: &[&str]) -> serde_json::Value {
+        serde_json::from_str(&run(lines).unwrap()).unwrap()
+    }
+
+    fn volatile_keys(
+        facts: &serde_json::Value,
+        letter: &str,
+    ) -> std::vec::Vec<std::string::String> {
+        let mut keys: std::vec::Vec<std::string::String> =
+            facts["own"]["active"][letter]["volatile_started"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+        keys.sort();
+        keys
+    }
+
+    const HEAD: [&str; 5] = [
+        "|switch|p1a: A|x",
+        "|switch|p1b: C|x",
+        "|switch|p2a: B|y",
+        "|switch|p2b: D|y",
+        "|turn|1",
+    ];
+
+    fn with_head(extra: &[&'static str]) -> std::vec::Vec<&'static str> {
+        let mut lines = std::vec::Vec::from(HEAD);
+        lines.extend_from_slice(extra);
+        lines
+    }
+
+    #[test]
+    fn a_numbered_volatile_is_one_entry_with_its_first_start() {
+        let facts = facts_json(&with_head(&[
+            "|-start|p1a: A|perish3",
+            "|upkeep",
+            "|turn|2",
+            "|-start|p1a: A|perish2",
+            "|-start|p1a: A|perish0",
+        ]));
+        assert_eq!(volatile_keys(&facts, "a"), ["perish"]);
+        assert_eq!(
+            facts["own"]["active"]["a"]["volatile_started"]["perish"]["started_turn"],
+            1
+        );
+    }
+
+    #[test]
+    fn what_the_engine_does_not_call_a_volatile_is_kept_out() {
+        let lines = with_head(&[
+            "|-start|p1a: A|typechange|Fire",
+            "|-start|p1a: A|typeadd|Ghost",
+            "|-start|p1a: A|fallen3|[silent]",
+            "|-start|p1b: C|move: Wish",
+            "|move|p1b: C|Wish|p1b: C",
+            "|-start|p1b: C|move: Taunt",
+        ]);
+        let facts = facts_json(&lines);
+        assert!(volatile_keys(&facts, "a").is_empty());
+        // `wish` is a move that starts a slot condition: the line is the condition's, not a volatile of the user
+        assert_eq!(volatile_keys(&facts, "b"), ["taunt"]);
+    }
+
+    #[test]
+    fn a_move_that_removes_volatiles_takes_them_off_its_user_unless_it_just_copied_them() {
+        let held = [
+            "|-start|p1a: A|move: Focus Energy",
+            "|-start|p1a: A|move: Dragon Cheer",
+            "|upkeep",
+            "|turn|2",
+        ];
+        let psych = "|move|p1a: A|Psych Up|p2a: B";
+        let copy = "|-copyboost|p1a: A|p2a: B|[from] move: Psych Up";
+        let run_after = |extra: &[&'static str]| {
+            let mut lines = std::vec::Vec::from(held);
+            lines.extend_from_slice(extra);
+            volatile_keys(&facts_json(&with_head(&lines)), "a")
+        };
+        assert!(run_after(&[psych, copy]).is_empty());
+        assert_eq!(
+            run_after(&[psych, "|-start|p1a: A|move: Focus Energy|[silent]", copy]),
+            ["focusenergy"]
+        );
+        assert_eq!(
+            run_after(&["|-start|p1a: A|move: Taunt", psych, copy]),
+            ["taunt"]
+        );
+        assert_eq!(
+            run_after(&[
+                "|move|p1a: A|Skill Swap|p2a: B",
+                "|-copyboost|p1a: A|p2a: B|[from] move: Skill Swap"
+            ]),
+            ["dragoncheer", "focusenergy"]
+        );
+        assert_eq!(run_after(&["|-copyboost|p1a: A|p2a: B"]).len(), 2);
+        assert_eq!(
+            run_after(&["|-copyboost|p1a: A|p2a: B|[from] move"]).len(),
+            2
+        );
+        assert_eq!(
+            run_after(&["|-copyboost|p1c: Z|p2a: B|[from] move: Psych Up"]).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_field_start_takes_its_volatiles_off_every_pokemon_on_the_field() {
+        let lines = [
+            "|-start|p1a: A|Magnet Rise",
+            "|-start|p2a: B|Telekinesis",
+            "|-start|p2b: D|move: Taunt",
+            "|-start|p1b: C|Magnet Rise",
+        ];
+        let keys = |extra: &[&'static str], side: &str, letter: &str| {
+            let mut all = std::vec::Vec::from(lines);
+            all.extend_from_slice(extra);
+            let facts = facts_json(&with_head(&all));
+            let mut keys: std::vec::Vec<std::string::String> =
+                facts[side]["active"][letter]["volatile_started"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(keys(&[], "own", "a"), ["magnetrise"]);
+        let gravity = [
+            "|-fieldstart|move: Gravity",
+            "|-activate|p1a: A|move: Gravity",
+        ];
+        assert!(keys(&gravity, "own", "a").is_empty());
+        assert!(keys(&gravity, "own", "b").is_empty());
+        assert!(keys(&gravity, "opponent", "a").is_empty());
+        assert_eq!(keys(&gravity, "opponent", "b"), ["taunt"]);
+        // another field condition removes nothing
+        assert_eq!(
+            keys(&["|-fieldstart|move: Trick Room"], "own", "a"),
+            ["magnetrise"]
+        );
+    }
+
+    #[test]
+    fn a_sleeping_pokemons_move_counts_once_with_effect_lines_between_cant_and_move() {
+        let actions = |extra: &[&'static str]| {
+            let facts = facts_json(&with_head(extra));
+            facts["opponent"]["active"]["b"]["move_actions"]
+                .as_i64()
+                .unwrap()
+        };
+        for between in [
+            std::vec!["|-formechange|p2b: D|D-Blade|"],
+            std::vec!["|-end|p2b: D|confusion"],
+            std::vec![],
+        ] {
+            let mut lines = std::vec!["|move|p1a: A|Tackle|p2a: B", "|cant|p2b: D|slp"];
+            lines.extend(between);
+            lines.push("|move|p2b: D|Snore|p1a: A");
+            assert_eq!(actions(&lines), 1);
+        }
+        // another action in between is another action
+        assert_eq!(
+            actions(&[
+                "|cant|p2b: D|slp",
+                "|move|p2a: B|Tackle|p1a: A",
+                "|move|p2b: D|Snore|p1a: A"
+            ]),
+            2
+        );
+    }
+
+    #[test]
+    fn a_slot_move_that_another_move_called_opens_its_slot_unless_a_fail_follows() {
+        let pending = |extra: &[&'static str]| {
+            let mut all = std::vec::Vec::from([
+                "|cant|p1a: A|slp",
+                "|move|p1a: A|Sleep Talk|p1a: A",
+                "|move|p1a: A|Wish|p1a: A|[from] move: Sleep Talk",
+            ]);
+            all.extend_from_slice(extra);
+            all.extend_from_slice(&["|upkeep", "|turn|2"]);
+            facts_json(&with_head(&all))["own"]["pending_slot"].clone()
+        };
+        assert_eq!(
+            pending(&[])["a"]["wish"],
+            serde_json::json!({"started_turn": 1, "after_residual": false, "remaining": 1})
+        );
+        assert_eq!(pending(&["|-fail|p1a: A"]), serde_json::json!({}));
+        // a called move that creates no slot opens none
+        let plain = facts_json(&with_head(&[
+            "|move|p1a: A|Metronome|p1a: A",
+            "|move|p1a: A|Tackle|p2a: B|[from] move: Metronome",
+            "|upkeep",
+            "|turn|2",
+        ]));
+        assert_eq!(plain["own"]["pending_slot"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_blocking_abilitys_cant_is_the_failure_of_the_move_it_stopped() {
+        let blocked = with_head(&[
+            "|move|p2a: B|Self-Destruct||[still]",
+            "|cant|p1b: C|ability: Damp|Self-Destruct|[of] p2a: B",
+            "|upkeep",
+            "|turn|2",
+        ]);
+        let facts = facts_json(&blocked);
+        assert_eq!(facts["own"]["active"]["b"]["move_actions"], 0);
+        assert_eq!(facts["own"]["active"]["b"]["last_move_failed"], false);
+        assert_eq!(facts["opponent"]["active"]["a"]["move_actions"], 1);
+        assert_eq!(facts["opponent"]["active"]["a"]["last_move_failed"], true);
+        // the blocked Pokemon is not the open action's: nothing is closed
+        let other = facts_json(&with_head(&[
+            "|move|p2a: B|Tackle|p1a: A",
+            "|cant|p1b: C|ability: Damp|Self-Destruct|[of] p2b: D",
+        ]));
+        assert_eq!(other["opponent"]["active"]["a"]["move_actions"], 1);
+        let unknown = facts_json(&with_head(&["|cant|p1b: C|ability: Damp|X|[of] p3a: Z"]));
+        assert_eq!(unknown["own"]["active"]["b"]["move_actions"], 0);
+        let own = facts_json(&with_head(&["|cant|p1b: C|par", "|upkeep", "|turn|2"]));
+        assert_eq!(own["own"]["active"]["b"]["move_actions"], 1);
+        assert_eq!(own["own"]["active"]["b"]["last_move_failed"], true);
+    }
+
+    #[test]
+    fn a_change_of_zero_sets_neither_stat_flag() {
+        let facts = facts_json(&with_head(&[
+            "|-boost|p1a: A|evasion|0",
+            "|-unboost|p1b: C|def|0",
+        ]));
+        assert_eq!(facts["own"]["active"]["a"]["stats_raised_this_turn"], false);
+        assert_eq!(
+            facts["own"]["active"]["b"]["stats_lowered_this_turn"],
+            false
+        );
+        let both = facts_json(&with_head(&[
+            "|-boost|p1a: A|atk|1",
+            "|-boost|p1a: A|def|0",
+        ]));
+        assert_eq!(both["own"]["active"]["a"]["stats_raised_this_turn"], true);
+        // a set boost (Belly Drum, Anger Point) is a raise
+        let set = facts_json(&with_head(&[
+            "|-setboost|p1a: A|atk|6|[from] move: Belly Drum",
+        ]));
+        assert_eq!(set["own"]["active"]["a"]["stats_raised_this_turn"], true);
+        assert_eq!(set["own"]["active"]["a"]["stats_lowered_this_turn"], false);
+    }
+
+    #[test]
+    fn a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_order() {
+        let mut thrown = data();
+        thrown.item_use_source_ids = &["movefling"];
+        thrown.eaten_berries = &["oranberry"];
+        let fling = "|move|p1a: A|Fling|p2a: B";
+        let berry = "|-enditem|p1a: A|Oran Berry|[from] move: Fling";
+        let absorbed = "|-activate|p2a: B|move: Substitute|[damage]";
+        let ate = |extra: &[&'static str]| -> bool {
+            let facts: serde_json::Value =
+                serde_json::from_str(&run_with(&thrown, &with_head(extra)).unwrap()).unwrap();
+            facts["opponent"]["roster"]["B"]["ate_berry"]
+                .as_bool()
+                .unwrap()
+        };
+        assert!(ate(&[fling, berry]));
+        assert!(!ate(&[fling, absorbed, berry]));
+        assert!(!ate(&[fling, berry, absorbed]));
+        assert!(!ate(&[fling, "|-activate|p2a: B|move: Protect", berry]));
+        assert!(!ate(&[fling, berry, "|-activate|p2a: B|move: Protect"]));
+        assert!(!ate(&[fling, "|-miss|p1a: A|p2a: B", berry]));
+        assert!(!ate(&[fling, berry, "|-immune|p2a: B"]));
+        assert!(ate(&[
+            "|-enditem|p2a: B|Oran Berry|[eat]",
+            fling,
+            absorbed,
+            berry
+        ]));
+        assert!(ate(&[
+            fling,
+            berry,
+            "|",
+            "|move|p1b: C|Tackle|p2a: B",
+            "|-miss|p1b: C|p2a: B"
+        ]));
+    }
+
+    #[test]
+    fn a_smart_target_move_that_hit_two_pokemon_counts_one_hit_on_each() {
+        let sub_a = "|-activate|p2a: B|move: Substitute|[damage]";
+        let sub_b = "|-activate|p2b: D|move: Substitute|[damage]";
+        let dealt = "|-damage|p2a: B|60/100";
+        let anim = "|-anim|p1a: A|Dragon Darts|p2b: D";
+        for action in [
+            [dealt, anim, sub_b],
+            [sub_a, anim, sub_b],
+            [sub_a, anim, "|-end|p2b: D|Substitute"],
+        ] {
+            assert_eq!(counts("Dragon Darts", &action, "a"), 1);
+            assert_eq!(counts("Dragon Darts", &action, "b"), 1);
+        }
+        // one Pokemon hit twice, or a move that is not marked, counts as any move does
+        assert_eq!(counts("Dragon Darts", &[sub_a, sub_a], "a"), 0);
+        assert_eq!(counts("Dragon Darts", &[dealt, sub_a], "a"), 0);
+        assert_eq!(counts("Double Hit", &[dealt, sub_b], "a"), 1);
+        assert_eq!(counts("Double Hit", &[dealt, sub_b], "b"), 0);
+    }
+
+    #[test]
+    fn the_attackers_follow_the_hits_that_count() {
+        let attackers = |mv: &str, action: &[&str], letter: &str| -> std::string::String {
+            let line = std::format!("|move|p1a: A|{mv}|p2a: B");
+            let mut lines = std::vec![
+                "|switch|p1a: A|x",
+                "|switch|p1b: C|x",
+                "|switch|p2a: B|y",
+                "|switch|p2b: D|y",
+                "|turn|1",
+                line.as_str(),
+            ];
+            lines.extend_from_slice(action);
+            let facts: serde_json::Value = serde_json::from_str(&run(&lines).unwrap()).unwrap();
+            serde_json::to_string(&facts["opponent"]["active"][letter]["attackers_this_turn"])
+                .unwrap()
+        };
+        let sub_a = "|-activate|p2a: B|move: Substitute|[damage]";
+        let sub_b = "|-activate|p2b: D|move: Substitute|[damage]";
+        let anim = "|-anim|p1a: A|Dragon Darts|p2b: D";
+        assert_eq!(
+            attackers("Dragon Darts", &[sub_a, anim, sub_b], "a"),
+            "[\"own:a\"]"
+        );
+        assert_eq!(
+            attackers("Dragon Darts", &[sub_a, anim, sub_b], "b"),
+            "[\"own:a\"]"
+        );
+        assert_eq!(attackers("Dragon Darts", &[sub_a, sub_a], "a"), "[]");
+        assert_eq!(attackers("Double Hit", &[sub_a, sub_b], "b"), "[]");
+        let ended = [sub_a, sub_a, "|-hitcount|p2a: B|2"];
+        assert_eq!(attackers("Population Bomb", &ended, "a"), "[\"own:a\"]");
+    }
+
+    #[test]
+    fn a_multiaccuracy_move_counts_the_hits_it_made_when_a_failed_check_ended_it() {
+        let sub = "|-activate|p2a: B|move: Substitute|[damage]";
+        let dealt = "|-damage|p2a: B|60/100";
+        let broken = "|-end|p2a: B|Substitute";
+        // ended after three hits: all three count, the last one a Substitute's too
+        assert_eq!(
+            counts(
+                "Population Bomb",
+                &[sub, sub, sub, "|-hitcount|p2a: B|3"],
+                "a"
+            ),
+            3
+        );
+        assert_eq!(
+            counts(
+                "Population Bomb",
+                &[sub, sub, broken, "|-hitcount|p2a: B|3"],
+                "a"
+            ),
+            3
+        );
+        // ran to its last hit: none when that hit was a Substitute's, every hit when it dealt damage
+        let every = std::vec![sub; 10];
+        let mut all = every.clone();
+        all.push("|-hitcount|p2a: B|10");
+        assert_eq!(counts("Population Bomb", &all, "a"), 0);
+        assert_eq!(
+            counts("Population Bomb", &[sub, dealt, "|-hitcount|p2a: B|2"], "a"),
+            2
+        );
+        assert_eq!(
+            counts("Double Hit", &[sub, sub, sub, "|-hitcount|p2a: B|3"], "a"),
+            0
+        );
+        // another target's count is left alone, and a count that is no number is refused
+        assert_eq!(
+            counts("Population Bomb", &[sub, "|-hitcount|p2b: D|1"], "a"),
+            0
+        );
+        let lines = [
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            "|move|p1a: A|Population Bomb|p2a: B",
+            sub,
+            "|-hitcount|p2a: B|many",
+        ];
+        assert_eq!(refused(&lines).2, "history-facts: malformed_line at line 5");
+    }
+
+    #[test]
+    fn a_hit_a_substitute_took_is_an_effect_on_a_target() {
+        let result = |action: &[&str]| {
+            let mut lines = std::vec![
+                "|switch|p1a: A|x",
+                "|switch|p1b: C|x",
+                "|switch|p2a: B|y",
+                "|switch|p2b: D|y",
+                "|turn|1",
+                "|move|p1a: A|Earthquake|p2a: B|[spread] p1b",
+            ];
+            lines.extend_from_slice(action);
+            lines.extend_from_slice(&["|", "|upkeep", "|turn|2"]);
+            run(&lines).unwrap()
+        };
+        assert!(
+            result(&[
+                "|-immune|p2b: D",
+                "|-activate|p2a: B|move: Substitute|[damage]"
+            ])
+            .contains("\"last_move_failed\":false")
+        );
+        assert!(
+            result(&["|-immune|p2b: D", "|-immune|p2a: B"]).contains("\"last_move_failed\":true")
+        );
+    }
+
     #[test]
     fn a_side_condition_stall_move_succeeds_silently_when_its_guard_is_up() {
         let both = ["|switch|p1a: A|x", "|switch|p1b: B|x"];
@@ -2591,6 +3447,17 @@ mod tests {
 
     #[test]
     fn capacities_overflow_with_a_typed_refusal() {
+        // letters only: a trailing number is a derived suffix and would fold the names into one volatile
+        let letters = |mut i: usize| -> std::string::String {
+            let mut out = std::string::String::new();
+            loop {
+                out.push(char::from(b'a' + u8::try_from(i % 26).unwrap()));
+                i /= 26;
+                if i == 0 {
+                    return out;
+                }
+            }
+        };
         let long = "n".repeat(NAME_BYTES + 1);
         let line = std::format!("|switch|p1a: {long}|x");
         let (class, at, message) = refused(&[&line]);
@@ -2603,7 +3470,7 @@ mod tests {
         let refs: std::vec::Vec<&str> = lines.iter().map(std::string::String::as_str).collect();
         assert_eq!(refused(&refs).0, "CapacityOverflow");
         let many: std::vec::Vec<std::string::String> = (0..=VOLATILES)
-            .map(|i| std::format!("|-start|p1a: P0|vol{i}"))
+            .map(|i| std::format!("|-start|p1a: P0|v{}", letters(i)))
             .collect();
         let mut with_switch: std::vec::Vec<&str> = std::vec!["|switch|p1a: P0|x"];
         with_switch.extend(many.iter().map(std::string::String::as_str));

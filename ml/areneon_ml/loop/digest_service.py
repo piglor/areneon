@@ -15,14 +15,19 @@ as a request ends the session (exit 2). The comparison with the recorded digest 
 attempt there.
 
 Player perspective only (ADR-008 section 5): the query is exactly ``{observation, candidates}``
-with ``observation`` exactly ``{kind, player, log, team}`` and ``team`` exactly ``{team}``. A key
-beyond those (an opponent's team above all) is refused by rule, so the service cannot be handed
-anything but one seat's own channel, own team and legal candidates. An error names a rule, never
+with ``observation`` exactly ``{kind, player, log, team}`` and ``team`` exactly ``{team}``. For an
+encoder that reads it, the query also carries ``opponent_sheet``, the block the writers recompute
+from that same view: it passes the contract's reader rules and an ``oracle-diagnostic`` block,
+which holds hidden information, is refused. For an encoder with a feature set it carries
+``candidate_features``, the rows the decision was played with, as the record holds them: the
+digest shows that they are what the network was fed. Whether the rows themselves are right is the
+rows shadow's to show, which recomputes a sample with the pinned probe. A key beyond those (an
+opponent's team above all) is refused by rule, so the service cannot be handed anything but one
+seat's own channel, own team and legal candidates. An error names a rule, never
 a value of the query.
 
-Limits: an encoder config that reads candidate feature rows (``candidate_features``) needs the
-decision's play-time rows, which the audit query does not carry, so the encoder refuses the query
-and the audit fails closed (the wave path does not record rows yet, ADR-032 L3c).
+A query without the rows its encoder needs, or with rows its encoder does not read, is refused by
+the encoder, so the audit fails closed.
 """
 
 from __future__ import annotations
@@ -33,6 +38,10 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
+
+from areneon_contracts.models.v1.opponent_sheet import OpponentSheet
+from areneon_contracts.opponent_sheet import sheet_problem
+from pydantic import ValidationError
 
 from areneon_ml.learner.config import RunConfigError, read_run_config
 from areneon_ml.model.encoder import Encoder, EncoderSession, EncodingError
@@ -46,6 +55,8 @@ EXIT_FRAME = 2
 MAX_CHANNELS = 32
 
 _QUERY_KEYS = frozenset({"observation", "candidates"})
+_SHEET = "opponent_sheet"
+_FEATURES = "candidate_features"
 _OBSERVATION_KEYS = frozenset({"kind", "player", "log", "team"})
 _KINDS = frozenset({"preview", "battle"})
 _PLAYERS = frozenset({"p1", "p2"})
@@ -60,10 +71,26 @@ def _only(found: Mapping[str, Any], allowed: frozenset[str], what: str) -> None:
         raise DigestRefused(f"the {what} holds only {', '.join(sorted(allowed))}")
 
 
+def _check_sheet(block: Any) -> None:
+    # The model generated from the contract's schema: it refuses whatever the schema refuses (a
+    # test holds them together) and takes a tenth of the time, which every decision pays.
+    try:
+        OpponentSheet.model_validate(block, strict=True)
+    except ValidationError:
+        # The model's own message quotes the block: only the rule is kept.
+        raise DigestRefused("the opponent sheet is not of its contract") from None
+    if block["source"]["kind"] == "oracle-diagnostic":
+        raise DigestRefused("an oracle-diagnostic opponent sheet is hidden information")
+    if sheet_problem(block) is not None:
+        raise DigestRefused("the opponent sheet breaks a reader rule of its contract")
+
+
 def _checked(query: object) -> Mapping[str, Any]:
     if not isinstance(query, Mapping):
         raise DigestRefused("the audit query is an object")
-    _only(query, _QUERY_KEYS, "audit query")
+    _only(query, _QUERY_KEYS | ({_SHEET, _FEATURES} & query.keys()), "audit query")
+    if _SHEET in query:
+        _check_sheet(query[_SHEET])
     observation = query["observation"]
     if not isinstance(observation, Mapping):
         raise DigestRefused("the observation is an object")

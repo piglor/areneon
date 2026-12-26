@@ -19,7 +19,47 @@ pub struct ChoiceRecord {
 pub struct DecisionRecord {
     pub player: Player,
     pub request_seq: u32,
+    /// The `candidate_features` object the row was encoded over; `None` for an encoder without a feature set.
+    pub rows: Option<Json>,
     pub tensor_sha256: String,
+    /// The SHA-256 of the canonical bytes of the `opponent_sheet` block the row was encoded over, lowercase hex; `None` for an
+    /// encoder that reads none, and the record then has no such key.
+    pub sheet_sha256: Option<String>,
+}
+
+/// A game a seat forfeited because the feature builder refuses one of its requests, as the policy seat does in the reference
+/// (`NativeForfeit` of the bridge): a scored loss with no record and no Episode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forfeit {
+    pub plan_index: u32,
+    pub loser: Player,
+    pub request_seq: u32,
+    /// The code of the builder's refusal.
+    pub code: &'static str,
+    pub turns: u32,
+}
+
+impl Forfeit {
+    /// The forfeit as the TypeScript type reads it.
+    #[must_use]
+    pub fn to_json(&self) -> Json {
+        let winner = match self.loser {
+            Player::P1 => Player::P2,
+            Player::P2 => Player::P1,
+        };
+        Json::obj([
+            ("plan_index", Json::Int(i64::from(self.plan_index))),
+            ("loser", Json::str(self.loser.wire())),
+            ("winner", Json::str(winner.wire())),
+            ("cause", Json::str("crash")),
+            ("request_seq", Json::Int(i64::from(self.request_seq))),
+            (
+                "detail",
+                Json::str(&format!("no candidate features: {}", self.code)),
+            ),
+            ("turns", Json::Int(i64::from(self.turns))),
+        ])
+    }
 }
 
 /// A finished game.
@@ -48,7 +88,7 @@ fn strings(items: &[String]) -> Json {
 }
 
 impl NativeGameRecord {
-    /// The record as the TypeScript type reads it (`rows` is null: the row sidecar is L4's).
+    /// The record as the TypeScript type reads it.
     #[must_use]
     pub fn to_json(&self) -> Json {
         let choices = self.choices.iter().map(|c| {
@@ -66,12 +106,19 @@ impl NativeGameRecord {
             Json::Obj(pairs)
         });
         let decisions = self.decisions.iter().map(|d| {
-            Json::obj([
-                ("player", Json::str(d.player.wire())),
-                ("request_seq", Json::Int(i64::from(d.request_seq))),
-                ("rows", Json::Null),
-                ("tensor_sha256", Json::str(&d.tensor_sha256)),
-            ])
+            let mut pairs = vec![
+                ("player".to_owned(), Json::str(d.player.wire())),
+                (
+                    "request_seq".to_owned(),
+                    Json::Int(i64::from(d.request_seq)),
+                ),
+                ("rows".to_owned(), d.rows.clone().unwrap_or(Json::Null)),
+                ("tensor_sha256".to_owned(), Json::str(&d.tensor_sha256)),
+            ];
+            if let Some(hash) = &d.sheet_sha256 {
+                pairs.push(("sheet_sha256".to_owned(), Json::str(hash)));
+            }
+            Json::Obj(pairs)
         });
         Json::obj([
             ("plan_index", Json::Int(i64::from(self.plan_index))),
@@ -106,7 +153,7 @@ impl NativeGameRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChoiceRecord, DecisionRecord, NativeGameRecord};
+    use super::{ChoiceRecord, DecisionRecord, Forfeit, Json, NativeGameRecord};
     use crate::sampler::Player;
 
     #[test]
@@ -137,7 +184,9 @@ mod tests {
             decisions: vec![DecisionRecord {
                 player: Player::P1,
                 request_seq: 1,
+                rows: None,
                 tensor_sha256: "t".into(),
+                sheet_sha256: None,
             }],
             winner: Some(Player::P2),
             turns: 7,
@@ -153,6 +202,34 @@ mod tests {
                 r#""seed":"sodium,00","team_hashes":{"p1":"h1","p2":"h2"},"#,
                 r#""team_indices":{"p1":1,"p2":2},"turns":7,"winner":"p2"}"#
             )
+        );
+        // A decision played over an opponent sheet block names the block's hash.
+        let mut played = record.clone();
+        played.decisions[0].sheet_sha256 = Some("s".into());
+        assert!(played.to_json().jcs().contains(
+            r#""decisions":[{"player":"p1","request_seq":1,"rows":null,"sheet_sha256":"s","tensor_sha256":"t"}]"#
+        ));
+        // The rows of a feature set are in the record as they were built.
+        let mut played = record.clone();
+        played.decisions[0].rows = Json::from_value(&serde_json::json!({"rows": [{"slot": 0}]}));
+        assert!(played.to_json().jcs().contains(
+            r#""decisions":[{"player":"p1","request_seq":1,"rows":{"rows":[{"slot":0}]},"tensor_sha256":"t"}]"#
+        ));
+        assert_eq!(Json::from_value(&serde_json::json!({"a": [1.5]})), None);
+        assert_eq!(
+            Json::from_value(&serde_json::json!([null, true, -2, "x"])).map(|v| v.jcs()),
+            Some(r#"[null,true,-2,"x"]"#.to_owned())
+        );
+        let lost = Forfeit {
+            plan_index: 7,
+            loser: Player::P2,
+            request_seq: 3,
+            code: "reader_flagged",
+            turns: 4,
+        };
+        assert_eq!(
+            lost.to_json().jcs(),
+            r#"{"cause":"crash","detail":"no candidate features: reader_flagged","loser":"p2","plan_index":7,"request_seq":3,"turns":4,"winner":"p1"}"#
         );
         let tie = NativeGameRecord {
             winner: None,

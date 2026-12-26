@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "sequence": 7,
+  "limits_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "used_seconds": 90000,
+  "judged_generation": 52,
+  "calibrated": true,
+  "metrics_missed": 0,
+  "plateau": {
+    "done": 50,
+    "missed": 0,
+    "results": [
+      {
+        "generation": 50,
+        "score_ppm": 515000
+      },
+      {
+        "generation": 50,
+        "score_ppm": 498000
+      }
+    ]
+  },
+  "stops_accepted": 0,
+  "previous_record_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "stop": {
+    "cause": "plateau",
+    "generation": 50,
+    "committed_generations": 52,
+    "used_seconds": 89990
+  }
+}

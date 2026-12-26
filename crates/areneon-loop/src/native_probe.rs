@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -380,12 +381,7 @@ impl ProbeProcess {
         self.busy.store(now.saturating_add(1), Ordering::SeqCst);
         let answered = self.exchange(&body);
         self.busy.store(0, Ordering::SeqCst);
-        let value: Value = serde_json::from_slice(&answered?)
-            .map_err(|_| "the native probe sent a frame that is not JSON".to_string())?;
-        match value.get("error") {
-            Some(error) => Err(format!("the native probe refused the frame: {error}")),
-            None => Ok(value),
-        }
+        response_of(&answered?)
     }
 }
 
@@ -402,6 +398,77 @@ impl Drop for ProbeProcess {
     }
 }
 
+/// A link to a declared-state layer: one request frame out, one response frame in. A child process ([`ProbeProcess`]), or the layer
+/// called in this process.
+pub trait Frames {
+    /// The response to `frame`.
+    ///
+    /// # Errors
+    /// The layer is gone or sent something that is not a response. The words start with `the native probe`.
+    fn request(&mut self, frame: &Value) -> Result<Value, String>;
+}
+
+impl Frames for ProbeProcess {
+    fn request(&mut self, frame: &Value) -> Result<Value, String> {
+        ProbeProcess::request(self, frame)
+    }
+}
+
+/// The response a layer wrote.
+///
+/// # Errors
+/// The bytes are not JSON, or are the layer's own refusal of the frame.
+pub fn response_of(bytes: &[u8]) -> Result<Value, String> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| "the native probe sent a frame that is not JSON".to_string())?;
+    match value.get("error") {
+        Some(error) => Err(format!("the native probe refused the frame: {error}")),
+        None => Ok(value),
+    }
+}
+
+/// A layer called in this process: its state and the function that serves one frame on it.
+///
+/// A panic of the engine is caught: the link reports itself gone and drops the layer with whatever state it was left in, the pinned
+/// probe answers the query, and the next query makes a new link.
+pub struct InProcess<S> {
+    /// `None` after a panic.
+    layer: Option<S>,
+    serve: fn(&mut S, &[u8]) -> Vec<u8>,
+}
+
+impl<S> InProcess<S> {
+    #[must_use]
+    pub const fn new(layer: S, serve: fn(&mut S, &[u8]) -> Vec<u8>) -> Self {
+        Self {
+            layer: Some(layer),
+            serve,
+        }
+    }
+}
+
+impl<S> Frames for InProcess<S> {
+    fn request(&mut self, frame: &Value) -> Result<Value, String> {
+        let body = serde_json::to_vec(frame).map_err(|e| format!("the native probe: {e}"))?;
+        let mut layer = self.layer.take().ok_or("the native probe is gone")?;
+        let serve = self.serve;
+        let served = catch_unwind(AssertUnwindSafe(move || {
+            let bytes = serve(&mut layer, &body);
+            (layer, bytes)
+        }));
+        let (layer, bytes) = served.map_err(|_| "the native probe's engine panicked")?;
+        self.layer = Some(layer);
+        response_of(&bytes)
+    }
+}
+
+/// Makes a new link: at the first query, after a death and after [`SETS_LIMIT`] sets.
+pub type Connect = Box<dyn Fn() -> Result<Box<dyn Frames + Send>, String> + Send>;
+
+/// The sets one link holds before it is made anew: a set is registered once and never forgotten, so a link that serves a whole run
+/// would grow with every set it meets. A new link changes no answer.
+pub const SETS_LIMIT: usize = 8_192;
+
 /// What the native probe did, for a run's report: frames served, restarts after a death, queries answered and left to the pinned probe.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NativeCounts {
@@ -413,12 +480,11 @@ pub struct NativeCounts {
     pub abstained: BTreeMap<String, u64>,
 }
 
-/// The [`NativeProbe`] over a probe process.
-#[derive(Debug)]
+/// The [`NativeProbe`] over a link to the layer.
 pub struct NativeProbeProcess {
-    spec: ProcessSpec,
+    connect: Connect,
     blockers: (Vec<String>, Vec<String>),
-    process: Option<ProbeProcess>,
+    process: Option<Box<dyn Frames + Send>>,
     deaths: u32,
     started: bool,
     registered: HashMap<String, u64>,
@@ -430,8 +496,20 @@ impl NativeProbeProcess {
     /// A probe that starts its process on the first query. `blockers` are the mechanics config's `ko_blockers` (items, abilities).
     #[must_use]
     pub fn new(spec: ProcessSpec, blockers: (Vec<String>, Vec<String>)) -> Self {
+        Self::over(
+            Box::new(move || {
+                let process = ProbeProcess::start(&spec)?;
+                Ok(Box::new(process) as Box<dyn Frames + Send>)
+            }),
+            blockers,
+        )
+    }
+
+    /// A probe over the links `connect` makes, the first on the first query.
+    #[must_use]
+    pub fn over(connect: Connect, blockers: (Vec<String>, Vec<String>)) -> Self {
         Self {
-            spec,
+            connect,
             blockers,
             process: None,
             deaths: 0,
@@ -459,7 +537,11 @@ impl NativeProbeProcess {
     }
 
     /// The running process, started (again) when there is none; `None` once it has died too often.
-    fn running(&mut self) -> Option<&mut ProbeProcess> {
+    fn running(&mut self) -> Option<&mut Box<dyn Frames + Send>> {
+        if self.registered.len() >= SETS_LIMIT {
+            self.process = None;
+            self.started = false; // a planned renewal, not a restart after a death
+        }
         if self.process.is_none() {
             if self.deaths > MAX_DEATHS {
                 return None;
@@ -470,7 +552,7 @@ impl NativeProbeProcess {
             self.started = true;
             let blockers =
                 json!({"op": "blockers", "items": self.blockers.0, "abilities": self.blockers.1});
-            let ready = ProbeProcess::start(&self.spec).and_then(|mut process| {
+            let ready = (self.connect)().and_then(|mut process| {
                 process.request(&blockers)?;
                 Ok(process)
             });
@@ -537,8 +619,12 @@ fn numbered(query: &ProbeQuery, ids: &[u64]) -> Value {
     value
 }
 
-impl NativeProbe for NativeProbeProcess {
-    fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, NativeFailure> {
+impl NativeProbeProcess {
+    /// The layer's outcome of one query as it wrote it: `computed` with the whole answer, or `unsupported` with its reason.
+    ///
+    /// # Errors
+    /// An abstention, or a defect for an outcome of a kind the port does not know.
+    pub fn outcome(&mut self, query: &ProbeQuery) -> Result<Value, NativeFailure> {
         if self.running().is_none() {
             return Err(self.abstain("native:process"));
         }
@@ -552,13 +638,15 @@ impl NativeProbe for NativeProbeProcess {
             }
         }
         let frame = json!({"op": "batch", "queries": [numbered(query, &ids)]});
-        let response = match self.process.as_mut().map(|p| p.request(&frame)) {
+        let mut response = match self.process.as_mut().map(|p| p.request(&frame)) {
             Some(Ok(response)) => response,
             _ => return Err(self.lost()),
         };
         self.counts.frames += 1;
         self.deaths = 0;
-        let outcome = &response["results"][0];
+        let outcome = response
+            .pointer_mut("/results/0")
+            .map_or(Value::Null, Value::take);
         match outcome["kind"].as_str() {
             Some("abstain") => {
                 let entity = outcome["entity"].as_str().unwrap_or("native:unknown");
@@ -566,16 +654,22 @@ impl NativeProbe for NativeProbeProcess {
             }
             Some("computed") => {
                 self.counts.answered += 1;
-                probe_result(outcome).map_err(NativeFailure::Failure)
+                Ok(outcome)
             }
             Some("unsupported") => {
                 self.counts.unsupported += 1;
-                probe_result(outcome).map_err(NativeFailure::Failure)
+                Ok(outcome)
             }
             _ => Err(NativeFailure::Failure(ProbeFailure::Defect(
                 "a native outcome of a kind the port does not know".to_string(),
             ))),
         }
+    }
+}
+
+impl NativeProbe for NativeProbeProcess {
+    fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, NativeFailure> {
+        probe_result(&self.outcome(query)?).map_err(NativeFailure::Failure)
     }
 }
 
@@ -1574,6 +1668,70 @@ mod tests {
             Err(NativeFailure::Abstain("ledger:unadmitted".to_string()))
         );
         let _yes: &Yes = shut.inner();
+    }
+
+    /// A layer that counts its batches, answers stats, and panics at its third batch.
+    fn brittle(batches: &mut u32, body: &[u8]) -> Vec<u8> {
+        let frame: Value = serde_json::from_slice(body).unwrap();
+        let reply = match frame["op"].as_str() {
+            Some("sets") => json!({"failed": []}),
+            Some("batch") => {
+                *batches += 1;
+                assert!(*batches < 3, "planted");
+                json!({"results": [{"kind": "computed", "answer": {"kind": "stats", "stats": {"hp": *batches}}}]})
+            }
+            _ => json!({"ok": true}),
+        };
+        serde_json::to_vec(&reply).unwrap()
+    }
+
+    fn in_process() -> NativeProbeProcess {
+        NativeProbeProcess::over(
+            Box::new(|| Ok(Box::new(InProcess::new(0_u32, brittle)) as Box<dyn Frames + Send>)),
+            (Vec::new(), Vec::new()),
+        )
+    }
+
+    #[test]
+    fn a_panic_of_the_engine_is_an_abstention_and_the_next_query_has_a_new_layer() {
+        let mut probe = in_process();
+        let query = ProbeQuery::Stats {
+            set: PASTE.to_string(),
+        };
+        let mut hp = || {
+            probe
+                .outcome(&query)
+                .map(|o| o["answer"]["stats"]["hp"].as_i64())
+        };
+        assert_eq!(hp(), Ok(Some(1)));
+        assert_eq!(hp(), Ok(Some(2)));
+        assert_eq!(
+            hp(),
+            Err(NativeFailure::Abstain("native:process".to_string()))
+        );
+        assert_eq!(hp(), Ok(Some(1)));
+        assert_eq!(probe.counts().restarts, 1);
+        let mut gone = InProcess {
+            layer: None::<u32>,
+            serve: brittle,
+        };
+        assert!(gone.request(&json!({"op": "counts"})).is_err());
+    }
+
+    #[test]
+    fn a_link_that_holds_too_many_sets_is_made_anew_without_a_death() {
+        let mut probe = in_process();
+        let query = ProbeQuery::Stats {
+            set: PASTE.to_string(),
+        };
+        assert!(probe.outcome(&query).is_ok());
+        for n in 1..SETS_LIMIT {
+            probe.registered.insert(n.to_string(), n as u64);
+        }
+        // the third batch of one link would panic: a new one starts at its first
+        assert!(probe.outcome(&query).is_ok());
+        assert!(probe.outcome(&query).is_ok());
+        assert_eq!((probe.counts().restarts, probe.registered.len()), (0, 1));
     }
 
     /// A probe server in Python that speaks the frame protocol over the two pipes: it answers `sets` with the sets it dislikes

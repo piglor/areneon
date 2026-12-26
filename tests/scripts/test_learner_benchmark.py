@@ -8,21 +8,22 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
 from areneon_ml.learner import trainer
 from areneon_ml.model.batch import collate
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark as lb
 from scripts import learner_benchmark_requirements as requirements
 from tests.ml.learner.support import make_stream
-from tests.ml.model.support import FORMAT_DIR
 
 
 def game() -> GameData:
-    return GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    return GameData.from_table(json.loads((engine_data_path(ACTIVE_FORMAT)).read_text()))
 
 
 def small_set() -> list:  # type: ignore[type-arg]
@@ -50,24 +51,40 @@ def test_the_public_config_takes_its_sizes_from_the_committed_record() -> None:
         lb.benchmark_config("huge", 16, 1, "cpu")
 
 
-def test_the_production_md_model_is_the_public_sizes_with_the_lineage_options_and_the_sheet() -> (
-    None
-):
+def test_the_production_md_model_is_the_public_sizes_with_the_training_configs_inputs() -> None:
     config = lb.benchmark_config("production-md", 256, 2, "cpu")
     public = lb.benchmark_config("public", 256, 2, "cpu")
     assert config.model.d_model == public.model.d_model
     assert config.model.n_layers == public.model.n_layers
     options = config.raw["model"]["encoder"]["options"]
-    assert options["opponent_sheet"] == lb.SHEET_OPTIONS["opponent_sheet"]
-    assert {"candidate_matchup", "candidate_target", "recent_history", "history_facts"} <= set(
-        options
-    )
+    committed = json.loads((lb.ROOT / lb.MD_CONFIG).read_text())
+    assert options == committed["model"]["encoder"]["options"]
+    assert "opponent_sheet" in options
+    small = lb.benchmark_config("tiny-sheet", 16, 1, "cpu")
+    assert small.raw["model"]["encoder"]["options"] == options, "the quick check reads the same"
     assert "options" not in public.raw["model"]["encoder"]
+    # ``public`` stays without inputs when its sizes come from the training config
+    plain = lb.model_block("public", {}, source=lb.MD_CONFIG)
+    assert "options" not in plain["encoder"]
+
+
+def test_an_input_is_changed_in_the_training_config_alone(tmp_path: Path) -> None:
+    committed = json.loads((lb.ROOT / lb.MD_CONFIG).read_text())
+    (tmp_path / "config/training").mkdir(parents=True)
+
+    def options(changed: dict[str, Any]) -> Any:
+        committed["model"]["encoder"]["options"] = changed
+        (tmp_path / lb.MD_CONFIG).write_text(json.dumps(committed))
+        return lb.model_block("production-md", {}, tmp_path, lb.MD_CONFIG)["encoder"]["options"]
+
+    assert options({"recent_history": True}) == {"recent_history": True}
+    with pytest.raises(lb.BenchmarkError, match="names no encoder options"):
+        options({})
 
 
 def test_a_sheet_model_reads_a_synthetic_block_on_every_battle_example() -> None:
     config = lb.benchmark_config("tiny-sheet", 16, 1, "cpu")
-    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    game = GameData.from_table(json.loads((engine_data_path(ACTIVE_FORMAT)).read_text()))
     steps, per_role = lb.synthetic_set(config, game, 1)
     plain, _ = lb.synthetic_set(lb.benchmark_config("tiny", 16, 1, "cpu"), game, 1)
     assert per_role["battle"] > 0
@@ -345,8 +362,52 @@ def test_the_environment_names_the_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
         total_memory = 1234
 
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _d: Props())
+    monkeypatch.setattr(lb, "driver_version", lambda: "570.1")
     facts = lb.environment(torch.device("cuda"), "e" * 40)
     assert (facts["gpu_name"], facts["gpu_memory_bytes"]) == ("A GPU", 1234)
+    assert facts["driver_version"] == "570.1"
+    assert lb.environment(torch.device("cpu"), "e" * 40)["driver_version"] is None
+
+
+def test_the_checkout_is_clean_only_when_git_says_it_equals_its_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> None:
+        name = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", *name, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    monkeypatch.setattr(lb, "ROOT", tmp_path)
+    assert lb.checkout_state() is None, "no repository: unknown, never clean"
+    git("init", "-q")
+    (tmp_path / "a.py").write_text("1")
+    git("add", ".")
+    git("commit", "-q", "-m", "x")
+    assert lb.checkout_state() == "clean"
+    (tmp_path / "b.py").write_text("2")
+    assert lb.checkout_state() == "dirty", "a file the commit does not have may be imported"
+    (tmp_path / "b.py").unlink()
+    (tmp_path / "a.py").write_text("3")
+    assert lb.checkout_state() == "dirty"
+    git("add", ".")
+    assert lb.checkout_state() == "dirty"
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    assert lb.checkout_state() is None
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [("echo ' 570.86.15'; echo 570.86.15", "570.86.15"), ("true", None), ("exit 9", None)],
+)
+def test_the_driver_version_is_nvidia_smi_s_first_line_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, expected: str | None
+) -> None:
+    tool = tmp_path / "nvidia-smi"
+    tool.write_text(f"#!/bin/sh\n{script}\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    assert lb.driver_version() == expected
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    assert lb.driver_version() is None
 
 
 NOTEBOOK = lb.ROOT / "notebooks" / "learner-benchmark.ipynb"

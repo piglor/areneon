@@ -1,0 +1,10 @@
+{
+  "data_class": "synthetic",
+  "aliases": [
+    {
+      "printed": "perish",
+      "engine": "perishsong",
+      "reason": "Perish Song gives one volatile, `perishsong`, whose own step prints the count as `-start|MON|perish3` down to `perish0` (data/moves.ts, the `perishsong` condition's `onResidual`): the reader keeps one entry under `perish`, the engine one under `perishsong`."
+    }
+  ]
+}

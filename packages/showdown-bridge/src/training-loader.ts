@@ -26,6 +26,7 @@ import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
+import type { SheetCounts } from "./sheet-counts.ts";
 import { type ChunkLimits, ChunkedFileWriter, checkStringLength } from "./chunked-file.ts";
 import { enumerateCandidates, EnumerationError } from "./choices.ts";
 import { type Episode, episodeHash } from "./episode.ts";
@@ -36,6 +37,7 @@ import { decodeRequest, RequestDecodeError } from "./request.ts";
 import { decodeRequestShared } from "./request-shared.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
+import { episodeWaiting, withTakenSlots } from "./waiting-switches.ts";
 
 export type { EvaluationRunManifest, TrainingExample, TrainingSet };
 
@@ -266,19 +268,20 @@ const outcomeOf = ({ player, result }: Episode): NonNullable<TrainingExample["ou
 /**
  * One decision as a learner-ready TrainingExample. The candidates are
  * `enumerateCandidates` on the observation's own request (the `|request|`
- * line that ends its log), in canonical order, with their pending flags;
+ * line that ends its log), in canonical order, with their pending flags,
+ * without the slots the player's own waiting switches take (`waiting`);
  * no CloneJudge verdict is used. Refused: a request the enumerator or
  * decoder does not understand, a `choice` that is not among the candidates,
  * and an example the schema refuses (more candidates than N_max).
  */
 export function trainingExample(
-  { observation, choice, outcome, episode_hash, candidate_features, opponent_sheet }: Pick<TrainingExample, "observation" | "choice" | "episode_hash" | "candidate_features" | "opponent_sheet"> & { outcome: NonNullable<TrainingExample["outcome"]> },
+  { observation, choice, outcome, episode_hash, candidate_features, opponent_sheet, waiting }: Pick<TrainingExample, "observation" | "choice" | "episode_hash" | "candidate_features" | "opponent_sheet"> & { outcome: NonNullable<TrainingExample["outcome"]>; waiting?: readonly number[] | undefined },
   owned = false,
 ): TrainingExample {
   const line = observation.log.at(-1) as string;
   let candidates;
   try {
-    candidates = enumerateCandidates(decodeRequestShared(line.slice("|request|".length))).candidates;
+    candidates = enumerateCandidates(withTakenSlots(decodeRequestShared(line.slice("|request|".length)), waiting)).candidates;
   } catch (error) {
     if (!(error instanceof EnumerationError || error instanceof RequestDecodeError)) throw error;
     throw new TrainingLoaderError(`the request of ${episode_hash} #${observation.identity.request_seq} has no candidates: ${error.message}`, { cause: error });
@@ -293,6 +296,7 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
   // `known` are the observations `readTrainingObserved` built while checking this very Episode: the same bytes, built once (#1192).
   const observations = known ?? (await decisionObservations(episode));
   const outcome = outcomeOf(episode);
+  const waiting = episodeWaiting(episode);
   const memo = createFeatureMemo(); // one Episode is one game, as at play time; the memo never changes a byte
   const given = features?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
   const rows = given?.length === episode.decisions.length ? given : undefined;
@@ -307,7 +311,8 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
       choice,
       outcome,
       episode_hash: hash,
-      ...(features === undefined ? {} : { candidate_features: rows?.[i] ?? featuresOf(episode, observation, hash, features, memo) }),
+      waiting: waiting.get(observation.identity.request_seq),
+      ...(features === undefined ? {} : { candidate_features: rows?.[i] ?? featuresOf(episode, observation, hash, features, memo, waiting.get(observation.identity.request_seq)) }),
       ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: sheetOf(builder, observation, episode) }),
     }, true)];
   });
@@ -315,9 +320,54 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
 
 /** The opponent sheet block of one decision, recomputed from the channel prefix and the own team; an oracle block is never training data. */
 function sheetOf(builder: ReturnType<typeof createSheetBuilder>, observation: TrainingExample["observation"], episode: Episode): NonNullable<TrainingExample["opponent_sheet"]> {
-  const block = sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team });
+  return trainingSheet(sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team }));
+}
+
+function trainingSheet(block: ReturnType<typeof sheetForChannel>): NonNullable<TrainingExample["opponent_sheet"]> {
   if (block.source.kind === "oracle-diagnostic") throw new TrainingLoaderError("an oracle-diagnostic opponent sheet is never training data");
   return block as NonNullable<TrainingExample["opponent_sheet"]>;
+}
+
+/**
+ * The opponent sheet block of every decision of an Episode, in decision order, with the builder's counts: what `examplesOf` puts in the
+ * stream, for a caller that needs the blocks beside it (the native writer audits the played tensors over them). `observations` are the
+ * Episode's own, one per decision.
+ */
+export function episodeSheets(episode: Episode, hash: string, sheet: SheetSetup, formats: readonly string[] | undefined, observations: readonly Observation[]): EpisodeSheets {
+  return buildSheets(sheet, sheetTask(episode, hash, formats, observations));
+}
+
+/** The opponent sheet blocks of one Episode, in decision order, with the builder's counts. */
+export interface EpisodeSheets {
+  blocks: NonNullable<TrainingExample["opponent_sheet"]>[];
+  counts: SheetCounts;
+}
+
+/**
+ * What the blocks of one Episode are built from: the seat's own channel up to its last decision, how many of its lines each decision saw, its own
+ * team and the regime of the Episode's format. Plain data, so another thread can build them (`buildSheets`).
+ */
+export interface SheetTask {
+  player: Observation["player"];
+  lines: readonly string[];
+  ends: readonly number[];
+  team: Episode["team"]["team"];
+  regime: SheetRegime;
+}
+
+export function sheetTask(episode: Episode, hash: string, formats: readonly string[] | undefined, observations: readonly Observation[]): SheetTask {
+  const lines = observations.at(-1)?.log ?? [];
+  for (const { player, log } of observations) {
+    if (player !== episode.player || !log.every((line, at) => line === lines[at])) throw new TrainingLoaderError(`the observations of ${hash} are not of one growing channel`);
+  }
+  return { player: episode.player, lines, ends: observations.map(({ log }) => log.length), team: episode.team.team, regime: checkRegime(episode, hash, formats) };
+}
+
+/** The blocks of a task, by one builder over the growing channel: a pure function of the task and the setup. */
+export function buildSheets(sheet: SheetSetup, { player, lines, ends, team, regime }: SheetTask): EpisodeSheets {
+  const builder = createSheetBuilder(sheet, regime);
+  const blocks = ends.map((end) => trainingSheet(sheetForChannel(builder, { player, lines: lines.slice(0, end), team })));
+  return { blocks, counts: builder.counts() };
 }
 
 /**
@@ -335,7 +385,8 @@ function checkRegime(episode: Episode, hash: string, formats: readonly string[] 
 export async function episodeFeatureRows(episode: Episode, hash: string, features: NonNullable<TrainingInput["features"]>): Promise<NonNullable<TrainingExample["candidate_features"]>[]> {
   const observations = await decisionObservations(episode);
   const memo = createFeatureMemo();
-  return observations.map((observation) => featuresOf(episode, observation, hash, features, memo));
+  const waiting = episodeWaiting(episode);
+  return observations.map((observation) => featuresOf(episode, observation, hash, features, memo, waiting.get(observation.identity.request_seq)));
 }
 
 /** The rows of one decision, recomputed from what the play-time actor had: the channel up to the request, the own team, the candidates. */
@@ -345,10 +396,11 @@ function featuresOf(
   hash: string,
   { engine, configs }: NonNullable<TrainingInput["features"]>,
   memo: ReturnType<typeof createFeatureMemo>,
+  waiting: readonly number[] | undefined,
 ): NonNullable<TrainingExample["candidate_features"]> {
   const line = observation.log.at(-1) as string;
   try {
-    const candidates = enumerateCandidates(decodeRequest(line.slice("|request|".length))).candidates;
+    const candidates = enumerateCandidates(withTakenSlots(decodeRequest(line.slice("|request|".length)), waiting)).candidates;
     const channel = playerChannel({ schema_version: 1, data_class: observation.data_class, player: observation.player, lines: observation.log }, sheetRegimeOf(episode.provenance.manifest.showdown_commit, episode.provenance.manifest.format_id));
     return buildFeatures(engine, configs, channel, episode.team.team, candidates, memo);
   } catch (error) {

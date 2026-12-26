@@ -52,7 +52,6 @@ from areneon_ml.model.encoder import EncodedQuery, Encoder, EncoderConfig, encod
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import feature_set, read_options
 from areneon_ml.reducer import reducer
-from areneon_ml.reducer.history import HISTORY_FACTS_FORMAT
 
 from scripts import native_encoder_features as features
 from scripts import native_encoder_gate as gate
@@ -68,6 +67,12 @@ IDENTITY_DIR = ROOT / "config" / "identity"
 OLD_COMMIT = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 NEW_COMMIT = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa"
 OLD_FORMAT = "history-facts/2"
+#: The facts format the cut moved to. The audit measures the working tree against the old cut, so it
+#: holds only while the tree runs this format; the record it wrote is a historical one after that.
+NEW_FORMAT = "history-facts/3"
+# The record was made under encoder format 1: its versions are stated under it, whatever the
+# current `ENCODER_FORMAT` is (the record belongs to the older code, see the architecture doc).
+RECORD_ENCODER_FORMAT = 1
 TABLES = ("engine-data", "engine-data-2")
 SIDE_TABLES = HISTORY_DIR / f"reducer-data.{OLD_COMMIT[:8]}"
 SIDE_FILES = tuple(
@@ -519,8 +524,8 @@ def measure(
         if old_encoder.layout.as_dict() != new_encoder.layout.as_dict():
             result.data_fields_differing.append(f"layout of {spec.name}")
         result.versions[spec.name] = (
-            encoder_version(old_data, spec.config, OLD_FORMAT),
-            encoder_version(new_data, spec.config),
+            encoder_version(old_data, spec.config, OLD_FORMAT, RECORD_ENCODER_FORMAT),
+            encoder_version(new_data, spec.config, NEW_FORMAT, RECORD_ENCODER_FORMAT),
         )
         part: dict[str, Any] = {"jobs": 0, "records": 0, "digests": {}}
         result.parts[spec.name] = part
@@ -692,7 +697,7 @@ def build(names: Sequence[str] | None = None, limit: int | None = None) -> dict[
         "old_showdown_commit": OLD_COMMIT,
         "new_showdown_commit": NEW_COMMIT,
         "old_history_facts_format": OLD_FORMAT,
-        "new_history_facts_format": HISTORY_FACTS_FORMAT,
+        "new_history_facts_format": NEW_FORMAT,
         "tables": tables,
         "history_files": history_files(),
         "verification": {

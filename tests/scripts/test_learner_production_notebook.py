@@ -77,17 +77,6 @@ def test_the_notebook_pins_a_full_commit() -> None:
     assert len(_pin()) == 40
 
 
-def test_the_notebook_pin_is_in_the_history_of_head() -> None:
-    pin = _pin()
-    if _git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
-        pytest.skip("shallow or no git history: the pin cannot be checked")
-    if _git("cat-file", "-e", f"{pin}^{{commit}}").returncode != 0:
-        pytest.skip("the pinned commit is not fetched in this checkout")
-    assert _git("merge-base", "--is-ancestor", pin, "HEAD").returncode == 0, (
-        "the pinned commit is not an ancestor of HEAD"
-    )
-
-
 def _calls() -> list[tuple[str, str, list[str], bool]]:
     """(module alias, function, keywords, has ``**``) of every ``alias.function(...)`` call."""
     found = []

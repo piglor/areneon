@@ -8,18 +8,24 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
+import torch
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
-from areneon_ml.loop import layout
+from areneon_ml.loop import layout, native_run
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
+from areneon_ml.loop.driver import LearnerMemoryError
+from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.native_run import (
     HISTORY,
     NativeRun,
     NativeStandingError,
+    StandingEncoder,
+    native_diagnostics,
     standing_state,
 )
 from areneon_ml.loop.play import PlayError, PlayRequest
@@ -105,6 +111,8 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     assert [s["last_committed"] for s in player.states] == [0, 1]
     assert player.states[0]["ledger"] == {"marker": "ledger"}
     assert player.states[0]["events"] == []
+    assert "threads" not in player.states[0]
+    assert "audit" not in player.states[0]
     assert len(player.states[1]["events"]) == 1
     assert player.states[1]["committed"] == [{"generation": 1, "entities": ["species:x"]}]
     first = layout.generation_dir(tmp_path, 1)
@@ -122,6 +130,27 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     ]
 
 
+def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
+    tmp_path: Path,
+) -> None:
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun({}, {}, wave=True, routed=1, workers=3, threads=2, units=2)
+    made.run(1)
+    found = player.requests[0].native
+    assert found is not None
+    assert (found.wave, found.routed, found.workers, found.threads) == (True, 1, 3, 2)
+    assert found.units == 2
+    assert player.states[0]["threads"] == 2
+    # The two checks after the play run one after the other unless the run asks for them at once.
+    assert "parallel_checks" not in player.states[0]
+    beside = NativePlayer()
+    made = make_loop(tmp_path / "beside", player=beside)
+    made.native = NativeRun({}, {}, wave=True, parallel_checks=True)
+    made.run(1)
+    assert beside.states[0]["parallel_checks"] is True
+
+
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
     tmp_path: Path,
 ) -> None:
@@ -130,6 +159,32 @@ def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
     assert not (tmp_path / EVENT_LOG).exists()
     loop(tmp_path, NativePlayer()).run(1)
     assert len(read_run_log(tmp_path)) == 1
+
+
+def test_a_move_to_showdown_is_said_with_the_hosts_own_words(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Halted(NativePlayer):
+        def play(self, request: PlayRequest) -> None:
+            super().play(request)
+            native = request.native
+            assert native is not None
+            summary = layout.read_json(native.summary_path)
+            summary["events"] = []
+            if request.generation == 2:
+                before = self.states[-1]["events"]
+                mode = {"kind": "mode", "cause": "host_failure", "backend_mode": "showdown"}
+                summary["events"] = [next_event(before, 2, **mode)]
+                summary["host_failures"] = [{"attempt": 1, "message": "the service ended"}]
+            layout.write_json(native.summary_path, summary)
+
+    loop(tmp_path, Halted()).run(3)
+    said = [line for line in capsys.readouterr().err.splitlines() if line]
+    assert len([line for line in said if "the run plays on Showdown" in line]) == 1
+    at = next(i for i, line in enumerate(said) if "the run plays on Showdown" in line)
+    assert "since generation 2" in said[at]
+    assert "the native engine's host crashed, hung or answered something invalid" in said[at]
+    assert said[at + 1] == "the service ended"
 
 
 def test_the_routed_id_is_a_valid_policy_id_other_than_the_pairs() -> None:
@@ -356,3 +411,154 @@ def test_a_ledger_delta_without_a_ledger_event_in_the_log_is_refused(tmp_path: P
     layout.write_json(generation / "native-ledger-delta.json", {"after_seq": 3, "delta": DELTA})
     with pytest.raises(NativeStandingError, match="no ledger event"):
         standing_state(NativeRun(ledger={}, routing={}), tmp_path, 1)
+
+
+class DiagnosticPlayer(NativePlayer):
+    """A native player whose summary reports an audit that ran and the opponent sheet blocks."""
+
+    AUDIT: ClassVar[dict[str, Any]] = {"mode": "full", "checked": 9, "mismatched": 0, "ms": 4}
+    BLOCKS: ClassVar[dict[str, Any]] = {"decisions": 9, "recomputed": 9, "ms": 120}
+
+    def play(self, request: PlayRequest) -> None:
+        super().play(request)
+        assert request.native is not None
+        path = request.native.summary_path
+        found = layout.read_json(path) | {"tensor_audit": self.AUDIT, "sheet_blocks": self.BLOCKS}
+        layout.write_json(path, found)
+
+
+def metrics_of(run: Path, player: NativePlayer) -> dict[str, Any]:
+    """The run metrics of generation 1 of a native run."""
+    loop(run, player).run(1)
+    found: dict[str, Any] = json.loads(metrics_path(run, 1).read_text())
+    return found
+
+
+def test_the_run_metrics_carry_the_summarys_audit_and_sheet_blocks(tmp_path: Path) -> None:
+    metrics = metrics_of(tmp_path / "on", DiagnosticPlayer())
+    assert metrics["tensor_audit"] == DiagnosticPlayer.AUDIT
+    assert metrics["sheet_blocks"] == DiagnosticPlayer.BLOCKS
+    # an audit that was off compared nothing, and this player's encoder reads no sheet
+    plain = metrics_of(tmp_path / "off", NativePlayer())
+    assert "tensor_audit" not in plain
+    assert "sheet_blocks" not in plain
+    assert native_diagnostics(None) == (None, None)
+
+
+@pytest.mark.parametrize("workers", [None, 3])
+def test_a_learner_without_enough_gpu_memory_says_what_else_is_on_the_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int | None
+) -> None:
+    made = loop(tmp_path, NativePlayer())
+    made.native = replace(made.native, workers=workers, per_generation=workers is None)
+    mib = 1 << 20
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _device: (512 * mib, 22_528 * mib))
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 9_000 * mib)
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda _device: 11_000 * mib)
+    monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda _device: 11_900 * mib)
+
+    def full(*_: Any) -> None:
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+
+    monkeypatch.setattr("areneon_ml.learner.trainer.Learner.train", full)
+    with pytest.raises(LearnerMemoryError) as refused:
+        made.run(1)
+    said = str(refused.value)
+    assert "9000 MiB were its own, 512 of 22528 MiB are free" in said
+    assert "at most it had 11000 MiB in use and 11900 MiB reserved" in said
+    assert ("inference service stays on the same GPU" in said) is (workers is not None)
+    assert not layout.generation_dir(tmp_path, 1).exists()
+
+
+# -- the standing file's bytes: the root ledger is encoded once ----------------------------------
+
+#: A root ledger with what the canonical form treats specially: key order, escapes, other scripts.
+ROOT: dict[str, Any] = {
+    "tier": "full",
+    "backend": {"commit": "c" * 40, "a": 1},
+    "entities": [{"id": "z\u00e9\u20ac", "n": 0}, {"id": '"\\\n', "n": -7}, {"n": 2, "id": ""}],
+    "\ue000": 1,
+    "\U0001f600": 2,
+}
+
+
+class LedgerEncodings:
+    """Counts how often a value that holds the root ledger is encoded."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, ledger: dict[str, Any]) -> None:
+        self.count = 0
+
+        def counted(value: Any) -> bytes:
+            whole = isinstance(value, dict) and value.get("ledger") is ledger
+            self.count += value is ledger or whole
+            return jcs(value)
+
+        monkeypatch.setattr(native_run, "jcs", counted)
+
+
+def test_the_standing_bytes_of_every_generation_are_those_of_a_full_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout.ensure_run_dirs(tmp_path)
+    native = NativeRun(ledger=ROOT, routing={"routing_format": 2, "mix": ["b", "a"]})
+    encodings = LedgerEncodings(monkeypatch, ROOT)
+    encoder = StandingEncoder()
+    events: list[dict[str, Any]] = []
+    seen = set()
+    for generation in range(1, 25):
+        standing = standing_state(native, tmp_path, generation - 1)
+        # The members the driver and the standing server add, in some generations only.
+        if generation % 2:
+            standing["threads"] = generation
+        if generation % 3 == 0:
+            standing |= {"writers": 2, "audit": "sampled:25"}
+        full = jcs(standing) + b"\n"
+        assert encoder.encode(standing) == full
+        # A new process (a restart, another machine) holds nothing and reads the same run.
+        assert StandingEncoder().encode(standing) == full
+        seen.add(full)
+        # The generation commits: its entities, and now and then a revision of the ledger.
+        directory = layout.generation_dir(tmp_path, generation)
+        directory.mkdir(parents=True)
+        layout.write_json(
+            directory / HISTORY,
+            {"generation": generation, "entities": [f"e{generation}", "\u00e9"]},
+        )
+        if generation % 5 == 0:
+            revision = {"kind": "ledger", "cause": "shadow_difference", "admission_hash": H}
+            events.append(next_event(events, generation, **revision))
+            (tmp_path / EVENT_LOG).write_bytes(b"".join(jcs(e) + b"\n" for e in events))
+            layout.write_json(
+                directory / "native-ledger-delta.json",
+                {"after_seq": len(events), "delta": {**DELTA, "revoked": [{"id": generation}]}},
+            )
+    assert len(seen) == 24
+    # Once by the encoder that is kept, and once by each of the 24 new ones.
+    assert encodings.count == 1 + 24
+
+
+def test_another_root_ledger_is_never_answered_with_the_held_bytes(tmp_path: Path) -> None:
+    layout.ensure_run_dirs(tmp_path)
+    encoder = StandingEncoder()
+    for ledger in (ROOT, {**ROOT, "tier": "provisional"}, ROOT, {}):
+        standing = standing_state(NativeRun(ledger=ledger, routing={}), tmp_path, 0)
+        assert encoder.encode(standing) == jcs(standing) + b"\n"
+
+
+def test_the_loop_encodes_its_root_ledger_once_for_all_generations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Raw(RevokingPlayer):
+        def play(self, request: PlayRequest) -> None:
+            assert request.native is not None
+            raw = request.native.state_path.read_bytes()
+            assert raw == jcs(json.loads(raw)) + b"\n"
+            super().play(request)
+
+    player = Raw()
+    running = loop(tmp_path, player)
+    assert running.native is not None
+    encodings = LedgerEncodings(monkeypatch, running.native.ledger)
+    running.run(4)
+    assert len(player.states) == 4
+    assert encodings.count == 1

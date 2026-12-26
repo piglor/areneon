@@ -8,24 +8,30 @@
 // the campaign set them). The tensor audit's encoder runs in Python: on the wave path (the loop records each decision's whole-query digest) the writers recompute
 // it through the digest port (`native-audit-port.ts`, the process of ARENEON_AUDIT_COMMAND), full by default or sampled (ARENEON_NATIVE_AUDIT), and a mismatch voids
 // the attempt. The other native paths record no digest here: their audit stays off, and the summary says so (`tensor_audit.mode` "off").
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
+import { priorsDir } from "./native-rescore-priors.ts";
+import { playUnitTask, unitTaskOf } from "./native-unit.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
+import { sheetBuild } from "./sheet-pool.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
-import { DEFAULT_ROUTED, threadBudget, type ThreadBudget } from "./native-wave-budget.ts";
+import { type PlayUnits, playUnits } from "./native-units.ts";
+import { allowedProcessors, splitProcessors } from "./processors.ts";
+import { DEFAULT_ROUTED, PYTHON_THREADS, routedCores, threadBudget, type ThreadBudget, TOTAL_THREADS } from "./native-wave-budget.ts";
 import { WaveCounters } from "./native-wave-counters.ts";
 import { nativeWaveRefusals } from "./native-wave-eligible.ts";
 import { type WaveHost, waveBackend } from "./native-wave-host.ts";
@@ -73,10 +79,11 @@ export function defaultWaveHost(workers: number | undefined, pair: ServedPair, e
   return workers === undefined ? processWaveHost({ command: list[0] as string, args }) : ringWaveHost({ command: list[0] as string, args: [...args, ...rinvCacheArguments(list, env)], workers });
 }
 
+const names = (command: readonly string[], flag: string): boolean => command.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+
 /** The flags that name the generation's checkpoints, for a host command that may name them itself but only the same ones. */
 function pairArguments(name: string, command: readonly string[], pair: ServedPair): string[] {
-  const given = (flag: string): boolean => command.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
-  if (given("--seeded-config")) throw new NativeRunError(`${name} seeds its own weights (--seeded-config): a generation is played with its own checkpoints`);
+  if (names(command, "--seeded-config")) throw new NativeRunError(`${name} seeds its own weights (--seeded-config): a generation is played with its own checkpoints`);
   for (const role of ["preview", "battle"] as const) {
     const flag = `--${role}`;
     const named = command.flatMap((arg, index) => (arg === flag ? [command[index + 1]] : arg.startsWith(`${flag}=`) ? [arg.slice(flag.length + 1)] : []));
@@ -87,17 +94,42 @@ function pairArguments(name: string, command: readonly string[], pair: ServedPai
 
 /**
  * The run-lifetime host of a `--session` (`--service-lifetime run`): one inference service and `workers` Rust workers for the whole run, from the same service command
- * as `defaultWaveHost`, serving the checkpoints of `run_dir`. `begin` reloads it between generations and hands the runner the host to play the generation on.
+ * as `defaultWaveHost`, serving the checkpoints of `run_dir`. It is given
+ * every generation's pair, so a command that names any checkpoint, or seeds its own weights, is refused. `begin` reloads it between generations and hands the runner the host to play the generation on.
  */
 export function defaultRunHost(workers: number, run: { run_dir: string }, env: NodeJS.ProcessEnv = process.env): NativeRunHost {
   const list = commandList("ARENEON_WAVE_SERVICE_COMMAND", "inference service program");
+  const fixed = ["--preview", "--battle", "--seeded-config"].find((flag) => names(list, flag));
+  if (fixed !== undefined) throw new NativeRunError(`ARENEON_WAVE_SERVICE_COMMAND gives ${fixed}: the run's service is given each generation's own checkpoints`);
   const host = runRingHost({ command: list[0] as string, args: [...list.slice(1), ...rinvCacheArguments(list, env)], workers, run_dir: run.run_dir });
   return {
     warm: (first) => host.warm(first),
-    begin: async (next) => ({ handle: host.wave, served: await host.begin(next) }),
+    // After a service that was lost in play the run is on Showdown: there is nothing to reload. If it were asked for a game all the same, that attempt fails again.
+    begin: async (next) => (host.lost_in_play ? { handle: host.wave } : { handle: host.wave, served: await host.begin(next) }),
     close: () => host.close(),
   };
 }
+
+/** The launcher of a run with `--native-units`: every unit has a device and a part of the processors, and counts on its part of the run's threads. */
+export function unitsHost(wave: NonNullable<NativeGenerationContext["native_wave"]> & { units: number }, run: NativeRunSetup, env: NodeJS.ProcessEnv = process.env, allowed: readonly number[] = allowedProcessors()): PlayUnits {
+  const { units, routed = DEFAULT_ROUTED, unit_threads: total = TOTAL_THREADS } = wave;
+  const command = run.unit_command as NonNullable<NativeRunSetup["unit_command"]>;
+  // Not below what a budget needs for its other parts and one thread of the engine.
+  const threads = (writers: number): number => Math.max(Math.floor(total / units), PYTHON_THREADS + writers + routedCores(routed) + 1);
+  return playUnits({ units, command: (kind, writers) => command(kind, threads(writers)), devices: unitDevices(units, env), processors: splitProcessors(allowed, units), worker_python: run.worker_python as string, env });
+}
+
+/** What each unit sees as CUDA_VISIBLE_DEVICES: one of the devices this process may use. An empty list means no GPU for anybody. */
+export function unitDevices(units: number, env: NodeJS.ProcessEnv): string[] {
+  const visible = env.CUDA_VISIBLE_DEVICES;
+  if (visible === undefined || visible === "") return Array.from({ length: units }, (_, unit) => (visible === undefined ? String(unit) : ""));
+  const devices = visible.split(",").map((device) => device.trim());
+  if (devices.length < units) throw new NativeRunError("CUDA_VISIBLE_DEVICES names fewer devices than the run has play units: each needs its own");
+  return devices.slice(0, units);
+}
+
+/** The wave host of a process whose units play: it is asked for no game. */
+const idleHost: WaveHost = { play: () => { throw new NativeRunError("the play units play the games of this run"); }, close: () => Promise.resolve() };
 
 /** Where the inference services of a machine keep their passed start-up checks when nothing says otherwise. */
 export const DEFAULT_RINV_CACHE = join(ROOT, ".tmp", "rinv-cache");
@@ -213,7 +245,7 @@ export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => 
     } finally {
       await context.early?.cancel();
     }
-  }, { start: (wave: NonNullable<NativeGenerationContext["native_wave"]>, pair: ServedPair): NativeEarlyStart | undefined => startEarly(wave, pair, ports.wave_host), ...(ports.wave_host === undefined ? { run_host: (wave: NonNullable<NativeGenerationContext["native_wave"]>, found: { run_dir: string }): NativeRunHost => (ports.run_host ?? defaultRunHost)(wave.workers as number, found) } : {}) });
+  }, { start: (wave: NonNullable<NativeGenerationContext["native_wave"]>, pair: ServedPair): NativeEarlyStart | undefined => startEarly(wave, pair, ports.wave_host), ...(ports.wave_host === undefined ? { run_host: (wave: NonNullable<NativeGenerationContext["native_wave"]>, found: NativeRunSetup): NativeRunHost => (wave.units === undefined ? (ports.run_host ?? defaultRunHost)(wave.workers as number, found) : unitsHost({ ...wave, units: wave.units }, found)) } : {}) });
 };
 
 /** The service host of the default wiring, started while the caller reads the team pool; the injected hosts of the tests and the in-process host start when their play does. */
@@ -268,33 +300,44 @@ export const waveSampling = (config: TrainingRunConfig): WaveSampling => {
 const commandsOf = (config: TrainingRunConfig, command: (format: string) => ReturnType<typeof nativeServerCommand>): Map<string, ReturnType<typeof nativeServerCommand>> =>
   new Map([config.format_id, ...(config.sheet_regimes === undefined ? [] : [config.sheet_regimes.open_format])].map((format) => [format, command(format)]));
 
+/** The commit of this repository that plays. */
+const headOf = (dir: string): string => execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+/** A share on Showdown recomputes no tensor. */
+const noDigest = (): Promise<string> => Promise.reject(new NativeRunError("games on Showdown have no tensor audit"));
+
 async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost, audit_port?: () => DigestPort): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
-  const backend = (config.generation.backends ?? [])[0];
+  const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
-  const root = readRootOnce(state.ledger, engine.commit);
+  // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
+  if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean };
+  // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
+  const task = unitTaskOf(state);
+  const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
-  const ledger = state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
-  const standing = resumeStanding({ ...state, ledger });
+  const ledger = task !== undefined || state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
+  const standing = task === undefined ? resumeStanding({ ...state, ledger }) : { ...task.standing, ledger };
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
   const command = (format: string = config.format_id): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format, threads: state.threads });
   const writers = state.writers ?? 2;
   const wave = context.native_wave;
   // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
-  const computed = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED });
+  const computed = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED, ...(wave.unit_threads === undefined ? {} : { total: wave.unit_threads }) });
   // `--native-threads` replaces the Rust pool's share of the budget. Operational: no hashed record or identity reads it (the budget enters the summary's wave block only).
   const budget = computed === undefined || wave?.threads === undefined ? computed : { ...computed, rust: wave.threads };
   const counters = new WaveCounters();
   // The wave path is always audited (ADR-032 section 5.4): the setting and the digest port are settled before any host starts, so a run with no audit plays nothing.
-  const setting = budget === undefined ? undefined : auditModeOf();
-  const auditPort = budget === undefined ? undefined : (audit_port ?? defaultAuditPort)();
+  // The driver's schedule (`audit` of the standing) names this generation's setting; without one it is the environment's.
+  const setting = budget === undefined ? undefined : auditModeOf(state.audit === undefined ? process.env : { ARENEON_NATIVE_AUDIT: state.audit });
+  // Each writer waits for its own digests, so each has a process.
+  const auditPort = budget === undefined ? undefined : (audit_port?.() ?? defaultAuditPort(writers));
   let waveHost: WaveHost | undefined;
   let host: NativeBackend | undefined;
   try {
     // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
-    waveHost = budget === undefined ? undefined : wave_host === undefined ? (context.early?.handle as WaveHost | undefined) ?? defaultWaveHost(wave?.workers, context.pair) : wave_host(budget);
+    waveHost = budget === undefined ? undefined : wave?.units !== undefined ? idleHost : wave_host === undefined ? (context.early?.handle as WaveHost | undefined) ?? defaultWaveHost(wave?.workers, context.pair) : wave_host(budget);
     // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
     host =
       budget === undefined || waveHost === undefined
@@ -316,9 +359,10 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             natural: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(commandsOf(config, command)),
             forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
+            yields: state.parallel_checks === true,
           });
     const sheet = sheetRouteData(config);
-    const ran = await playNativeGeneration({
+    const common = {
       options: {
         engine,
         config,
@@ -328,6 +372,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
         ...(context.peers === undefined ? {} : { peers: [...context.peers] }),
         pool: context.pool,
         ...(context.features === undefined ? {} : { features: context.features }),
+        ...(context.sheet === undefined ? {} : { sheet: context.sheet }),
+        ...(context.on_sheet_counts === undefined ? {} : { on_sheet_counts: context.on_sheet_counts }),
         ...(probe_batch === undefined ? {} : { probe_batch }),
         ...(context.seam?.on_seam_stats === undefined ? {} : { on_seam_stats: context.seam.on_seam_stats }),
       },
@@ -336,22 +382,39 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(waveHost === undefined ? {} : { native_actors: [...NATIVE_ACTOR_PREFIXES, DAMAGE_AWARE_POLICY_ID] }),
       // A run whose encoder reads `opponent_sheet`: the router also screens the entities the blocks can ask about.
       ...(sheet === undefined ? {} : { sheet }),
-      out,
       standing,
-      root_ledger: root,
       backend: host,
       forms,
       classes,
       writers,
+      // As many threads build sheet blocks as writers wait for them; a session keeps them for its later generations.
+      ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(config, writers, generation) }),
+    };
+    const audited = auditedSeat(context.policy_id, context.routed_policy_id);
+    // The two checkpoints this process plays with are those of the generation before.
+    const pair = { of_generation: generation - 1, preview: context.pair.preview, battle: context.pair.battle };
+    if (task !== undefined) {
+      const { order } = task;
+      if (order.play.kind === "native" && auditPort === undefined) throw new NativeRunError("a play unit plays its native shares with --native-wave");
+      await playUnitTask({ ...common, task: { ...task, standing }, pair, code_commit: headOf(ROOT), environment_path: resolve(out, "inference-env.json"), service_environment: () => waveHost?.environment?.(), service_started: () => waveHost?.started?.() === true, scratch: join(out, "replay"), priors_dir: priorsDir(out, order.attempt), audit: { digest: auditPort?.digest ?? noDigest, seat: audited } });
+      return { training_set_hash: "", examples: 0, summary: budget === undefined ? {} : { wave: waveSummary(budget, counters) } };
+    }
+    const shares = wave?.units === undefined ? undefined : (context.early?.handle as PlayUnits).generation({ generation, out, pair, policy_id: context.policy_id, routed_policy_id: context.routed_policy_id, code_commit: headOf(ROOT), state: { last_committed: state.last_committed, writers: state.writers, threads: state.threads, audit: state.audit } });
+    const ran = await playNativeGeneration({
+      ...common,
+      out,
+      root_ledger: root,
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.
-      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: auditedSeat(context.policy_id, context.routed_policy_id) } }),
+      ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: audited } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
-      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> } }),
+      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> }, parallel_checks: state.parallel_checks === true }),
+      ...(shares === undefined ? {} : { shares }),
     });
-    return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters) } };
+    shares?.finish();
+    return { training_set_hash: ran.result.training_set_hash, examples: ran.result.set.examples, summary: budget === undefined ? ran.summary : { ...ran.summary, wave: waveSummary(budget, counters), ...(shares === undefined ? {} : { units: shares.reports }) } };
   } finally {
     try {
       await (host ?? waveHost)?.close();

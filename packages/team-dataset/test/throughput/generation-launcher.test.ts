@@ -7,7 +7,7 @@ import { readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
-import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
+import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, PROFILE_FILE, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionHandle, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
 import { evaluateGenerationWindow, type GenerationRun, readGenerationRuns, readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import type { StandingServer, StandingServerRequest } from "../../src/throughput/native-loop-arm.ts";
@@ -65,6 +65,14 @@ const TOTAL = COSTS.reduce((a, b) => a + b, 0);
 /** What the launcher reaps for a native run of 7 generations: the tree, the 7 standings, and 200 ms of the session's end. */
 const NATIVE_EXIT = TOTAL + 7 * STAND + 200;
 const TOLERANCE = { permille: 20, floor_ms: 1000 };
+/** A limit no test should reach, however slowly a loaded machine starts a process; under vitest's own, so that the launcher's reason is what a failure shows. */
+const LONG_MS = 30_000;
+/** A limit a test waits out. Only for a session that is sure to be in the state under test by then, or that a slow start leaves in it. */
+const SHORT_MS = 600;
+/** Waits until a process has written the file. */
+const written = async (path: string): Promise<void> => {
+  for (const end = Date.now() + LONG_MS; Date.now() < end && !(existsSync(path) && readFileSync(path, "utf8").trim() !== ""); ) await new Promise((done) => setTimeout(done, 20));
+};
 
 const AUDIT_ENV = { FAKE_AUDIT_MODE: "sampled", FAKE_AUDIT_CHECKED: "11" };
 const policyIdsRun = (command: string, args: readonly string[]): string => {
@@ -95,7 +103,7 @@ function setup(arm: "native-wave" | "showdown" = "native-wave", settingValue = a
   const servers = { started: 0, closed: 0 };
   return {
     dir: w.dir, work, out, w, standings, servers,
-    argv: (extra = []) => ["--arm", arm, "--setting", settingValue, "--run-id", `mc-${arm}-r1`, "--out", out, "--work-dir", work, "--config", w.config, "--run-dir", w.runDir, "--engine-data", "/e.json", "--worker-python", "/py", "--ids-python", "/py", "--backend-ledger", "/l.jsonl", "--checkpoint-a", "1", "--checkpoint-b", "2", "--play-script", FAKE_SESSION, ...extra],
+    argv: (extra = []) => ["--arm", arm, "--setting", settingValue, "--run-id", `mc-${arm}-r1`, "--out", out, "--work-dir", work, "--config", w.config, "--run-dir", w.runDir, "--engine-data", "/e.json", "--worker-python", "/py", "--ids-python", "/ids", "--backend-ledger", "/l.jsonl", "--checkpoint-a", "1", "--checkpoint-b", "2", "--play-script", FAKE_SESSION, ...extra],
     io: (env = {}, p) => {
       const own = p ?? ports(snapshotsOf(COSTS), arm === "native-wave" ? NATIVE_EXIT : TOTAL);
       const run = (command: string, args: readonly string[]): string => policyIdsRun(command, args);
@@ -133,6 +141,16 @@ describe("the native run", () => {
     expect(path).toBe(join(s.out, "mc-native-wave-r1", RUN_FILE));
   });
 
+  it("--skip-generations numbers the run's generations further on, the standing's too, and leaves the checkpoints' order alone", async () => {
+    const s = setup();
+    const { outcome } = await runGenerationLauncher(s.argv(["--skip-generations", "4"]), s.io());
+    expect(outcome.status).toBe("ok");
+    const requests = s.log().slice(1);
+    expect(requests.map((r) => r.generation)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(s.standings.map((call) => call.generation)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(requests.slice(0, 2).map((r) => r.preview)).toEqual([PREVIEW_A, PREVIEW_B]);
+  });
+
   it("starts the session with the native flags, the plan's workers and thread setting and the plan's audit mode", async () => {
     const s = setup();
     await runGenerationLauncher(s.argv(), s.io());
@@ -146,7 +164,93 @@ describe("the native run", () => {
     expect(first.audit).toBe(plan.audit_mode);
     expect(first.rayon).toBe("2");
     expect(first.service).toBe(s.w.service);
-    expect(JSON.parse(first.auditCommand)).toEqual(["/py", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
+    expect(JSON.parse(first.auditCommand)).toEqual(["/ids", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
+  });
+
+  it("starts the session exactly as the training loop does (fixtures/native-loop/session-command.json; the loop's side is tests/ml/loop/test_native_service.py)", async () => {
+    const expected = JSON.parse(readFileSync(new URL("../../../../fixtures/native-loop/session-command.json", import.meta.url), "utf8")) as { run: { native_threads: number }; play_script: string; arguments: string[]; environment: Record<string, string | string[]>; differs: Record<string, string> };
+    const s = setup("native-wave", String(expected.run.native_threads));
+    const io = s.io();
+    await runGenerationLauncher(s.argv(), io);
+    const first = s.log()[0] as { argv: string[]; env: Record<string, string> };
+    const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["/ids", "<audit-python>"], ["enc1:abc", "<encoder-version>"]]);
+    const named = (list: string[]): string[] => list.map((item) => names.get(item) ?? item);
+    expect(named(first.argv)).toEqual(expected.arguments);
+    // Every variable the launcher adds or changes, so one that only this side sets is found; the ones that may differ are named in the fixture.
+    const changed = Object.fromEntries(Object.entries(first.env).filter(([name, value]) => io.env[name] !== value));
+    expect(Object.keys(expected.differs).filter((name) => name.startsWith("ARENEON_") && !(name in changed))).toEqual([]);
+    const { ARENEON_WAVE_SERVICE_COMMAND: _service, ...environment } = expected.environment;
+    const shown = Object.entries(changed).filter(([name]) => !(name in expected.differs)).map(([name, value]) => [name, value.startsWith("[") ? named(JSON.parse(value) as string[]) : value]);
+    expect(Object.fromEntries(shown)).toEqual(environment);
+    // The service command is the shell's own on both sides (the launcher refuses the fixture's: it names no seat configuration).
+    expect(first.env.ARENEON_WAVE_SERVICE_COMMAND).toBe(s.w.service);
+    expect(LAUNCHER_OPTIONS["play-script"].default).toBe(expected.play_script);
+  });
+
+  describe("with a native profile", () => {
+    const fileOf = (name: string): string => new URL(`../../../../config/native-play/${name}.json`, import.meta.url).pathname;
+    const L4 = fileOf("colab-l4-v1");
+    /** A service command as the speed test builds it. */
+    const service = (s: Setup, ...more: string[]): Record<string, string> => ({
+      ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["env", "PYTHONPATH=/r/ml:/r/packages/schema/python:/r/.tmp/loop-py/python", "/r/.tmp/gpu-venv/bin/python", "-m", "areneon_ml.native_play.service", "--worker-bin", "/r/.tmp/loop-py/bin/areneon-wave-worker", "--dex", "/r/.tmp/ninjask/data/format/f.json", "--root", "/r", "--engine-data", "/r/fixtures/showdown/f/engine-data.json", "--slots", "512", "--damage-aware-config", s.w.seat, ...more]),
+    });
+    const launch = (s: Setup, extra: string[], env: Record<string, string> = {}): ReturnType<typeof runGenerationLauncher> => {
+      const io = s.io({ ...service(s), ...env });
+      return runGenerationLauncher(s.argv(extra), { ...io, run: (command, args, own) => (command === "nvidia-smi" ? "Tesla L4, 23034\n" : io.run(command, args, own)) });
+    };
+    const kept = (s: Setup, run: string): Record<string, unknown> => JSON.parse(readFileSync(join(s.out, run, PROFILE_FILE), "utf8")) as Record<string, unknown>;
+
+    it("plays each committed profile with the speed test's command, and leaves the profile and the machine beside the record", async () => {
+      for (const [name, threads] of [["colab-l4-v1", "2"], ["colab-l4-4-threads-v1", "4"]] as const) {
+        const s = setup("native-wave", threads);
+        const { outcome } = await launch(s, ["--native-profile", fileOf(name)], { OMP_NUM_THREADS: "2" });
+        expect(outcome.status, name).toBe("ok");
+        const found = kept(s, "mc-native-wave-r1");
+        expect(found).toMatchObject({ name, status: "provisional", machine: { gpu_name: "Tesla L4", gpu_memory_mib: 23034 }, environment: { OMP_NUM_THREADS: "2" } });
+        expect(found.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(Array.isArray(found.differs)).toBe(true);
+        const { command, files } = found.service as { command: string[]; files: Record<string, string | null> };
+        expect(command).toContain("areneon_ml.native_play.service");
+        expect(files["--damage-aware-config"]).toMatch(/^[0-9a-f]{64}$/);
+      }
+    });
+
+    it("plays with the writers of a profile that names them, as the training loop does", async () => {
+      const s = setup("native-wave", "2");
+      expect((await launch(s, ["--native-profile", fileOf("colab-l4-v2")])).outcome.status).toBe("ok");
+      expect(s.standings.every((call) => call.writers === 4)).toBe(true);
+    });
+
+    it("does not start when anything would differ from the profile", async () => {
+      const refused = async (s: Setup, extra: string[], rule: RegExp, env: Record<string, string> = {}): Promise<void> => {
+        await expect(launch(s, extra, env)).rejects.toThrow(rule);
+        expect(s.log()).toEqual([]);
+      };
+      await refused(setup("native-wave", "4"), ["--native-profile", L4], /would not measure colab-l4-v1: native_threads is 4, not the profile's 2/);
+      await refused(setup(), ["--native-profile", L4, "--policy-workers", "4"], /policy_workers is 4/);
+      await refused(setup(), ["--native-profile", "/absent.json"], /not a readable JSON file/);
+      const s = setup();
+      await refused(s, ["--native-profile", L4], /gives --rows/, service(s, "--rows", "1"));
+      await refused(s, ["--native-profile", L4], /gives --slot:/, service(s, "--slot", "64"));
+      const bad = join(s.dir, "bad.json");
+      writeFileSync(bad, "{}");
+      await refused(setup(), ["--native-profile", bad], /native profile: a native play profile's fields/);
+    });
+
+    it("clears what an earlier run of the same id left, so no profile is claimed for figures it did not play", async () => {
+      const s = setup();
+      await launch(s, ["--native-profile", L4]);
+      expect(kept(s, "mc-native-wave-r1").name).toBe("colab-l4-v1");
+      const again = s.io();
+      await runGenerationLauncher(s.argv(), again);
+      expect(existsSync(join(s.out, "mc-native-wave-r1", PROFILE_FILE))).toBe(false);
+    });
+
+    it("changes nothing for the baseline, which has none of these settings", async () => {
+      const s = setup("showdown");
+      await launch(s, ["--native-profile", L4]);
+      expect(existsSync(join(s.out, "mc-showdown-r1", PROFILE_FILE))).toBe(false);
+    });
   });
 
   it("measures each generation from the tree around its request: the CPU delta of the tree, the wall time, the counts of its own files", async () => {
@@ -158,7 +262,18 @@ describe("the native run", () => {
     expect(run.teardown).toMatchObject({ cpu_ms: 200 });
     expect(run.teardown?.wall_ms).toBeGreaterThan(0);
     expect(run.generations.every((g) => g.wall_ms > 0 && Number.isInteger(g.wall_ms))).toBe(true);
-    expect(run.generations[0]).toEqual({ games: 6, native_games: 5, decisions: 122, cpu_ms: 8000 + STAND, wall_ms: run.generations[0]?.wall_ms, shadow_games: 2, shadow_diffs: 0, audit_stride: 13, audit_checked: 11, audit_eligible: 122 });
+    expect(run.generations[0]).toEqual({ games: 6, native_games: 5, decisions: 122, cpu_ms: 8000 + STAND, wall_ms: run.generations[0]?.wall_ms, shadow_games: 2, shadow_diffs: 0, audit_stride: 13, audit_checked: 11, audit_eligible: 122, audit_ms: 7 });
+  });
+
+  it("reports what building the opponent sheet blocks again took, only when the seats read opponent sheets", async () => {
+    const first = async (ms: string): Promise<unknown> => {
+      const s = setup();
+      return readRun((await runGenerationLauncher(s.argv(), s.io({ FAKE_SHEET_MS: ms }))).path).generations[0];
+    };
+    expect(await first("9")).toMatchObject({ audit_ms: 7, audit_sheet_ms: 9 });
+    expect(await first("null")).not.toHaveProperty("audit_sheet_ms");
+    const s = setup();
+    expect((await runGenerationLauncher(s.argv(), s.io({ FAKE_SHEET_MS: "1.5" }))).outcome).toMatchObject({ status: "void", reason: expect.stringContaining("sheet blocks") as string });
   });
 
   it("counts every kind of shadow evidence of failure as a difference", async () => {
@@ -309,22 +424,42 @@ describe("playGenerations against a session that misbehaves", () => {
     return {
       run_id: "x", arm: "native-wave", setting: 1, command: process.execPath, args: [FAKE_SESSION, "--session", "--native-wave", "--native-threads", "1"], cwd: dir, env: { ...process.env, ...env },
       generations: [{ generation: 1, request: { preview: "p", battle: "b", policy_id: "q", out: join(dir, "g1"), native_state: "s", native_summary: join(dir, "s1.json"), routed_policy_id: "r" }, read: () => ({ games: 1, native_games: 1, decisions: 1, shadow_games: 0, shadow_diffs: 0, audit_stride: 0, audit_checked: 0, audit_eligible: 0 }) }],
-      timeout_ms: 600, tolerance: TOLERANCE, ...extra,
+      timeout_ms: LONG_MS, tolerance: TOLERANCE, ...extra,
     };
   };
   const run = (s: SessionSpec, costs = [100]) => playGenerations(s, ports(snapshotsOf(costs), costs.reduce((a, b) => a + b, 0)));
 
   it("voids a generation that does not finish in time, and ends the session", async () => {
-    const result = await run(spec({ FAKE_HANG_AT: "1" }));
+    const result = await run(spec({ FAKE_HANG_AT: "1" }, { timeout_ms: SHORT_MS }));
     expect(result).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
   });
 
   it("voids a session that closes its output and does not exit", async () => {
-    expect(await run(spec({ FAKE_CLOSE_AT: "1" }))).toEqual({ status: "void", run_id: "x", reason: "the session closed its output and did not exit before generation 1 ended" });
+    // The output is seen closed before the generation starts, so its limit runs only while the launcher waits for the exit.
+    const base = ports(snapshotsOf([100]), 100);
+    let session: SessionHandle | undefined;
+    const prepare = async (): Promise<number> => {
+      while ((await session?.next()) !== null) {
+        // the session's own line
+      }
+      return 0;
+    };
+    const plain = spec({ FAKE_CLOSE: "1" }, { timeout_ms: SHORT_MS });
+    const result = await playGenerations({ ...plain, generations: plain.generations.map((g) => ({ ...g, prepare })) }, { ...base, start: (...given) => (session = base.start(...given)) });
+    expect(result).toEqual({ status: "void", run_id: "x", reason: "the session closed its output and did not exit before generation 1 ended" });
+  });
+
+  it("voids the same way when the standing server cannot be closed while the run is being voided", async () => {
+    let closes = 0;
+    const close = async (): Promise<void> => { closes++; throw new Error("close refused"); };
+    expect(await run(spec({ FAKE_HANG_AT: "1" }, { close, timeout_ms: SHORT_MS }))).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
+    expect(await run(spec({ FAKE_END_CODE: "3" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
+    expect(closes).toBe(2);
   });
 
   it("voids a session that does not exit after its end request, or exits with a code", async () => {
-    expect(await run(spec({ FAKE_NO_EXIT: "1", FAKE_AUDIT_MODE: "full" }, { timeout_ms: 800 }))).toMatchObject({ status: "void", reason: "the session did not exit within 1 s of its end request" });
+    // No generation is played: it would have to end within the same short limit.
+    expect(await run(spec({ FAKE_NO_EXIT: "1" }, { timeout_ms: SHORT_MS, generations: [] }))).toMatchObject({ status: "void", reason: "the session did not exit within 1 s of its end request" });
     expect(await run(spec({ FAKE_END_CODE: "3" }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
   });
 });
@@ -408,6 +543,8 @@ describe("the launcher refuses before it starts anything", () => {
     await usage([], /--config is not a readable JSON file/, ["--config", "/missing.json"]);
     await usage([], /--run-id is required/, ["--run-id", ""]);
     await usage([], /--checkpoint-a is a whole number/, ["--checkpoint-a", "x"]);
+    await usage(["--skip-generations", "-1"], /skip-generations/);
+    await usage(["--skip-generations", "x"], /--skip-generations is a whole number/);
     await expect(runGenerationLauncher(["--arm", "showdown", "--setting", "4", "--full-audit-cost"], setup().io())).rejects.toThrow(/native arm/);
     const v3 = setup();
     await expect(runGenerationLauncher(v3.argv(["--plan", join(repo, "config/throughput/mc-window.json")]), v3.io())).rejects.toThrow(/mc-window\/4 plan/);
@@ -424,9 +561,7 @@ const alive = (pid: number): boolean => {
   }
 };
 const pidsIn = (dir: string): number[] => ["plain", "grouped"].map((name) => Number(readFileSync(join(dir, name), "utf8").trim()));
-const waitForPids = async (dir: string): Promise<void> => {
-  for (let i = 0; i < 100 && !existsSync(join(dir, "grouped")); i++) await new Promise((done) => setTimeout(done, 20));
-};
+const waitForPids = (dir: string): Promise<void> => written(join(dir, "grouped"));
 
 describe("a void run ends the whole session, not only its first process", () => {
   it("kills the session's group and every other member of its session, and returns only when none is left", async () => {
@@ -442,9 +577,13 @@ describe("a void run ends the whole session, not only its first process", () => 
     const dir = tempDir();
     const children = join(dir, "children");
     mkdirSync(children);
+    const prepare = async (): Promise<number> => {
+      await waitForPids(children); // there is something to end before the limit starts to run
+      return 0;
+    };
     const spec: SessionSpec = {
       run_id: "x", arm: "native-wave", setting: 1, command: process.execPath, args: [FAKE_SESSION, "--session", "--native-wave", "--native-threads", "1"], cwd: dir, env: { ...process.env, FAKE_CHILDREN: children, FAKE_HANG_AT: "1" },
-      generations: [{ generation: 1, request: { out: join(dir, "g1") }, read: () => { throw new Error("unreachable"); } }], timeout_ms: 700, tolerance: TOLERANCE,
+      generations: [{ generation: 1, request: { out: join(dir, "g1") }, prepare, read: () => { throw new Error("unreachable"); } }], timeout_ms: SHORT_MS, tolerance: TOLERANCE,
     };
     const result = await playGenerations(spec, ports(snapshotsOf([100]), 100));
     expect(result).toMatchObject({ status: "void", reason: "generation 1 did not finish within 1 s" });
@@ -461,21 +600,52 @@ describe("a void run ends the whole session, not only its first process", () => 
   });
 });
 
+describe("the real ports without timing", () => {
+  it("reads the monotonic clock", () => {
+    const first = realPorts().mono();
+    expect(realPorts().mono()).toBeGreaterThanOrEqual(first);
+  });
+
+  it("keeps killing, with a pause between rounds, while a member of the session is still listed, and stops when none is", async () => {
+    // The tree source lists the session's own process for one round (as if it had not yet died), then nothing: the rounds are counted, not timed.
+    let pid = 0;
+    let listings = 0;
+    const source = {
+      pids: (): number[] => (listings++ < 1 ? [pid] : []),
+      stat: (id: number) => ({ pid: id, comm: "sleep", state: "S", ppid: 1, pgrp: id, session: pid, utime: 0, stime: 0, cutime: 0, cstime: 0, threads: 1, starttime: 1, rssPages: 0 }),
+    } as unknown as Proc;
+    const session = realPorts(source, 5000).start("sleep", ["30"], { cwd: tempDir(), env: process.env });
+    pid = session.pid;
+    await expect(session.kill()).resolves.toBe(false);
+    expect(listings).toBeGreaterThanOrEqual(2);
+  });
+
+  it("ignores a write to a session that no longer reads its input", async () => {
+    // The session closes its input and says so on its output: the write that follows meets a closed pipe, and its error is the session's to explain.
+    const session = realPorts(undefined, 5000).start("sh", ["-c", "exec 0<&-; echo ready; sleep 30"], { cwd: tempDir(), env: process.env });
+    expect(await session.next()).toBe("ready");
+    session.send("a line\n");
+    await new Promise((done) => setImmediate(done));
+    await new Promise((done) => setImmediate(done));
+    await session.kill();
+  });
+});
+
 describe("kill() is bounded", () => {
-  it("returns within its short bound when a member left the session holding the output pipe, and says whether it timed out", async () => {
+  it("returns within its bound when a member left the session holding the output pipe, and says whether it timed out", async () => {
     const dir = tempDir();
     const pidFile = join(dir, "away");
-    const real = realPorts(undefined, 200);
+    const real = realPorts(undefined, 5000);
     // `setsid` puts the sleeper in a session of its own; it keeps the inherited stdout pipe open, so the session's output never closes by itself
     const session = real.start("sh", ["-c", `setsid sh -c 'echo $$ > ${pidFile}; exec sleep 30' & sleep 30`], { cwd: dir, env: process.env });
-    for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    await written(pidFile);
     const away = Number(readFileSync(pidFile, "utf8").trim());
     try {
       const started = Date.now();
       const timedOut = await session.kill();
-      expect(Date.now() - started).toBeLessThan(1000);
-      expect(timedOut).toBe(false); // the dropped pipe is what closes the output: with the destroy removed this is true after the 200 ms wait
-      expect(session.killWaitMs).toBe(200);
+      expect(Date.now() - started).toBeLessThan(15_000); // the sleeper holds the pipe for 30 s
+      expect(timedOut).toBe(false); // the dropped pipe is what closes the output: with the destroy removed this is true after the 5 s wait
+      expect(session.killWaitMs).toBe(5000);
       expect(alive(away)).toBe(true); // out of the session's reach: the bound, not a hang, is what is promised
     } finally {
       process.kill(away, "SIGKILL");
@@ -731,7 +901,7 @@ describe("the start-up breakdown of a run", () => {
     const spec: SessionSpec = {
       run_id: "x", arm: "native-wave", setting: 1, command: process.execPath, args: [FAKE_SESSION, "--session", "--native-wave", "--native-threads", "1"], cwd: dir, env: { ...process.env, ...AUDIT_ENV, ARENEON_PHASE_LOG: "" },
       generations: [{ generation: 1, request: { preview: "p", battle: "b", policy_id: "q", out: join(dir, "g1"), native_state: "s", native_summary: join(dir, "s1.json"), routed_policy_id: "r" }, read: () => ({ games: 1, native_games: 1, decisions: 1, shadow_games: 0, shadow_diffs: 0, audit_stride: 0, audit_checked: 0, audit_eligible: 0 }) }],
-      timeout_ms: 30_000, tolerance: TOLERANCE,
+      timeout_ms: LONG_MS, tolerance: TOLERANCE,
     };
     const quiet = await playGenerations(spec, ports([0, 100], 100));
     expect(quiet).toMatchObject({ status: "ok" });

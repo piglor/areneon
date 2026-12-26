@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runConfigHash, readTrainingRunConfig, TrainingRunConfigError } from "../src/index.ts";
+import { battleBackendOf, runConfigHash, readTrainingRunConfig, TrainingRunConfigError } from "../src/index.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
 const sample = (name: string): Record<string, unknown> =>
@@ -28,6 +28,24 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     }
   });
 
+  it("lets a run name the corrected damage rows, and those of the opponent's sheet only beside the opponent_sheet option", () => {
+    expect(readTrainingRunConfig(sample("candidate-features-4")).model.encoder.options?.candidate_features?.feature_set).toBe("probe-damage/4");
+    const sheet = sample("candidate-features-sheet") as { model: { encoder: { options: Record<string, unknown> } } };
+    expect(readTrainingRunConfig(sheet).model.encoder.options?.candidate_features?.feature_set).toBe("probe-damage-sheet/1");
+    delete sheet.model.encoder.options.opponent_sheet;
+    expect(() => readTrainingRunConfig(sheet)).toThrow("candidate_features probe-damage-sheet/1 needs the opponent_sheet encoder option");
+  });
+
+  it("reads a probe beside the battle backend, which stays the backend a run plays on, and refuses it anywhere else", () => {
+    const config = readTrainingRunConfig(sample("native-backend-probe"));
+    expect(config.generation.backends?.map((backend) => backend.kind)).toEqual(["battle-native", "probe-native"]);
+    expect(battleBackendOf(config)).toEqual(config.generation.backends?.[0]);
+    expect(battleBackendOf(readTrainingRunConfig(sample("tiny")))).toBeUndefined();
+    const refused = (name: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/reader-invalid/${name}.json`), "utf8"));
+    expect(() => readTrainingRunConfig(refused("native-backend-probe-without-features"))).toThrow("needs the candidate_features encoder option");
+    for (const name of ["native-backend-probe-alone", "native-backend-probe-first", "native-backend-two-battles"]) expect(() => readTrainingRunConfig(refused(name)), name).toThrow("the battle-native entry comes first");
+  });
+
   it("reads the search distillation blocks and refuses a lone block or a run that cannot carry them (ADR-026 erratum E2)", async () => {
     const config = readTrainingRunConfig(sample("search-distill"));
     expect(config.ppo.search_distill).toEqual({ coef_micro: 1000000, c_scale_micro: 4000000, min_spread_ppm: 20000, aggregate_generations: 4 });
@@ -38,7 +56,7 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
       ...config,
       model: { ...config.model, encoder: { ...config.model.encoder, options: { candidate_features: { feature_set, feature_set_hash: "c".repeat(64) } } } },
     });
-    for (const allowed of ["probe-damage/1", "probe-damage-belief/1"]) expect(readTrainingRunConfig(withFeatures(allowed)).ppo.search_distill).toBeDefined();
+    for (const allowed of ["probe-damage/1", "probe-damage/4", "probe-damage-belief/1"]) expect(readTrainingRunConfig(withFeatures(allowed)).ppo.search_distill).toBeDefined();
     for (const refused of ["probe-damage/2", "probe-damage/3", "probe-outcome/1"]) expect(() => readTrainingRunConfig(withFeatures(refused))).toThrow("its value reads candidate rows");
   });
 

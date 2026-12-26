@@ -69,6 +69,12 @@ const events = async (host: { wave: { play(request: WaveRequest): AsyncIterable<
   for await (const event of host.wave.play(wave)) got.push(event);
   return got;
 };
+/** The records come as their games end: put in plan order, with `done` last, two waves compare byte for byte. */
+const inPlanOrder = (got: WaveEvent[]): WaveEvent[] => {
+  const at = (event: WaveEvent): number => (event.kind === "record" ? event.record.plan_index : Number.MAX_SAFE_INTEGER);
+  expect(got[got.length - 1]?.kind).toBe("done");
+  return [...got].sort((a, b) => at(a) - at(b));
+};
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -114,6 +120,7 @@ describe("runRingHost", () => {
 
   it("starts one service for the whole run, in control mode with the first pair, and reloads it between the generations", async () => {
     const m = made("ok");
+    expect(m.host.wave.environment?.()).toBeUndefined();
     for (const generation of [1, 2, 3]) {
       const served = await m.host.begin({ generation, ...pair(generation) });
       expect(served).toEqual({ preview: digest("preview", pair(generation).preview), battle: digest("battle", pair(generation).battle) });
@@ -127,6 +134,7 @@ describe("runRingHost", () => {
     expect([named("--run-id"), named("--workers"), named("--stdio-base"), named("--run-dir"), named("--parent-pid")]).toEqual([m.runId, "3", "3", "/the/run", String(process.pid)]);
     expect([named("--preview"), named("--battle")]).toEqual([pair(1).preview, pair(1).battle]);
     expect(argv).toContain("--control");
+    expect(m.host.wave.environment?.()).toEqual({ workers: 3 });
     expect(lines(m.controlLog).map((line) => JSON.parse(line))).toEqual([1, 2, 3].map((generation) => ({ kind: "reload", generation, ...pair(generation) })));
     await m.host.close();
     expect(lines(m.controlLog).pop()).toBe('{"kind":"stop"}');
@@ -134,28 +142,72 @@ describe("runRingHost", () => {
     expect(existsSync(named("--environment-dir"))).toBe(false);
   });
 
+  it("times each wave to its slowest and to its fastest worker, when a phase log is named", async () => {
+    const path = join(scratch(), "phases.jsonl");
+    vi.stubEnv("ARENEON_PHASE_LOG", path);
+    try {
+      const m = made("ok");
+      await m.host.begin({ generation: 1, ...pair(1) });
+      await events(m.host, request(4));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const phases = lines(path).map((line) => JSON.parse(line) as { phase: string; process: string; wall_ms: number });
+    expect(phases.map((p) => `${p.process} ${p.phase}`)).toEqual(["play wave_first_worker", "play wave"]);
+    expect(phases[1]?.wall_ms as number).toBeGreaterThanOrEqual(phases[0]?.wall_ms as number);
+  });
+
+  it("hands on a record while its worker still plays, and says done last", async () => {
+    const m = made("slow-tail");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    const at: { kind: string; ms: number }[] = [];
+    for await (const event of m.host.wave.play(request(6))) at.push({ kind: event.kind, ms: performance.now() });
+    expect(at.map((event) => event.kind)).toEqual(["record", "record", "record", "record", "record", "record", "done"]);
+    expect((at[6]?.ms as number) - (at[0]?.ms as number)).toBeGreaterThan(300);
+  });
+
+  it("lets the workers finish when the caller stops reading, so the next wave has only its own records", async () => {
+    const m = made("slow-tail");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    for await (const event of m.host.wave.play(request(6))) {
+      expect(event.kind).toBe("record");
+      break;
+    }
+    await m.host.begin({ generation: 2, ...pair(2) });
+    const got = await events(m.host, request(6, 2));
+    expect(got.map((event) => (event.kind === "record" ? event.record.plan_index : event.kind)).sort()).toEqual([0, 1, 2, 3, 4, 5, "done"]);
+    expect(JSON.stringify(got)).not.toContain('"fake_generation":1');
+  });
+
   it("plays generations 2 and 3 on the one service as a service started for each generation plays them: the same records, byte for byte", async () => {
     const persistent = made("ok");
     const got: Record<number, WaveEvent[]> = {};
     for (const generation of [1, 2, 3]) {
       await persistent.host.begin({ generation, ...pair(generation) });
-      got[generation] = await events(persistent.host, request(7, generation));
+      got[generation] = inPlanOrder(await events(persistent.host, request(7, generation)));
     }
     for (const generation of [2, 3]) {
       const dir = scratch();
       const fresh = ringWaveHost({ command: process.execPath, args: [SCRIPT, "--preview", pair(generation).preview, "--battle", pair(generation).battle], workers: 3, env: { ...process.env, MODE: "ok", ARGV_LOG: join(dir, "a") } });
       const reference: WaveEvent[] = [];
       for await (const event of fresh.play(request(7, generation))) reference.push(event);
-      expect(JSON.stringify(got[generation])).toBe(JSON.stringify(reference));
+      expect(JSON.stringify(got[generation])).toBe(JSON.stringify(inPlanOrder(reference)));
       expect(JSON.stringify(got[generation])).toContain(digest("battle", pair(generation).battle).slice(0, 8)); // the records were played with the reloaded weights
     }
     expect(JSON.stringify(got[3])).not.toContain(digest("battle", pair(2).battle));
   });
 
-  it("refuses a plan with fewer games than workers, before anything is written to a worker, and goes on", async () => {
+  it("plays a plan with fewer games than workers on as many workers as it has games, and goes on with all of them", async () => {
     const m = made("ok");
     await m.host.begin({ generation: 1, ...pair(1) });
-    for (const count of [0, 2]) expect((await codeOf(events(m.host, request(count)))).code).toBe("plan_too_small");
+    // The records are the ones a service started for that plan alone writes, which has a worker per game.
+    for (const count of [0, 1, 2]) {
+      const got = await events(m.host, request(count));
+      const fresh = ringWaveHost({ command: process.execPath, args: [SCRIPT, "--preview", pair(1).preview, "--battle", pair(1).battle], workers: 3, env: { ...process.env, MODE: "ok" } });
+      expect(inPlanOrder(got)).toEqual(inPlanOrder(await events({ wave: fresh }, request(count))));
+      expect(got.map((event) => event.kind)).toEqual([...Array.from({ length: count }, () => "record"), "done"]);
+      await fresh.close();
+    }
     expect((await events(m.host, request(3))).map((event) => event.kind)).toEqual(["record", "record", "record", "done"]);
     expect((await events(m.host, request(5))).filter((event) => event.kind === "record")).toHaveLength(5);
   });
@@ -207,7 +259,10 @@ describe("runRingHost", () => {
   it("fails closed when the service says it failed without being asked, and when it dies between generations or in a wave", async () => {
     const failed = made("unasked-failed-at-1");
     await failed.host.begin({ generation: 1, ...pair(1) });
+    expect(failed.host.lost_in_play).toBe(false); // nobody was playing on it
+    expect(failed.host.wave.started?.()).toBe(false); // one reload says nothing of the workers
     await vi.waitFor(async () => expect((await codeOf(events(failed.host, request(2)))).code).toBe("service_failed"));
+    expect(failed.host.lost_in_play).toBe(true); // but this wave was
     expect((await codeOf(events(failed.host, request(2)))).message).toContain("a forward failed");
     await gone(failed);
 
@@ -218,11 +273,14 @@ describe("runRingHost", () => {
     const error = await codeOf((async () => { for await (const event of died.host.wave.play(request(4, 2))) got.push(event); })());
     expect(error.code).toBe("service_died");
     expect(got).toEqual([]);
+    expect(died.host.lost_in_play).toBe(true);
+    expect(died.host.wave.started?.()).toBe(true); // it had answered two reloads
     await gone(died);
   });
 
   it("carries the service's stderr tail in the error when the service writes a traceback and exits 1", async () => {
-    const m = made("traceback-die-at-1");
+    // The service writes its traceback a moment after its control channel ends. The drain is long, so the test waits for stderr to close, not for a margin of time.
+    const m = made("traceback-die-at-1", 3, { stderr_drain_ms: 60_000 });
     const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
     expect(error.code).toBe("service_died");
     expect(error.message).toContain("RuntimeError: CUDA out of memory");
@@ -261,7 +319,8 @@ describe("runRingHost", () => {
     const got: WaveEvent[] = [];
     const error = await codeOf((async () => { for await (const event of m.host.wave.play(request(6, 2))) got.push(event); })());
     expect(error.code).toBe("worker_died");
-    expect(got).toEqual([]);
+    // Records of the failed wave may have been handed on, but never its done line: the caller discards them.
+    expect(got.every((event) => event.kind === "record")).toBe(true);
     await gone(m);
     expect((await codeOf(m.host.begin({ generation: 3, ...pair(3) }))).code).toBe("worker_died");
   });
@@ -327,7 +386,7 @@ describe("runRingHost", () => {
     const badId = made("ok", 1, { run_id: () => "NOT HEX" });
     expect((await codeOf(badId.host.begin({ generation: 1, ...pair(1) }))).message).toMatch(/lowercase hex/);
     for (const workers of [0, 1.5, -2]) expect(() => runRingHost({ command: "x", workers, run_dir: "/r" })).toThrow(/at least one worker/);
-    const crashed = made("crash", 2);
+    const crashed = made("crash", 2, { stderr_drain_ms: 60_000 }); // as above: its last words are read whole, however slow the machine
     const error = await codeOf(crashed.host.begin({ generation: 1, ...pair(1) }));
     expect(error.code).toBe("service_died");
     expect(error.message).toContain("a worker could not map its ring"); // the service's last words

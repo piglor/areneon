@@ -20,7 +20,7 @@ import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { regressionRuns } from "../src/differential-native-fresh.ts";
-import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
+import { freshBattle, hitStepsSweep, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const PROBE = process.env.ARENEON_NINJASK_PROBE;
@@ -122,6 +122,15 @@ describe(`2. the sweeps: fully equal or abstained${BUILT ? "" : NOT_BUILT}`, () 
     const moves = moveSweep(engine, FORMAT);
     expect(moves.length).toBeGreaterThan(10_000);
     expect(new Set(hashes(moves)).size).toBe(moves.length);
+    const steps = hitStepsSweep(engine, FORMAT);
+    expect(steps.every((q) => q.query.kind === "damage" && q.query.hit_steps === true)).toBe(true);
+    expect(new Set(hashes(steps)).size).toBe(steps.length);
+    const without = steps.map((q) => { const { hit_steps: _steps, ...query } = q.query as { hit_steps?: true }; return { ...q, query } as ParsedMechanicsQuery; });
+    const plain = new Set(hashes(without));
+    expect(hashes(moves).filter((hash) => !plain.has(hash))).toEqual([]);
+    const gems = without.filter((q) => (q.query as { attacker: { set: string } }).attacker.set.split("\n")[0]?.includes(" Gem"));
+    expect(gems.length).toBe(steps.length - moves.length);
+    expect(gems.length).toBeGreaterThan(100);
     expect(speedSweep(engine, FORMAT, 40, 5).every((q) => q.query.kind === "speed_order")).toBe(true);
     // Enough queries to fill the set pool (more than 400 sets of each kind).
     expect(speedSweep(engine, FORMAT, 500, 9)).toHaveLength(500);
@@ -268,7 +277,7 @@ describe("5. the ledger and the isolation of the native backend", () => {
     return false;
   };
   const tracked = (): string[] => execFileSync("git", ["ls-files", "-z", "--", "packages", "scripts", "ml", "services", "crates"], { cwd: root, encoding: "utf8" }).split("\0").filter((f) => /\.(ts|js|mjs|cjs)$/.test(f) && !f.includes("node_modules"));
-  const ALLOWED = (f: string): boolean => /^packages\/showdown-bridge\/(src|test)\/(native-probe-|index\.ts|support\/fake-native)/.test(f) || /^packages\/native-engine-bridge\/src\/battle-backend\.ts$/.test(f) || /^packages\/team-dataset\/(src\/(differential-native|native-probe-route|native-run\.ts$)|scripts\/(differential-native|native-probe-cases|native-outcome-cases|builder-cost)|test\/(differential-native|native-probe-route|native-ledger-commit|native-probe-wiring\.test\.ts$))/.test(f);
+  const ALLOWED = (f: string): boolean => /^packages\/showdown-bridge\/(src|test)\/(native-probe-|index\.ts|support\/fake-native|ability-in-force\.test\.ts$)/.test(f) || /^packages\/native-engine-bridge\/src\/battle-backend\.ts$/.test(f) || /^packages\/team-dataset\/(src\/(differential-native|native-probe-(route|classes|known-errors|shards)\.ts$|native-run\.ts$)|scripts\/(differential-native|native-probe-cases|native-outcome-cases|builder-cost)|test\/(differential-native|native-probe-(route|classes|known-errors|shards)\.test\.ts$|native-ledger-commit|native-probe-wiring\.test\.ts$))/.test(f);
 
   it("no source outside the native backend's own files, its composition root and their tests reaches it", () => {
     const found = tracked().filter((f) => !ALLOWED(f) && statSync(join(root, f), { throwIfNoEntry: false })?.isFile() === true && reaches(readFileSync(join(root, f), "utf8")));

@@ -170,13 +170,13 @@ fn the_data_pins_the_reference_identity() {
         data["reducer_view_data_sha256"],
         corpus::hex(&Sha256::digest(&reducer))
     );
-    assert_eq!(data["encoder_format"], 1);
+    assert_eq!(data["encoder_format"], 3);
 }
 
-/// The release identity's `encoder_version` of the harness configuration over the version 1 table.
+/// The release identity's `encoder_version` of the harness configuration over the active format's table.
 #[test]
 fn the_harness_encoder_version_is_the_committed_one() {
-    let table = read(&format!("{}/engine-data.json", FORMAT_DIR.as_str()));
+    let table = read(&format!("{}/engine-data-2.json", FORMAT_DIR.as_str()));
     let want = read("config/native-observation/bit-equality.json");
     assert_eq!(
         want["encoder_versions"]["harness-default"],

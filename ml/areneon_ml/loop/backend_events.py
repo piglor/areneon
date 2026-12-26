@@ -19,6 +19,8 @@ from __future__ import annotations
 import fcntl
 import os
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +29,10 @@ from areneon_contracts.backend_event import (
     read_backend_event_log,
     read_backend_events,
     reconcile,
+    uncleared_taints,
 )
 
+from areneon_ml.loop import layout
 from areneon_ml.loop.layout import RunDirError, sync_dir, write_file
 
 #: The run's log, and the name of a generation's staged events inside its directory.
@@ -69,12 +73,114 @@ def _drop_torn_tail(path: Path) -> None:
         os.fsync(handle.fileno())
 
 
+def cut_torn_line(run_dir: Path) -> None:
+    """At the start of whatever goes on with a run: drop the line a crash tore in the run log.
+
+    An append drops it too, but a run that has nothing to append would read the torn log first.
+    Needs the run lock.
+    """
+    assert_run_lock_held(run_dir)
+    path = run_dir / EVENT_LOG
+    if path.exists():
+        _drop_torn_tail(path)
+
+
 def read_run_log(run_dir: Path) -> list[dict[str, Any]]:
     """The run's events (none before the first), every line and the chain checked."""
     path = run_dir / EVENT_LOG
     if not path.exists():
         return []
     return read_backend_event_log(path.read_text(encoding="utf-8"))
+
+
+#: Why a run left the native engine, in words, by the cause of the event.
+WHY_SHOWDOWN = {
+    "canary_failure": "a safety check of its native games failed (a damage row, a tensor or the "
+    "privacy canary)",
+    "host_failure": "the native engine's host crashed, hung or answered something invalid",
+    "check_overdue": "the check with the run's own model is overdue",
+    "check_difference": "the check with the run's own model found a difference",
+    "consecutive_differences": "the native engine differed in two generations in a row",
+    "arm_single_difference": "the native engine differed once, in an experiment arm",
+    "operator_off": "the operator switched native play off",
+    "owner_decision": "the owner decided it",
+}
+
+
+@dataclass(frozen=True)
+class OnShowdown:
+    """A run that has a native engine and plays on Showdown."""
+
+    generation: int
+    at_unix: int
+    cause: str
+    #: The generations whose games may hold a wrong answer and that nobody has cleared.
+    tainted: tuple[int, ...]
+
+    def text(self) -> str:
+        when = datetime.fromtimestamp(self.at_unix, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        marked = ", ".join(f"g{g}" for g in self.tainted) or "none"
+        why = WHY_SHOWDOWN.get(self.cause, self.cause)
+        return (
+            f"the run plays on Showdown, which is slow, since generation {self.generation} "
+            f"({when}): {why}. Generations not to be trusted: {marked}"
+        )
+
+
+def on_showdown(events: Sequence[dict[str, Any]]) -> OnShowdown | None:
+    """Since when and why a run plays on Showdown; ``None`` while it plays natively. The first
+    event of the present stay counts, not a later one that says it again."""
+    since: dict[str, Any] | None = None
+    for event in events:
+        if event["kind"] == "mode":
+            stays = event["backend_mode"] == "showdown"
+            since = (since or event) if stays else None
+    if since is None:
+        return None
+    marked = tuple(sorted(uncleared_taints(events)))
+    return OnShowdown(since["generation"], since["at"], since["cause"], marked)
+
+
+@dataclass(frozen=True)
+class KnownEvents:
+    """What a run's files say of its native engine, for a reader that changes nothing."""
+
+    events: list[dict[str, Any]]
+    #: What is wrong with the run log, in words, when the events are not simply its lines.
+    warning: str | None = None
+    #: How many events the log lacks and the newest generation holds: somebody lost or cut lines.
+    lost: int = 0
+
+
+def whole_lines(run_dir: Path) -> tuple[list[dict[str, Any]], bool]:
+    """The events of the run log's whole lines, for a reader that holds no lock, and whether a torn
+    line follows them (a crash, or an append going on): it is no event yet."""
+    path = run_dir / EVENT_LOG
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    whole, _, torn = text.rpartition("\n")
+    return read_backend_event_log(f"{whole}\n" if whole else ""), bool(torn)
+
+
+def known_events(run_dir: Path) -> KnownEvents:
+    """The run's events from its log and from the newest committed generation, which holds the
+    whole chain up to its commit: a log that is missing or shorter hides no event.
+
+    A torn last line (a crash, or an append going on) is left out with a warning. The two chains
+    must agree where both have an event: anything else is refused, as a changed log.
+    """
+    logged, torn = whole_lines(run_dir)
+    warning = "the last line of the backend event log is torn" if torn else None
+    staged: list[dict[str, Any]] = []
+    numbers = [p for p in layout.generations_dir(run_dir).glob("g[0-9]*") if p.is_dir()]
+    if numbers and (max(numbers) / STAGED).exists():
+        staged = read_backend_event_log((max(numbers) / STAGED).read_text(encoding="utf-8"))
+    lost = reconcile(logged, staged)
+    if lost:
+        warning = (
+            f"the backend event log lacks {len(lost)} events that the newest generation holds: "
+            "its copy is used"
+        )
+    return KnownEvents([*logged, *lost], warning, len(lost))
 
 
 def append_committed(run_dir: Path, generation_dir: Path) -> int:

@@ -128,3 +128,58 @@ def active_format_sample(sample: Any) -> Any:
             f"there is no {ACTIVE_FORMAT} equivalent"
         )
     return {**json.loads(json.dumps(sample)), "format_id": ACTIVE_FORMAT}
+
+
+#: Which version of the engine-data table each format plays, trains and evaluates with.
+ENGINE_DATA_RECORD = REPO / "config" / "regulation" / "engine-data.json"
+ENGINE_DATA_FILES = {1: "engine-data.json", 2: "engine-data-2.json"}
+
+
+class EngineDataVersionError(ValueError):
+    """The engine-data versions cannot be read, or a table is older than its format's."""
+
+
+def parse_engine_data_versions(text: str) -> dict[str, int]:
+    """The version of each format, from the record's text (TypeScript and Rust read the same)."""
+    try:
+        value: Any = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise EngineDataVersionError("the engine-data versions are not JSON") from exc
+    fields = isinstance(value, dict) and set(value) == {"schema_version", "versions"}
+    if not fields or type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        raise EngineDataVersionError("the engine-data versions are not the record's shape")
+    versions = value["versions"]
+    if not isinstance(versions, dict) or not all(
+        _FORMAT_ID.fullmatch(name) and type(version) is int and version in ENGINE_DATA_FILES
+        for name, version in versions.items()
+    ):
+        raise EngineDataVersionError("the engine-data versions name a format or a version wrongly")
+    return dict(versions)
+
+
+def engine_data_versions() -> dict[str, int]:
+    return parse_engine_data_versions(ENGINE_DATA_RECORD.read_text(encoding="utf-8"))
+
+
+def engine_data_file(format_id: str) -> str:
+    """The name of a format's engine-data table: the one place that decides it."""
+    version = engine_data_versions().get(format_id)
+    if version is None:
+        raise EngineDataVersionError("the record names no engine-data version for this format")
+    return ENGINE_DATA_FILES[version]
+
+
+def engine_data_path(format_id: str, repo: Path = REPO) -> Path:
+    return repo / "fixtures" / "showdown" / format_id / engine_data_file(format_id)
+
+
+def check_engine_data_version(format_id: object, version: object) -> None:
+    """Refuse a table older than its format's version: it would lose what the newer one adds
+    without a word. A newer table than the record's is accepted (a Reg M-C run may use either),
+    and so is a format the record does not name (a test's)."""
+    wanted = engine_data_versions().get(format_id) if isinstance(format_id, str) else None
+    if wanted is not None and type(version) is int and version < wanted:
+        raise EngineDataVersionError(
+            f"the engine-data table is version {version}, and {format_id} needs version {wanted} "
+            f"({ENGINE_DATA_FILES[wanted]})"
+        )

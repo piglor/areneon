@@ -3,6 +3,7 @@ import { LEVEL_2_RULE, shadowSize, withCorpus } from "@areneon/differential";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshExercised, gameWeight, MAX_WEIGHT, recordedBattleBackend, REFERENCE_LIMIT, runShadow, ShadowError, shadowCorpusId, THIN_EXERCISED, weightedShadowSample } from "../src/index.ts";
 import type { BackendAdmission } from "@areneon/differential";
+import type { BattleTrace } from "@areneon/differential/battle";
 import { BACKEND, classes, echo, entitiesOf, ledgerOf, reportOf, sample, traceNamed } from "./shadow-support.ts";
 
 let ledger: BackendAdmission;
@@ -61,6 +62,25 @@ describe("the weighted bottom-k sample", () => {
 });
 
 describe("the shadow check", () => {
+  it("replays the sample it is given instead of drawing one, in the games' order, and refuses one that is not of its games", async () => {
+    const traces = new Map(["game-1", "game-5", "game-9"].map((id) => [id, traceNamed(id)]));
+    const input = {
+      generation: 7,
+      attempt: 1,
+      plan_hash: "8".repeat(64),
+      games: [...traces].map(([id, trace]) => ({ id, entities: entitiesOf(trace) })),
+      ledger,
+      classes,
+      replay: (id: string) => Promise.resolve(traces.get(id) as BattleTrace),
+      recorded: (id: string) => echo(traces.get(id) as BattleTrace),
+      backend_commit: BACKEND.backend_commit,
+    };
+    expect((await runShadow(input))?.sample).toEqual(["game-1", "game-5", "game-9"]);
+    expect(await runShadow({ ...input, sample: ["game-9", "game-1"] })).toMatchObject({ sample: ["game-1", "game-9"], battles: 2, differences: [] });
+    expect(await runShadow({ ...input, sample: [] })).toMatchObject({ sample: [], battles: 0, steps: 0 });
+    await expect(runShadow({ ...input, sample: ["game-2"] })).rejects.toThrow("the given shadow sample names a game that is not among the native games");
+    await expect(runShadow({ ...input, sample: ["game-1", "game-1"] })).rejects.toThrow("the given shadow sample names a game twice");
+  });
   it("compares every step of a sampled game and tallies them as a shadow corpus the ledger can take", async () => {
     const report = await reportOf(ledger, 7, 1, "equal");
     expect(report).toMatchObject({ generation: 7, attempt: 1, sample: ["g7"], differences: [], reference_limit: [], battles: 1, steps: 2 });

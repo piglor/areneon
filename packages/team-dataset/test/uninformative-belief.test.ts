@@ -1,6 +1,7 @@
 // The uninformative belief mode (#1309, ADR-025 erratum E4; EXP-B1's same-shape control arm) with the real model: the opponent sheet
 // block and the `probe-damage/3` move inclusions are built from the prior alone, so they are equal at every request of a game whatever
 // the channel reveals, they carry the mode's own hashes, and the informative port keeps its bytes.
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { EVIDENCE_NONE, SHEET_K, sheetFeatureSetHash, uninformativeIdentityHash, UNINFORMATIVE_FORMAT, uninformativeOpponent } from "@areneon/opponent-model";
 import {
   BELIEF_THREATS_PER_FOE,
@@ -167,7 +168,7 @@ function featuresOf(lines: readonly string[], team: PokemonSet[], threats: Belie
     if (!line.startsWith("|request|")) return;
     const decoded = decodeRequest(line.slice("|request|".length));
     if (decoded.phase !== "move" && decoded.phase !== "forceSwitch") return;
-    const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+    const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
     out.push(candidateFeatures3(engine, configsFor(threats), playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines: lines.slice(0, i + 1) as string[] }), team as never, candidates));
   });
   return out;
@@ -225,7 +226,7 @@ describe("probe-damage/3 under the uninformative belief is partly informative by
       const state = interpretChannel("p1", forged).frames.at(-1)?.state;
       if (state === undefined || !state.opponent.roster.some((m) => m.phantom === true)) continue;
       withPhantom += 1;
-      const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+      const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
       const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines: forged });
       const team = withGenders(battle.teams.p1);
       const viaBlind = candidateFeatures3(engine, configsFor(blind), channel, team as never, candidates);

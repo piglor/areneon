@@ -50,6 +50,10 @@ describe("the command's --extra-mode flag", () => {
     await expect(run("--team-sheets", "open", "--anchor", "0,a,b,c,d", "--anchor-games", "2")).rejects.toThrow(/open-sheet matches are played against the scripted baselines/);
   });
 
+  it("takes --only-match with the name of an ordinary match only", async () => {
+    await expect(run("--only-match", "previous-argmax")).rejects.toThrow(/--only-match must be one of actor-rule-argmax, /);
+  });
+
   it("takes --oracle-sheet diagnostic only, for a pair that reads opponent_sheet, alone of the other kinds of candidate", async () => {
     await expect(run("--oracle-sheet", "open")).rejects.toThrow(/--oracle-sheet must be diagnostic/);
     await expect(run("--oracle-sheet", "diagnostic")).rejects.toThrow(/needs a pair that reads opponent_sheet/);

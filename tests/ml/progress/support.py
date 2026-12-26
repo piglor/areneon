@@ -353,6 +353,8 @@ def progress_files(  # noqa: PLR0912, PLR0915
         for mode, extra in [*plain_modes, *extras]:
             suffix = "" if extra is None else extra.mode.suffix
             match_id = f"{prefix}{_actor}-{mode}{suffix}"
+            if request.only_match not in (None, match_id):
+                continue
             play = (
                 {}
                 if extra is None
