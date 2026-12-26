@@ -18,7 +18,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from areneon_ml.loop import play_session
@@ -75,6 +75,10 @@ for line in sys.stdin:
     request = json.loads(line)
     if request["kind"] == "end":
         break
+    if request["kind"] == "reload":
+        with open("@RELOADS@", "a") as record:
+            record.write(line)
+        continue
     code, plan = play(request["generation"], request["preview"], request["battle"],
                       request["policy_id"], request["out"], request.get("native_state"))
     shown = plan.get("other_end", {}).get(str(request["generation"]), request["generation"])
@@ -96,6 +100,7 @@ class Rig:
             SCRIPT.replace("@CONTROL@", str(self.control))
             .replace("@PIDS@", str(self.pids))
             .replace("@ARGV@", str(self.argv))
+            .replace("@RELOADS@", str(tmp_path / "reloads.txt"))
         )
         (scripts / "play-generation.ts").write_text(text)
         self.player = NodePlayer(
@@ -262,6 +267,37 @@ def test_the_native_flags_of_a_session_are_the_runs_and_cannot_change(rig: Rig) 
 
 
 # -- failure closes the session --------------------------------------------------------
+
+
+def test_the_next_pair_is_sent_ahead_only_to_a_session_that_is_up(rig: Rig) -> None:
+    rig.player.reload(1, "p", "b")  # no session yet: its first generation loads its own pair
+    assert rig.starts() == 0
+    rig.player.play(rig.request(1))
+    rig.player.reload(2, "p" * 64, "b" * 64)
+    rig.player.play(rig.request(2))
+    sent = [json.loads(line) for line in (rig.tmp / "reloads.txt").read_text().splitlines()]
+    assert sent == [{"kind": "reload", "generation": 2, "preview": "p" * 64, "battle": "b" * 64}]
+
+
+def test_a_session_that_is_gone_is_the_next_generations_failure_not_the_reloads(rig: Rig) -> None:
+    rig.player.play(rig.request(1))
+    session = rig.player.slot.session
+    assert session is not None
+    child = session._child
+    assert child is not None
+
+    class Broken:
+        def write(self, _text: str) -> None:
+            raise BrokenPipeError
+
+    pipe, child.stdin = child.stdin, cast("Any", Broken())
+    session.reload(2, "p", "b")  # the process lives, its input does not
+    child.stdin = pipe
+    child.kill()
+    child.wait()
+    session.reload(2, "p", "b")
+    with pytest.raises(PlayError, match="is not running"):
+        rig.player.play(rig.request(2))
 
 
 def test_a_generation_that_fails_kills_the_session_and_it_is_not_restarted(rig: Rig) -> None:

@@ -74,19 +74,25 @@ function tree(root: string, prefix = ""): Record<string, string> {
 }
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => undefined);
 
+const reloadLine = (generation: number, preview: string, battle: string): string => JSON.stringify({ kind: "reload", generation, preview, battle });
+
 describe("the session's request lines", () => {
   it("reads a generation request and an end request", () => {
     expect(parseSessionLine(request(2, A, B, "o"))).toEqual({ kind: "generation", request: { generation: 2, preview: A, battle: B, policy_id: policy, out: "o" } });
     const native = parseSessionLine(request(2, A, B, "o", { native_state: "s", native_summary: "m", routed_policy_id: "r" }));
     expect(native).toMatchObject({ request: { native_state: "s", native_summary: "m", routed_policy_id: "r" } });
     expect(parseSessionLine('{"kind":"end"}')).toEqual({ kind: "end" });
+    expect(parseSessionLine(reloadLine(3, A, B))).toEqual({ kind: "reload", request: { generation: 3, preview: A, battle: B } });
   });
 
   it("refuses a field the format does not name, a missing or mistyped one, and anything that is not one object", () => {
     const refused = (line: string, rule: RegExp): void => expect(() => parseSessionLine(line)).toThrow(rule);
     refused(request(1, A, B, "o", { extra: 1 }), /no field extra/);
     refused('{"kind":"end","generation":1}', /no field generation/);
-    refused('{"kind":"stop"}', /generation or end/);
+    refused('{"kind":"stop"}', /generation, reload or end/);
+    refused(JSON.stringify({ kind: "reload", generation: 2, preview: A, battle: B, out: "o" }), /a reload request has no field out/);
+    refused(reloadLine(0, A, B), /positive integer/);
+    refused(reloadLine(2, "", B), /preview must be a non-empty string/);
     refused("not json", /one JSON object/);
     refused("[1]", /one JSON object/);
     refused("null", /one JSON object/);
@@ -126,6 +132,27 @@ describe("the session loop", () => {
       expect(await runSession({ input: lines(reqs(1)[0] as string, '{"kind":"generation"}'), print: () => undefined, play: stub })).toBe(2);
       expect(stub).toHaveBeenCalledTimes(1);
       expect(error.mock.calls.flat().join(" ")).toMatch(/generation must be a positive integer/);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("starts a reload between two generations without waiting for it, and answers nothing", async () => {
+    const out: string[] = [];
+    const happened: string[] = [];
+    const input = lines(reqs(1)[0] as string, reloadLine(2, A, B), reqs(2)[1] as string);
+    const code = await runSession({ input, print: (line) => out.push(line), play: (r) => (happened.push(`play ${r.generation}`), Promise.resolve(0)), reload: (r) => void happened.push(`reload ${r.generation}`) });
+    expect([code, happened]).toEqual([0, ["play 1", "reload 2", "play 2"]]);
+    expect(out.slice(1)).toEqual(['{"code":0,"generation":1,"kind":"generation_end"}', '{"code":0,"generation":2,"kind":"generation_end"}']);
+  });
+
+  it("refuses a reload with code 2 when the session has no host for it", async () => {
+    const error = quiet();
+    try {
+      const stub = play([]);
+      expect(await runSession({ input: lines(reloadLine(1, A, B), ...reqs(1)), print: () => undefined, play: stub })).toBe(2);
+      expect(stub).not.toHaveBeenCalled();
+      expect(error.mock.calls.flat().join(" ")).toMatch(/no host to reload/);
     } finally {
       error.mockRestore();
     }
@@ -350,12 +377,12 @@ describe("play-generation --session", () => {
       );
       return { log, runner };
     };
-    const play = async (flags: string[], generations: number[], runner: unknown, script?: string, standing: object = {}) => {
+    const play = async (flags: string[], generations: (number | string)[], runner: unknown, script?: string, standing: object = {}) => {
       const root = mkdtempSync(join(dir, "lifetime-"));
       const state = join(root, "state.json");
       writeFileSync(state, JSON.stringify(standing));
       const printed: string[] = [];
-      const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, script, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
+      const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, script, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => typeof g === "string" ? g : request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
       return { code, root, printed };
     };
 
@@ -423,6 +450,58 @@ describe("play-generation --session", () => {
         error.mockRestore();
       }
     }, 120_000);
+
+    it("reloads ahead of a generation when it is asked to, once, and plays it with that answer: the same files", async () => {
+      const { log, runner } = kit();
+      const ahead = await play([], [1, reloadLine(2, A, B), 2], runner);
+      expect(ahead.code).toBe(0);
+      expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "play 2 g2", "close"]);
+      const plain = await play([], [1, 2], kit().runner);
+      for (const g of ["g1", "g2"]) expect(readFileSync(join(ahead.root, g, SERVED_WEIGHTS_FILE), "utf8")).toBe(readFileSync(join(plain.root, g, SERVED_WEIGHTS_FILE), "utf8"));
+      expect(ahead.printed).toEqual(plain.printed);
+    }, 120_000);
+
+    it("does not play a generation before the reload made ahead has passed", async () => {
+      const { log, runner } = kit();
+      const open = runner.run_host as (...args: unknown[]) => { begin(next: { generation: number }): Promise<unknown> };
+      runner.run_host = ((...args: unknown[]) => {
+        const host = open(...args);
+        const begin = host.begin.bind(host);
+        return { ...host, begin: async (next: { generation: number }) => {
+          const answer = await begin(next);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          log.push(`passed ${next.generation}`);
+          return answer;
+        } };
+      }) as never;
+      expect((await play([], [1, reloadLine(2, A, B), 2], runner)).code).toBe(0);
+      expect(log.slice(2)).toEqual(["begin 1", "passed 1", "play 1 g1", "begin 2", "passed 2", "play 2 g2", "close"]);
+    }, 120_000);
+
+    it("a reload made ahead that fails is that generation's failure; one for another generation or pair, or a second one, plays nothing", async () => {
+      const error = quiet();
+      try {
+        const failed = kit(2);
+        const { code, printed } = await play([], [1, reloadLine(2, A, B), 2, 3], failed.runner);
+        expect([code, printed.at(-1)]).toEqual([1, '{"code":1,"generation":2,"kind":"generation_end"}']);
+        expect(failed.log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "close"]);
+        expect(error.mock.calls.flat().join(" ")).toContain("the service refused the reload");
+        for (const other of [reloadLine(3, A, B), reloadLine(2, B, B), reloadLine(2, A, A)]) {
+          const { log, runner } = kit();
+          expect((await play([], [1, other, 2], runner)).code, other).not.toBe(0);
+          expect(log, other).not.toContain("play 2 g2");
+        }
+        expect(error.mock.calls.flat().join(" ")).toContain("for another generation or pair");
+        const twice = kit();
+        expect((await play([], [1, reloadLine(2, A, B), reloadLine(2, A, B), 2], twice.runner)).code).toBe(2);
+        expect(twice.log.at(-1)).toBe("close");
+        const none = kit();
+        expect((await play(["--service-lifetime", "play"], [1, reloadLine(2, A, B), 2], none.runner)).code).toBe(2);
+        expect(none.log).not.toContain("begin 2");
+      } finally {
+        error.mockRestore();
+      }
+    }, 240_000);
 
     it("closes the run's host when the process is signalled in a generation, and exits with 128 plus the signal", async () => {
       const signals = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
