@@ -367,6 +367,11 @@ class Loop:
         #: The run's native battle backend (ADR-032, N7 S7f): its generations are played by the
         #: attempt machine and its events staged, committed and appended by this driver.
         self.native: NativeRun | None = None
+        #: ``--early-start-check`` (operational): the inference service loads and checks the next
+        #: pair while this generation is sealed; the games still wait for both.
+        self.early_start_check = False
+        #: The generation this call of ``run`` ends with.
+        self._last = 0
         self._standing_encoder = StandingEncoder()
         #: The audit setting of the generation in play (``loop.audit_schedule``), and whether this
         #: process has played a native generation yet.
@@ -445,6 +450,7 @@ class Loop:
                     close()
 
     def _run_locked(self, generations: int) -> RunResult:
+        self._last = generations
         layout.ensure_run_dirs(self.run_dir)
         self._bind_config()
         discarded = layout.discard_partials(self.run_dir)
@@ -1208,6 +1214,11 @@ class Loop:
                 )
                 for role in ROLES
             }
+            if self.early_start_check and generation < self._last:
+                # Its answer is read by the next generation, after this one is committed.
+                reload = getattr(self.player, "reload", None)
+                if reload is not None:
+                    reload(generation + 1, checkpoints["preview"], checkpoints["battle"])
             packed = pack_state(learner)
             tensors_name, sidecar_name = _learner_files(generation)
             layout.write_file(work / tensors_name, packed.tensors)
