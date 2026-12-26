@@ -1,0 +1,61 @@
+name: the held facts against the engine over played games, a throwaway check that is never merged
+on:
+  push:
+    branches: [spike/1980-held-count]
+permissions:
+  contents: read
+jobs:
+  count:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [closed, open]
+    env:
+      DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+      DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - name: build Showdown at the pin (the formats are exported from it)
+        run: make showdown
+      - name: the dataset train-md-v1, from the release, checked before it is read
+        id: data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/dataset-download"
+          mkdir -p "$dl"
+          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-md-v1.tar.gz --pattern SHA256SUMS
+          echo "$DATASET_TARBALL_SHA256  train-md-v1.tar.gz" > "$dl/pinned.sha256"
+          (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
+          tar -tzf "$dl/train-md-v1.tar.gz" | grep -Ev '^train-md-v1/?$|^train-md-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
+          tar -tvzf "$dl/train-md-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
+          out="$RUNNER_TEMP/dataset"
+          mkdir -p "$out"
+          tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
+          [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
+          echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
+      - name: count, four processes side by side
+        env:
+          DATASET: ${{ steps.data.outputs.dir }}
+          FORMAT: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          mkdir -p out && pids=()
+          for k in 0 1 2 3; do node --max-old-space-size=3000 packages/team-dataset/scripts/spike-held-count.ts "$k" 4 4200 > "out/$k.log" 2>&1 & pids+=($!); done
+          bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
+          grep -h "^RESULT\|^EX\|rror" out/*.log | cut -c1-6000
+          test "$bad" = 0
