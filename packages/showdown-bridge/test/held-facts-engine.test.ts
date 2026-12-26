@@ -11,6 +11,7 @@ import { heldFactsData } from "../src/held-facts-data.ts";
 import { type Engine, loadEngine } from "../src/index.ts";
 import { loadRandomCorpus, playRandomBattle } from "../src/random-corpus.ts";
 import { randomLegalActor } from "../src/random-legal.ts";
+import { noneKnown, type Plant, sweep, wrong } from "./held-facts-sweep.ts";
 
 let engine: Engine;
 let data: HeldFactsData;
@@ -19,39 +20,7 @@ beforeAll(() => {
   data = heldFactsData(engine, GOLDEN_FORMAT);
 });
 
-const id = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-const known = { item: 0, ability: 0, own_item: 0, own_ability: 0, own_moves: 0 };
-
-/** What is wrong in the facts of one side, given that side in the engine. `shown`: the names a disguised Pokemon has been seen under, which stay out: no line tells the two apart. */
-function wrong(facts: readonly HeldFacts[], side: any, shown = new Set<string>()): string[] {
-  const out: string[] = [];
-  // Until a disguise ends the lines speak of the Pokemon it shows.
-  const disguised = side.pokemon.filter((one: any) => one.illusion);
-  for (const one of disguised) shown.add(one.illusion.name);
-  if (disguised.length > 0) return out;
-  for (const one of facts) {
-    const real = side.pokemon.find((p: any) => p.name === one.name);
-    if (one.phantom || shown.has(one.name) || real === undefined || real.fainted) continue;
-    const say = (what: keyof typeof known, fact: string | null, truth: string): void => {
-      known[what] += 1;
-      if ((fact ?? "") !== truth) out.push(`${one.name} ${what}: ${fact} for ${truth || "none"}`);
-    };
-    if (one.item_known) say("item", one.item, real.item);
-    if (one.item_lost && real.item !== "") out.push(`${one.name} item_lost while it holds ${real.item}`);
-    if (one.ability !== null) say("ability", one.ability, real.ability);
-    if (one.own_item !== null) say("own_item", one.own_item, id(real.set.item));
-    if (one.own_ability !== null) say("own_ability", one.own_ability, id(real.set.ability));
-    for (const move of one.own_moves) {
-      known.own_moves += 1;
-      if (!real.set.moves.map(id).includes(move)) out.push(`${one.name} own_moves: ${move}`);
-    }
-    // Of an ability in force that is not borrowed the set or the Mega form is the source.
-    if (!one.ability_borrowed && real.ability !== id(real.species.isMega ? real.species.abilities["0"] : real.set.ability)) out.push(`${one.name} ability_borrowed: false with ${real.ability}`);
-    const position = real.isActive ? String.fromCharCode(97 + real.position) : null;
-    if (one.position !== position) out.push(`${one.name} position ${one.position} for ${position}`);
-  }
-  return out;
-}
+const known = noneKnown();
 
 const set = (species: string, ability: string, moves: string[], item = ""): PokemonSet =>
   ({ name: species, species, item, ability, moves, nature: "Hardy", gender: "", evs: { hp: 32, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }, level: 50 }) as unknown as PokemonSet;
@@ -137,7 +106,7 @@ function play([, foe, own, turns]: Scene): { faults: string[]; facts: HeldFacts[
     for (const [k, choice] of choices.entries()) if (!battle.choose(`p${k + 1}`, choice)) refused.push(`${choice}: ${battle.sides[k].choice.error}`);
     for (const line of emitted("update", battle.log.slice(seen).join("\n")).p2) tracker.feed(line);
     seen = battle.log.length;
-    faults.push(...wrong(tracker.snapshot(), battle.sides[0]));
+    faults.push(...wrong(tracker.snapshot(), battle.sides[0], known));
   }
   return { faults, facts: tracker.snapshot(), side: battle.sides[0], refused };
 }
@@ -155,7 +124,34 @@ describe("held facts against the engine", () => {
   it("see a planted fault", () => {
     const { facts, side } = play(SCENES.find(([name]) => name.startsWith("Mummy: foe hits our holder")) as Scene);
     const planted = facts.map((one) => (one.name === "Snorlax" ? { ...one, ability: "thickfat", ability_borrowed: false, own_ability: "mummy", own_moves: ["protect"], item: "leftovers", item_known: true, position: "b" } : one));
-    expect(wrong(planted, side)).toEqual(["Snorlax item: leftovers for none", "Snorlax ability: thickfat for mummy", "Snorlax own_ability: mummy for thickfat", "Snorlax own_moves: protect", "Snorlax ability_borrowed: false with mummy", "Snorlax position b for a"]);
+    expect(wrong(planted, side, known)).toEqual(["Snorlax item: leftovers for none", "Snorlax ability: thickfat for mummy", "Snorlax own_ability: mummy for thickfat", "Snorlax own_moves: protect", "Snorlax ability_borrowed: false with mummy", "Snorlax position b for a"]);
+  });
+
+  it("are never wrong after any ordered pair of the effects that move an item or an ability", { timeout: 1_200_000 }, () => {
+    const met = noneKnown();
+    const result = sweep(engine, GOLDEN_FORMAT, data, [1], 0, 1, met);
+    expect(result.wrong.slice(0, 5)).toEqual([]);
+    expect(result.broken).toEqual({});
+    expect(result.battles).toBeGreaterThan(10_000);
+    for (const [what, count] of Object.entries(met)) expect(count, what).toBeGreaterThan(result.battles);
+  });
+
+  it("see a fault in any one fact on the way through the pairs", () => {
+    const plants: Record<string, Plant> = {
+      item: (facts) => facts.map((one) => (one.item_known ? { ...one, item: "another" } : one)),
+      item_lost: (facts) => facts.map((one) => (one.item_known ? { ...one, item_lost: true } : one)),
+      ability: (facts) => facts.map((one) => (one.ability === null ? one : { ...one, ability: "another" })),
+      ability_borrowed: (facts) => facts.map((one) => ({ ...one, ability_borrowed: false })),
+      own_item: (facts) => facts.map((one) => (one.own_item === null ? one : { ...one, own_item: "another" })),
+      own_ability: (facts) => facts.map((one) => (one.own_ability === null ? one : { ...one, own_ability: "another" })),
+      own_moves: (facts) => facts.map((one) => (one.own_moves.length === 0 ? one : { ...one, own_moves: [...one.own_moves, "another"] })),
+      position: (facts) => facts.map((one) => ({ ...one, position: "z" })),
+    };
+    for (const [what, plant] of Object.entries(plants)) {
+      const { battles, wrong: seen } = sweep(engine, GOLDEN_FORMAT, data, [1], 0, 400, noneKnown(), plant);
+      expect(seen.length, what).toBeGreaterThan(battles / 10);
+      expect(new Set(seen.flatMap((one) => one.faults.map((fault) => (fault.split(" ")[1] as string).replace(":", "")))), what).toEqual(new Set([what]));
+    }
   });
 
   it("are never wrong in the committed random battles, for both players", async () => {
@@ -183,7 +179,7 @@ describe("held facts against the engine", () => {
           const lines = context?.channel ?? [];
           for (; fed[player] < lines.length; fed[player]++) trackers[player].feed(lines[fed[player]] as string);
           looked += 1;
-          faults.push(...wrong(trackers[player].snapshot(), stream.battle.sides[player === "p1" ? 1 : 0], shown[player]).map((one) => `${spec.id} ${player}: ${one}`));
+          faults.push(...wrong(trackers[player].snapshot(), stream.battle.sides[player === "p1" ? 1 : 0], known, shown[player]).map((one) => `${spec.id} ${player}: ${one}`));
           return inner(request, context);
         };
       });
