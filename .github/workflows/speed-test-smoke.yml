@@ -52,9 +52,9 @@ jobs:
           cd "$RUNNER_TEMP/runtime"
           df -h . && nproc && free -m
           # The loop's memory guard counts a GPU machine's inference service, 1 GB for each of its workers, and what writes and
-          # audits the games: more than this runner has with the 3 workers and 3 writers of the L4's settings, and the first run
-          # divides the checks into 2 parts, which takes memory too. So the training loop gets 1 worker and 2 writers here.
-          jq '.native_workers = 1 | .writers = 2' "$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json" > "$RUNNER_TEMP/runner-profile.json"
+          # audits the games: more than this runner has with the 3 workers of the L4's settings, and the first run
+          # divides the checks into 2 parts, which takes memory too. So the training loop gets 1 here.
+          jq '.native_workers = 1' "$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json" > "$RUNNER_TEMP/runner-profile.json"
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
             "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false PARALLEL_CHECKS=true CHECK_PROCESSES=2 \
             st.NATIVE_PROFILE="\"$RUNNER_TEMP/runner-profile.json\"" 2>&1 | tee first.log
