@@ -47,7 +47,7 @@ const run = () => {
   for (const g of games()) {
     for (const p of points(g)) {
       try {
-        const b = belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: p.state.opponent, flags: p.flags });
+        const b = belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: p.believed, flags: p.flags });
         beliefs += 1;
         if (p.truth === null) continue;
         if (b.assignments.length === 0) mismatches.push(`${p.game} ${p.seat} ${p.request}: no assignment`);
@@ -122,12 +122,12 @@ describe("the committed generator-matched prior on the committed corpora", () =>
       for (const p of points(g)) {
         let before: ReturnType<typeof belief>;
         try {
-          before = belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: p.state.opponent, flags: p.flags });
+          before = belief({ prior, vocabulary: realVocabulary, config: hiding, opponent: p.believed, flags: p.flags });
         } catch (e) {
           if (!(e instanceof BeliefError)) throw e;
           continue;
         }
-        const after = belief({ prior, vocabulary: realVocabulary, config: floored, opponent: p.state.opponent, flags: p.flags });
+        const after = belief({ prior, vocabulary: realVocabulary, config: floored, opponent: p.believed, flags: p.flags });
         before.slots.forEach((s, i) => {
           const t = after.slots[i]!;
           widest = Math.max(widest, Math.abs(share(s.p_brought) - share(t.p_brought)));

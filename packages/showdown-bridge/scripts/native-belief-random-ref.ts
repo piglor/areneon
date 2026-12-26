@@ -28,7 +28,7 @@ import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts
 import * as model from "../../opponent-model/src/belief.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
-import { slotEvidence, trapEvidence } from "../../opponent-model/src/evidence.ts";
+import { SET_FACTS, slotEvidence, trapEvidence } from "../../opponent-model/src/evidence.ts";
 import { beliefDigest } from "../../opponent-model/src/identity.ts";
 import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
@@ -243,7 +243,7 @@ function group({ format, prior: priorName, cases, seed, ties = false }: Group): 
     const floor = ties || !chance(75) ? 0 : 10;
     const solver = solvers.get(floor) as Solver;
     const trap = !ties && chance(50) ? trapping() : null;
-    const opponent = { roster: mons, ...(sheet === null ? {} : { sheet }) } as unknown as PublicSide;
+    const opponent = { roster: mons, set_facts: SET_FACTS, ...(sheet === null ? {} : { sheet }) } as unknown as PublicSide;
     const head = {
       floor,
       mons: mons.map((m) => {

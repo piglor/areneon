@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { interpretChannel, shownSpecies } from "@areneon/public-state";
+import { interpretChannel, setFactsSide, shownSpecies } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import type { BeliefConfig } from "@areneon/schema/types/v1/belief-config.ts";
@@ -84,7 +84,7 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
     const run = interpretChannel(player, lines.slice(0, line + 1));
     const frame = run.frames[run.frames.length - 1];
     if (frame === undefined || frame.kind !== "request") throw new Error("the channel does not end in a request");
-    const opponent = frame.state.opponent;
+    const opponent = setFactsSide(player, lines.slice(0, line + 1), frame.state.opponent);
     const request = JSON.parse(text.slice("|request|".length));
     const check = createTrappingCheck(context, { request, team: file.teams[player] as PokemonSet[], state: frame.state });
     const trap: TrapRecord | null = check === null ? null : { observed: check.observed, shows: {} };

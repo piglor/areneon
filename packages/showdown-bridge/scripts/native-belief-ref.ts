@@ -18,7 +18,7 @@ import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
 import { belief, hiddenSpecies } from "../../opponent-model/src/belief.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
-import { slotEvidence } from "../../opponent-model/src/evidence.ts";
+import { SET_FACTS, slotEvidence } from "../../opponent-model/src/evidence.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
 import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import type { DisguiseAssignment, Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
@@ -188,7 +188,7 @@ function caseOf(mons: Evidence[], sheets: readonly PublicSheetMon[] | null, fixe
   const hides = mons.map((m, i) => (hiding.length > 0 ? (sheets === null ? hidesOf(prior.species.find((s) => s.id === m.base_species) as (typeof usable)[number]) : hiding.includes((sheets[i] as PublicSheetMon).ability)) : false));
   const mixed = hides.some((h, i) => h && !(evidence[i] as { settled: boolean }).settled) && evidence.some((e) => e.settled);
   const head = { floor, hiding, species: mons.map((m) => ({ base_species: m.base_species, species: m.species })), evidence, ...(sheets === null ? {} : { sheet: sheets }) };
-  const opponent = { roster: publicMons, ...(sheets === null ? {} : { sheet: sheets as PublicSheetMon[] }) } as unknown as PublicSide;
+  const opponent = { roster: publicMons, set_facts: SET_FACTS, ...(sheets === null ? {} : { sheet: sheets as PublicSheetMon[] }) } as unknown as PublicSide;
   try {
     const result = belief({ prior, vocabulary, config: config as never, opponent, flags: [] });
     const block = digest(opponentSheet(result, opponent, BLOCK_HASH, SHEET_K));

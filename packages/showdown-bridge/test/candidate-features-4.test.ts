@@ -1,7 +1,7 @@
 // `probe-damage/4` against `probe-damage/1`, row by row over the committed random games, and its forms against the engine's own damage.
 import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
-import { createInterpreter, type PublicMon, type PublicState } from "@areneon/public-state";
+import { createHeldFacts, createInterpreter, factsOf, type PublicMon, type PublicState } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { type BattleDocument, battleDocument, corpusFiles, formatOf, openSheetFiles } from "../scripts/native-rows-ref.ts";
 import { emitted } from "../src/battle-trace.ts";
@@ -67,6 +67,15 @@ const otherAbility = (mon: PublicMon | undefined, ours?: { stated: string; team:
 const namedOnly = (lines: readonly string[], mon: PublicMon | undefined): boolean =>
   mon !== undefined && !mon.mega && mon.ability === null && lines.some((line) => !line.startsWith("|request|") && line.includes(`: ${mon.name}`) && /ability: |\|Skill Swap\|/.test(line));
 
+/** Whether the lines tell another item or ability on this opponent than the shared reader does: a berry shown after it was eaten, a swap undone by leaving the field. */
+const heldOther = (lines: readonly string[], seat: Seat, mon: PublicMon | undefined): boolean => {
+  if (mon === undefined) return false;
+  const tracker = createHeldFacts(seat, { mega_abilities: {} });
+  for (const line of lines) tracker.feed(line);
+  const one = factsOf(tracker.snapshot(), mon);
+  return one !== undefined && (one.item !== mon.item || one.item_known !== mon.item_known || (!mon.mega && one.ability !== mon.ability));
+};
+
 /** Whether the hit loop does something before this move's damage: it ends the screens of the target's side, or our Pokemon's gem is of its type. */
 const stepsBefore = (state: PublicState, request: { active: { moves: { id: string }[] }[]; side: { pokemon: { item: string }[] } }, row: FeatureRow): boolean => {
   const id = request.active[row.slot]?.moves[row.move - 1]?.id as string;
@@ -97,7 +106,7 @@ const isRandom = ({ id }: Game): boolean => id.includes("/random/");
 
 /** Every row of both sets at every move request of `games`: each is equal, or a rule names why not. */
 function compare(games: readonly Game[]) {
-  const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, steps: 0, steps_equal: 0, terrain: 0, terrain_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
+  const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, steps: 0, steps_equal: 0, terrain: 0, terrain_equal: 0, held: 0, held_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
   const counted: Record<string, number> = {};
   for (const { id, document, regime } of games) {
     for (const seat of Object.keys(document.channels) as Seat[]) {
@@ -136,6 +145,8 @@ function compare(games: readonly Game[]) {
             found[JSON.stringify(row) === JSON.stringify(plain) ? "ability_equal" : "ability"] += 1;
           } else if (namedOnly(lines.slice(0, index), at(opponent, row.target - 1))) {
             found[JSON.stringify(row) === JSON.stringify(plain) ? "named_equal" : "named"] += 1;
+          } else if (heldOther(lines.slice(0, index), seat, at(opponent, row.target - 1))) {
+            found[JSON.stringify(row) === JSON.stringify(plain) ? "held_equal" : "held"] += 1;
           } else if (states.includes("form")) {
             found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
           } else if (stepsBefore(state, request, row)) {
@@ -380,7 +391,7 @@ describe("a Pokemon that has no number", () => {
 describe("the feature set", () => {
   it("is probe-damage/1's identity with its name and the state rule, has its row shape, and the dispatch builds it", () => {
     const { shown_state_format, ...rest } = featureSetIdentity(engine, configs(), FEATURE_SET_4);
-    expect(shown_state_format).toBe("shown-state/3");
+    expect(shown_state_format).toBe("shown-state/4");
     expect({ ...rest, feature_set: "probe-damage/1" }).toEqual(featureSetIdentity(engine, configs()));
     expect(isFeatureSetId(FEATURE_SET_4)).toBe(true);
     const { lines, team } = handmade(GARCHOMP, plainSet("Aegislash", "Stance Change", ["Shadow Ball"]));
