@@ -58,7 +58,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def written(root: Path, declared: object) -> tuple[dict[str, Any], Path]:
     file = root / "declaration.json"
     file.write_text(json.dumps(declared))
-    path = pr.write(root, file, root / "out", run=fill)
+    path = pr.write(root, file, run=fill)
     return json.loads(path.read_text()), path
 
 
@@ -69,8 +69,8 @@ def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: 
     assert empty <= {one["name"] for one in declared["open"]}
     assert {one["waits_for"] for one in declared["open"]} == {"E1", "pin", "trial", "owner"}
     with pytest.raises(pr.Refused, match="still open: arm, ledger"):
-        pr.write(root, FILE, root / "out", run=fill)
-    assert not (root / "out").exists()
+        pr.write(root, FILE, run=fill)
+    assert not (root / pr.FILES).exists()
 
 
 def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
@@ -107,7 +107,7 @@ def test_a_run_that_is_no_experiment_needs_a_full_ledger(root: Path) -> None:
     # The live ledger is a provisional one, which only an experiment may use.
     with pytest.raises(pr.Refused, match="not a valid run config"):
         written(root, closed(experiment_arm=False))
-    assert not (root / "out").exists()
+    assert not (root / pr.FILES).exists()
 
 
 @pytest.mark.parametrize(
@@ -132,7 +132,39 @@ def test_a_declaration_that_is_not_whole_or_not_true_here_is_refused(
 ) -> None:
     with pytest.raises(pr.Refused, match=rule):
         written(root, closed(**change))
-    assert not (root / "out").exists()
+    assert not (root / pr.FILES).exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ({"games": "768"}, "games is a whole number from 1"),
+        ({"games": True}, "games is a whole number from 1"),
+        ({"generations": 30.0}, "generations is a whole number from 1"),
+        ({"open_only_generations": -1}, "open_only_generations is a whole number from 0"),
+        ({"seed": "71"}, "seed is a whole number from 0"),
+        ({"seconds_per_generation": 0}, "seconds_per_generation is a whole number from 1"),
+        ({"experiment_arm": "no"}, "experiment_arm is true or false"),
+        ({"experiment_arm": 0}, "experiment_arm is true or false"),
+        ({"ledger": 123456789012}, "ledger is 12 digits"),
+        ({"ledger": "abc"}, "ledger is 12 digits"),
+        ({"run_key": ""}, "run_key is a text"),
+        ({"run_key": None}, "run_key is a text"),
+        ({"feature_sets": ["probe-damage/4"]}, "feature_sets is an object that names one set"),
+        ({"open": None}, "open is a list"),
+        ({"open": ["arm"]}, "open is a list"),
+    ],
+)
+def test_a_value_of_another_type_is_refused_by_its_name(
+    root: Path, change: dict[str, Any], rule: str
+) -> None:
+    with pytest.raises(pr.Refused, match=rule):
+        written(root, closed(**change))
+    # and while other values are open
+    file = root / "declaration.json"
+    file.write_text(json.dumps(committed() | change))
+    with pytest.raises(pr.Refused, match=rule):
+        pr.read(file)
 
 
 def test_a_written_config_is_never_replaced(root: Path) -> None:
@@ -151,7 +183,7 @@ def test_the_command_prints_what_is_open_and_fails(
     file.write_text(json.dumps(closed()))
     assert pr.main(["open", str(file)], root=root) == 0
     assert "nothing is open" in capsys.readouterr().out
-    assert pr.main(["write", str(FILE), "--out", "out"], root=root) == 1
+    assert pr.main(["write", str(FILE)], root=root) == 1
     assert "refused: still open" in capsys.readouterr().err
 
 
@@ -161,9 +193,9 @@ def test_the_command_writes(
     monkeypatch.setattr(native_profile, "shell", fill)
     file = root / "declaration.json"
     file.write_text(json.dumps(closed()))
-    assert pr.main(["write", str(file), "--out", "out"], root=root) == 0
-    assert capsys.readouterr().out.strip().endswith("out/md-production-1.json")
-    assert (root / "out/md-production-1.json").is_file()
+    assert pr.main(["write", str(file)], root=root) == 0
+    assert capsys.readouterr().out.strip().endswith(".tmp/production/md-production-1.json")
+    assert (root / ".tmp/production/md-production-1.json").is_file()
 
 
 # ---- the start ----
@@ -189,3 +221,56 @@ def test_a_config_under_the_name_of_an_open_declaration_does_not_start(root: Pat
     with pytest.raises(start_run.Refused, match="still open: arm, ledger"):
         start(root, config)
     start(root, config | {"seeds": {"run_key": "another"}})
+
+
+@pytest.fixture
+def decided(root: Path) -> tuple[Path, dict[str, Any], Path]:
+    """A checkout whose declaration has nothing open, the config made of it, and that file."""
+    (root / "config").unlink()
+    (root / "config").mkdir()
+    for one in (ROOT / "config").iterdir():
+        if one.name != "production":
+            (root / "config" / one.name).symlink_to(one)
+    file = root / pr.FOLDER / "it.v1.json"
+    file.parent.mkdir()
+    file.write_text(json.dumps(closed()))
+    config = json.loads(pr.write(root, file, run=fill).read_text())
+    return root, config, file
+
+
+def production_check(root: Path, config: dict[str, Any]) -> None:
+    start_run.check_production(root, config)
+
+
+def test_the_config_made_of_the_declaration_starts(
+    decided: tuple[Path, dict[str, Any], Path],
+) -> None:
+    root, config, _ = decided
+    production_check(root, config)
+
+
+def test_another_config_under_the_runs_name_does_not_start(
+    decided: tuple[Path, dict[str, Any], Path],
+) -> None:
+    root, config, _ = decided
+    config["model"]["encoder"]["options"]["candidate_features"]["feature_set"] = "probe-damage/1"
+    with pytest.raises(start_run.Refused, match="not the one made of the declaration"):
+        production_check(root, config)
+
+
+def test_a_config_of_an_earlier_declaration_does_not_start(
+    decided: tuple[Path, dict[str, Any], Path],
+) -> None:
+    root, config, file = decided
+    file.write_text(json.dumps(closed(arm="control", games=1536, seed=5)))
+    with pytest.raises(start_run.Refused, match="declaration has changed"):
+        production_check(root, config)
+
+
+def test_a_config_that_write_did_not_make_does_not_start(
+    decided: tuple[Path, dict[str, Any], Path],
+) -> None:
+    root, config, _ = decided
+    (root / pr.FILES / "record-md-production-1.json").unlink()
+    with pytest.raises(start_run.Refused, match=r"record-md-production-1\.json"):
+        production_check(root, config)

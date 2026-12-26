@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop import layout
 from areneon_ml.loop import run_limits as rl
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
 
 LIMITS: dict[str, Any] = {
     "format": "run-limits/1",
@@ -340,6 +340,7 @@ def test_no_committed_config_of_the_format_starts_at_the_rate_that_collapsed(
     ("change", "refused"),
     [
         ({}, True),
+        ({"format_id": ACTIVE_OPEN_FORMAT}, True),
         ({"format_id": "afmt"}, False),
         ({"model": {"d_model": 16}}, False),  # the small networks of the smokes
         ({"ppo": {"learning_rate_micro": 150}}, False),
