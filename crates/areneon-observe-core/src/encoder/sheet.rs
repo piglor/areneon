@@ -353,6 +353,7 @@ mod tests {
             shed_tail_copies: None,
             stall_moves: None,
             ally_side_moves: &[],
+            form_abilities: &[],
             history: None,
         }
     }

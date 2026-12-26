@@ -23,7 +23,7 @@ from areneon_ml.reducer import reduce_channel
 
 from tests.ml.model.support import TINY_ENCODER, game, observation
 
-from .support import FORMAT_DIR, VOCAB, leaks, unattributed, unrevealed_ids
+from .support import FORMAT_DIR, VOCAB, leaks, mega_abilities_shown, unattributed, unrevealed_ids
 
 CORPUS = sorted((FORMAT_DIR / "unavailable").glob("b*.json"))
 PLAYERS = ("p1", "p2")
@@ -119,7 +119,7 @@ def test_the_canary_holds_at_every_request_point_with_error_lines(path: Path) ->
             prefix = lines[:end]
             opponent = _reduce(battle, player, prefix)["opponent"]
             secrets = unrevealed_ids(battle["teams"][other], "\n".join(prefix))
-            assert leaks(opponent, secrets) == []
+            assert leaks(opponent, secrets, None, mega_abilities_shown(prefix, other)) == []
             assert unattributed(opponent, prefix, other) == []
 
 
