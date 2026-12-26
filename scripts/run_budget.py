@@ -3,9 +3,10 @@
 What the owner set is private and stands in no file of the repository. It is read from `.tmp/ops/e1-budget.json`, which git
 ignores and which is copied to a rented machine by hand. Without a sound one nothing is judged and no run of the experiment
 starts. Its fields: `format` (`experiment-budget/1`), `usd` and `hours` (the most for everything), `ask_above_usd` (above it the owner is asked
-again), `warn_permille`, `games`, `generations` and `seeds` (the declared size), and a free `note`.
-Records and messages name the file's hash and shares of it, never its amounts. Give the note a random text: without it the
-amounts could be guessed from the hash.
+again), `warn_permille`, `games`, `generations` and `seeds` (the declared size), and a `note` with a random text of 32
+characters or more: without it the amounts could be guessed from the file's hash.
+Records hold that hash, and messages say which share is used, never an amount. Hours beside shares still allow an estimate:
+do not publish the watchdog's log or what a start and `scripts/run_status.py` print.
 
 `scripts.sheet_experiment write` puts the hash into the experiment's declaration, and `scripts/start_run.py` asks here before
 it starts one of the runs:
@@ -16,6 +17,10 @@ it starts one of the runs:
 * A run starts only when the hours it may still take fit into what is left. When the machine is dear, the money is used up
   before the hours: then the money counts.
 * The experiment's first run plays alone up to the declared generation.
+* While a run has an open stop, no other one starts or goes on.
+
+It sees the runs of this machine only. Two machines at the same time do not know of each other: all runs of the experiment
+are played on one machine, or on one after the other.
 
 It can end no rental. Only the owner can, by deleting the machine.
 """
@@ -26,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +85,8 @@ class Budget:
 
 
 AMOUNTS = ("usd", "hours", "ask_above_usd")
+#: The least characters of the note.
+NOTE = 32
 COUNTS = ("warn_permille", "games", "generations", "seeds")
 
 
@@ -93,11 +101,13 @@ def read_budget(root: Path) -> Budget:
     data = path.read_bytes()
     try:
         value = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise wrong from None
     if not isinstance(value, dict) or value.get("format") != FORMAT:
         raise wrong
-    if set(value) - {"note"} != {"format", *AMOUNTS, *COUNTS}:
+    if set(value) != {"format", "note", *AMOUNTS, *COUNTS}:
+        raise wrong
+    if not isinstance(value["note"], str) or len(value["note"]) < NOTE:
         raise wrong
     kinds = {name: (int, float) for name in AMOUNTS} | {name: (int,) for name in COUNTS}
     for name, kind in kinds.items():
@@ -133,7 +143,7 @@ def standing(root: Path, declared: Mapping[str, Any], booted: float | None) -> S
     if not isinstance(budget, dict):
         raise OverBudget("the declaration names no budget: write the experiment's files again")
     limits = read_budget(root)
-    if limits.hash != budget["limits_hash"]:
+    if limits.hash != budget.get("limits_hash"):
         raise OverBudget(
             f"{BUDGET} holds other limits, not the ones the declaration was written with"
         )
@@ -144,7 +154,10 @@ def standing(root: Path, declared: Mapping[str, Any], booted: float | None) -> S
     before = _elsewhere(root)
     if before is None:
         before = 0.0 if trial["id"] == here.id else float(trial["hours"])
-    allowed = min(float(limits.hours), limits.usd / budget["price"])
+    price = budget["price"]
+    # What the trial's machine cost more for each hour (or less) than this one does.
+    more = float(trial["hours"]) * (float(trial.get("price", price)) - price)
+    allowed = min(float(limits.hours), (limits.usd - more) / price)
     return Standing(allowed, before, here.since, limits.warn_permille)
 
 
@@ -158,6 +171,14 @@ def _came_from_elsewhere(root: Path, declared: Mapping[str, Any]) -> str | None:
 
 
 def _alone(declared: Mapping[str, Any], key: str, runs: Path) -> None:
+    for other in declared["run_config_hashes"]:
+        watch = runs / f"{other}.watch"
+        if other != key and (watch / "stop.json").exists():
+            number = len(list(watch.glob("accepted-stop-*.json"))) + 1
+            raise OverBudget(
+                f"{other} has an open stop. Read its cause, and deal with it before another run plays. This accepts it and starts nothing: "
+                f".venv/bin/python -m scripts.start_run --accept-stop {number} --run-dir {shlex.quote(str(runs / other))}"
+            )
     first, alone = declared["order"]["first"], declared["order"]["alone_up_to"]
     # A run with generations began when the first allowed it, perhaps on another machine.
     if key == first or run_status.newest(runs / key) > 0:
@@ -166,8 +187,6 @@ def _alone(declared: Mapping[str, Any], key: str, runs: Path) -> None:
         raise OverBudget(
             f"{first} plays alone up to generation {alone}: start no other run before. If it was played on another machine, pull it here first"
         )
-    if (runs / f"{first}.watch/stop.json").exists():
-        raise OverBudget(f"{first} has an open stop: deal with it before another run starts")
 
 
 def check_start(
@@ -187,7 +206,7 @@ def check_start(
         )
     _alone(declared, key, run_dir.parent)
     most = declared["max_hours"][key]
-    if run_status.read(limits).get("max_hours") != most:
+    if run_status.read(limits) != declared["limits"][key]:
         raise OverBudget("--limits is not the limits file that was written with the declaration")
     state = run_status.read(run_dir.with_name(f"{run_dir.name}.watch") / "watch.json")
     needs = max(0.0, most - float(state.get("used_seconds", 0)) / 3600)
@@ -205,8 +224,7 @@ def check_start(
         "since_unix": int(stand.since),
         "warn_permille": stand.warn_permille,
     }
-    rest = int(max(0.0, left - needs) * 100 / stand.allowed)
-    said = f"{stand.text(now)}. This run may take at most {needs:.1f} h more; {rest}% are then left for everything else"
+    said = f"{stand.text(now)}. This run may take at most {needs:.1f} h more, and that fits"
     return said, json.dumps(words, sort_keys=True)
 
 
