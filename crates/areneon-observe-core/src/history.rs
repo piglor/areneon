@@ -3276,9 +3276,14 @@ mod tests {
 
     #[test]
     fn a_berry_that_may_be_eaten_again_is_not_taken_for_the_last_item() {
+        let mut named = data();
+        named.item_use_source_ids = &["movefling"];
+        named.last_item_taker_ids = &["abilitypickup"];
         let last = |lines: &[&[&'static str]]| -> serde_json::Value {
             let all = lines.concat();
-            facts_json(&with_head(&all))["own"]["roster"]["A"]["last_item"].clone()
+            let facts: serde_json::Value =
+                serde_json::from_str(&run_with(&named, &with_head(&all)).unwrap()).unwrap();
+            facts["own"]["roster"]["A"]["last_item"].clone()
         };
         let none = serde_json::Value::Null;
         let eat = "|-enditem|p1a: A|Oran Berry|[eat]";
