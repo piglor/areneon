@@ -51,7 +51,7 @@ from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import queries as corpus
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.arena import ArenaQuerySource
-from areneon_ml.native_play.buckets import DEFAULT_ROWS, Bucket
+from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, DEFAULT_ROWS, Bucket
 from areneon_ml.native_play.host import (
     NO_REPORT,
     DriverError,
@@ -500,6 +500,13 @@ class Ports:
     ) = None
     """The few queries a cache hit re-checks on this process's device; with ``pool_identity``,
     what the R-inv result cache needs."""
+    graph_queries_of: (
+        Callable[[argparse.Namespace, dict[str, PolicyNetwork], GameData], list[EncodedQuery]]
+        | None
+    ) = None
+    """Queries for every (role, bucket) graph. R-inv takes the graphs that the ``pool_of`` queries
+    do not reach from them, and the full check across workers those that the ``probe_of`` queries
+    do not reach. Without it, each checks the graphs of its own queries only."""
 
 
 def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], GameData]:
@@ -537,6 +544,17 @@ def rinv_pool(
     return pool
 
 
+def rinv_graph_queries(
+    args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
+) -> list[EncodedQuery]:
+    """``corpus.GRAPH_QUERIES`` queries for every graph of the default buckets: what the start
+    checks take the graphs from that their own queries do not reach."""
+    encoders = {role: Encoder(game, net.config.encoder) for role, net in nets.items()}
+    return corpus.graph_queries(
+        encoders, DEFAULT_CANDIDATE_BUCKETS, corpus.GRAPH_QUERIES, args.seed
+    )
+
+
 def _rinv_views(args: argparse.Namespace) -> list[dict[str, Any]]:
     return corpus.sample_views() + corpus.corpus_views(args.rinv_views)
 
@@ -548,6 +566,11 @@ def _pool_identity(
     document = json.dumps(
         {
             "views": views,
+            "graphs": {
+                "widths": DEFAULT_CANDIDATE_BUCKETS,
+                "queries": corpus.GRAPH_QUERIES,
+                "corpus": corpus.corpus_digest(),
+            },
             "seed": seed,
             "encoders": {
                 role: encoder_version(game, nets[role].config.encoder) for role in sorted(nets)
@@ -562,10 +585,11 @@ def _pool_identity(
 def rinv_pool_identity(
     args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
 ) -> str:
-    """What ``rinv_pool`` is made from, hashed: the views, the seed and each role's encoder.
+    """What ``rinv_pool`` and ``rinv_graph_queries`` are made from, hashed: the views, what every
+    graph is given, the seed and each role's encoder.
 
-    The pool is a pure function of these (and of the encoder's code, which the cache key's code
-    digest covers), so equal identities mean equal pools.
+    The queries are a pure function of these (and of the encoder's code, which the cache key's code
+    digest covers), so equal identities mean equal queries.
     """
     return _pool_identity(_rinv_views(args), args.seed, nets, game)
 
@@ -600,7 +624,9 @@ def fitting(queries: list[EncodedQuery], nets: dict[str, PolicyNetwork]) -> list
     return [q for q in queries if q.mon_cat.shape[0] <= rows]
 
 
-DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port, rinv_pool_identity, rinv_probe)
+DEFAULT_PORTS = Ports(
+    load_networks, rinv_pool, native_port, rinv_pool_identity, rinv_probe, rinv_graph_queries
+)
 
 
 EVIDENCE_PREFIX = "areneon wave host: evidence "
@@ -783,12 +809,16 @@ def ensure_environment(  # noqa: PLR0913, PLR0917
                 event["reason"] = "probe too small"
     with tempfile.TemporaryDirectory() as scratch:
         pool = [] if hit is not None else ports.pool_of(args, nets, game)
+        more: list[EncodedQuery] = []
+        if hit is None and ports.graph_queries_of is not None:
+            more = ports.graph_queries_of(args, nets, game)
         environment = driver.ensure_environment(
             Path(scratch),
             pool,
             args.rinv_checks,
             args.seed,
             cached=None if hit is None else hit.r_inv,
+            graph_queries=more,
         )
     if store is not None and key is not None and hit is None and driver.report is not None:
         store.store(key, environment["r_inv"], driver.report.as_dict())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import itertools
 import json
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -803,7 +805,8 @@ def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
     service = make_service(1)
     try:
         batch_dependent(service)
-        ports = wave_host_ports()
+        # The test's service has no graph as wide as the widest that the default ports fill.
+        ports = dataclasses.replace(wave_host_ports(), graph_queries_of=None)
         args = service_module.parse_args(
             ["--run-id", "ab", "--workers", "1", "--worker-bin", "x", "--environment-dir", "e",
              "--seeded-config", str(tiny_config(tmp_path / "c.json")), "--rinv-checks", "60",
@@ -811,6 +814,62 @@ def test_a_per_worker_r_inv_failure_still_raises(tmp_path: Path) -> None:
         )  # fmt: skip
         with pytest.raises(RinvFailed):
             service.ensure_environment(args, ports, tmp_path)  # rows vary with the batch
+    finally:
+        service.stop()
+
+
+def queries_of_widths(role: str, *widths: int) -> list[EncodedQuery]:
+    """One query of ``role`` for each of the service's widths."""
+    found: dict[int, EncodedQuery] = {}
+    for q in pool():
+        size = q.pending.shape[0]
+        if q.kind == role and size <= WIDTHS[-1]:
+            found.setdefault(min(w for w in WIDTHS if w >= size), q)
+    return [found[w] for w in widths]
+
+
+@pytest.mark.parametrize(
+    ("wrong", "expected"),
+    [(None, (True, 237)), ("battle:32", (False, 237)), ("preview:384", (False, 237))],
+)
+def test_the_full_cross_check_takes_the_graphs_its_queries_do_not_reach_from_the_ports(
+    wrong: str | None, expected: tuple[bool, int]
+) -> None:
+    service = make_service(1)
+    try:
+        oracle(service)
+        exact = service.inference.forward_rows
+        replays: Counter[str] = Counter()
+
+        def forward(role: str, index: int, asked: Any) -> Any:
+            logits, value, probabilities = exact(role, index, asked)
+            name = rinv.graph_name(service.inference, role, index)
+            replays[name] += 1
+            return logits + (len(asked) if name == wrong else 0), value, probabilities
+
+        service.inference.forward_rows = forward  # type: ignore[method-assign,assignment]
+        ports = FakePorts()
+        reached = queries_of_widths("battle", 16)
+        every = [*queries_of_widths("battle", 16, 32), *queries_of_widths("preview", 384)]
+        ports.graph_queries_of = lambda args, nets, game: every  # type: ignore[attr-defined]
+        args = argparse.Namespace(seed=1)
+        assert service._full_cross_check(args, ports, reached) == expected
+        assert replays["battle:16"] == 4 * service_module.CROSS_CHECKS  # as before
+        if wrong is None:
+            assert replays["battle:32"] == 4 * service_module.CROSS_GRAPH_CHECKS["battle"]
+            assert replays["preview:384"] == 4 * service_module.CROSS_GRAPH_CHECKS["preview"]
+    finally:
+        service.stop()
+
+
+def test_a_failing_cross_check_does_not_go_on_to_the_other_graphs() -> None:
+    service = make_service(1)
+    try:
+        batch_dependent(service)
+        ports = FakePorts()
+        ports.graph_queries_of = None  # type: ignore[attr-defined]  # never asked
+        found = service._full_cross_check(argparse.Namespace(seed=1), ports, probe_queries())
+        assert found == (False, service_module.CROSS_CHECKS)
     finally:
         service.stop()
 
@@ -846,14 +905,20 @@ def test_a_cached_cross_pass_is_resampled_not_rerun(tmp_path: Path) -> None:
     service = cross_service(first)
     try:
         queries = probe_queries()
-        assert service._cross_worker_gate(args, IdentityPorts(), queries, events.append)
+        assert service._cross_worker_gate(args, IdentityPorts(), queries, events.append) == (
+            True,
+            True,
+        )
         assert first == [service_module.CROSS_CHECKS]
     finally:
         service.stop()
     second: list[int] = []
     service = cross_service(second)
     try:
-        assert service._cross_worker_gate(args, IdentityPorts(), queries, events.append)
+        assert service._cross_worker_gate(args, IdentityPorts(), queries, events.append) == (
+            True,
+            False,
+        )
         assert second == [CROSS_PROBE_CHECKS]  # a hit: the sample only
     finally:
         service.stop()
@@ -863,7 +928,10 @@ def test_a_cached_cross_pass_is_resampled_not_rerun(tmp_path: Path) -> None:
     third: list[int] = []
     service = cross_service(third)
     try:  # another pool identity is another key
-        assert service._cross_worker_gate(args, IdentityPorts("q"), queries, events.append)
+        assert service._cross_worker_gate(args, IdentityPorts("q"), queries, events.append) == (
+            True,
+            True,
+        )
         assert third == [service_module.CROSS_CHECKS]
     finally:
         service.stop()
@@ -878,14 +946,14 @@ def test_a_failing_cross_check_is_never_stored_and_a_failing_sample_reruns(
     service = make_service(1)
     try:
         batch_dependent(service)
-        assert not service._cross_worker_gate(args, IdentityPorts(), queries, None)
+        assert service._cross_worker_gate(args, IdentityPorts(), queries, None) == (False, True)
     finally:
         service.stop()
     assert not list(cache_dir.glob("cross-*"))
     good: list[int] = []
     service = cross_service(good)
     try:
-        assert service._cross_worker_gate(args, IdentityPorts(), queries, None)
+        assert service._cross_worker_gate(args, IdentityPorts(), queries, None) == (True, True)
     finally:
         service.stop()
     assert list(cache_dir.glob("cross-*"))
@@ -900,7 +968,7 @@ def test_a_failing_cross_check_is_never_stored_and_a_failing_sample_reruns(
             return real(q, checks, seed)
 
         bad.cross_worker_check = counted  # type: ignore[method-assign,assignment]
-        assert not bad._cross_worker_gate(args, IdentityPorts(), queries, None)
+        assert bad._cross_worker_gate(args, IdentityPorts(), queries, None) == (False, True)
     finally:
         bad.stop()
     assert calls == [CROSS_PROBE_CHECKS, service_module.CROSS_CHECKS]
@@ -914,7 +982,7 @@ def test_without_a_cache_or_an_identity_the_full_check_runs(tmp_path: Path) -> N
         calls: list[int] = []
         service = cross_service(calls)
         try:
-            assert service._cross_worker_gate(args, ports, probe_queries(), None)
+            assert service._cross_worker_gate(args, ports, probe_queries(), None) == (True, True)
         finally:
             service.stop()
         assert calls == [service_module.CROSS_CHECKS]
@@ -1248,6 +1316,9 @@ def test_a_request_published_while_the_service_waits_is_served(service: Any) -> 
 # -- the reload gate ------------------------------------------------------------------------------
 
 
+START_SEED = 7  # the networks a ``Gated`` service starts with
+
+
 class Gated:
     """A started service on the row-invariant oracle, with the calls of the gate recorded."""
 
@@ -1257,13 +1328,17 @@ class Gated:
         monkeypatch: pytest.MonkeyPatch,
         cache_dir: Path | None = None,
         seed: int = 3,
+        measured: bool = False,
     ) -> None:
+        """``measured``: the start really runs its checks (or adopts them from ``cache_dir``), as
+        ``wave_host.ensure_environment`` does; else its R-inv is a stated result."""
         tmp_path.mkdir(parents=True, exist_ok=True)
         self.dir = tmp_path
         self.events: list[dict[str, Any]] = []
         self.rinv_runs: list[int] = []
         self.cross_runs: list[int] = []
-        self.service = make_service(1, networks())
+        # its own networks: a reload copies into them, so shared ones would keep the last weights
+        self.service = make_service(1, other_networks(START_SEED))
         oracle(self.service)
         real_run = rinv.run_rinv
 
@@ -1272,13 +1347,23 @@ class Gated:
             return real_run(*a, **k)
 
         monkeypatch.setattr(rinv, "run_rinv", counted_run)
-        monkeypatch.setattr(
-            wave_host,
-            "ensure_environment",
-            lambda *a, **k: fp.fingerprint(
-                self.service.inference.config_hash, fp.r_inv_entry(True, 5, "cd" * 32)
-            ),
-        )
+        ports: Any = FakePorts()
+        if measured:
+            ports = dataclasses.replace(
+                wave_host_ports(),
+                probe_of=ports.probe_of,
+                pool_of=ports.pool_of,
+                pool_identity=lambda *_: "test pool",
+                graph_queries_of=None,
+            )
+        else:
+            monkeypatch.setattr(
+                wave_host,
+                "ensure_environment",
+                lambda *a, **k: fp.fingerprint(
+                    self.service.inference.config_hash, fp.r_inv_entry(True, 5, "cd" * 32)
+                ),
+            )
         real_cross = self.service.cross_worker_check
 
         def counted_cross(queries: Any, checks: int, seed: int) -> bool:
@@ -1293,16 +1378,18 @@ class Gated:
             device="cpu",
             rinv_views=None,
         )
-        self.start = self.service.ensure_environment(
-            self.args, FakePorts(), tmp_path, self.events.append
-        )
-        self.cross_runs.clear()  # the start's own full check is not a reload's
+        self.start = self.service.ensure_environment(self.args, ports, tmp_path, self.events.append)
+        self.start_runs = (len(self.rinv_runs), list(self.cross_runs))
+        self.rinv_runs.clear()  # the start's own full checks are not a reload's
+        self.cross_runs.clear()
         self.run_dir = tmp_path / "run"
         self.pairs: dict[int, tuple[str, str]] = {}
 
     def pair(self, n: int) -> tuple[str, str]:
+        """Checkpoint pair ``n``; pair 0 holds the weights that the service started with."""
         if n not in self.pairs:
-            self.pairs[n] = store_pair(self.run_dir, other_networks(10 + n))
+            nets = other_networks(START_SEED if n == 0 else 10 + n)
+            self.pairs[n] = store_pair(self.run_dir, nets)
         return self.pairs[n]
 
     def reload(self, n: int, generation: int) -> dict[str, Any]:
@@ -1338,6 +1425,128 @@ def test_the_first_reload_after_start_runs_the_full_check_then_a_probe_passes_al
     assert all(isinstance(e["seconds"], float) for e in gated.gates())
 
 
+@pytest.fixture
+def measured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A service whose start measured both full checks itself."""
+    g = Gated(tmp_path, monkeypatch, measured=True)
+    assert g.start_runs == (1, [service_module.CROSS_CHECKS])
+    yield g
+    g.service.stop()
+
+
+def assert_full(gated: Gated, report: dict[str, Any], why: str) -> None:
+    """Both full checks ran, and the event says why the start's did not stand."""
+    assert report["gate"] == "full"
+    assert "full_checks" not in report
+    assert gated.rinv_runs == [1]
+    assert gated.cross_runs == [service_module.CROSS_CHECKS]
+    assert gated.gates()[-1]["start_checks"] == why
+
+
+def test_the_first_reload_of_the_measured_weights_does_not_repeat_the_full_checks(
+    measured: Gated,
+) -> None:
+    first = measured.reload(0, generation=1)
+    assert first["gate"] == "probe"
+    assert first["full_checks"] == "start"  # the hashed report says where they ran
+    assert first["probe_queries"] > 0
+    assert {tuple(k.split(":")[:2]) for k in first["probe"]} == {
+        (role, str(i))
+        for role in rl_roles()
+        for i in range(len(measured.service.inference.buckets))
+    }  # the probe still reaches every graph
+    assert measured.rinv_runs == []
+    assert measured.cross_runs == [CROSS_PROBE_CHECKS]  # and the sample still runs
+    assert measured.gates()[-1]["start_checks"] == "stand"
+    now, start = measured.environment()["r_inv"], measured.start["r_inv"]
+    assert now["queries"] == start["queries"]
+    assert now["report_sha256"] == sha256_hex(jcs({"prev": start["report_sha256"], "gate": first}))
+    second = measured.reload(1, generation=2)  # other weights, and not the first reload
+    assert second["gate"] == "probe"
+    assert "full_checks" not in second
+    assert measured.rinv_runs == []
+    assert measured.cross_runs == [CROSS_PROBE_CHECKS, CROSS_PROBE_CHECKS]
+
+
+def test_the_first_reload_of_other_weights_runs_the_full_checks(measured: Gated) -> None:
+    assert_full(measured, measured.reload(1, 1), "the weights are not the measured ones")
+
+
+def test_the_first_reload_in_a_changed_environment_runs_the_full_checks(
+    measured: Gated, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", "changed since the start")
+    assert_full(measured, measured.reload(0, 1), "the environment changed")
+
+
+@pytest.mark.parametrize("adopted", ["both", "rinv", "cross"])
+def test_a_start_that_adopted_a_stored_result_runs_the_full_checks_on_its_first_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adopted: str
+) -> None:
+    cache_dir = tmp_path / "cache"
+    before = Gated(tmp_path / "before", monkeypatch, cache_dir, measured=True)
+    before.service.stop()
+    assert before.start_runs == (1, [service_module.CROSS_CHECKS])  # measured, and stored
+    if adopted == "rinv":
+        monkeypatch.setattr(startup_cache.RinvCache, "lookup_cross", lambda *_: False)
+    if adopted == "cross":
+        monkeypatch.setattr(startup_cache.RinvCache, "lookup", lambda *_: None)
+    g = Gated(tmp_path / "after", monkeypatch, cache_dir, measured=True)
+    try:
+        assert g.start_runs == (
+            1 if adopted == "cross" else 0,
+            [service_module.CROSS_CHECKS if adopted == "rinv" else CROSS_PROBE_CHECKS],
+        )
+        assert_full(g, g.reload(0, 1), "the start did not measure and pass both")
+    finally:
+        g.service.stop()
+
+
+def test_a_start_with_a_failed_cross_worker_check_runs_the_full_r_inv_on_its_first_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(InferenceService, "cross_worker_check", lambda *_: False)
+    g = Gated(tmp_path, monkeypatch, measured=True)
+    try:
+        assert not g.service.mix_workers
+        report = g.reload(0, 1)
+        assert report["gate"] == "full"
+        assert g.rinv_runs == [1]
+        assert g.gates()[-1]["start_checks"] == "the start did not measure and pass both"
+    finally:
+        g.service.stop()
+
+
+def test_a_failing_probe_runs_the_full_r_inv_although_nothing_changed(measured: Gated) -> None:
+    batch_dependent(measured.service)
+    measured.service.reload_ids(measured.run_dir, *measured.pair(0))
+    with pytest.raises(RinvFailed, match="after a reload"):
+        measured.service.reload_gate(1, measured.events.append)
+    assert measured.rinv_runs == [1]
+    assert measured.gates()[-1]["start_checks"] == "the probe failed"
+
+
+def test_a_failing_sample_runs_the_full_cross_check_although_nothing_changed(
+    measured: Gated,
+) -> None:
+    real = measured.service.cross_worker_check
+    measured.service.cross_worker_check = (  # type: ignore[method-assign]
+        lambda queries, checks, seed: checks != CROSS_PROBE_CHECKS and real(queries, checks, seed)
+    )
+    measured.reload(0, 1)
+    assert measured.cross_runs == [service_module.CROSS_CHECKS]
+    assert measured.service.mix_workers
+
+
+def test_every_25th_reload_runs_the_full_checks_although_nothing_changed(
+    measured: Gated,
+) -> None:
+    measured.service.reloads = 24  # the next one is the first gate and the 25th reload
+    assert_full(measured, measured.reload(0, 1), "every 25th reload")
+    assert measured.reload(1, 2)["gate"] == "probe"
+    assert "start_checks" not in measured.gates()[-1]  # said for the first gate only
+
+
 def test_every_25th_reload_runs_the_full_check(gated: Gated) -> None:
     gated.reload(1, 1)
     gated.service.reloads = 23
@@ -1346,6 +1555,27 @@ def test_every_25th_reload_runs_the_full_check(gated: Gated) -> None:
     assert gated.reload(2, 4)["gate"] == "probe"  # the 26th
     assert gated.rinv_runs == [1, 1]
     assert service_module.RELOAD_FULL_EVERY == 25
+
+
+def test_a_full_reload_check_is_given_the_ports_graph_queries(
+    gated: Gated, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[Any] = []
+    real = rinv.run_rinv
+
+    def recorded(*args: Any) -> Any:
+        given.append(args[-1])
+        return real(*args)
+
+    monkeypatch.setattr(rinv, "run_rinv", recorded)
+    started = gated.service._started
+    assert started is not None
+    started.ports.graph_queries_of = lambda *_: queries_of_widths("battle", 32)
+    report = gated.reload(1, 1)
+    assert report["gate"] == "full"
+    assert [[rinv.query_key(q) for q in more] for more in given] == [
+        [rinv.query_key(q) for q in queries_of_widths("battle", 32)]
+    ]
 
 
 def test_the_cross_check_runs_once_for_each_distinct_checkpoint_pair(gated: Gated) -> None:
