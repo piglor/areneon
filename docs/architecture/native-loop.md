@@ -557,7 +557,7 @@ the games in the optional field `rerouted`; `generation.json` shows them as Show
 When the generation is played in shares or by several play units, each share does this for its own games and carries their records; the cap is held over all shares together
 (`shared-generation.md`).
 
-**The kept record.** Every such game is written to `refused-games/game-<n>-<hash>.json` in the generation's folder before anything is played again. If it cannot be
+**The kept record.** In a run on teams that are not generated it is `private`, and only the project owner plays it again, in their own terminal. Every such game is written to `refused-games/game-<n>-<hash>.json` in the generation's folder before anything is played again. If it cannot be
 written, the attempt stops. The record holds what playing the game again needs: the Showdown pin, the native engine's commit and the SHA-256 of its worker program (null when
 the engine runs in the host's process), the format, the seed, both teams and seats, all choices up to the refusal, the turn and the request, both engines' lists, the networks'
 hashes, the generation and the attempt. Showdown's list is null when Showdown does not come to that request.

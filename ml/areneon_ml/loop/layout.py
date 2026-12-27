@@ -26,6 +26,8 @@ from typing import Any
 
 from areneon_contracts.contracts import CanonicalError, jcs
 
+from areneon_ml.loop.left_out import LeftOutError, left_out
+
 MANIFEST = "manifest.json"
 CONFIG = "run-config.json"
 #: The records of the games that a native engine played wrongly (``refused-games.ts`` writes them):
@@ -200,12 +202,19 @@ def prunable(name: str) -> bool:
     return _PRUNABLE.fullmatch(name) is not None
 
 
-def verify_generation(path: Path, generation: int, *, allow_pruned: bool = False) -> dict[str, Any]:
+def verify_generation(
+    path: Path,
+    generation: int,
+    *,
+    allow_pruned: bool = False,
+    absent: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """The manifest of a committed generation, once every file matches it.
 
     With ``allow_pruned`` (read-only evaluation of a run whose bulk data was deleted) a file the
     manifest lists may be absent if it is ``prunable``; every file present must still hash as
     committed, and a file the manifest does not list, or any other absent file, still fails.
+    ``absent`` names files that may be missing, each with the hash the manifest must state for it.
     """
     manifest = read_json(path / MANIFEST)
     if not isinstance(manifest, dict) or manifest.get("generation") != generation:
@@ -214,13 +223,28 @@ def verify_generation(path: Path, generation: int, *, allow_pruned: bool = False
     if stated == found:
         return manifest
     if (
-        allow_pruned
-        and isinstance(stated, dict)
+        isinstance(stated, dict)
         and all(stated.get(name) == digest for name, digest in found.items())
-        and all(prunable(name) for name in stated.keys() - found.keys())
+        and all(
+            (allow_pruned and prunable(name)) or (absent or {}).get(name) == stated[name]
+            for name in stated.keys() - found.keys()
+        )
     ):
         return manifest
     raise RunDirError(f"{path.name}: its files differ from its manifest")
+
+
+def verify_without_games(
+    run_dir: Path, generation: int, *, allow_pruned: bool = False
+) -> dict[str, Any]:
+    """``verify_generation`` for a reader that needs no games: in a run rebuilt without them, the
+    files that the list beside it names (``left_out``) may be missing."""
+    try:
+        absent = left_out(run_dir, generation).files
+    except LeftOutError as exc:
+        raise RunDirError(str(exc)) from exc
+    path = generation_dir(run_dir, generation)
+    return verify_generation(path, generation, allow_pruned=allow_pruned, absent=absent)
 
 
 @contextmanager
@@ -310,4 +334,4 @@ def latest_complete(run_dir: Path) -> Committed | None:
         raise RunDirError(f"the committed generations are {numbers}, not 0..{len(numbers) - 1}")
     newest = numbers[-1]
     path = generation_dir(run_dir, newest)
-    return Committed(newest, path, verify_generation(path, newest))
+    return Committed(newest, path, verify_without_games(run_dir, newest))

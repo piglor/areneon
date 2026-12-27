@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { groupOf, pickChoices } from "../src/preview-practice/choices.ts";
-import { decisionStream, type PracticeDesign, playingOrder, practiceSeed, readDesign, scoringSeed, viewSeed } from "../src/preview-practice/design.ts";
+import { decisionStream, digest, type PracticeDesign, playingOrder, practiceSeed, readDesign, scoringSeed, viewSeed } from "../src/preview-practice/design.ts";
 import { plannedGames } from "../src/preview-practice/run.ts";
 import { engineDataFile } from "../src/preview-practice/setup.ts";
 import { engineDataPath, engineDataVersions } from "../../showdown-bridge/src/engine-data.ts";
 import { smallDesign } from "./preview-practice-support.ts";
 
-const committed = readDesign(JSON.parse(readFileSync(new URL("../../../config/experiments/preview-practice.json", import.meta.url), "utf8")));
+const read = (name: string): PracticeDesign => readDesign(JSON.parse(readFileSync(new URL(`../../../config/experiments/${name}.json`, import.meta.url), "utf8")));
+const committed = read("preview-practice");
 
 describe("the engine-data table of a design's format", () => {
   it("is the one the record names, and version 1 in an older checkout that has no record", () => {
@@ -47,6 +48,32 @@ describe("the committed design", () => {
   });
 });
 
+describe("the committed design with a schedule", () => {
+  const next = read("preview-practice-schedule");
+
+  it("leaves the first design as it was", () => {
+    expect(digest(committed)).toBe("4d3a9a668e12c4291be3f21e68d8016293409b60f62a0332b7f19cfe21fd016d");
+  });
+
+  it("is the same experiment with 64 practice games, on teams that no earlier test played", () => {
+    const { schedule, ...games } = next.games;
+    expect(schedule).toEqual([{ rounds: 4, choices: 8 }, { rounds: 4, choices: 4 }, { rounds: 8, choices: 2 }]);
+    expect(games).toEqual(committed.games);
+    const rest = ({ key: _key, games: _games, earlier_teams: _earlier, matchups: _matchups, ...others }: PracticeDesign) => others;
+    expect(rest(next)).toEqual(rest(committed));
+    expect(new Set(next.earlier_teams)).toEqual(new Set([...committed.earlier_teams, ...committed.matchups.flatMap((m) => [m.own, m.foe])]));
+    expect(next.key).not.toBe(committed.key);
+    expect(plannedGames(next)).toBe(200 * (64 + 64 + 16));
+  });
+
+  it("has 144 and 56 matchups, both seats alike, and still times 50 decisions of each half", () => {
+    const of = (half: string, seat: string): number => next.matchups.filter((m) => m.half === half && m.seat === seat).length;
+    expect([of("uniform", "p1"), of("uniform", "p2"), of("role-set", "p1"), of("role-set", "p2")]).toEqual([72, 72, 28, 28]);
+    const timed = playingOrder(next).slice(0, next.timed_decisions);
+    expect(timed.filter((m) => next.matchups[m]?.half === "uniform")).toHaveLength(50);
+  });
+});
+
 describe("readDesign", () => {
   const broken = (change: Partial<PracticeDesign>, games: Partial<PracticeDesign["games"]> = {}) => () => readDesign(smallDesign(change, games));
   it("refuses a design the driver could not play as written", () => {
@@ -59,6 +86,9 @@ describe("readDesign", () => {
     expect(broken({}, { random_choices: 87 })).toThrow(/90 groups/);
     expect(broken({}, { scoring: 2, network_scoring: 3 })).toThrow(/multiple/);
     expect(broken({}, { draw_limit: 1 })).toThrow(/draw limit/);
+    const schedule = (...stages: [number, number][]) => broken({}, { schedule: stages.map(([rounds, choices]) => ({ rounds, choices })) });
+    expect(schedule([1, 8], [1, 3])).not.toThrow();
+    for (const bad of [schedule(), schedule([1, 8], [2, 3]), schedule([2, 7]), schedule([1, 8], [1, 8]), schedule([1, 8], [1, 0]), schedule([2, 8], [0, 3])]) expect(bad).toThrow(/schedule/);
     expect(broken({ timed_decisions: 3 })).toThrow(/timed/);
     expect(broken({ fallback_limit: -1 })).toThrow(/fallbacks/);
     expect(broken({ halves: [smallDesign().halves[0], smallDesign().halves[0]] as never })).toThrow(/named twice/);

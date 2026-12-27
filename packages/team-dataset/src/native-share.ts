@@ -131,6 +131,8 @@ export async function ownOrder(input: NativeOrderInput): Promise<OwnOrder> {
 /** What this machine computes itself about a native attempt: what an order is held against, and what the first order is made from. */
 export async function ownNativeOrder(input: NativeOrderInput): Promise<OwnOrder & { play: Extract<OwnOrder["play"], { kind: "native" }> }> {
   const { config, generation, pool } = input.options;
+  // Shares can be played on several machines, and those get generated teams only.
+  if (pool.private !== undefined) throw new Error("a generation is played in shares with generated teams only: this run names others, so play it in one process");
   const plan = planGeneration(config, generation, poolShape(pool));
   return {
     run_key: config.seeds.run_key,

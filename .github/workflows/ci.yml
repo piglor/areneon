@@ -167,6 +167,14 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: both lock files fit their projects, for the uv a run host installs them with
+        # ml/gpu-env is no member of the workspace: a change to a requirement of ml/ or packages/schema/python needs `uv lock` there too,
+        # and without it no GPU host can be set up (scripts/run_host.py installs with --locked).
+        run: |
+          set -euo pipefail
+          uv="uv@$(jq -er .uv_version config/run-host/requirements.json)"
+          uvx "$uv" lock --check
+          uvx "$uv" lock --check --project ml/gpu-env
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .

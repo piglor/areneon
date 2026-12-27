@@ -1,13 +1,15 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { EXIT_STOPPED, type Host, practiceMain, readArguments, servePractice } from "../src/preview-practice/command.ts";
-import { type PracticeDesign, PracticeError } from "../src/preview-practice/design.ts";
-import type { Job } from "../src/preview-practice/jobs.ts";
+import { digest, type PracticeDesign, PracticeError, practiceSeed, decisionStream } from "../src/preview-practice/design.ts";
+import type { GameJob, GameScore } from "../src/preview-practice/games.ts";
+import type { Ask, Job } from "../src/preview-practice/jobs.ts";
 import { openOutput } from "../src/preview-practice/output.ts";
 import { type Child, type Reply, startProcesses } from "../src/preview-practice/processes.ts";
-import { plannedGames, runPractice } from "../src/preview-practice/run.ts";
+import { keptChoices, plannedGames, runPractice } from "../src/preview-practice/run.ts";
 import type { Setup } from "../src/preview-practice/setup.ts";
 import { type Fakes, fakeAsk, smallDesign } from "./preview-practice-support.ts";
 
@@ -90,6 +92,82 @@ describe("runPractice", () => {
     await expect(run(design, { hidden: "changed" })).rejects.toThrow(/hidden sets/);
     await expect(run(design, { score: (game) => ({ foe_order: game.order ?? "4321" }) })).rejects.toThrow(/changed with our choice/);
     await expect(run(design, { score: () => ({ own_order: "6543" }) })).rejects.toThrow(/not the one played/);
+  });
+});
+
+/** Results that depend on the battle and our choice only, so that a full and a scheduled run see the same games. */
+const byGame = (game: GameJob): Partial<GameScore> => ({ score2: (Number.parseInt(digest([game.seed, game.order]).slice(0, 6), 16) % 3) as 0 | 1 | 2 });
+const SCHEDULE = [{ rounds: 2, choices: 8 }, { rounds: 1, choices: 4 }, { rounds: 3, choices: 2 }];
+const FULL = { rounds: 6, draw_limit: 8, scoring: 2, network_scoring: 4 };
+const scheduled = smallDesign({}, { ...FULL, schedule: SCHEDULE });
+const practiceRows = (rows: Row[]) => rows.filter((r) => r.id.startsWith("practice-")).sort((a, b) => a.id.localeCompare(b.id));
+
+describe("a schedule that drops weak choices", () => {
+  it("is not needed: a design without one gives the bytes it always gave", async () => {
+    const plain = smallDesign({}, { rounds: 4, draw_limit: 8 });
+    const { lines } = await run(plain, { score: (game) => ({ score2: (Number.parseInt(game.seed.slice(-1), 16) % 3) as 0 | 1 | 2 }) });
+    expect(createHash("sha256").update(lines.join("\n")).digest("hex")).toBe("9cfe248c63b7d244edd77a166234f38088ba095f12c3099063117e165086bd19");
+    expect(digest(plain)).toBe("62089d0b8ccb2a63386b259d9109726590c300d4701c26968d4034356459d471");
+  });
+
+  it("plays exactly the games it names; a dropped choice gets no more", async () => {
+    const { rows, asked, done } = await run(scheduled, { score: byGame });
+    const full = practiceRows((await run(smallDesign({}, FULL), { score: byGame })).rows);
+    for (const [m] of scheduled.matchups.entries()) {
+      const mine = practiceRows(rows).filter((r) => r.id.startsWith(`practice-${m}-`)).map((r) => r.scores as (number | null)[]);
+      const all = full.filter((r) => r.id.startsWith(`practice-${m}-`)).map((r) => r.scores as number[]);
+      const best = (among: number[], rounds: number, n: number): number[] => {
+        const sum = (c: number): number => all.slice(0, rounds).reduce((t, scores) => t + (scores[c] as number), 0);
+        return [...among].sort((a, b) => sum(b) - sum(a) || a - b).slice(0, n);
+      };
+      const eight = [0, 1, 2, 3, 4, 5, 6, 7];
+      const four = best(eight, 2, 4);
+      const two = best(four, 3, 2);
+      const played = [eight, eight, four, two, two, two];
+      expect(mine).toEqual(all.map((scores, r) => scores.map((score, c) => (played[r]?.includes(c) ? score : null))));
+      const asks = Array.from({ length: 6 }, (_, r) => games(asked).filter((job) => job.game.seed === practiceSeed(decisionStream(scheduled.key, m), r)).length);
+      expect(asks).toEqual([8, 8, 4, 2, 2, 2]);
+    }
+    expect(plannedGames(scheduled)).toBe(2 * (16 + 4 + 6 + 16 + 4));
+    expect(done).toBe(plannedGames(scheduled));
+    expect(games(asked)).toHaveLength(plannedGames(scheduled));
+    expect((rows.find((r) => r.id === "decision-0")?.timing as { round_ms: number[] }).round_ms).toHaveLength(6);
+  });
+
+  it("chooses the same whatever order the games finish in, and after a stop at any line", async () => {
+    const first = await run(scheduled, { score: byGame });
+    const wanted = practiceRows(first.rows);
+    for (const salt of [1, 2, 3]) {
+      const { ask } = fakeAsk(scheduled, { score: byGame });
+      const late: Ask = async (job) => {
+        const answer = await ask(job);
+        await new Promise((resolve) => setTimeout(resolve, job.kind === "game" ? Number.parseInt(digest([salt, job.game.seed, job.game.order]).slice(0, 4), 16) % 9 : 0));
+        return answer;
+      };
+      const lines: string[] = [];
+      await runPractice({ design: scheduled, ask: late, processes: 2, finished: [], machine: "here", line: (text) => lines.push(text), progress: () => undefined, now: () => 0 });
+      const rows = lines.map((text) => JSON.parse(text) as Row);
+      expect(practiceRows(rows)).toEqual(wanted);
+    }
+    for (let cut = 1; cut < first.lines.length; cut += 3) {
+      const kept = first.lines.slice(0, cut);
+      const { rows, done } = await run(scheduled, { score: byGame }, kept);
+      expect(practiceRows([...kept.map((text) => JSON.parse(text) as Row), ...rows])).toEqual(wanted);
+      expect(done).toBe(plannedGames(scheduled));
+    }
+  });
+
+  it("never looks at a scoring game: other results there change no practice game", async () => {
+    const real = (game: GameJob): boolean => (game.foe[0]?.species as string).length === 64;
+    const usual = practiceRows((await run(scheduled, { score: byGame })).rows);
+    const other = await run(scheduled, { score: (game) => (real(game) ? { score2: (2 - (byGame(game).score2 as number)) as 0 | 1 | 2 } : byGame(game)) });
+    expect(practiceRows(other.rows)).toEqual(usual);
+  });
+
+  it("keeps the better choices, the earlier one of two equal ones, in their own order", () => {
+    expect(keptChoices([[0, 2, 1, 2], [2, 2, 1, 0]], 2)).toEqual([0, 1]);
+    expect(keptChoices([[0, 0, 2, 2], [null, null, 0, 2]], 1)).toEqual([3]);
+    expect(keptChoices([[2, 1, 0], [null, 0, 1]], 2)).toEqual([1, 2]);
   });
 });
 

@@ -70,8 +70,7 @@ function start(units: number, faults: UnitFault[] = [], more: { command?: string
 type Started = ReturnType<typeof start>;
 
 type Change = Partial<NativeGenerationInput> & { alone?: Parameters<typeof standIn>[0]; stored?: (order: ShareOrder) => ShareOrder; keep?: boolean };
-async function generation(started: Started | null, { alone, stored, keep = false, ...more }: Change = {}) {
-  const out = fresh("generation");
+async function generation(started: Started | null, { alone, stored, keep = false, out = fresh("generation"), ...more }: Change = {}) {
   const shares = started?.host.generation({ generation: 1, out, pair, policy_id: POLICY, routed_policy_id: ROUTED, code_commit, state: { last_committed: 0 } });
   const orders: ShareOrder[] = [];
   if (shares !== undefined) {
@@ -201,8 +200,9 @@ describe("play units on one machine", () => {
   it("leave no secret of the environment in any file or log, and run on the processors they are given", async () => {
     const [first] = allowedProcessors() as [number];
     const started = start(2, [{ share: 0, fault: "crash" }], { processors: [[first], [first]] });
-    const run = await generation(started, { keep: true });
-    const written = filesOf(run.out);
+    const out = fresh("crashed");
+    await expect(generation(started, { keep: true, out })).rejects.toThrow("the native host failed");
+    const written = filesOf(out);
     expect([...written.keys()].filter((name) => /exchange\/(orders|issues|shares|failed)\//.test(name)).length).toBeGreaterThan(5);
     for (const [name, text] of written) expect(text.includes(CANARY), name).toBe(false);
     expect(started.errors()).toContain("the wave host exited");

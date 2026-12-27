@@ -5,8 +5,10 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { exportTeamVocabulary, loadEngine, readUsageWeightTable, usageTableHash } from "@areneon/showdown-bridge";
-import { readPublicTeams, reportOf } from "../src/public-teams.ts";
+import { PublicTeamRefusal, readPublicTeams, reportOf } from "../src/public-teams.ts";
 import { buildPublicTeams, readIntake, writePublicTeams } from "../src/public-teams-build.ts";
+
+class UsageError extends Error {}
 
 try {
   const { positionals, values } = parseArgs({
@@ -27,9 +29,9 @@ try {
     console.log(JSON.stringify({ ...report(built.snapshot_hash, intake.format_id), left_out: built.left_out }, null, 2));
   } else if (positionals.join() === "report" && values.snapshot !== undefined && values.format !== undefined) {
     console.log(JSON.stringify(report(values.snapshot, values.format), null, 2));
-  } else throw new Error("give `build --intake FILE` or `report --snapshot HASH --format ID`");
+  } else throw new UsageError("give `build --intake FILE` or `report --snapshot HASH --format ID`");
 } catch (error) {
-  // a JSON error quotes the file, so only its kind is said
-  console.error(error instanceof SyntaxError ? "public-teams: a file is not JSON" : `public-teams: ${(error as Error).message}`);
+  // Only the fixed words of this command's own refusals are shown: another error, such as one of JSON, can quote the file.
+  console.error(error instanceof PublicTeamRefusal ? error.message : `public-teams: ${error instanceof UsageError ? error.message : error instanceof SyntaxError ? "a file is not JSON" : "failed; the reason is withheld because it can name a team"}`);
   process.exitCode = 1;
 }

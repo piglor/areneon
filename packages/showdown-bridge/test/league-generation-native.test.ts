@@ -99,6 +99,22 @@ describe("the native play seam", () => {
     expect(readdirSync(join(dir, "mixed", "episodes")).some((n) => n.startsWith("."))).toBe(false);
   }, 300_000);
 
+  it("plays public teams natively too, and every Episode of that run is private", async () => {
+    const from = pool.teams.length - 3;
+    const public_teams = { path: "unread", snapshot_hash: "a".repeat(64), share_permille: 500 };
+    const mixed: TrainingPool = { ...pool, known_synthetic: new Set(pool.hashes.slice(0, from)) as unknown as TrainingPool["known_synthetic"], private: [{ source: "public", snapshot_hash: public_teams.snapshot_hash, count: 3, share_permille: 500, holdout: [false, false, false] }] };
+    const played = await playEntries(opts("public", { config: { ...config, public_teams }, pool: mixed, routed_policy_id: ROUTED, native: { route: (entries) => new Set(entries.map((e) => e.game)), play: nativePlay, writers: 2 } }));
+    expect(new Set(played.map((e) => e.row.engine))).toEqual(new Set(["native"]));
+    const plan = planGeneration({ ...config, public_teams }, 1, poolShape(mixed));
+    expect(plan.some((e) => e.teams.p1 >= from || e.teams.p2 >= from)).toBe(true);
+    const written = stored(played).map((hash) => JSON.parse(readFileSync(join(dir, "public", "episodes", `${hash}.json`), "utf8")) as { data_class: string; provenance: { collection: object } });
+    expect(written.length).toBeGreaterThan(0);
+    for (const episode of written) {
+      expect(episode.data_class).toBe("private");
+      expect(episode.provenance.collection).toMatchObject({ class_floor: "private" });
+    }
+  }, 300_000);
+
   it("refuses a seam without the spilled path, a route outside this process's games, and a routed id the generation lacks", async () => {
     const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
     const { episodes_dir: _drop, ...spill } = opts("a");

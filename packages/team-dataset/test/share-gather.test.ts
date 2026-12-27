@@ -318,6 +318,8 @@ describe("a share with a game whose list was wrong", () => {
     for (const change of [{ run_key: "another" }, { generation: 2 }, { attempt: 2 }, { backend_commit: "0" }, { game: 1 }, { game: 2 }, { cause: "refused_choice" }, { cause: "other_list" }, { extra: 1 }]) {
       expect(await tampering((record) => ({ ...record, ...change })), JSON.stringify(change)).toContain("refused-game-foreign");
     }
+    // A game with others' teams is never played in a share.
+    expect(await tampering((record) => ({ ...record, data_class: "private" }))).toContain("record-not-synthetic");
   }, 600_000);
 });
 

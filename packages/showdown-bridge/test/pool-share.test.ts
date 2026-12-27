@@ -56,6 +56,36 @@ describe("the shared team pool (#1192)", () => {
     expect(() => readPoolFile(file, request, digest)).toThrow(/not the file its starter vouched for/);
   });
 
+  it("carries a private component: its teams stay out of the synthetic set, and a component that does not fit is refused", () => {
+    const own = pool.hashes.length - 3; // the last three play the public teams
+    // The component is sorted among itself, not after the synthetic part: turned round, its first hash is below the one before it.
+    const order = [...pool.hashes.keys()].slice(3).concat([1, 2, 0]);
+    const mixed: TrainingPool = {
+      teams: order.map((i) => pool.teams[i] as TrainingPool["teams"][number]),
+      hashes: order.map((i) => pool.hashes[i] as string),
+      known_synthetic: new Set(pool.hashes.slice(3)),
+      // Two components, the second one's hash below the first one's: each is sorted for itself.
+      private: [
+        { source: "owner", snapshot_hash: "b".repeat(64), count: 2, share_permille: 150, holdout: [false, false] },
+        { source: "public", snapshot_hash: "a".repeat(64), count: 1, share_permille: 150, holdout: [false], weights: [4] },
+      ],
+    };
+    const file = join(dir, "mixed.json");
+    const back = readPoolFile(file, request, writePoolFile(file, mixed, request));
+    expect(back.private).toEqual(mixed.private);
+    expect(back.hashes).toEqual(mixed.hashes);
+    expect([...back.known_synthetic]).toEqual(mixed.hashes.slice(0, own));
+    for (const count of [0, -1, 1.5, pool.hashes.length]) {
+      const wrong = tampered(`component-${count}`, (value) => (value.private = [{ ...mixed.private?.[0], count }]));
+      expect(() => readAs(wrong)).toThrow("private components do not fit");
+    }
+    expect(() => readAs(tampered("unsorted", (value) => Object.assign(value, { teams: mixed.teams, hashes: mixed.hashes })))).toThrow("not sorted and unique");
+    const named = { path: "p", snapshot_hash: "a".repeat(64), share_permille: 300 };
+    expect(poolRequestKey({ ...request, public_teams: named })).not.toBe(poolRequestKey(request));
+    const owner = { data_class: "private", snapshot_hash: "b".repeat(64), pool_commitment: "c".repeat(64), share_permille: 150 } as const;
+    expect(poolRequestKey({ ...request, private_pool: owner })).not.toBe(poolRequestKey(request));
+  });
+
   it("binds the file to the request it was built for: format, dataset and excluded abilities (the abilities as a set)", () => {
     const file = join(dir, "bound.json");
     writePoolFile(file, pool, request);
