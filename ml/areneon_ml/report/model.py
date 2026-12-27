@@ -879,7 +879,8 @@ def read_report_model(
     """Read ``run_dir`` (and ``progress_dir`` if given) read-only; refuse anything inconsistent.
 
     ``allow_pruned`` (``report --allow-pruned``) lets a generation older than the newest lack its
-    bulk files (``layout.prunable``); the newest is always verified whole.
+    bulk files (``layout.prunable``). A run rebuilt without its games may lack those that the list
+    beside it names; the report reads none of them. Every other file is verified.
 
     A population run (ADR-021) is read by ``report.population``: the ladder view. A progress root
     (``progress`` on the ladder top or a named member) is accepted for it when each generation's
@@ -899,8 +900,8 @@ def read_report_model(
     for number in numbers:
         path = layout.generation_dir(run_dir, number)
         try:
-            verified = layout.verify_generation(
-                path, number, allow_pruned=allow_pruned and number < numbers[-1]
+            verified = layout.verify_without_games(
+                run_dir, number, allow_pruned=allow_pruned and number < numbers[-1]
             )
         except (layout.RunDirError, OSError, json.JSONDecodeError) as exc:
             raise ReportError(str(exc)) from exc

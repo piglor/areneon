@@ -18,6 +18,7 @@ from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import __main__ as module
 from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_REFUSED, main
+from areneon_ml.loop.left_out import FORMAT, holds_games, left_out_file
 from areneon_ml.loop.warm_start import import_clone
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.private import private_run
@@ -147,6 +148,31 @@ def test_no_other_run_is_met_and_no_page_of_a_game_is_made(
     for extra in (("--inspect-dir", str(tmp_path)), ("--situational", str(tmp_path / "s"))):
         assert main([*page, *extra]) == EXIT_REFUSED
         assert "no replay pages" in capsys.readouterr().err
+
+
+def test_a_run_that_went_on_without_its_games_is_followed_too(
+    run: Path, reports: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On its next machine such a run has the hash of its training teams, and no stored games."""
+    copy, out = tmp_path / "copy", reports / "p"
+    shutil.copytree(run, copy)
+    path = layout.generation_dir(copy, 1)
+    layout.write_json(path / "training-teams.json", {"sha256": "a" * 64})
+    reseal(copy, 1)
+    games = {name: digest for name, digest in layout.hash_tree(path).items() if holds_games(name)}
+    assert "stream.jsonl" in games
+    for name in games:
+        (path / name).unlink()
+    report = ["report", "--run-dir", str(copy), "--out", str(reports / "r.html")]
+    assert main(report) == EXIT_REFUSED  # nothing says that they are missing on purpose
+    entry = {"files": games, "refused_games": {"refused_choice": 0, "wrong_list": 0}}
+    listed = {"format": FORMAT, "generations": {"1": entry}}
+    left_out_file(copy).write_text(json.dumps(listed), encoding="utf-8")
+    assert progress(copy, out, monkeypatch) == 0
+    assert main([*report, "--progress-dir", str(out)]) == 0
+    # The list excuses only what it names.
+    (path / "plan.json").unlink()
+    assert main(report) == EXIT_REFUSED
 
 
 def test_a_run_whose_records_are_of_the_other_class_is_not_reported(
