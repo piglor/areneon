@@ -45,6 +45,37 @@ def test_a_partial_is_not_a_generation_and_is_discarded(tmp_path: Path) -> None:
     assert layout.discard_partials(tmp_path) == []
 
 
+def test_the_refused_games_of_a_discarded_try_are_in_the_next_one(tmp_path: Path) -> None:
+    layout.ensure_run_dirs(tmp_path)
+    build(
+        tmp_path, 1, {"a": b"1", "refused-games/game-3-aa.json": b"3", "refused-games/.x": b"torn"}
+    )
+    assert layout.discard_partials(tmp_path) == [".g000001.partial"]
+    # A second try dies before and after it finds another one; nothing is lost, and the run goes on.
+    assert layout.discard_partials(tmp_path) == []
+    assert layout.latest_complete(tmp_path) is None
+    work = layout.begin_generation(tmp_path, 1)
+    layout.write_file(work / "refused-games/game-5-bb.json", b"5")
+    layout.discard_partials(tmp_path)
+    # Killed between the two halves of a discard: some are held, the others still in the try.
+    build(tmp_path, 1, {"refused-games/game-3-aa.json": b"3", "refused-games/game-7-cc.json": b"7"})
+    layout.discard_partials(tmp_path)
+    work = layout.begin_generation(tmp_path, 1)
+    target = layout.commit_generation(tmp_path, 1, {})
+    files = [f"refused-games/game-{name}.json" for name in ("3-aa", "5-bb", "7-cc")]
+    assert sorted(layout.verify_generation(target, 1)["files"]) == files
+    assert not any(layout.prunable(name) for name in files)
+    assert [p.name for p in layout.generations_dir(tmp_path).iterdir()] == ["g000001"]
+    assert work.name == ".g000001.partial"
+
+
+def test_a_try_without_refused_games_leaves_nothing_behind(tmp_path: Path) -> None:
+    build(tmp_path, 1, {"a": b"1"})
+    layout.discard_partials(tmp_path)
+    assert list(layout.generations_dir(tmp_path).iterdir()) == []
+    assert list(layout.begin_generation(tmp_path, 1).iterdir()) == []
+
+
 def test_an_empty_run_directory_has_no_generation(tmp_path: Path) -> None:
     assert layout.latest_complete(tmp_path) is None
     assert layout.discard_partials(tmp_path) == []

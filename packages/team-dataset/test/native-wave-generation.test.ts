@@ -18,6 +18,8 @@ import type { NativeBackend } from "../src/native-host.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
 import { type WaveEvent, type WaveHost, WaveHostError, WaveSkipCapError, waveBackend } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
+import { OfferedListError, RerouteError } from "../src/refused-games.ts";
+import { withForcedLists } from "./support/listed-record.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
@@ -93,8 +95,8 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replay
           played.record.decisions = played.record.choices.filter((c) => !seen.has(`${c.player}${c.request_seq}`) && seen.add(`${c.player}${c.request_seq}`)).map((c) => ({ player: c.player, request_seq: c.request_seq, rows: null, tensor_sha256: digests(c.player, c.request_seq, entry.game) }));
         }
         if (played.record === null) events.push({ kind: "forfeit", forfeit: played.forfeit as never });
-        else if (replayed) events.push({ kind: "record", record: played.record });
-        else events.push({ kind: "record", record: played.record, steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
+        else if (replayed) events.push({ kind: "record", record: withForcedLists(played.record) });
+        else events.push({ kind: "record", record: withForcedLists(played.record), steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
       }
       events.reverse();
       for (const [index, event] of events.entries()) {
@@ -252,6 +254,71 @@ describe("a generation whose native games are played by a wave host", () => {
     expect(existsSync(join(out, "generation.json"))).toBe(true);
     await backend.close();
   }, 300_000);
+
+  describe("games with a wrong list", () => {
+    /** The backend whose first play ends with `error`; the later ones go through `later`. */
+    const failingFirst = (backend: NativeBackend, error: Error, before = (): void => undefined, later: NativeBackend["play"] = (...asked) => backend.play(...asked)): NativeBackend & { asked: number[][] } => {
+      const asked: number[][] = [];
+      return { ...backend, asked, play(entries, tools, ctx) {
+        asked.push(entries.map(({ game }) => game));
+        if (asked.length > 1) return later(entries, tools, ctx);
+        before();
+        throw error;
+      } };
+    };
+    const made = (name: string): string => {
+      const out = join(dir, name);
+      mkdirSync(out, { recursive: true });
+      return out;
+    };
+    const files = (out: string): Record<string, string> => Object.fromEntries(["stream.jsonl", "generation.json", "training-set.json"].map((name) => [name, readFileSync(join(out, name), "utf8")]));
+
+    it("are Showdown's in the same attempt, and the generation is the one that had sent them there from the start; their records stay", async () => {
+      const out = made("rerouted");
+      const { backend } = wave(() => false);
+      const failing = failingFirst(backend, new RerouteError(new Set([2]), 0), () => {
+        mkdirSync(join(out, "refused-games"));
+        writeFileSync(join(out, "refused-games", "game-2-x.json"), "kept");
+      });
+      const run = await playNativeGeneration(input(out, newStanding(ledger), failing));
+      expect(failing.asked[0]).toContain(2);
+      expect(failing.asked.slice(1)).toEqual([failing.asked[0]?.filter((game) => game !== 2)]);
+      expect(run.summary).toMatchObject({ committed_attempt: 1, events: [], rerouted: [2], native: { native_games: (failing.asked[0]?.length as number) - 1 } });
+      expect(run.summary.attempts).toHaveLength(1);
+      expect(readFileSync(join(out, "refused-games", "game-2-x.json"), "utf8")).toBe("kept");
+      await backend.close();
+      const plain = made("rerouted-from-the-start");
+      const other = wave(() => false);
+      const from_start = await playNativeGeneration({ ...input(plain, newStanding(ledger), other.backend), route: (plan, s) => new Set([...even(plan, s)].filter((game) => game !== 2)) });
+      expect(files(out)).toEqual(files(plain));
+      expect(from_start.summary).not.toHaveProperty("rerouted");
+      await other.backend.close();
+    }, 300_000);
+
+    it("end the generation when they and the skipped games are together over the cap", async () => {
+      // The plan is small: its cap is one game.
+      for (const [name, error] of [["two", new RerouteError(new Set([0, 2]), 0)], ["one-and-a-skip", new RerouteError(new Set([0]), 1)]] as const) {
+        const { backend } = wave(() => false);
+        await expect(playNativeGeneration(input(made(`over-${name}`), newStanding(ledger), failingFirst(backend, error)))).rejects.toThrow(/together more than the cap allows/);
+        await backend.close();
+      }
+      const { backend } = wave(() => false);
+      const skipping: NativeBackend["play"] = async function* (entries, tools, ctx) {
+        for await (const item of backend.play(entries, tools, ctx)) yield item.plan_index === 2 ? { plan_index: 2, skipped: "refused_choice" as const } : item;
+      };
+      await expect(playNativeGeneration(input(made("over-later"), newStanding(ledger), failingFirst(backend, new RerouteError(new Set([0]), 0), undefined, skipping)))).rejects.toThrow(/together more than the cap allows/);
+      await backend.close();
+    }, 300_000);
+
+    it("end native play when a list differs in a way no rule explains, as a differing tensor does", async () => {
+      const { backend } = wave(() => false);
+      const run = await playNativeGeneration(input(made("other-list"), newStanding(ledger), failingFirst(backend, new OfferedListError(2, [{ player: "p2", turn: 1, request_seq: 3, native: ["x"] }]))));
+      expect(run.summary.events.map((event) => event.cause)).toEqual(["canary_failure"]);
+      expect(run.summary.audit_failures).toEqual([{ attempt: 1, comparison: "offered_list", plan_index: 2, player: "p2", request_seqs: [3] }]);
+      expect(run.standing.mode).toBe("showdown");
+      await backend.close();
+    }, 300_000);
+  });
 
   describe("the tensor audit (ADR-032 section 5.4)", () => {
     // The recorded digest of a decision, and the audit's recomputation of it from the observation, are one function of the seat and the request.
