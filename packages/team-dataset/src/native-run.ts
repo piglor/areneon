@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, type PokemonSet, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, type PokemonSet, privateCount, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -324,6 +324,7 @@ export function keeper({ engine, config, generation, pair, pool, policy_id }: Pi
     engine,
     run: { run_key: config.seeds.run_key, generation, backend_commit, networks: { preview, battle }, max_turns: config.generation.max_turns, module_sha256: () => playedModule(env) },
     known_synthetic: pool.known_synthetic,
+    ...(pool.private === undefined ? {} : { others: new Set(pool.hashes.slice(pool.teams.length - privateCount(pool))) }),
     log: (line) => void process.stderr.write(`${line}\n`),
     ...(kept === undefined ? {} : { kept }),
   };

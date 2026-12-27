@@ -1,6 +1,6 @@
 # Your own teams
 
-How to check your own teams and make a fixed copy of them. No run trains on that copy yet. You do this yourself, in your own terminal. The command
+How to check your own teams and make a fixed copy of them. Then a run can train on them. You do all this yourself, in your own terminal. The command
 refuses to run for an AI agent.
 
 It uses no network and no password. It prints only counts, file numbers, Pokemon numbers, line numbers and a fixed sentence for each
@@ -49,6 +49,9 @@ teams, on your screen only. Do not share it.
 
 ## 3. Make the snapshot
 
+**Wait with this step until the project has settled where these teams are stored.** The private storage bucket is the place of record, and this
+command makes a copy on this computer alone. Steps 1 and 2 can be done now.
+
 A run names a snapshot, a fixed copy, so that the teams cannot change under it. This step needs the DuckDB tool, once:
 
 ```bash
@@ -70,10 +73,64 @@ It checks the files again and makes nothing unless every one is ready. The last 
 Snapshot made: 150 new, 0 changed or back again, 0 taken out.
 Teams in it: 150. For training: 117. Kept back for testing: 30. Too much like a test team to train on: 3.
 Snapshot hash: <64 characters>
+Pool commitment: <64 characters>
 ```
 
 About one team in five is kept back for testing, by chance. No run may train on those, nor on a team with five or more of the same Pokemon.
-Give the snapshot hash to whoever sets up the run. It does not show your teams.
+Give the snapshot hash and the pool commitment to whoever sets up the run. They do not show your teams. The commitment is made with a secret
+number in `private-data/pool-salt`: do not share or delete that file.
+
+## 4. Train with them
+
+You start such a run yourself, in your own terminal. An assistant can write the run config but is refused when it tries to start the run.
+
+The run config needs a `lineage_id` that starts with `private-`, a generated dataset (`team_dataset`) and the two values of step 3:
+
+```json
+"private_pool": {
+  "data_class": "private",
+  "snapshot_hash": "<snapshot hash>",
+  "pool_commitment": "<pool commitment>",
+  "share_permille": 150
+}
+```
+
+`share_permille` is the share of seats that play one of your teams. [Public teams](public-teams.md) can be named beside it. The run directory
+must be inside `private-data/` and open to you only:
+
+```bash
+mkdir -m 700 -p private-data/runs && mkdir -m 700 private-data/runs/my-run
+uv run python -m areneon_ml.loop run --config CONFIG.json --run-dir private-data/runs/my-run --engine-data ENGINE_DATA.json --generations 10
+```
+
+Run the same command again to go on after a stop.
+
+If the run uses the native battle engine, compare the engines on its teams first. Put the config into the run directory (`chmod 700`), then:
+
+```bash
+node packages/private-team-store/scripts/compare-engines.ts --config private-data/runs/my-run/CONFIG.json --ledger LEDGER.jsonl --processes 12
+```
+
+It prints counts and no team. When it exits with 1, a battle differed: do not start the run.
+
+To play the run on another computer of yours without your test teams, write its training teams into one file. Do this on your own computer, in your own
+terminal:
+
+```bash
+node packages/private-team-store/scripts/training-teams.ts --config private-data/runs/my-run/CONFIG.json
+```
+
+It writes `private-data/training-teams/<key>.json` and prints its place, its SHA-256 and counts. With this file at the same place on the other
+computer, the run needs no snapshot there and plays with the same teams, yours and the public ones. Teams near a test team were left out when the
+file was made. Once a run has played with the file, it goes on with this file only.
+
+The file holds real teams. Do not put it on a rented or shared machine, and do not upload it. Delete it when the run has ended.
+
+- A team that is nearly a test team is left out, whether that test team is yours or a public one. A public team that you have too counts as yours.
+- Everything the run makes is private: do not publish its checkpoints or games.
+- When it stops with an error, the reason is in `last-error.txt` in the run directory. It can quote a team, so do not paste it anywhere.
+- It can use the native battle engine, but not split into shares.
+- Test its networks only on the test teams of the snapshot it trained with. A test team of a later snapshot can be nearly a team it trained on.
 
 ## Later changes
 

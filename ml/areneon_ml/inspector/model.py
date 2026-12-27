@@ -133,15 +133,17 @@ def read_run_dir_config(run_dir: Path, *, allow_population: bool = False) -> Run
 
 
 def refuse_non_public(config: RunConfig) -> None:
-    """Refuse a run whose lineage is named private (ADR-017 section 4a).
+    """Refuse a run whose lineage is named private (ADR-017 section 4a), or that trains on teams
+    that are not generated.
 
-    This matches the lineage name only, so it is a guard against an obvious mistake and not the
+    This reads the config only, so it is a guard against an obvious mistake and not the
     defence. The defence is the data: ``read_episode_facts`` refuses any Episode that is not
     labelled synthetic and ``cc0-synthetic`` (and its opponent team synthetic), and the pool comes
     from the loop's own function over a verified synthetic dataset or the committed fixture teams.
     """
     lineage = config.lineage_id.lower()
-    if lineage.startswith("private") or "private" in lineage.split("-"):
+    named = lineage.startswith("private") or "private" in lineage.split("-")
+    if named or config.data_class != "synthetic":
         raise InspectError(
             "the run's lineage is not a public one: only synthetic public runs are inspected"
         )
