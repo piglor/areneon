@@ -102,6 +102,7 @@ def main(runtime: Path) -> None:
         stage, design=folder / "schedule.json", out=folder / "three/lines.jsonl", machine="three"
     )
     pp.write_whole(dropping.design, json.dumps(design))
+    dropping.out.parent.mkdir()
     pp.play(dropping, 30, lambda: None, steps)
     pp.check_smoke(pa.analyse(design, pa.whole_lines(dropping.out)))
 

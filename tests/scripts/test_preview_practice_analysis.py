@@ -252,6 +252,14 @@ def test_without_a_schedule_the_result_keeps_every_byte() -> None:
     )
 
 
+def test_a_design_without_a_schedule_refuses_a_result_that_is_missing() -> None:
+    design = _design(6)
+    rows = [json.loads(line) for line in _lines(design, lambda _m, _c: 0.5)]
+    next(row for row in rows if row["id"] == "practice-2-15")["scores"][3] = None
+    with pytest.raises(ValueError, match="has no result"):
+        pa.analyse(design, [json.dumps(row) for row in rows])
+
+
 def test_a_schedule_replayed_on_full_lines_gives_what_playing_it_gives() -> None:
     full, design = _design(30), _scheduled(_design(30))
     lines = _lines(full, lambda _m, c: 0.7 if c == 6 else 0.4, round_ms=4500)

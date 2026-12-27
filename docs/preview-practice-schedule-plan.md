@@ -54,7 +54,7 @@ Strength is judged by the rule of the first experiment, on the average over the 
 | Fallbacks above 5% of the decisions, or failed games above 0.5% of all games | **Invalid** |
 
 Speed is judged apart: at least 95 of the 100 timed decisions within 60 seconds, all 16 rounds and the waits between the stages
-included. How many ended within 75 and 90 seconds is reported too. **The schedule is a candidate for real play on a machine like the
+included. They are counted together if more than one session was needed. How many ended within 75 and 90 seconds is reported too. **The schedule is a candidate for real play on a machine like the
 tested one only if both hold.** There is no smaller version to fall back to.
 
 **A miss is expected on 12 processors.** Calculated from the first experiment's games and times, about 66 of 100 decisions end within

@@ -65,6 +65,8 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
     assert values["MAX_HOURS"] * values["UNITS_PER_HOUR"] == pp.UNIT_LIMIT
     assert f"config/experiments/{values['DESIGN']}.json" == pp.DESIGN
     assert "config/experiments/{DESIGN}.json" in _code()[1]
+    # Another design in the same runtime has another results folder, and never goes on from this one's games.
+    assert 'HERE / "preview-practice" / results.folder.name / "lines.jsonl"' in _code()[1]
 
 
 def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> None:

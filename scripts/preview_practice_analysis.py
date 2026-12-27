@@ -199,7 +199,9 @@ def gains(
 
     `schedule` replays one on lines in which every choice played every round. Lines of a design with a schedule of its own must be
     the games that schedule names, chosen by the practice results alone."""
-    own_schedule = design["games"].get("schedule")
+    # The first stage drops nothing, whatever its number of choices.
+    everything = [{"rounds": rounds, "choices": 0}]
+    own_schedule = design["games"].get("schedule", everything)
     out: dict[str, list[float]] = {}
     for m, matchup in enumerate(design["matchups"]):
         gain = 0.0  # a decision that falls back plays the network's own choice
@@ -208,7 +210,7 @@ def gains(
             practice = [rows[f"practice-{m}-{r}"]["scores"] for r in range(rounds)]
             if schedule is not None:
                 practice = follow(schedule, practice)
-            elif own_schedule is not None and follow(own_schedule, practice) != practice:
+            elif follow(own_schedule, practice) != practice:
                 raise ValueError(f"matchup {m} did not play the games its schedule names")
             points = averages(practice)
             weights = dict(zip(points, rule(list(points.values())), strict=True))
