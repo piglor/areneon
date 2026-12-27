@@ -276,9 +276,12 @@ setInterval(() => {}, 1000);
 
   it("stops the server by itself when its lifetime ends", { timeout: LAUNCHER_TEST_TIMEOUT_MS }, async () => {
     const copy = fakeCopy(fakeServer());
-    const server = await withEnoughTime(1500, async (lifetimeMs) => {
+    const { server, before, lifetime } = await withEnoughTime(1500, async (lifetimeMs) => {
+      const port = await freePort();
+      const before = performance.now();
       try {
-        return await start({ dir: copy.dir, port: await freePort(), expectedCommit: copy.commit, lifetimeMs });
+        const server = await start({ dir: copy.dir, port, expectedCommit: copy.commit, lifetimeMs });
+        return { server, before, lifetime: lifetimeMs };
       } catch (error) {
         // The lifetime ended before the stand-in served.
         if (/supervisor exited \(0\) before the server served/.test(String(error))) return undefined;
@@ -286,6 +289,8 @@ setInterval(() => {}, 1000);
       }
     });
     await server.ended;
+    // Not before its time: a slow machine only makes this longer.
+    expect(performance.now() - before).toBeGreaterThanOrEqual(lifetime);
     expect(groupAlive(server.session.pid)).toBe(false);
     expect(existsSync(lockPath(copy.dir))).toBe(false);
     expect(JSON.parse(readFileSync(join(copy.dir, SESSION_MANIFEST), "utf8"))).toMatchObject({ end_reason: "lifetime" });
