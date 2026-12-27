@@ -14,9 +14,9 @@ export type Outcome = Played | Forfeit;
 export interface ProgressGameRecord {
   schema_version: 1;
   /**
-   * The class of the run evaluated: private for a run that trains on real teams (its evaluation teams are generated all the same). Added within v1; a reader refuses private unless it was told to expect it.
+   * Always synthetic: a private class is schema-invalid.
    */
-  data_class: "synthetic" | "private";
+  data_class: "synthetic";
   run_id: string;
   generation: number;
   match_id: string;

@@ -29,9 +29,9 @@ export type Outcome = Played | Forfeit;
 export interface ProgressEvaluationRecordV2 {
   schema_version: 2;
   /**
-   * The class of the run evaluated: private for a run that trains on real teams (its evaluation teams are generated all the same). Added within v1; a reader refuses private unless it was told to expect it.
+   * Always synthetic: a progress evaluation runs on public, synthetic, CC0 data only.
    */
-  data_class: "synthetic" | "private";
+  data_class: "synthetic";
   /**
    * The run key (TrainingRunConfig.seeds.run_key).
    */

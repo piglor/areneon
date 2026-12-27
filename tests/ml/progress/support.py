@@ -222,6 +222,8 @@ def game_file(  # noqa: PLR0913, PLR0917
     """A stored game: the corpus's played game under this run, match and game index."""
     stored = copy.deepcopy(sample("progress-game-record/valid/played"))
     stored["data_class"] = config.data_class
+    if config.data_class == "private":
+        stored["schema_version"] = 2
     stored["run_id"] = config.run_key
     stored["generation"] = request.generation
     stored["match_id"] = match_id
@@ -555,7 +557,7 @@ def progress_files(  # noqa: PLR0912, PLR0915
             )
     run_games = 0 if request.versus is None else request.versus.games
     record = {
-        "schema_version": 2,
+        "schema_version": 3 if config.data_class == "private" else 2,
         "data_class": config.data_class,
         "run_id": config.run_key,
         "run_config_hash": config.hash,

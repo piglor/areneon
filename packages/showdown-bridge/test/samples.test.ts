@@ -45,10 +45,22 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     expect(sampleBytes(reordered)).not.toBe(text);
   });
 
+  // A record that is always private and holds whole games: no committed file may say so, and its tests make it from its public twin.
+  const PRIVATE_TWINS: Record<string, string> = { "progress-evaluation-record-3": "progress-evaluation-record-2", "progress-game-record-2": "progress-game-record" };
+
+  it("gives a private twin the public schema, but for its name, version and class", () => {
+    const schema = (name: string) => JSON.parse(readFileSync(new URL(`${name}.schema.json`, SCHEMAS), "utf8")) as { properties: Record<string, object> };
+    for (const [twin, open] of Object.entries(PRIVATE_TWINS)) {
+      const own = (name: string) => ({ ...schema(name), $id: "", title: "", properties: { ...schema(name).properties, schema_version: {}, data_class: {} } });
+      expect(own(twin)).toEqual(own(open));
+      expect(schema(twin).properties.data_class).toMatchObject({ const: "private" });
+    }
+  });
+
   it("covers every contract, with a valid and an invalid case each", () => {
     const contracts = readdirSync(SCHEMAS).map((f) => f.replace(".schema.json", ""));
     for (const contract of contracts) {
-      for (const kind of ["valid", "invalid"]) {
+      for (const kind of contract in PRIVATE_TWINS ? ["invalid"] : ["valid", "invalid"]) {
         expect(Object.keys(fresh).some((f) => f.startsWith(`v1/${contract}/${kind}/`)), `${contract} ${kind}`).toBe(true);
       }
     }

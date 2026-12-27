@@ -49,7 +49,6 @@ from areneon_ml.progress.records import (
     DAMAGE_AWARE_LABEL,
     ORACLE_NOTICE,
     RANDOM_PREVIEW_POLICY,
-    SCHEMA_V2,
     SEARCH_EVIDENCE_NOTE,
     SEARCH_LABEL,
     SEARCH_PREFIX,
@@ -1164,8 +1163,8 @@ def _verify_output(  # noqa: PLR0913, PLR0917
         or record["version_manifest"] != source.version_manifest
     ):
         raise ProgressError("progress.json is not the record asked for")
-    if record["schema_version"] != SCHEMA_V2:
-        raise ProgressError("a new evaluation is a schema version 2 record")
+    if not is_v2(record):
+        raise ProgressError("a new evaluation is a schema version 2 or 3 record")
     _check_team_sheets(record, team_sheets_open, legacy=False)
     closed = closed_view(record)  # the checks below were written for the closed matches
     _check_previous(closed, previous, legacy=False)
@@ -1313,7 +1312,7 @@ def summary_of(record: dict[str, Any]) -> list[dict[str, Any]]:
     or the previous generation also carries ``diff_*``, the pair score minus 1/2.
     """
     out = []
-    pairs_version = record["schema_version"] == SCHEMA_V2
+    pairs_version = is_v2(record)
     for match in record["matches"]:
         if pairs_version:
             stats = _pair_stats(record, match)

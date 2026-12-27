@@ -633,8 +633,11 @@ def _played_generation(
     )
 
 
-def _check_class(path: Path, number: int, data_class: str) -> None:
+def _check_class(path: Path, number: int, config: RunConfig) -> None:
+    """Every checkpoint record is of the run's class; the pair a run starts from is a public one."""
+    warm = frozenset(config.warm_start or ()) if number == 0 else frozenset()
     for role in ROLES:
+        data_class = "synthetic" if role in warm else config.data_class
         found = path / "records" / f"{role}.json"
         if not found.exists():
             continue
@@ -644,7 +647,7 @@ def _check_class(path: Path, number: int, data_class: str) -> None:
             raise ReportError(f"g{number:06d}: records/{role}.json: {exc}") from exc
         if record.data_class != data_class:
             raise ReportError(
-                f"g{number:06d}: records/{role}.json is not {data_class}, as its run config is"
+                f"g{number:06d}: records/{role}.json is not {data_class}, as the run config says"
             )
 
 
@@ -904,7 +907,7 @@ def read_report_model(
         if tie is not None:
             tie.manifests[number] = verified
         if not population:
-            _check_class(path, number, config.data_class)
+            _check_class(path, number, config)
         shas[number] = sha256_hex((path / layout.MANIFEST).read_bytes())
         inputs[f"generations/g{number:06d}/{layout.MANIFEST}"] = shas[number]
         if number == 0:

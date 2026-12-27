@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import { EpisodeError, readEpisode } from "../src/episode-io.ts";
 import { omniscientLogHash, outcomeWinner, progressRecordHash, ProgressRecordError, readProgressEvaluationRecord,
-  readProgressEvaluationRecordV2, readProgressGameRecord } from "../src/progress-records.ts";
+  readProgressEvaluationRecordV2, readProgressEvaluationRecordV3, readProgressGameRecord, readProgressGameRecordV2 } from "../src/progress-records.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { loadTrainingSet, TrainingLoaderError } from "../src/training-loader.ts";
 import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
@@ -40,18 +40,29 @@ describe("ProgressEvaluationRecord", () => {
     expect(() => readProgressEvaluationRecord(sample(`${EVALUATION}/invalid/${name}`))).toThrow(/invalid ProgressEvaluationRecord/);
   });
 
-  it("refuses a private class, which no committed sample may carry, unless it is asked for", () => {
+  it("refuses a private class, which no committed sample may carry", () => {
     const raw = sample(`${EVALUATION}/valid/baseline-match`);
     raw.data_class = "private";
     expect(() => readProgressEvaluationRecord(raw)).toThrow(/invalid ProgressEvaluationRecord/);
     const game = sample(`${GAME}/valid/played`);
     game.data_class = "private";
-    const second = { ...sample("progress-evaluation-record-2/valid/baseline-match"), data_class: "private" };
-    for (const [read, record] of [[readProgressGameRecord, game], [readProgressEvaluationRecordV2, second]] as const) {
-      expect(() => read(record)).toThrow("data_class is not synthetic");
-      expect(read(record, "private").data_class).toBe("private");
-      expect(() => read({ ...record, data_class: "synthetic" }, "private")).toThrow("data_class is not private");
+    expect(() => readProgressGameRecord(game)).toThrow(/invalid ProgressGameRecord/);
+  });
+
+  it("reads the records of a run with real teams as versions of their own, under the same rules", () => {
+    const hidden = (path: string, schema_version: number) => ({ ...sample(path), schema_version, data_class: "private" });
+    const evaluation = hidden("progress-evaluation-record-2/valid/baseline-match", 3);
+    const game = hidden(`${GAME}/valid/played`, 2);
+    expect(readProgressEvaluationRecordV3(evaluation)).toEqual(evaluation);
+    expect(readProgressGameRecordV2(game)).toEqual(game);
+    expect(() => readProgressEvaluationRecordV2(evaluation)).toThrow(/invalid ProgressEvaluationRecordV2/);
+    expect(() => readProgressGameRecord(game)).toThrow(/invalid ProgressGameRecord/);
+    for (const change of [{ data_class: "synthetic" }, { schema_version: 1 }]) {
+      expect(() => readProgressEvaluationRecordV3({ ...evaluation, ...change })).toThrow(/invalid ProgressEvaluationRecordV3/);
+      expect(() => readProgressGameRecordV2({ ...game, ...change, ...("schema_version" in change ? {} : { schema_version: 2 }) })).toThrow(/invalid ProgressGameRecordV2/);
     }
+    expect(() => readProgressEvaluationRecordV3({ ...evaluation, games: [] })).toThrow(ProgressRecordError);
+    expect(() => readProgressGameRecordV2({ ...game, omniscient_log_sha256: "0".repeat(64) })).toThrow("omniscient_log_sha256 does not recompute");
   });
 
   it("refuses the rules the samples do not reach", () => {

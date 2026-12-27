@@ -423,6 +423,9 @@ export async function progressSamples(engine: Engine): Promise<ProgressSamples> 
       "progress-evaluation-record/test-split": withEval((e) => (e.teams.split = "dev")),
       "progress-evaluation-record/unknown-outcome": withEval((e) => (e.games[0].outcome = { kind: "abandoned", turns: 1 })),
       "progress-evaluation-record/no-manifest-hash": withEval((e) => delete e.generation_manifest_sha256),
+      // A valid sample of a private record is not committed (see the rule above): tests make one from a public sample.
+      "progress-evaluation-record-3/synthetic-class": withV2((e) => (e.schema_version = 3)),
+      "progress-game-record-2/synthetic-class": withShortGame((g) => (g.schema_version = 2)),
       "progress-evaluation-record-2/public-class": withV2((e) => (e.data_class = "public")),
       "progress-evaluation-record-2/schema-version-1": withV2((e) => (e.schema_version = 1)),
       "progress-evaluation-record-2/evaluation-dataset-not-hash": withV2((e) => (e.teams.evaluation_dataset_hash = "not-a-hash")),

@@ -489,9 +489,9 @@ class ProgressGameRecord(BaseModel):
         extra="forbid",
     )
     schema_version: Literal[1]
-    data_class: Literal["synthetic", "private"]
+    data_class: Literal["synthetic"]
     """
-    The class of the run evaluated: private for a run that trains on real teams (its evaluation teams are generated all the same). Added within v1; a reader refuses private unless it was told to expect it.
+    Always synthetic: a private class is schema-invalid.
     """
     run_id: Annotated[StrictStr, Field(pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
     generation: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]

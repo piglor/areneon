@@ -28,9 +28,14 @@ ERROR_FILE: Final = "last-error.txt"
 class PrivateRunError(Exception):
     """The run stopped; the reason is in the run directory, for the owner only."""
 
-    def __init__(self, cause: Exception, where: str = "the run directory") -> None:
+    def __init__(
+        self,
+        cause: Exception,
+        what: str = "the run on your own teams stopped",
+        where: str = "the run directory",
+    ) -> None:
         super().__init__(
-            "the run on your own teams stopped. The reason can quote a team, so it is not shown "
+            f"{what}. The reason can quote a team, so it is not shown "
             f"here: read {ERROR_FILE} in {where}, and do not paste it anywhere"
         )
         self.cause = cause
@@ -56,10 +61,8 @@ def guarded_run[T](
     body: Callable[[], T],
     *,
     session: OwnerSession | None = None,
-    reports: Path | None = None,
 ) -> T:
-    """``body()``; for a run on the owner's teams after the checks, with its errors kept back: in
-    the run directory, or in ``reports`` for a command that only reads the run."""
+    """``body()``; for a run on the owner's teams after the checks, with its errors kept back."""
     if not is_private_run(raw):
         return body()
     assert_owner_session(session)
@@ -69,10 +72,11 @@ def guarded_run[T](
     tempfile.tempdir = os.environ["TMPDIR"] = str(scratch)
     try:
         return body()
+    except PrivateRunError:
+        raise  # kept already
     except Exception as error:
-        _keep((reports or root) / ERROR_FILE, "".join(traceback.format_exception(error)))
-        where = "the run directory" if reports is None else "the directory of the reports"
-        raise PrivateRunError(error, where) from None
+        _keep(root / ERROR_FILE, "".join(traceback.format_exception(error)))
+        raise PrivateRunError(error) from None
     finally:
         os.umask(before[0])
         tempfile.tempdir = before[1]
@@ -93,7 +97,8 @@ def guarded_report[T](
     """``body()``, which reads a run and writes reports into ``out_dir``.
 
     The reports of a run with real teams lie below a private root and outside the run directory,
-    readable by their owner only. For a run on the owner's own teams only the owner makes them.
+    readable by their owner only, and so do the words of an error. For a run on the owner's own
+    teams only the owner makes them.
     """
     if config.data_class == "synthetic":
         return body()
@@ -102,6 +107,9 @@ def guarded_report[T](
     run, out = Path(os.path.realpath(run_dir)), Path(os.path.realpath(out_dir))
     if out == run or run in out.parents:
         raise ReportPlaceError("the reports of a run must not be written inside its directory")
+    if out.name == "private-data":
+        # The log of the looks lies beside the reports' directory, so outside this one.
+        raise ReportPlaceError("the reports need a directory of their own below private-data")
     place = place_refusal(str(out))
     if place is not None:
         raise PrivateRootError(place)
@@ -110,9 +118,22 @@ def guarded_report[T](
     root = assert_private_root(out_dir.absolute())
     before = os.umask(0o077)
     try:
-        return guarded_run(config.raw, run_dir, body, session=session, reports=root)
+        # An error of the body is kept here, beside the reports: the run directory is only read.
+        return guarded_run(config.raw, run_dir, lambda: _kept_back(root, body), session=session)
     finally:
         os.umask(before)
+
+
+def _kept_back[T](root: Path, body: Callable[[], T]) -> T:
+    try:
+        return body()
+    except Exception as error:
+        _keep(root / ERROR_FILE, "".join(traceback.format_exception(error)))
+        raise PrivateRunError(
+            error,
+            "the report of a run with real teams was not made",
+            "the directory of the reports",
+        ) from None
 
 
 def _scratch(root: Path) -> Path:

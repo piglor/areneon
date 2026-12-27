@@ -135,7 +135,7 @@ The project owner's own teams can be added to such a run ([Your own teams](own-t
 ### Follow such a run
 
 `progress` and `report` work as for any run and measure the networks on the same generated teams. What they write is private too. It
-must lie in a directory that only you can read (`chmod 700`), below one called `private-data`, and outside the run's own directory:
+must lie in a directory of its own that only you can read (`chmod 700`), below one called `private-data`, and outside the run's own directory:
 
 ```bash
 .venv/bin/python -m areneon_ml.loop progress --run-dir RUN --generation 40 --engine-data ENGINE_DATA.json \

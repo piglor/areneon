@@ -27,6 +27,8 @@ from areneon_ml.progress.modes import match_extra
 from areneon_ml.progress.seeds import PAIRING, SEED_DERIVATION, progress_game_seed
 
 SCHEMA_V2 = 2
+#: Version 2 of a run that trains on real teams: always ``private``, the same shape and rules.
+SCHEMA_V3 = 3
 #: A match id that names play settings (``...-sample-t500000``, ``...-sample-th30000``).
 _PLAY_NAMED = re.compile(r"-sample-(?:t|th)[0-9]+(?:-th[0-9]+)?$")
 
@@ -654,10 +656,11 @@ def _check_match(match: dict[str, Any], rows: list[dict[str, Any]], plan: dict[s
 
 
 def read_progress_record(raw: object, config: RunConfig | None = None) -> dict[str, Any]:
-    """Validate a ProgressEvaluationRecord (schema version 1 or 2); with ``config`` also tie it to
-    the run that made it. Version 1 is a record written before ADR-017 erratum E2 (one game per
-    pair); version 2 plays every pair from both seats."""
-    if isinstance(raw, dict) and raw.get("schema_version") == SCHEMA_V2:
+    """Validate a ProgressEvaluationRecord (schema version 1, 2 or 3); with ``config`` also tie it
+    to the run that made it. Version 1 is a record written before ADR-017 erratum E2 (one game per
+    pair); version 2 plays every pair from both seats; version 3 is version 2 of a run with real
+    teams, which is read only with that run's ``config``."""
+    if isinstance(raw, dict) and raw.get("schema_version") in {SCHEMA_V2, SCHEMA_V3}:
         return _read_v2(raw, config)
     try:
         validate("progress-evaluation-record", raw)
@@ -684,13 +687,14 @@ def read_progress_record(raw: object, config: RunConfig | None = None) -> dict[s
     if plan["seed_derivation"] != SEED_DERIVATION or plan["pairing"] != PAIRING:
         raise ProgressRecordError("the plan names another seed derivation or pairing")
     if config is not None:
+        _check_class(raw, config.data_class)
         _check_run(raw, config)
     return raw
 
 
 def is_v2(record: dict[str, Any]) -> bool:
-    """Whether a record is a both-seats ProgressEvaluationRecordV2."""
-    return bool(record["schema_version"] == SCHEMA_V2)
+    """Whether a record is a both-seats one: version 2, or 3 for a run with real teams."""
+    return record["schema_version"] in {SCHEMA_V2, SCHEMA_V3}
 
 
 #: Names the uniformly random Preview in a policy id and a stream label (ticket #940).
@@ -938,7 +942,7 @@ def _check_plan_v2(raw: dict[str, Any]) -> None:
 
 def _read_v2(raw: dict[str, Any], config: RunConfig | None) -> dict[str, Any]:
     try:
-        validate("progress-evaluation-record-2", raw)
+        validate(f"progress-evaluation-record-{raw['schema_version']}", raw)
     except ContractError as exc:
         raise ProgressRecordError(str(exc)) from exc
     _check_class(raw, "synthetic" if config is None else config.data_class)
@@ -1195,14 +1199,13 @@ def check_game_baseline(stored: dict[str, Any], match: dict[str, Any], row: dict
 
 
 def read_game_record(raw: object, data_class: str = "synthetic") -> dict[str, Any]:
-    """Validate a ProgressGameRecord: choices among candidates; hashes and seed recompute. A record
-    of a run with real teams is read only by who expects ``private``."""
+    """Validate a ProgressGameRecord: choices among candidates; hashes and seed recompute. The
+    record of a run with real teams (version 2) is read only by who expects ``private``."""
     try:
-        validate("progress-game-record", raw)
+        validate("progress-game-record" + ("-2" if data_class == "private" else ""), raw)
     except ContractError as exc:
         raise ProgressRecordError(str(exc)) from exc
     assert isinstance(raw, dict)  # validate() accepted an object
-    _check_class(raw, data_class)
     for decision in raw["decisions"]:
         if decision["chosen"] not in [c["choice"] for c in decision["candidates"]]:
             raise ProgressRecordError(

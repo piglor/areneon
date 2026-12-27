@@ -1088,8 +1088,8 @@ def _versus_spec(args: argparse.Namespace, game: GameData) -> VersusSpec | None:
 def _progress(args: argparse.Namespace) -> dict[str, object]:
     run_dir = args.run_dir.resolve()
     config = read_run_config(layout.read_json(run_dir / layout.CONFIG))
-    if args.situational and config.data_class != "synthetic":
-        raise ProgressError("--situational is not made for a run with real teams")
+    if config.data_class != "synthetic" and (args.situational or args.versus_run_dir is not None):
+        raise ProgressError("--situational and --versus-run-dir are not for a run with real teams")
     root = progress_root(run_dir, args.progress_dir)
     return guarded_report(config, run_dir, root, lambda: _evaluate(args, run_dir, config, root))
 
