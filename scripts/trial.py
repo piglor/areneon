@@ -327,7 +327,7 @@ def second_generation(run_dir: Path) -> dict[str, Any]:
         "phase_seconds": {k: v // 1000 for k, v in metrics["phase_ms"].items()},
         # As planned: the metrics count only the games that were learned from.
         "games": sum(part["games"] for part in (plan, *plan["baseline_games"])),
-        "routed_games": native["routed_games"],
+        "routed_games": native["native"]["routed_games"],
     }
 
 

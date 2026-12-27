@@ -116,6 +116,8 @@ describe("a generation played with the native backend", () => {
     expect(run.summary.history).toEqual({ generation: 1, entities: [...TEAM].sort() });
     expect(run.summary.tensor_audit).toEqual({ mode: "off", checked: 0, mismatched: 0, ms: 0 });
     expect(run.summary.sheet_blocks).toBeNull();
+    // The record a run keeps in `native/`, for the readers written in Python. After a wanted change of its shape: this file alone with `vitest run -u`.
+    await expect(`${JSON.stringify(run.summary, null, 1)}\n`).toMatchFileSnapshot(root("fixtures/native-loop/native-summary.json"));
   }, 300_000);
 
   it("writes the same files whatever order the games end in, forfeits and skips among them", async () => {

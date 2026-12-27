@@ -1,0 +1,85 @@
+{
+ "committed_attempt": 1,
+ "attempts": [
+  {
+   "attempt": 1,
+   "classes": [],
+   "decision": {
+    "kind": "commit"
+   },
+   "canary_failed": false
+  }
+ ],
+ "events": [],
+ "history": {
+  "generation": 1,
+  "entities": [
+   "ability:blaze",
+   "ability:cursedbody",
+   "ability:overgrow",
+   "ability:static",
+   "ability:thickfat",
+   "ability:torrent",
+   "item:charcoal",
+   "item:focussash",
+   "item:leftovers",
+   "item:lightball",
+   "item:mysticwater",
+   "item:sitrusberry",
+   "move:airslash",
+   "move:bodyslam",
+   "move:curse",
+   "move:fakeout",
+   "move:flamethrower",
+   "move:gigadrain",
+   "move:heatwave",
+   "move:icebeam",
+   "move:icywind",
+   "move:protect",
+   "move:rest",
+   "move:shadowball",
+   "move:sleeppowder",
+   "move:sludgebomb",
+   "move:surf",
+   "move:thunderbolt",
+   "move:voltswitch",
+   "species:blastoise",
+   "species:charizard",
+   "species:gengar",
+   "species:pikachu",
+   "species:snorlax",
+   "species:venusaur"
+  ]
+ },
+ "tensor_audit": {
+  "mode": "off",
+  "checked": 0,
+  "mismatched": 0,
+  "ms": 0
+ },
+ "audit_floor": null,
+ "sheet_blocks": null,
+ "native": {
+  "native_games": 3,
+  "routed_games": 3,
+  "shadow_games": 3,
+  "divergences": 0,
+  "unadmitted_pair_games": 0,
+  "unadmitted_pair_sum": 0,
+  "shadow_unadmitted_games": 0
+ },
+ "routing": null,
+ "ledger_delta": null,
+ "shadow": [
+  {
+   "attempt": 1,
+   "battles": 3,
+   "steps": 32,
+   "reference_limit": 0,
+   "count_mismatches": 0,
+   "differences": []
+  }
+ ],
+ "probe_rows": [],
+ "rescore": null
+}
