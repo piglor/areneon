@@ -135,6 +135,7 @@ from areneon_ml.progress.eval_dataset import add_arguments as eval_dataset_argum
 from areneon_ml.progress.eval_dataset import from_values as eval_dataset_from
 from areneon_ml.progress.looks import Look, LookError, append_look, looks_path
 from areneon_ml.progress.modes import ModeError, parse_modes
+from areneon_ml.progress.public_test import SIDES, PublicTestRequest, run_public_test
 from areneon_ml.progress.records import ProgressRecordError
 from areneon_ml.progress.run import (
     DAMAGE_AWARE_VERSIONS,
@@ -227,6 +228,30 @@ def _add_private_test_parser(
     private.add_argument("--opponent-generation", type=int)
     private.add_argument("--node", default="node", help="the node executable")
     private.add_argument("--worker-python", default=sys.executable, help="CPU torch worker python")
+
+
+def _add_public_test(commands: Any) -> None:
+    """The ``public-test`` command."""
+    test = commands.add_parser(
+        "public-test", help="measure a frozen pair on a snapshot of public tournament teams"
+    )
+    test.add_argument("--run-dir", type=Path, required=True)
+    test.add_argument("--generation", type=int, required=True)
+    test.add_argument("--engine-data", type=Path, required=True)
+    test.add_argument("--snapshot-hash", required=True)
+    test.add_argument("--snapshots-root", type=Path, default=REPO / ".tmp" / "public-teams")
+    test.add_argument("--side", choices=SIDES, default="all")
+    test.add_argument("--max-pairs", type=_positive, help="at most this many pairs of each part")
+    test.add_argument("--opponent-run-dir", type=Path, help="another frozen pair as opponent")
+    test.add_argument("--opponent-generation", type=int)
+    test.add_argument("--out", type=Path, required=True, help="the record goes there; not public")
+    test.add_argument("--node", default="node", help="the node executable")
+    test.add_argument("--worker-python", default=sys.executable, help="CPU torch worker python")
+
+
+def _public_test(args: argparse.Namespace) -> dict[str, object]:
+    named = {k: v for k, v in vars(args).items() if k != "command"}
+    return run_public_test(PublicTestRequest(**named, repo=REPO))
 
 
 def _add_run(commands: Any) -> None:
@@ -629,6 +654,7 @@ def _add_owner_and_scripted_parsers(commands: Any) -> None:
     eval_dataset_arguments(commands.choices["progress"])
     evaluation_key_option.add_argument(commands.choices["progress"])
     _add_private_test_parser(commands)
+    _add_public_test(commands)
     _add_scripted_parser(commands)
     _add_best_response_parser(commands)
 
@@ -1711,6 +1737,7 @@ _SIMPLE = {
     "progress": _progress,
     "scripted-h2h": _scripted,
     "best-response": _best_response,
+    "public-test": _public_test,
 }
 
 

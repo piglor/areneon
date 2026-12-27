@@ -88,3 +88,27 @@ the test would look better than it is. Stat Points are never taken from a held-o
 
 The split belongs to the snapshot. Test a network on the held-out teams of the snapshot it was trained with: another snapshot may hold out
 other teams.
+
+## Test a network on them
+
+```bash
+.venv/bin/python -m areneon_ml.loop public-test --run-dir RUN --generation 40 \
+  --opponent-run-dir OTHER_RUN --opponent-generation 40 \
+  --engine-data ENGINE_DATA.json --snapshot-hash HASH --out .tmp/public-tests
+```
+
+The network plays the two scripted opponents and, when `--opponent-run-dir` names one, another run's network. Every pair of teams is played from
+both seats, so both sides play the same teams. All games are on closed sheets. The pairs and the seeds follow from the snapshot: every network
+plays the same games, and a rerun gives the same record. `--max-pairs` plays fewer.
+
+`--side all` (the default) plays every team and `--side holdout` the held-out ones. Only a network of a run on generated teams alone can be tested.
+
+For each opponent and mode it prints a score (`score_ppm`: a win counts 1, a tie a half, 1000000 is all games won) with a 95% interval:
+
+- `all_teams`: every team. `published_only`: the teams whose spreads were all published. The two kinds never play each other.
+- `groups`: how many groups of alike teams took part. Alike teams give alike results, and the interval allows for it. With few groups or few
+  pairs it is still too narrow.
+- `not_covered_by_holdout`: see above. Give it beside a result on held-out teams.
+
+For runs with several seeds, test each seed's network against the other arm's network of the same seed. The spread between the seeds is not in the
+interval. The record in `--out` holds counts and group numbers, no team. Keep it local all the same.

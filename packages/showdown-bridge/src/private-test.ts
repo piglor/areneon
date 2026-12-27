@@ -66,6 +66,8 @@ export interface PrivateTestOptions {
   max_pairs?: number;
   /** Teams proven synthetic (a public dataset's); default none, so the games are classed private. */
   known_synthetic?: SyntheticTeamHashes;
+  /** Told of every finished pair: the two teams and the candidate's half-games in both games (0 to 4). Only for teams whose results may be told apart. */
+  on_pair?: (pair: { match_id: string; teams: readonly [string, string]; halves: number }) => void;
 }
 
 export interface PrivateTestResult {
@@ -181,6 +183,7 @@ export async function playPrivateTest(options: PrivateTestOptions): Promise<Priv
           if (opponent.budget_ms !== undefined && clock() - started > opponent.budget_ms) throw new ProgressError(`${match_id} passed its wall-clock budget: nothing is written`);
         }
         pairScores.push(halves);
+        options.on_pair?.({ match_id, teams: [first, second], halves });
       }
       wall_ms[match_id] = Math.round(clock() - started);
       const tally = tallyRows(rows, config.generation.max_turns);
