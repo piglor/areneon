@@ -18,6 +18,22 @@ from typing import Any
 #: 1% of the requests in parts per million, for display (the validity test is the exact one below).
 MAX_REFUSED_PPM = 10_000
 PPM = 1_000_000
+#: The fixed codes of a refused block (``SHEET_REFUSAL_CODES`` of ``packages/opponent-model``). A
+#: report shows them, so another text in their place is refused; the error does not repeat it.
+REFUSAL_CODES = frozenset(
+    {
+        "reader_flagged",
+        "team_size",
+        "species_not_in_prior",
+        "forme_not_in_prior",
+        "brought_exceeds_picked",
+        "disguise_assignments_exceeded",
+        "evidence_has_no_support",
+        "legality_redraws_exhausted",
+        "empty_distribution",
+        "disguise_unsettled",
+    }
+)
 
 
 class SheetCountsError(ValueError):
@@ -68,8 +84,8 @@ def read_sheet_counts(raw: object, what: str = "sheet") -> SheetCounts:
     for item in listed:
         if not isinstance(item, Mapping) or set(item) != {"code", "count"}:
             raise SheetCountsError(f"{what} refusals must hold code and count")
-        if not isinstance(item["code"], str) or not item["code"]:
-            raise SheetCountsError(f"{what} refusal code is not text")
+        if not isinstance(item["code"], str) or item["code"] not in REFUSAL_CODES:
+            raise SheetCountsError(f"{what} refusal code is not a known one")
         codes.append((item["code"], _count(item["count"], f"{what} refusal count")))
     if any(a[0] >= b[0] for a, b in itertools.pairwise(codes)):
         raise SheetCountsError(f"{what} refusals must be sorted by code and unique")

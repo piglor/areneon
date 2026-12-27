@@ -1,0 +1,384 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: generated teams and choices",
+  "id": "between-hits-cursed-body",
+  "what": "Something changes between two hits of Twin Beam, and the later hit meets it: start user side Disable from ability: Cursed Body.",
+  "seed": "sodium,00000000000000000000000000000523",
+  "max_turns": 1,
+  "teams": {
+    "p1": [
+      {
+        "name": "Farigiraf",
+        "species": "Farigiraf",
+        "item": "Focus Sash",
+        "ability": "Armor Tail",
+        "moves": [
+          "Twin Beam",
+          "Rain Dance",
+          "Power Swap"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 5,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Scovillain",
+        "species": "Scovillain",
+        "item": "",
+        "ability": "Moody",
+        "moves": [
+          "Sandstorm",
+          "Will-O-Wisp",
+          "Swagger"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Swallow"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Clear Body",
+        "moves": [
+          "Protect",
+          "Stealth Rock"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Toxic"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Light Screen"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Polteageist",
+        "species": "Polteageist",
+        "item": "Colbur Berry",
+        "ability": "Cursed Body",
+        "moves": [
+          "Calm Mind",
+          "Nasty Plot",
+          "Strength Sap"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Crabominable",
+        "species": "Crabominable",
+        "item": "",
+        "ability": "Hyper Cutter",
+        "moves": [
+          "Helping Hand",
+          "Sunny Day",
+          "Coaching"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Block"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Clear Body",
+        "moves": [
+          "Protect",
+          "Block"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Calm Mind"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Safeguard"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 1 1, move 2 1"
+    ],
+    "p2": [
+      "team 1234",
+      "move 1, move 3 -1"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Farigiraf|Twin Beam|p2a: Polteageist",
+    "|-damage|p2a: Polteageist|89/100 brn",
+    "|-start|p1a: Farigiraf|Disable|Twin Beam|[from] ability: Cursed Body|[of] p2a: Polteageist",
+    "|-damage|p2a: Polteageist|79/100 brn",
+    "|-hitcount|p2a: Polteageist|2"
+  ]
+}

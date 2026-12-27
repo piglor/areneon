@@ -49,7 +49,6 @@ from areneon_ml.progress.records import (
     DAMAGE_AWARE_LABEL,
     ORACLE_NOTICE,
     RANDOM_PREVIEW_POLICY,
-    SCHEMA_V2,
     SEARCH_EVIDENCE_NOTE,
     SEARCH_LABEL,
     SEARCH_PREFIX,
@@ -607,6 +606,25 @@ def _source(  # noqa: PLR0913
     )
 
 
+def _own_source(
+    run_dir: Path,
+    config: RunConfig,
+    generation: int,
+    *,
+    member: str | None = None,
+    allow_pruned: bool = False,
+) -> _Source:
+    """A generation of the evaluated run itself, which may be a run with real teams."""
+    return _source(
+        run_dir,
+        config,
+        generation,
+        allow_private=config.data_class == "private",
+        member=member,
+        allow_pruned=allow_pruned,
+    )
+
+
 def ladder_top(path: Path, facts: dict[str, Any], generation: int) -> str:
     """The member with the highest committed strength in the generation's ``ladder.json``.
 
@@ -830,7 +848,7 @@ def _previous_pair(
     """The frozen pair of generation ``generation - 1`` (verified), or None at generation 0."""
     if generation == 0 or config.population:
         return None  # a population run has no single previous pair (refused when asked for)
-    before = _source(run_dir, config, generation - 1, allow_pruned=allow_pruned)
+    before = _own_source(run_dir, config, generation - 1, allow_pruned=allow_pruned)
     return PreviousPair(
         before.preview,
         before.battle,
@@ -843,7 +861,7 @@ def _anchor_pair(
     run_dir: Path, config: RunConfig, generation: int, *, allow_pruned: bool = False
 ) -> AnchorPair:
     """The frozen pair of a committed generation (verified), as an opponent."""
-    found = _source(run_dir, config, generation, allow_pruned=allow_pruned)
+    found = _own_source(run_dir, config, generation, allow_pruned=allow_pruned)
     return AnchorPair(
         generation,
         found.preview,
@@ -880,6 +898,10 @@ def _versus_pair(
     synthetic, and the run keys, run directories and checkpoints must differ. The other run
     is only read (its lock is never taken).
     """
+    if config.data_class != "synthetic":
+        raise ProgressError(
+            "a run with real teams is not compared with another run: leave out --versus-run-dir"
+        )
     other_dir = spec.run_dir.resolve()
     if other_dir == run_dir.resolve():
         raise ProgressError("the other run is the evaluated run itself")
@@ -1141,8 +1163,8 @@ def _verify_output(  # noqa: PLR0913, PLR0917
         or record["version_manifest"] != source.version_manifest
     ):
         raise ProgressError("progress.json is not the record asked for")
-    if record["schema_version"] != SCHEMA_V2:
-        raise ProgressError("a new evaluation is a schema version 2 record")
+    if not is_v2(record):
+        raise ProgressError("a new evaluation is a schema version 2 or 3 record")
     _check_team_sheets(record, team_sheets_open, legacy=False)
     closed = closed_view(record)  # the checks below were written for the closed matches
     _check_previous(closed, previous, legacy=False)
@@ -1164,7 +1186,7 @@ def _verify_output(  # noqa: PLR0913, PLR0917
         for game in range(min(record_games, match["games"])):
             name = f"{match['match_id']}-{game}.json"
             expected.add(name)
-            stored = read_game_record(layout.read_json(work / GAMES / name))
+            stored = read_game_record(layout.read_json(work / GAMES / name), config.data_class)
             if (
                 stored["run_id"] != record["run_id"]
                 or stored["generation"] != source.generation
@@ -1268,7 +1290,7 @@ def _check_ablation(  # noqa: PLR0913
     for match in found:
         preview = match["candidate_preview"]
         if preview["kind"] == "generation":
-            theirs = _source(
+            theirs = _own_source(
                 run_dir, config, preview["generation"], allow_pruned=allow_pruned
             ).preview
             if preview["checkpoint"] != theirs:
@@ -1290,7 +1312,7 @@ def summary_of(record: dict[str, Any]) -> list[dict[str, Any]]:
     or the previous generation also carries ``diff_*``, the pair score minus 1/2.
     """
     out = []
-    pairs_version = record["schema_version"] == SCHEMA_V2
+    pairs_version = is_v2(record)
     for match in record["matches"]:
         if pairs_version:
             stats = _pair_stats(record, match)
@@ -1452,7 +1474,7 @@ def verify_progress_dir(  # noqa: PLR0913, PLR0917
     """
     manifest = layout.verify_generation(target, generation)
     record = read_progress_record(layout.read_json(target / PROGRESS), config)
-    source = _source(
+    source = _own_source(
         run_dir,
         config,
         generation,
@@ -1489,7 +1511,7 @@ def verify_progress_dir(  # noqa: PLR0913, PLR0917
         for name in sorted(
             p.name for p in (target / GAMES).glob("*.json") if own.fullmatch(p.name)
         ):
-            stored = read_game_record(layout.read_json(target / GAMES / name))
+            stored = read_game_record(layout.read_json(target / GAMES / name), config.data_class)
             if (
                 stored["match_id"] != match["match_id"]
                 or name != f"{match['match_id']}-{stored['game']}.json"
@@ -1804,7 +1826,7 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                 allow_pruned=allow_pruned,
                 only_match=only_match,
             )
-        source = _source(run_dir, config, generation, member=member)
+        source = _own_source(run_dir, config, generation, member=member)
         previous = (
             _previous_pair(run_dir, config, generation, allow_pruned=allow_pruned)
             if previous_matches
@@ -1982,7 +2004,7 @@ def _skipped(  # noqa: PLR0913, PLR0917
         )
     if pair is not None and any(m["opponent"]["kind"] == "run" for m in record["matches"]):
         held = versus_relation(
-            run_dir, _source(run_dir, config, generation), pair, allow_pruned=allow_pruned
+            run_dir, _own_source(run_dir, config, generation), pair, allow_pruned=allow_pruned
         )
     if (search_mode is not None) != _is_search(record) or (
         search_mode is not None and {m["mode"] for m in record["matches"]} != {search_mode}
@@ -2064,7 +2086,7 @@ def _ablation_spec(
     run_dir: Path, config: RunConfig, source: _Source, *, allow_pruned: bool = False
 ) -> AblationSpec:
     """Generation 0's Preview (verified) with this generation's Battle, and the random Preview."""
-    first = _source(run_dir, config, 0, allow_pruned=allow_pruned)
+    first = _own_source(run_dir, config, 0, allow_pruned=allow_pruned)
     return AblationSpec(
         0,
         first.preview,

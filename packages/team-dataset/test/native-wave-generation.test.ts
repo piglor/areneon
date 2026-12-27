@@ -19,6 +19,7 @@ import { WaveCounters } from "../src/native-wave-counters.ts";
 import { type WaveEvent, type WaveHost, WaveHostError, WaveSkipCapError, waveBackend } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
 import { OfferedListError, RerouteError } from "../src/refused-games.ts";
+import { withForcedLists } from "./support/listed-record.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
@@ -94,8 +95,8 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replay
           played.record.decisions = played.record.choices.filter((c) => !seen.has(`${c.player}${c.request_seq}`) && seen.add(`${c.player}${c.request_seq}`)).map((c) => ({ player: c.player, request_seq: c.request_seq, rows: null, tensor_sha256: digests(c.player, c.request_seq, entry.game) }));
         }
         if (played.record === null) events.push({ kind: "forfeit", forfeit: played.forfeit as never });
-        else if (replayed) events.push({ kind: "record", record: played.record });
-        else events.push({ kind: "record", record: played.record, steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
+        else if (replayed) events.push({ kind: "record", record: withForcedLists(played.record) });
+        else events.push({ kind: "record", record: withForcedLists(played.record), steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
       }
       events.reverse();
       for (const [index, event] of events.entries()) {

@@ -362,6 +362,42 @@
    ]
   },
   {
+   "id": "poltergeist-names-nothing",
+   "says": "The second hit of a Poltergeist (Parental Bond) names no item when the target ate its berry after the first: it holds nothing, and what was known stays.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Kangaskhan|Kangaskhan-Mega, L50, F|100/100",
+      "|switch|p1b: Spiritomb|Spiritomb, L50, F|100/100",
+      "|switch|p2a: Dondozo|Dondozo, L50, M|100/100",
+      "|switch|p2b: Milotic|Milotic, L50, F|100/100",
+      "|move|p1b: Spiritomb|Poltergeist|p2a: Dondozo",
+      "|-activate|p2a: Dondozo|move: Poltergeist|Sitrus Berry",
+      "|-damage|p2a: Dondozo|46/100",
+      "|-enditem|p2a: Dondozo|Sitrus Berry|[eat]",
+      "|-heal|p2a: Dondozo|71/100|[from] item: Sitrus Berry",
+      "|-activate|p2a: Dondozo|move: Poltergeist|",
+      "|-damage|p2a: Dondozo|66/100",
+      "|-hitcount|p2a: Dondozo|2"
+     ],
+     "foes": [
+      {
+       "name": "Dondozo",
+       "position": "a",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "sitrusberry"
+      },
+      {
+       "name": "Milotic",
+       "position": "b"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "bug-bite-eats-ours",
    "says": "A foe that eats our berry gets its effect, not the berry.",
    "player": "p1",

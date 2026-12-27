@@ -38,7 +38,7 @@ import { type PolicyClient } from "./policy-worker.ts";
 import { type ActorFeatures, policyGame, type PolicySeat } from "./policy-actor.ts";
 import { type ExtraPlay, matchSuffix } from "./progress-modes.ts";
 import { PROGRESS_PAIRING, PROGRESS_SEED_DERIVATION, progressGameStreams, progressPairs } from "./progress-seed.ts";
-import { OPEN_PREFIX, ORACLE_NOTICE, ORACLE_PREFIX, type BaselineCounts, omniscientLogHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressGameRecord } from "./progress-records.ts";
+import { OPEN_PREFIX, ORACLE_NOTICE, ORACLE_PREFIX, type BaselineCounts, omniscientLogHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressEvaluationRecordV3, readProgressGameRecord, readProgressGameRecordV2, type PairedEvaluationRecord, type StoredGameRecord } from "./progress-records.ts";
 import { randomLegalActor } from "./random-legal.ts";
 import type { Actor, Player } from "./runner.ts";
 import { searchPolicy, type SearchActor, type SearchSetup } from "./search-actor.ts";
@@ -285,10 +285,14 @@ export interface ProgressOptions {
   league_seeds: ReadonlySet<string>;
 }
 
+/** The class of what a run makes: `private` as a whole once it trains on teams that are not generated. */
+const runDataClass = (config: Pick<TrainingRunConfig, "private_pool" | "public_teams">): "synthetic" | "private" =>
+  config.private_pool === undefined && config.public_teams === undefined ? "synthetic" : "private";
+
 export interface ProgressResult {
-  record: ProgressEvaluationRecordV2;
+  record: PairedEvaluationRecord;
   /** The stored games, by file name (`<match_id>-<k>.json`). */
-  game_records: Map<string, ProgressGameRecord>;
+  game_records: Map<string, StoredGameRecord>;
   /** Wall-clock milliseconds per match: a measurement for the operator, never stored in a record. */
   wall_ms: Record<string, number>;
   /** Wall-clock milliseconds per game of each match (mean and slowest): a measurement for the operator, never stored. */
@@ -355,6 +359,8 @@ export function damageAwareBaseline(args: { engine: Engine; setup: DamageAwareSe
 
 /** What a stored game is built from. */
 export interface GameFacts {
+  /** The class of the evaluated run; absent: synthetic. */
+  data_class?: StoredGameRecord["data_class"];
   run_id: string;
   /** The evaluation key that keyed the game's seed in place of `run_id` (#1177); absent: `run_id` did. */
   evaluation_key?: string;
@@ -378,7 +384,7 @@ export interface GameFacts {
 }
 
 /** Build the ProgressGameRecord of a played or forfeited game, and read it back so a bad one cannot leave. */
-export function buildProgressGameRecord(facts: GameFacts): ProgressGameRecord {
+export function buildProgressGameRecord(facts: GameFacts): StoredGameRecord {
   const { played } = facts;
   const { record, outcome } = played;
   if (record === null || outcome.kind === "incident") throw new ProgressError("an incident game cannot be stored");
@@ -402,9 +408,10 @@ export function buildProgressGameRecord(facts: GameFacts): ProgressGameRecord {
       : { kind: "played", winner: ({ p1: "p1", p2: "p2", null: "tie" } as const)[String(outcome.winner) as "p1" | "p2" | "null"], turns: outcome.turns };
   const lines = [...record.omniscient_log];
   const team = (seat: Player) => ({ team: facts.teams[seat] as unknown as ProgressGameRecord["teams"]["p1"]["team"], team_hash: record.team_hashes[seat] });
-  return readProgressGameRecord({
-    schema_version: 1,
-    data_class: "synthetic",
+  const hidden = facts.data_class === "private";
+  return (hidden ? readProgressGameRecordV2 : readProgressGameRecord)({
+    schema_version: hidden ? 2 : 1,
+    data_class: hidden ? "private" : "synthetic",
     run_id: facts.run_id,
     ...(facts.evaluation_key === undefined ? {} : { evaluation_key: facts.evaluation_key }),
     generation: facts.generation,
@@ -524,7 +531,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   const matches: ProgressEvaluationRecordV2["matches"] = [];
   const rows: Row[] = [];
   const rowsByMatch = new Map<string, Row[]>();
-  const stored = new Map<string, ProgressGameRecord>();
+  const stored = new Map<string, StoredGameRecord>();
   const wall_ms: Record<string, number> = {};
   const game_ms: Record<string, { mean: number; max: number }> = {};
   const clock = options.damage_aware?.clock ?? (() => performance.now());
@@ -793,6 +800,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
         if (game < recorded) {
           const policies = { [candidate]: policy_id, [rival(candidate)]: opponent_policy } as Record<Player, string>;
           const stored_game = buildProgressGameRecord({
+            data_class: runDataClass(config),
             run_id: config.seeds.run_key,
             ...(evaluationKey === undefined ? {} : { evaluation_key: evaluationKey }),
             generation,
@@ -824,9 +832,10 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   // Matches and their rows go in match_id order, which the reader requires (`actor-rule`, `anchor-g*`, `previous`, `random-legal`).
   matches.sort((a, b) => (a.match_id < b.match_id ? -1 : 1));
   for (const match of matches) rows.push(...(rowsByMatch.get(match.match_id) as Row[]));
-  const record = readProgressEvaluationRecordV2({
-    schema_version: 2,
-    data_class: "synthetic",
+  const hidden = runDataClass(config) === "private";
+  const record = (hidden ? readProgressEvaluationRecordV3 : readProgressEvaluationRecordV2)({
+    schema_version: hidden ? 3 : 2,
+    data_class: runDataClass(config),
     run_id: config.seeds.run_key,
     run_config_hash: await runConfigHash(config),
     generation,

@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { createReplayService, type ReplaySpec, type ReplayTask, type WaveEvent, type WaveBackendOptions, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
 import { ReplayPool, ReplayPoolError } from "../src/native-wave-pool.ts";
+import { withForcedLists } from "./support/listed-record.ts";
 
 const engine = loadEngine();
 const config = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url), "utf8"))) as object);
@@ -56,7 +57,7 @@ const small = (n: number): ReplayTask => ({ battle_id: `game-${n}` }) as ReplayT
 const backendOf = async (replays: ReplayPool | undefined, change: (record: NativeGameRecord) => NativeGameRecord = (record) => record) => {
   const host: WaveHost = {
     async *play(): AsyncGenerator<WaveEvent> {
-      for (const record of records) yield { kind: "record", record: change(record) } as WaveEvent;
+      for (const record of records) yield { kind: "record", record: change(withForcedLists(record)) } as WaveEvent;
       yield { kind: "done", games: GAMES };
     },
     close: () => Promise.resolve(),

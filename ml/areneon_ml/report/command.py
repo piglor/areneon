@@ -17,7 +17,9 @@ from typing import Any
 
 from areneon_contracts.contracts import sha256_hex
 
+from areneon_ml.inspector.model import read_run_dir_config
 from areneon_ml.loop import layout
+from areneon_ml.private.private_run import guarded_report
 from areneon_ml.progress.looks import Look, append_look, looks_path
 from areneon_ml.report.model import ReportError, read_report_model
 from areneon_ml.report.render import Links, build_report
@@ -89,6 +91,27 @@ def report_run(  # noqa: PLR0913
     target = (out if out is not None else default_out(run_dir)).resolve()
     if target.is_dir() or (out is not None and out.suffix != ".html"):
         target = target / "index.html"
+    config = read_run_dir_config(run_dir, allow_population=True)
+    if config.data_class != "synthetic" and (inspect_dir or situational) is not None:
+        raise ReportError("a run with real teams has no replay pages and no situational summary")
+
+    def write() -> dict[str, Any]:
+        return _write_report(
+            run_dir, progress_dir, target, inspect_dir, situational, allow_pruned=allow_pruned
+        )
+
+    return guarded_report(config, run_dir, target.parent, write)
+
+
+def _write_report(  # noqa: PLR0913
+    run_dir: Path,
+    progress_dir: Path | None,
+    target: Path,
+    inspect_dir: Path | None,
+    situational: Path | None,
+    *,
+    allow_pruned: bool,
+) -> dict[str, Any]:
     if run_dir in target.parents or (
         progress_dir is not None and progress_dir.resolve() in target.parents
     ):
@@ -138,7 +161,7 @@ def report_run(  # noqa: PLR0913
             stream.write(page)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(name, 0o644)
+        os.chmod(name, 0o644 if model.data_class == "synthetic" else 0o600)
         os.replace(name, target)
     except BaseException:
         Path(name).unlink(missing_ok=True)

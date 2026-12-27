@@ -132,6 +132,22 @@ reads real teams.
 
 The project owner's own teams can be added to such a run ([Your own teams](own-teams.md)).
 
+### Follow such a run
+
+`progress` and `report` work as for any run and measure the networks on the same generated teams. What they write is private too. It
+must lie in a directory of its own that only you can read (`chmod 700`), below one called `private-data`, and outside the run's own directory:
+
+```bash
+.venv/bin/python -m areneon_ml.loop progress --run-dir RUN --generation 40 --engine-data ENGINE_DATA.json \
+  --progress-dir private-data/reports/RUN.progress
+.venv/bin/python -m areneon_ml.loop report --run-dir RUN --progress-dir private-data/reports/RUN.progress \
+  --out private-data/reports/RUN.html
+```
+
+The page holds numbers and no real team. Keep it on the machine and on your own computer, and do not publish it. Such a run has no replay
+pages (`inspect`, `replay`), no situational summary (`--situational`) and no comparison with another run (`--versus-run-dir`). For how it plays
+real teams, test it on the held-out ones (below).
+
 ### Play it on another machine
 
 A snapshot holds the held-out teams too. Another computer of yours that only trains does not need them. Write the training teams into one file, on the computer
