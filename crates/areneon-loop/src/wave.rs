@@ -1255,6 +1255,7 @@ impl<E: Engine> Half<E> {
                 .expect("a row is parked");
             priors.record(
                 key,
+                row.role,
                 game.entry.index,
                 row.seat,
                 request.request_seq,

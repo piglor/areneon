@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { type AuditSheet, decisionObservations, episodeSheets, episodeWaiting, type SheetSetup, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, PolicyReplyError, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, readSpool, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
+import { type AuditSheet, decisionObservations, episodeSheets, episodeWaiting, type SheetSetup, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, PolicyReplyError, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, readSpool, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type WrittenDecision, type Engine } from "@areneon/showdown-bridge";
 import { type AuditQuery, auditQuery } from "./native-audit-port.ts";
 import { priorsKey } from "./native-rescore-priors.ts";
 
@@ -25,6 +25,8 @@ export interface RescoreSeen {
   attempt: number;
   decisions: number;
   sampled: number;
+  /** By inference graph (`battle:1024`): the policy decisions it answered and how many of them are in the sample. */
+  graphs: Record<string, { decisions: number; sampled: number }>;
   differing: number;
   max_prior_diff_ppm: number;
   bound_ppm: number;
@@ -49,6 +51,21 @@ export interface DecisionRef {
   player: "p1" | "p2";
   policy_id: string;
   request_seq: number;
+  /** The inference graph that answered it (`graphOf`). */
+  graph: string;
+}
+
+/** The candidate widths of the inference service's graphs: a decision is answered by the narrowest that holds its candidates. The wave host and the service have the same (`fixtures/native-loop/graph-widths.json` holds all three to it). */
+export const GRAPH_WIDTHS: readonly number[] = [16, 32, 64, 128, 384, 1024];
+
+/** The least decisions of each used graph that are scored again (all of them when it answered fewer). */
+export const GRAPH_SAMPLE = 32;
+
+/** The graph that answers a decision of `candidates` candidates, as `kind:width`. */
+export function graphOf({ kind, candidates }: NonNullable<WrittenDecision["graph"]>): string {
+  const width = GRAPH_WIDTHS.find((w) => candidates <= w);
+  if (width === undefined) throw new NativeRescoreError("a decision has more candidates than the widest inference graph holds");
+  return `${kind}:${width}`;
 }
 
 /** The domain of the sample's key. */
@@ -60,11 +77,22 @@ export function rescoreKey(ref: Pick<DecisionRef, "seed" | "game" | "player" | "
   return createHash("sha256").update(jcs(label as unknown as Json)).digest().readBigUInt64BE(0);
 }
 
-/** The decisions the re-score takes: `sampleTarget` of them, the smallest keys (ties by position), in key order. A pure function of the decision list. */
-export function rescoreSample<T extends Pick<DecisionRef, "seed" | "game" | "player" | "request_seq">>(refs: readonly T[]): T[] {
+/**
+ * The decisions the re-score takes, in key order: the `sampleTarget` smallest keys (ties by position) and, on top of them, those still missing from the
+ * `GRAPH_SAMPLE` smallest keys of each graph, so that a rarely used graph is looked at in every generation. A pure function of the decision list.
+ */
+export function rescoreSample<T extends Pick<DecisionRef, "seed" | "game" | "player" | "request_seq" | "graph">>(refs: readonly T[]): T[] {
   const keyed = refs.map((ref, position) => ({ ref, position, key: rescoreKey(ref) }));
   keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.position - b.position));
-  return keyed.slice(0, sampleTarget(refs.length)).map((k) => k.ref);
+  const target = sampleTarget(refs.length);
+  const perGraph = new Map<string, number>();
+  return keyed
+    .filter(({ ref }, rank) => {
+      const before = perGraph.get(ref.graph) ?? 0;
+      perGraph.set(ref.graph, before + 1);
+      return rank < target || before < GRAPH_SAMPLE;
+    })
+    .map((k) => k.ref);
 }
 
 /** The reviewed bound of the re-score. */
@@ -133,10 +161,37 @@ async function verifiedFile(input: RescoreInput, hash: string, seen: Map<string,
   return found;
 }
 
+/** The observations of a verified Episode, and the candidates of each as its seat saw them (without the slots its waiting switches take). */
+async function candidatesOf(checked: Verified): Promise<{ observations: Awaited<ReturnType<typeof decisionObservations>>; candidates: AuditQuery["candidates"][] }> {
+  // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
+  const observations = checked.observations ?? (await decisionObservations(checked.episode));
+  const waiting = episodeWaiting(checked.episode);
+  const candidates = observations.map((observation) => {
+    const waiting_switches = waiting.get(observation.identity.request_seq);
+    return auditQuery(observation, waiting_switches === undefined ? {} : { waiting_switches }).candidates;
+  });
+  return { observations: [...observations], candidates };
+}
+
+type SpooledExample = { observation: Awaited<ReturnType<typeof decisionObservations>>[number]; choice: string; candidates: AuditQuery["candidates"]; opponent_sheet?: AuditSheet };
+
+/** The examples the writers spooled of an Episode; none without a spool file, or when its own file was verified here already. */
+function spooledOf(input: RescoreInput, hash: string, seen: Map<string, Verified>): SpooledExample[] | undefined {
+  const spooled = input.spool === undefined || seen.has(hash) ? undefined : readSpool(join(input.spool, `${hash}.jsonl`), hash);
+  return spooled?.map((line) => JSON.parse(line) as SpooledExample);
+}
+
+/** What `WrittenDecision.graph` says of a trained seat's decisions, counted from its spooled examples or its Episode, by request number. */
+async function graphsOf(input: RescoreInput, hash: string, seen: Map<string, Verified>): Promise<Map<number, NonNullable<WrittenDecision["graph"]>>> {
+  const examples = spooledOf(input, hash, seen);
+  const { observations, candidates } = examples === undefined ? await candidatesOf(await verifiedFile(input, hash, seen)) : { observations: examples.map((e) => e.observation), candidates: examples.map((e) => e.candidates) };
+  return new Map(observations.map(({ identity, kind }, at) => [identity.request_seq, { kind, candidates: (candidates[at] as AuditQuery["candidates"]).length }]));
+}
+
 /**
  * The decisions of the attempt's written Episodes that `policy_id` made and the engine did not refuse (a refused pick is drawn again, so it has
- * no single draw). They are listed from what the writer held of each seat when it wrote it (`seats`), so choosing the sample reads no file. A result
- * without `seats` (built by hand) is read and verified here, once: `seen` keeps what was verified for `decisionsOf`.
+ * no single draw). They are listed from what the writer held of each seat when it wrote it (`seats`), so choosing the sample reads no file. A seat
+ * that is not trained says no candidate counts, so they are counted from its spooled examples or its Episode; a result without `seats` (built by hand) is read and verified here, once: `seen` keeps what was verified for `decisionsOf`.
  */
 async function decisionRefs(input: RescoreInput, seen: Map<string, Verified>): Promise<DecisionRef[]> {
   const refs: DecisionRef[] = [];
@@ -147,9 +202,13 @@ async function decisionRefs(input: RescoreInput, seen: Map<string, Verified>): P
       if (stored.behaviour_policy_id !== input.policy_id) continue;
       const seat = game.seats?.find((s) => s.hash === stored.hash);
       const episode = seat ?? (await verifiedFile(input, stored.hash, seen)).episode;
-      const decisions = seat === undefined ? (episode as Verified["episode"]).decisions.map((d) => ({ request_seq: d.identity.request_seq, refused: d.refused, source_policy_id: d.source_policy_id })) : seat.decisions;
-      for (const decision of decisions) {
-        if (decision.refused === undefined && decision.source_policy_id === input.policy_id) refs.push({ hash: stored.hash, game: game.plan_index, seed, player: episode.player, policy_id: input.policy_id, request_seq: decision.request_seq });
+      const decisions = seat === undefined ? (episode as Verified["episode"]).decisions.map((d): WrittenDecision => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) : seat.decisions;
+      const mine = decisions.filter((d) => d.refused === undefined && d.source_policy_id === input.policy_id);
+      const counted = mine.some((d) => d.graph === undefined) ? await graphsOf(input, stored.hash, seen) : undefined;
+      for (const { request_seq, graph } of mine) {
+        // The seat was written from this Episode: its request is among the Episode's decisions.
+        const answered = graph ?? (counted?.get(request_seq) as NonNullable<WrittenDecision["graph"]>);
+        refs.push({ hash: stored.hash, game: game.plan_index, seed, player: episode.player, policy_id: input.policy_id, request_seq, graph: graphOf(answered) });
       }
     }
   }
@@ -168,19 +227,12 @@ export interface ScoredDecision {
  * spooled when they verified its persisted bytes. An Episode with no spool file (a result built by hand) is read from its file and verified here.
  */
 async function decisionsOf(input: RescoreInput, hash: string, seen: Map<string, Verified>): Promise<{ seqs: number[]; observations: Awaited<ReturnType<typeof decisionObservations>>; choices: string[]; candidates: AuditQuery["candidates"][]; sheets?: readonly (AuditSheet | undefined)[] }> {
-  const spooled = input.spool === undefined || seen.has(hash) ? undefined : readSpool(join(input.spool, `${hash}.jsonl`), hash);
-  if (spooled !== undefined) {
-    const examples = spooled.map((line) => JSON.parse(line) as { observation: Awaited<ReturnType<typeof decisionObservations>>[number]; choice: string; candidates: AuditQuery["candidates"]; opponent_sheet?: AuditSheet });
+  const examples = spooledOf(input, hash, seen);
+  if (examples !== undefined) {
     return { seqs: examples.map((e) => e.observation.identity.request_seq), observations: examples.map((e) => e.observation), choices: examples.map((e) => e.choice), candidates: examples.map((e) => e.candidates), sheets: examples.map((e) => e.opponent_sheet) };
   }
-  // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
   const checked = await verifiedFile(input, hash, seen);
-  const observations = checked.observations ?? (await decisionObservations(checked.episode));
-  const waiting = episodeWaiting(checked.episode);
-  const candidates = observations.map((observation) => {
-    const waiting_switches = waiting.get(observation.identity.request_seq);
-    return auditQuery(observation, waiting_switches === undefined ? {} : { waiting_switches }).candidates;
-  });
+  const { observations, candidates } = await candidatesOf(checked);
   return { seqs: checked.episode.decisions.map((d) => d.identity.request_seq), observations, choices: checked.episode.decisions.map((d) => d.choice), candidates, ...(input.sheet === undefined ? {} : { sheets: episodeSheets(checked.episode, hash, input.sheet.setup, input.sheet.formats, observations).blocks }) };
 }
 
@@ -237,6 +289,11 @@ export function temperedPpm(prior_ppm: readonly number[], temperature_ppm: numbe
   return p.map((x) => Math.round((x / total) * 1_000_000));
 }
 
+function countGraphs(refs: readonly DecisionRef[], sample: readonly DecisionRef[]): RescoreSeen["graphs"] {
+  const of = (list: readonly DecisionRef[], graph: string): number => list.filter((ref) => ref.graph === graph).length;
+  return Object.fromEntries([...new Set(refs.map((ref) => ref.graph))].sort().map((graph) => [graph, { decisions: of(refs, graph), sampled: of(sample, graph) }]));
+}
+
 interface PartScore {
   scored: number;
   differing: number;
@@ -283,7 +340,7 @@ export async function rescoreAttempt(input: RescoreInput): Promise<RescoreSeen> 
   const verified = new Map<string, Verified>();
   const refs = await decisionRefs(input, verified);
   const sample = rescoreSample(refs);
-  const seen = (differing: number, largest: number): RescoreSeen => ({ attempt: input.attempt, decisions: refs.length, sampled: sample.length, differing, max_prior_diff_ppm: largest, bound_ppm: input.bound_ppm, ms: Math.round(clock() - t0) });
+  const seen = (differing: number, largest: number): RescoreSeen => ({ attempt: input.attempt, decisions: refs.length, sampled: sample.length, graphs: countGraphs(refs, sample), differing, max_prior_diff_ppm: largest, bound_ppm: input.bound_ppm, ms: Math.round(clock() - t0) });
   if (sample.length === 0) return seen(0, 0);
   const queries = await queriesOf(input, sample, verified);
   const played = input.played(queries);

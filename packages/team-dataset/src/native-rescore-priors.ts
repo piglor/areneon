@@ -2,13 +2,13 @@
 // answered with (what the sampler drew from, before any truncation), as integer ppm per candidate in canonical order. They are the policy's own
 // outputs, kept beside the attempt for its re-score and nowhere else: no record, hash or identity reads them.
 //
-// The format is closed and versioned (`native-priors/1`): a directory `rescore-priors/<attempt>/` of `*.jsonl` files (one per host process), each
-// whose first line is `{"format":"native-priors/1"}` and each following line one decision `{"game","player","prior_ppm","request_seq"}` (keys sorted).
+// The format is closed and versioned (`native-priors/2`): a directory `rescore-priors/<attempt>/` of `*.jsonl` files (one per host process), each
+// whose first line is `{"format":"native-priors/2"}` and each following line one decision `{"game","player","prior_ppm","request_seq"}` (keys sorted).
 // A decision in two files, an unknown field, format or shape is refused (fail closed).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const PRIORS_FORMAT = "native-priors/1";
+export const PRIORS_FORMAT = "native-priors/2";
 
 export class NativePriorsError extends Error {
   override name = "NativePriorsError";
@@ -55,12 +55,12 @@ export function readPriors(dir: string): Map<string, number[]> {
         throw new NativePriorsError("a played-priors line is not JSON");
       }
     });
-    if (header === undefined || Object.keys(header).join() !== "format" || header.format !== PRIORS_FORMAT) throw new NativePriorsError("a played-priors file does not start with the native-priors/1 header");
+    if (header === undefined || Object.keys(header).join() !== "format" || header.format !== PRIORS_FORMAT) throw new NativePriorsError("a played-priors file does not start with the native-priors/2 header");
     for (const line of rest) {
       const player = line.player;
       const prior = line.prior_ppm;
       if (Object.keys(line).sort().join() !== "game,player,prior_ppm,request_seq" || !count(line.game) || !count(line.request_seq) || (player !== "p1" && player !== "p2") || !Array.isArray(prior) || prior.length === 0 || !prior.every(count)) {
-        throw new NativePriorsError("a played-priors line is not a closed native-priors/1 decision");
+        throw new NativePriorsError("a played-priors line is not a closed native-priors/2 decision");
       }
       const key = priorsKey(line.game, player, line.request_seq);
       if (found.has(key)) throw new NativePriorsError("a decision has played priors twice");
