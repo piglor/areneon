@@ -308,13 +308,28 @@ function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoo
   return { record, progress: () => last };
 }
 
+/** Throwaway: a move that works only first or against an attack, a guard as fast as the move, and the recipes that v3 has not. */
+export function isNewSetUp(engine: Engine, list: ReturnType<typeof loadTargetedList>, combination: ReturnType<typeof targetedSpec>["combination"]): boolean {
+  const recipes = (v: number) => (JSON.parse(readFileSync(new URL(`../../../config/differential/equal-handler-recipes.v${v}.json`, import.meta.url), "utf8")) as { recipes: { event: string; a: string; b: string }[] }).recipes;
+  const { equal, source } = combination as unknown as { equal?: { event: string; a: string; b: string }; source?: { move: string; by: string; shield?: string } };
+  if (equal !== undefined) {
+    const old = new Set(recipes(3).map((r) => JSON.stringify(r)));
+    return recipes(4).some((r) => !old.has(JSON.stringify(r)) && r.event === equal.event && r.a === equal.a && r.b === equal.b);
+  }
+  if (source === undefined || source.by === "given") return false;
+  const { first_moves, answering_moves } = list.changed_sources;
+  return first_moves.includes(source.move) || source.move in answering_moves;
+}
+
 /** The targeted battles of a campaign: their corpus, what they are drawn from, and the recorder of one. */
 function targetedOf(engine: Engine, fresh: CampaignSource, pool: GenerationTeamPool, maxTurns: number, limit: number | undefined) {
   const list = loadTargetedList(engine);
   const whole = targetedPool(engine, list, pool);
-  const drawn = limit === undefined ? whole : { ...whole, possible: whole.possible.slice(0, limit) };
+  // Throwaway: only the combinations whose set-up is new.
+  const possible = whole.possible.filter((p) => isNewSetUp(engine, list, p.combination));
+  const drawn = { ...whole, possible: limit === undefined ? possible : possible.slice(0, limit) };
   const seed = campaignSeed({ backend_commit: fresh.fork_commit });
-  const source: CampaignSource = { ...fresh, targeted: { format: TARGETED_FORMAT, list_sha256: targetedListHash(list) } };
+  const source: CampaignSource = { ...fresh, targeted: { format: `${TARGETED_FORMAT}/new-set-ups`, list_sha256: targetedListHash(list) } };
   let last: { turn?: number; request_seq?: number } = {};
   const record: ShardPorts["record"] = async (index) => {
     last = {};

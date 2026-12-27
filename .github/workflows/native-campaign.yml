@@ -430,18 +430,20 @@ jobs:
           set -euo pipefail
           node --input-type=module -e '
             import { readFileSync, readdirSync } from "node:fs";
-            let lines = 0, bad = 0;
+            let lines = 0, bad = 0, compared = 0;
             for (const f of ["shards", "targeted"].flatMap((d) => readdirSync(d).map((name) => `${d}/${name}`))) {
               for (const l of readFileSync(f, "utf8").split("\n")) {
                 if (l === "") continue;
                 lines++;
                 const b = JSON.parse(l);
                 if ("unplayable" in b) { bad++; console.log(`UNPLAYABLE index ${b.index} ${JSON.stringify(b.unplayable)}`); continue; }
+                compared += b.steps > 0 ? 1 : 0;
                 if (b.difference !== null) { bad++; console.log(`DIFFERENCE battle ${b.battle_id} seed ${b.seed} ${JSON.stringify(b.difference)}`); }
               }
             }
             console.log(`${lines} battles, ${bad} with a difference or unplayable`);
-            if (bad > 0) process.exit(1);
+            console.log(`${compared} battles with compared steps`);
+            if (bad > 0 || compared === 0) process.exit(1);
           '
       - name: no known error leaves a difference of the class sweep unexplained
         if: ${{ inputs.campaign == 'classes' || inputs.campaign == 'probe' }}
