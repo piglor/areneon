@@ -1,5 +1,6 @@
 // A closed-format game's sheet counts split by the class of the opponent's team. Its own file, not part of `sheet-counts.ts`: the
 // differential self-report's source hash follows the probe's imports, and this is a run statistic the probe never reaches.
+import { privateCount } from "./private-component.ts";
 import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
 
 /**
@@ -18,6 +19,6 @@ export function sheetCountsByOpponent(seats: readonly { readonly opponent_privat
   return { ...(priv.length === 0 ? {} : { private: sumSheetCounts(priv) }), ...(synth.length === 0 ? {} : { synthetic: sumSheetCounts(synth) }) };
 }
 
-/** Whether the pool team at `index` is a private one: the private component is the tail of the pool (`withPrivatePool`). */
-export const teamIsPrivate = (shape: { readonly size: number; readonly private?: { readonly count: number; readonly share_permille?: number } }, index: number): boolean =>
-  shape.private !== undefined && index >= shape.size - shape.private.count;
+/** Whether the pool team at `index` is a private one: the private components are the tail of the pool (`joinPrivateComponent`). */
+export const teamIsPrivate = (shape: { readonly size: number; readonly private?: readonly { readonly count: number }[] }, index: number): boolean =>
+  index >= shape.size - privateCount(shape);

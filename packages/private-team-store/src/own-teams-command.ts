@@ -32,6 +32,8 @@ import { ImportPlanError } from "./import-error.ts";
 import { planImport } from "./import-plan.ts";
 import { ensurePrivateDirectory, writeLocalCopy } from "./local-copy.ts";
 import { checkOwnTeams, OWN_TEAM_RULES, reportLines } from "./own-team-check.ts";
+import { ensurePoolSalt, poolCommitment } from "./pool-commitment.ts";
+import { PrivatePoolRefusal } from "./private-pool.ts";
 import { SnapshotIoError } from "./snapshot-io-error.ts";
 import { INSPECT_ONLY, readPrivateSnapshot, type SnapshotRead } from "./snapshot-reader.ts";
 import { writePrivateSnapshot } from "./snapshot-writer.ts";
@@ -197,6 +199,7 @@ async function makeSnapshot(engine: Engine, files: readonly StagedFile[], privat
   ports.print(`Teams in it: ${active.length}. For training: ${training.length - near}. Kept back for testing: ${active.length - training.length}. Too much like a test team to train on: ${near}.`);
   if (!retireMissing && missing.length > 0) ports.print(`${missing.length} teams of the last snapshot have no file here any more; they stay in. To take them out, add --retire-missing.`);
   ports.print(`Snapshot hash: ${hash}`);
+  ports.print(`Pool commitment: ${poolCommitment(ensurePoolSalt(privateDir), records)}`);
 }
 
 async function run(argv: readonly string[], ports: OwnTeamsPorts): Promise<number> {
@@ -224,7 +227,7 @@ export async function runOwnTeams(argv: readonly string[], ports: OwnTeamsPorts)
     return await run(argv, ports);
   } catch (error) {
     // These carry fixed words only. Anything else could quote a team, so its text is dropped.
-    const known = [OwnTeamsError, OwnerSessionError, PrivateRootError, SnapshotIoError, ImportPlanError].some((type) => error instanceof type);
+    const known = [OwnTeamsError, OwnerSessionError, PrivateRootError, SnapshotIoError, ImportPlanError, PrivatePoolRefusal].some((type) => error instanceof type);
     ports.print(known ? (error as Error).message : "stopped: an unexpected fault; its text is withheld because it can quote a team");
     return error instanceof OwnTeamsError && error.code === "usage" ? 2 : 1;
   }

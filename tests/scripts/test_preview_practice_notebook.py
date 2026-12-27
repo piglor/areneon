@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NOTEBOOK = ROOT / "notebooks/preview-practice.ipynb"
 DOC = ROOT / "docs/colab-preview-practice.md"
 PLAN = ROOT / "docs/preview-practice-plan.md"
+SCHEDULE_PLAN = ROOT / "docs/preview-practice-schedule-plan.md"
 PIN = re.compile(r'COMMIT = "([0-9a-f]{40})"')
 MODULES = {"pp": "scripts/preview_practice.py", "pa": "scripts/preview_practice_analysis.py"}
 
@@ -54,6 +55,7 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
     assert re.fullmatch(r"[0-9a-f]{40}", values.pop("COMMIT"))
     assert values == {
         "REPO": "piglor/areneon",
+        "DESIGN": "preview-practice",
         "SMOKE_ONLY": False,
         "MAX_HOURS": 10.0,
         "UNITS_PER_HOUR": 5.0,
@@ -61,6 +63,10 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
         "DISCONNECT_AT_END": True,
     }
     assert values["MAX_HOURS"] * values["UNITS_PER_HOUR"] == pp.UNIT_LIMIT
+    assert f"config/experiments/{values['DESIGN']}.json" == pp.DESIGN
+    assert "config/experiments/{DESIGN}.json" in _code()[1]
+    # Another design in the same runtime has another results folder, and never goes on from this one's games.
+    assert 'HERE / "preview-practice" / results.folder.name / "lines.jsonl"' in _code()[1]
 
 
 def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> None:
@@ -313,7 +319,12 @@ def test_every_name_it_uses_exists_here_and_in_the_pinned_commit() -> None:
 
 
 def test_the_pages_are_usage_only_and_say_what_the_code_enforces() -> None:
-    for text in (NOTEBOOK.read_text(), DOC.read_text(), PLAN.read_text()):
+    for text in (
+        NOTEBOOK.read_text(),
+        DOC.read_text(),
+        PLAN.read_text(),
+        SCHEDULE_PLAN.read_text(),
+    ):
         assert not re.search(r"ADR-?\d|#\d{3,}|redmine|private-data/|ticket", text, re.IGNORECASE)
         assert "Synthetic data only" in text
     page = DOC.read_text()

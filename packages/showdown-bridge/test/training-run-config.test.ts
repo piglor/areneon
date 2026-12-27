@@ -323,3 +323,24 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     }
   });
 });
+
+// The private label is in no committed sample, so the rules of the owner's teams are tested here, and alike in tests/ml/learner/test_config.py.
+describe("the owner's teams in a run config", () => {
+  const sample = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>;
+  const owner = (change: object = {}) => ({ data_class: "private", snapshot_hash: "a".repeat(64), pool_commitment: "b".repeat(64), share_permille: 150, ...change });
+  const read = (change: object, name = "public-teams") => () => readTrainingRunConfig({ ...sample(name), lineage_id: "private-one", private_pool: owner(), ...change });
+
+  it("are taken beside the public ones, in a private- lineage only", () => {
+    expect(read({})().private_pool).toEqual(owner());
+    expect(read({ lineage_id: "one" })).toThrow("the lineage_id of such a run starts with private-");
+  });
+
+  it("are refused with another data class, above the whole of the seats, and where the other plans draw", () => {
+    expect(read({ private_pool: owner({ data_class: "synthetic" }) })).toThrow();
+    expect(read({ private_pool: owner({ share_permille: 700 }) })).not.toThrow();
+    expect(read({ private_pool: owner({ share_permille: 701 }) })).toThrow("the shares together are above 1000");
+    expect(read({}, "tiny")).toThrow("private_pool: needs a team_dataset");
+    expect(read({ team_dataset: sample("public-teams").team_dataset }, "population")).toThrow("private_pool: cannot be combined with a population");
+    expect(read({}, "search-distill")).toThrow("private_pool: cannot be combined with generation.search_labels");
+  });
+});

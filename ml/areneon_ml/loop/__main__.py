@@ -121,6 +121,14 @@ from areneon_ml.loop.warm_start import WarmStartError, import_clone
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES
+from areneon_ml.private.owner_session import OwnerSessionError
+from areneon_ml.private.private_root import PrivateRootError
+from areneon_ml.private.private_run import (
+    PrivateRunError,
+    guarded_run,
+    is_private_run,
+    play_script,
+)
 from areneon_ml.private.private_test import PrivateTestRequest, private_test_main
 from areneon_ml.progress import evaluation_key as evaluation_key_option
 from areneon_ml.progress.best_response import (
@@ -135,6 +143,7 @@ from areneon_ml.progress.eval_dataset import add_arguments as eval_dataset_argum
 from areneon_ml.progress.eval_dataset import from_values as eval_dataset_from
 from areneon_ml.progress.looks import Look, LookError, append_look, looks_path
 from areneon_ml.progress.modes import ModeError, parse_modes
+from areneon_ml.progress.public_test import SIDES, PublicTestRequest, run_public_test
 from areneon_ml.progress.records import ProgressRecordError
 from areneon_ml.progress.run import (
     DAMAGE_AWARE_VERSIONS,
@@ -227,6 +236,30 @@ def _add_private_test_parser(
     private.add_argument("--opponent-generation", type=int)
     private.add_argument("--node", default="node", help="the node executable")
     private.add_argument("--worker-python", default=sys.executable, help="CPU torch worker python")
+
+
+def _add_public_test(commands: Any) -> None:
+    """The ``public-test`` command."""
+    test = commands.add_parser(
+        "public-test", help="measure a frozen pair on a snapshot of public tournament teams"
+    )
+    test.add_argument("--run-dir", type=Path, required=True)
+    test.add_argument("--generation", type=int, required=True)
+    test.add_argument("--engine-data", type=Path, required=True)
+    test.add_argument("--snapshot-hash", required=True)
+    test.add_argument("--snapshots-root", type=Path, default=REPO / ".tmp" / "public-teams")
+    test.add_argument("--side", choices=SIDES, default="all")
+    test.add_argument("--max-pairs", type=_positive, help="at most this many pairs of each part")
+    test.add_argument("--opponent-run-dir", type=Path, help="another frozen pair as opponent")
+    test.add_argument("--opponent-generation", type=int)
+    test.add_argument("--out", type=Path, required=True, help="the record goes there; not public")
+    test.add_argument("--node", default="node", help="the node executable")
+    test.add_argument("--worker-python", default=sys.executable, help="CPU torch worker python")
+
+
+def _public_test(args: argparse.Namespace) -> dict[str, object]:
+    named = {k: v for k, v in vars(args).items() if k != "command"}
+    return run_public_test(PublicTestRequest(**named, repo=REPO))
 
 
 def _add_run(commands: Any) -> None:
@@ -629,6 +662,7 @@ def _add_owner_and_scripted_parsers(commands: Any) -> None:
     eval_dataset_arguments(commands.choices["progress"])
     evaluation_key_option.add_argument(commands.choices["progress"])
     _add_private_test_parser(commands)
+    _add_public_test(commands)
     _add_scripted_parser(commands)
     _add_best_response_parser(commands)
 
@@ -1450,11 +1484,23 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
-    config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
+    raw = json.loads(args.config.read_text(encoding="utf-8"))
+    return guarded_run(
+        raw if isinstance(raw, dict) else {}, args.run_dir, lambda: _train(args, raw)
+    )
+
+
+def _refuse_config(config: RunConfig) -> None:
+    """What a valid run config may still not be started with."""
     if config.run_key.startswith("CHANGE-ME"):
         raise RunConfigError(
             "seeds.run_key is still the CHANGE-ME placeholder: give the run its own name"
         )
+
+
+def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
+    config = read_run_config(raw)
+    _refuse_config(config)
     problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
     if problem is not None:
         raise ConfigRefusedError(problem)
@@ -1529,7 +1575,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         inference_cpu=args.inference_cpu,
         generation_timeout_s=args.generation_timeout_minutes * 60.0,
         play_script=(
-            "packages/team-dataset/scripts/play-generation.ts"
+            play_script(REPO)
+            if is_private_run(config.raw)
+            else "packages/team-dataset/scripts/play-generation.ts"
             if config.team_dataset
             else "packages/showdown-bridge/scripts/play-generation.ts"
         ),
@@ -1711,6 +1759,7 @@ _SIMPLE = {
     "progress": _progress,
     "scripted-h2h": _scripted,
     "best-response": _best_response,
+    "public-test": _public_test,
 }
 
 
@@ -1738,7 +1787,8 @@ def _sigterm_as_exit() -> Iterator[None]:
 
 
 def _refusal_code(command: str, error: Exception) -> int:
-    may_pass = not isinstance(error, (RunConfigError, ConfigRefusedError))
+    refusals = (RunConfigError, ConfigRefusedError, OwnerSessionError, PrivateRootError)
+    may_pass = not isinstance(error, refusals)
     return EXIT_FAULT if command == "run" and may_pass else EXIT_REFUSED
 
 
@@ -1798,10 +1848,13 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             out = _records(args)
-    except PlayError as exc:
+    except (PlayError, PrivateRunError) as exc:
         print(f"areneon_ml.loop: {exc}", file=sys.stderr)
-        return EXIT_PLAY
+        cause = exc.cause if isinstance(exc, PrivateRunError) else exc
+        return EXIT_PLAY if isinstance(cause, PlayError) else _refusal_code(args.command, cause)
     except (
+        OwnerSessionError,
+        PrivateRootError,
         RunConfigError,
         LoopError,
         SwitchError,

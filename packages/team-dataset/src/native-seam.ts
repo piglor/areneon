@@ -18,7 +18,7 @@ export interface RoutingInput {
   /** The actor-id prefixes the backend plays natively (default the router's: the learned pair, `random-legal` and `actor-rule`); the wave path adds the native damage-aware seat. */
   native_actors?: readonly string[];
   /** Set when the encoder builds `opponent_sheet` blocks: the belief's data, so the router also sends a game whose blocks can ask about an unadmitted entity to Showdown (the native rows' `unadmitted`). */
-  sheet?: SheetRouteData;
+  sheet?: SheetRouteData | undefined;
 }
 
 export interface Routing {

@@ -34,15 +34,16 @@ export function noise(length: number, seed: number): Uint8Array {
 }
 
 /** Commit a generation as the driver does: its directory with a manifest, two checkpoints, then the metrics. */
-export function commit(dir: string, generation: number, { metrics = true } = {}): void {
+export function commit(dir: string, generation: number, { metrics = true, games = true } = {}): void {
   const name = generationName(generation);
   const own = `generations/${name}`;
   const files: Record<string, string> = {};
   for (const [path, content] of [
     ["episodes/a.json", `{"episode":${generation}}`],
-    ["empty.txt", ""],
+    ["learner-path.json", ""],
     ["stream.jsonl", `{"decision":${generation}}\n`.repeat(200)],
   ] as const) {
+    if (!games && path !== "learner-path.json") continue;
     files[path] = put(dir, `${own}/${path}`, content);
   }
   const checkpoints = Object.fromEntries(

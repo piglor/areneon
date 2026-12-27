@@ -333,7 +333,8 @@ def native_simulators(
 def checkpoint_record(config: RunConfig, facts: RecordFacts) -> CheckpointRecord:
     """The record of one frozen checkpoint, validated by the contract and the reader rules.
 
-    The loop's checkpoints are synthetic (the training loader refuses anything else) and
+    The checkpoints have the run's own class (``RunConfig.data_class``; the training loader
+    refuses a set of the other one) and
     play no league yet, so ``league_opponents`` is empty: a mirror match against the
     parent's pair is lineage, not a league opponent, and scripted baselines never count.
     """
@@ -348,7 +349,7 @@ def checkpoint_record(config: RunConfig, facts: RecordFacts) -> CheckpointRecord
         "run_config_hash": config.hash,
         "learner_state_hash": facts.learner_state_hash,
         "encoder_version": facts.encoder_version,
-        "data_class": "synthetic",
+        "data_class": config.data_class,
         "manifest": facts.manifest,
     }
     if facts.parent is not None:

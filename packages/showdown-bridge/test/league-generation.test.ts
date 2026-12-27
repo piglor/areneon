@@ -140,6 +140,73 @@ describe("planGeneration", () => {
   });
 });
 
+describe("a run with public teams beside the generated ones", () => {
+  const { share_permille, snapshot_hash } = { share_permille: 500, snapshot_hash: "a".repeat(64) };
+  const named = (): GenerationOptions["config"] => ({ ...config, public_teams: { path: "unread", snapshot_hash, share_permille } });
+  /** The last three teams of the interim pool stand in for public ones: they are in no synthetic set. */
+  const mixed = (): TrainingPool => {
+    const from = pool.teams.length - 3;
+    const known_synthetic = new Set([...pool.hashes.slice(0, from)]) as unknown as TrainingPool["known_synthetic"];
+    return { ...pool, known_synthetic, private: [{ source: "public", snapshot_hash, count: 3, share_permille, holdout: [false, false, false] }] };
+  };
+  const opts = (change: Partial<GenerationOptions> = {}): GenerationOptions => ({ engine, config: named(), generation: 1, policy_id: POLICY, client: actorClient(), pool: mixed(), ...change });
+  let result: GenerationResult;
+  let dir: string;
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "areneon-mixed-"));
+    result = await playGeneration(opts());
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("makes every Episode private, also a game of two generated teams, and the set with them", () => {
+    const from = pool.teams.length - 3;
+    const drawn = result.plan.map((entry) => [entry.teams.p1, entry.teams.p2].filter((team) => team >= from).length);
+    expect(drawn).toContain(0); // a game without a public team is in the test
+    expect(drawn.some((n) => n > 0)).toBe(true);
+    for (const episode of result.episodes) {
+      expect([episode.data_class, episode.rights]).toEqual(["private", "owner-private"]);
+      expect(episode.provenance.collection).toMatchObject({ kind: "league", class_floor: "private" });
+    }
+    expect(readTrainingSet(result.set)).toMatchObject({ data_class: "private", learner_ready: true });
+  });
+
+  it("gives the same stream spilled to files as in memory", async () => {
+    const out = join(dir, "spilled");
+    mkdirSync(join(out, "episodes"), { recursive: true });
+    const spilled = await playGeneration(opts({ stream_path: join(out, "stream.jsonl"), episodes_dir: join(out, "episodes") }));
+    expect(spilled.set).toEqual(result.set);
+    expect(readFileSync(join(out, "stream.jsonl"), "utf8")).toBe(memoryStream(result));
+  });
+
+  it("trains on its own private Episodes only, and a public run on none of them", async () => {
+    const own = result.episodes.filter((episode) => episode.provenance.behaviour_policy_id === POLICY);
+    const input = { evaluation_manifests: [], known_synthetic: mixed().known_synthetic, behaviour_policy_id: POLICY };
+    const run = config.seeds.run_key;
+    expect((await loadTrainingSet({ ...input, episodes: own, private_run: run })).stream).toBe(memoryStream(result));
+    await expect(loadTrainingSet({ ...input, episodes: own })).rejects.toMatchObject({ code: "class_floor" });
+    await expect(loadTrainingSet({ ...input, episodes: own, private_run: "another-run" })).rejects.toThrow("is not a private Episode of this run");
+    // One Episode of a run on generated teams alone is enough to stop it.
+    const plain = await playGeneration({ ...opts(), config, pool });
+    const foreign = at(plain.episodes, 0);
+    await expect(loadTrainingSet({ ...input, known_synthetic: pool.known_synthetic, episodes: [...own, foreign], private_run: run })).rejects.toMatchObject({ code: "class_floor" });
+    // Without the stored floor a private Episode proves nothing about the run it is from.
+    const bare = structuredClone(at(own, 0)) as unknown as { provenance: { collection: Record<string, unknown> } };
+    delete bare.provenance.collection["class_floor"];
+    await expect(loadTrainingSet({ ...input, episodes: [bare], private_run: run })).rejects.toMatchObject({ code: "class_floor" });
+  });
+
+  it("gives the native engine only generated teams and those the config names", async () => {
+    const native = { route: () => { throw new Error("routed"); }, play: () => { throw new Error("not reached"); }, writers: 1 } as unknown as NonNullable<GenerationOptions["native"]>;
+    const change = { native, routed_policy_id: "policy:routed", episodes_dir: join(dir, "native", "episodes") };
+    await expect(playEntries(opts(change))).rejects.toThrow("routed");
+    // One generated team that is in no verified set, and a snapshot the config does not name.
+    const known_synthetic = new Set([...mixed().known_synthetic].slice(1)) as unknown as TrainingPool["known_synthetic"];
+    await expect(playEntries(opts({ ...change, pool: { ...mixed(), known_synthetic } }))).rejects.toThrow("the native engine plays generated teams and those of the snapshots the run config names");
+    const other = mixed();
+    await expect(playEntries(opts({ ...change, pool: { ...other, private: [{ ...at(other.private as NonNullable<TrainingPool["private"]>, 0), snapshot_hash: "b".repeat(64) }] } }))).rejects.toThrow("are not the ones the run config names");
+  });
+});
+
 describe("playGeneration", () => {
   let result: GenerationResult;
   let begun = 0;

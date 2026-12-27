@@ -370,6 +370,13 @@ describe("the owner's builder", () => {
     const none = join(dir, "none.json");
     writeFileSync(none, configText(configFor(SOURCE, (raw) => delete raw.team_dataset)));
     expect(await codeOf(() => build(none))).toBe("config_invalid");
+    const [snapshot_hash, share_permille] = ["a".repeat(64), 100];
+    const real = { public_teams: { path: "x", snapshot_hash, share_permille }, private_pool: { data_class: "private", snapshot_hash, pool_commitment: "b".repeat(64), share_permille } };
+    for (const field of ["public_teams", "private_pool"] as const) {
+      const named = join(dir, `${field}.json`);
+      writeFileSync(named, configText(configFor(SOURCE, (raw) => Object.assign(raw, { [field]: real[field] }, field === "private_pool" ? { lineage_id: "private-x" } : {}))));
+      expect(await codeOf(() => build(named)), field).toBe("config_private");
+    }
     const wrong = join(dir, "wrong.json");
     writeFileSync(wrong, configText(configFor(SOURCE, (raw) => (raw.team_dataset.dataset_hash = "9".repeat(64)))));
     expect(await codeOf(() => build(wrong))).toBe("dataset_hash_mismatch");
