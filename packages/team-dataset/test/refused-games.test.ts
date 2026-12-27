@@ -92,6 +92,8 @@ describe("the lists of a finished game", () => {
     const { forced_lists: _none, ...silent } = record;
     expect(compareLists(silent, null)).toBeNull();
     expect(compareLists(silent, "own-waiting-switches/1")).toMatchObject({ cause: "other_list" });
+    // Without a named rule, the pin's own rule holds.
+    expect(compareLists(silent)?.cause).toBe("other_list");
     expect(compareLists(silent, "own-waiting-switches/1")?.at).toHaveLength(all.length);
     expect(compareLists(record, "own-waiting-switches/1")).toBeNull();
   });
