@@ -24,9 +24,10 @@ use areneon_observe::feature_rows;
 use areneon_observe::jcs::canonicalize;
 use areneon_observe::rows_driver::{
     AssumedSets, Built, Exporter, FoeRequest, FoeSet, FoeSets, Game, Kept, Probe, Query, Reply,
-    RowsEnv, SeatRows, Sets, records,
+    RowsEnv, SeatRows, Sets, cosmetic_forms_file, records,
 };
 use areneon_observe::sheet_sets::SheetSets;
+use areneon_observe::shown_state::to_id;
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -849,7 +850,11 @@ fn the_leaked_tables_are_the_borrowed_ones() {
 }
 
 /// What a channel shows of the state on the field: the kinds the committed battles must hold for the gate to mean anything.
-fn shown_kinds(lines: &[String], kinds: &mut BTreeMap<&'static str, usize>) {
+fn shown_kinds(
+    lines: &[String],
+    forms: &BTreeSet<String>,
+    kinds: &mut BTreeMap<&'static str, usize>,
+) {
     let mut terrain = false;
     let mut count = |kind| *kinds.entry(kind).or_default() += 1;
     for line in lines {
@@ -867,6 +872,12 @@ fn shown_kinds(lines: &[String], kinds: &mut BTreeMap<&'static str, usize>) {
             "-item" if handed => count("an item from elsewhere"),
             "-ability" if handed => count("an ability from elsewhere"),
             "-mega" => count("a Mega Evolution"),
+            "switch" | "drag" => {
+                let species = fields.get(2).and_then(|d| d.split(',').next());
+                if species.is_some_and(|name| forms.contains(&to_id(name))) {
+                    count("a cosmetic form in play");
+                }
+            }
             _ => {}
         }
     }
@@ -974,9 +985,14 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
     let mut kinds = BTreeMap::new();
     let mut differ = BTreeMap::from([("closed", 0), ("open", 0)]);
     let mut differences = Vec::new();
-    for fixture in fixtures(&dir) {
+    let forms = cosmetic_forms();
+    // the committed battles, and those written again with cosmetic forms
+    for fixture in fixtures(&dir)
+        .into_iter()
+        .chain(fixtures(&dir.join("forms")))
+    {
         seats += 1;
-        shown_kinds(&lines_of(&fixture.file).0, &mut kinds);
+        shown_kinds(&lines_of(&fixture.file).0, &forms, &mut kinds);
         let want = reference_values(&fixture.file);
         let refused = reference_refusal(&fixture.file).is_some();
         let mut used = BTreeSet::new();
@@ -1022,39 +1038,45 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
     assert!(differ["open"] > 0);
     assert_eq!(
         kinds.len(),
-        5,
+        6,
         "a kind of change is in no channel: {kinds:?}"
     );
 }
 
+/// The ids of the forms the engine data has no row for.
+fn cosmetic_forms() -> BTreeSet<String> {
+    let file = root().join(cosmetic_forms_file().unwrap());
+    let table: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    table["forms"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect()
+}
+
 /// The battles again with a cosmetic form in the place of its base species, on both sides (`<reference>/forms`): the engine data has no row for such a
-/// form, so the reader takes its base species from the exported table, for every set.
+/// form, so the reader takes its base species from the exported table. Here for the two older sets; the test above has the others.
 #[test]
-fn a_cosmetic_form_is_read_as_its_base_species_by_every_set() {
-    let plain = [(Sets::One, "probe-damage/1"), (Sets::Two, "probe-damage/2")];
+fn a_cosmetic_form_is_read_as_its_base_species_by_the_older_sets_too() {
+    let Some(dir) = reference_dir() else { return };
     let env = RowsEnv::load(&root()).unwrap();
-    for (variable, sets) in [
-        ("ARENEON_ROWS_REF", plain),
-        ("ARENEON_FIELD_STATE_REF", FIELD_STATE),
-    ] {
-        let Some(dir) = directory(variable) else {
-            return;
-        };
-        let mut differences = Vec::new();
-        let mut compared = 0;
-        for fixture in fixtures(&dir.join("forms")) {
-            for set in sets {
-                compared += compare_alone(&env, &fixture, set, &mut differences)
-                    .map_or(0, |alone| alone.compared);
-            }
+    let forms = cosmetic_forms();
+    let (mut compared, mut kinds) = (0, BTreeMap::new());
+    let mut differences = Vec::new();
+    for fixture in fixtures(&dir.join("forms")) {
+        shown_kinds(&lines_of(&fixture.file).0, &forms, &mut kinds);
+        for set in [(Sets::One, "probe-damage/1"), (Sets::Two, "probe-damage/2")] {
+            compared += compare_alone(&env, &fixture, set, &mut differences)
+                .map_or(0, |alone| alone.compared);
         }
-        println!(
-            "rows gate, cosmetic forms: {compared} objects; {} differences",
-            differences.len()
-        );
-        none_differ(variable, &differences);
-        assert!(compared > 0);
     }
+    println!(
+        "rows gate, cosmetic forms: {compared} objects, shown in the channels {kinds:?}; {} differences",
+        differences.len()
+    );
+    none_differ("cosmetic forms", &differences);
+    assert!(compared > 0 && kinds.contains_key("a cosmetic form in play"));
 }
 
 /// A foe shown with a status its sheet's ability blocks (a paralysed Pokemon with Limber on its sheet): its rows have no number and are
