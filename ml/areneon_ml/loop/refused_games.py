@@ -3,8 +3,9 @@
 A generation keeps a record of every game in which the native engine offered a list that is not the
 pinned enumerator's, or refused a choice from its own list (``refused-games/`` in its directory;
 ``docs/architecture/native-loop.md``). The records are committed with the generation and are never
-pruned, so the count is read from the run directory alone and is the same on another machine. A
-record may stem from an earlier try of its generation: a game counts once.
+pruned, so the count is read from the run directory and is the same on another machine; a run
+rebuilt without its games has the counts in the list beside it (``left_out``). A record may stem
+from an earlier try of its generation: a game counts once.
 
 Only the games with a wrong list have a limit over the run
 (``config/run-host/refused-games-limit.json``): Showdown plays them, so nothing wrong reaches the
@@ -22,6 +23,7 @@ from typing import Any
 
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.loop.layout import REFUSED_GAMES
+from areneon_ml.loop.left_out import left_out
 
 LIMIT = REPO / "config/run-host/refused-games-limit.json"
 WRONG_LIST = "candidate_list"
@@ -48,7 +50,11 @@ def _object(path: Path) -> dict[str, Any]:
 
 
 def count(generation_dir: Path) -> Counted:
-    """The games of one committed generation that have a record."""
+    """The games of one committed generation that have a record, or had one before the run was
+    rebuilt without its games."""
+    absent = left_out(generation_dir.parent.parent, int(generation_dir.name[1:]))
+    if absent.files:
+        return Counted(absent.wrong_list, absent.refused_choice)
     games: dict[str, set[int]] = {}
     for path in (generation_dir / REFUSED_GAMES).glob("*.json"):
         record = _object(path)

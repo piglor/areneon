@@ -47,7 +47,7 @@ from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
-from areneon_ml.loop import layout, refused_games, teacher_prefetch
+from areneon_ml.loop import layout, refused_games, teacher_prefetch, training_teams
 from areneon_ml.loop.audit_schedule import Programs, audit_setting
 from areneon_ml.loop.backend_events import (
     append_committed,
@@ -732,7 +732,7 @@ class Loop:
         pair = previous.policy_id
         timing = Timing(self.clock)
         with timing.phase("play"):
-            native_summary = self._play_generation(previous, pair, work)
+            native_summary = self._play_with_teams(previous, pair, work)
         timing.play_rss = dict(getattr(self.player, "resource_usage", None) or {})
         timing.divergence = dict(getattr(self.player, "last_divergence", None) or {}) or None
         timing.inference_device = (
@@ -859,6 +859,22 @@ class Loop:
         return words
 
     # -- native generations (N7 S7f) -----------------------------------------
+
+    def _play_with_teams(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
+        """Play the generation, and record the training teams file it was played with, if any."""
+        teams = self._training_teams(previous.generation)
+        summary = self._play_generation(previous, pair, work)
+        if self._training_teams(previous.generation) != teams:
+            raise LoopError("the training teams file changed while a generation was played")
+        training_teams.record(work, teams)
+        return summary
+
+    def _training_teams(self, last: int) -> str | None:
+        try:
+            directory = layout.generation_dir(self.run_dir, last)
+            return training_teams.same_file(self.config, self.run_dir, directory)
+        except training_teams.TrainingTeamsError as exc:
+            raise LoopError(str(exc)) from exc
 
     def _play_generation(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
         """Play the generation into ``work``; a native run's summary, staged, else None."""
@@ -1368,8 +1384,8 @@ def sources_registry(run_dir: Path, *, allow_pruned: bool = False) -> dict[str, 
     previous: dict[str, str] | None = None
     for generation in range(newest.generation + 1):
         path = layout.generation_dir(run_dir, generation)
-        facts = layout.verify_generation(
-            path, generation, allow_pruned=allow_pruned and generation < newest.generation
+        facts = layout.verify_without_games(
+            run_dir, generation, allow_pruned=allow_pruned and generation < newest.generation
         )
         if generation == 0:
             # A warm start's generation 0 holds the clone records: their training sets are

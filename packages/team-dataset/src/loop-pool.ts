@@ -35,6 +35,7 @@ import { datasetHash, drawTrainingTeam, readDataset, takeJudgedTeam, trainingPoo
 import { evaluationDatasetHashes } from "./evaluation-teams.ts";
 import { loadFixtureInputs } from "./fixtures.ts";
 import { publicPool, readPublicTeams } from "./public-teams.ts";
+import { trainingTeamsSource } from "./training-teams-file.ts";
 
 /** The loop's dataset pool with what the inspector lists beside it (read-only facts; the pool is the same value). */
 export interface DatasetPoolDetail {
@@ -118,8 +119,24 @@ export function withPublicTeams(engine: Engine, config: PoolRequest, base: Gener
   );
 }
 
-/** The port for `runGenerationCli`: the dataset pool when the config names a dataset, else the interim pool; with the public teams it names. */
+/** The pool without real teams: the dataset pool when the config names a dataset, else the interim pool. */
+const generatedSource =
+  (interim: PoolSource): PoolSource =>
+  (engine, config) => (config.team_dataset === undefined ? interim(engine, config) : datasetTeamPool(engine, config));
+
+/** The generated teams with the public ones of the snapshot the config names. */
+export const snapshotPoolSource =
+  (interim: PoolSource, today: () => string): PoolSource =>
+  (engine, config) => withPublicTeams(engine, config, generatedSource(interim)(engine, config), today());
+
+/**
+ * The port for `runGenerationCli`: the generated teams with the public ones the config names. A machine without the held-out teams has the training
+ * teams in a file of their own (`training-teams-file.ts`), which is read in place of the snapshot. The owner's teams come through their own source.
+ */
 export const datasetPoolSource =
   (interim: PoolSource, today: () => string = () => new Date().toISOString().slice(0, 10)): PoolSource =>
-  (engine, config) =>
-    withPublicTeams(engine, config, config.team_dataset === undefined ? interim(engine, config) : datasetTeamPool(engine, config), today());
+  (engine, config) => {
+    const { public_teams: named, private_pool: owners } = config;
+    const stored = named === undefined || owners !== undefined ? undefined : trainingTeamsSource(named.path, config, generatedSource(interim), today);
+    return (stored ?? snapshotPoolSource(interim, today))(engine, config);
+  };

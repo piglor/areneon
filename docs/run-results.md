@@ -42,6 +42,33 @@ committed now and ends. It can be stopped and started at any time; a second one 
 it were read back from the bucket with the right hashes. If a confirmed index later is gone from the bucket or is
 another one, the push says `confirmed_lost`, removes the file and ends: nothing counts as confirmed any more.
 
+## Without the games
+
+`push --without-games` stores everything a run needs to go on, and none of the games it trained on: the decisions (`stream.jsonl`), the
+Episodes (`episodes/`) and the records of refused games (`refused-games/`) stay on the machine and are lost with it. Say
+it at the first push. It then holds for the run: every later `push` and `release` from this directory, and from every
+directory the run is pulled to, does the same without being told (`<run-dir>.push/without-games.json`).
+
+The index of each generation names the files left out, with their hashes, and says how many games had been refused. `pull`
+writes that list to `<out>.left-out.json`. Keep it beside the run: the loop accepts that exactly these files are missing, and goes on counting
+the refused games against their limit. Any other missing or changed file is still refused.
+
+| Refusal | Meaning |
+| --- | --- |
+| `games_needed` | The run has `ppo.search_distill`, which reads the games of earlier generations again |
+| `games_rule_changed` | Generations of this run are stored with their games already |
+| `games_file_unknown` | A generation holds a file that is not known to be free of games. Nothing of that generation is stored |
+
+The rule must be there from the start. If a first push with the games was broken off before it said that generation 0 is in
+the bucket, some parts of it can lie there all the same: give such a run a new `seeds.run_key`.
+
+Two things are not covered. The games of an evaluation are stored as always by `push-evaluations` and `release`. And
+`--prune-keep` (`docs/run-watchdog.md`) deletes the older decisions and Episodes from the machine, where such a run has the
+only copy: copy them first if you want to keep them.
+
+What needs the games cannot be done with such a copy: replaying or inspecting them, and deleting the bucket's copy
+(`copy_changed`).
+
 ## Two machines
 
 A run belongs to the machine that claimed it last. A claim is a small numbered file in the bucket, written once. The first `push`

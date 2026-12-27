@@ -561,7 +561,7 @@ def _source(  # noqa: PLR0913
     facts = (
         newest.manifest
         if newest.generation == generation
-        else layout.verify_generation(path, generation, allow_pruned=allow_pruned)
+        else layout.verify_without_games(run_dir, generation, allow_pruned=allow_pruned)
     )
     if facts.get("run_config_hash") != config.hash:
         raise ProgressError("the generation was committed under another run config")

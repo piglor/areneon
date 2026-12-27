@@ -4,6 +4,7 @@
 //   parts/<sha256>              one piece of a generation, compressed with zstd, named by its stored bytes
 //   generations/g000012.json    the generation's RunArchiveIndex, written last
 //   watch/000003.json           a RunWatchRecord: the hours used and the stop, if any
+//                               A run may be stored without its games: the index then names them (`run-archive-without-games.ts`).
 //   evaluations/progress-000000.json   what an evaluation of the run left beside it, in parts as well
 //   stops/000003.json           the same record a second time, when it is the first with its stop
 //   stops/<sha256>.json         the file of an accepted stop that holds the output of a check made by hand
@@ -31,6 +32,9 @@ export const RUN_ARCHIVE_REFUSALS = [
   "generation_invalid",
   "generation_changed",
   "generation_gap",
+  "games_needed",
+  "games_file_unknown",
+  "games_rule_changed",
   "run_busy",
   "run_going",
   "push_running",
@@ -73,6 +77,9 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   generation_invalid: "a committed generation is incomplete or holds something other than plain files",
   generation_changed: "a committed generation's files are not the ones its manifest or a checkpoint's name states",
   generation_gap: "the generations are not without a gap from 0",
+  games_needed: "a run with search distillation reads the games of earlier generations again, so it cannot be stored without them",
+  games_file_unknown: "a generation holds a file that is not on the list of those without games, so it may hold some; nothing of it was stored",
+  games_rule_changed: "generations of this run are stored with their games already, so this run goes on being stored with them: push without --without-games, or start a new run",
   run_busy: "the run's records were changing while they were read; try again",
   run_going: "the run or its watchdog is still going: end it first",
   push_running: "another push of this run is going on on this machine",
