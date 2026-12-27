@@ -600,6 +600,8 @@ describe("public teams beside the dataset", () => {
         "1035bbc813b9afbfad1fcc8bc83227e3393d512315dd8bfd1ae1ebebd5082c34",
         "b810950215872d61bfc866b2aafa9f599285bbf81d5284689c9b913bb9bf56ab",
       ]);
+      const owners = { data_class: "private", snapshot_hash: "a".repeat(64), pool_commitment: "a".repeat(64), share_permille: 1 } as const;
+      expect(poolKey({ ...sample("tiny"), private_pool: owners })).toBe("bc6159828d849c37b8b2682d2de311dca2cce426036d6aa9c3c2cbcdc0ca9847");
     });
 
     it("refuses a file that was changed, or made for something else, with fixed words", () => {

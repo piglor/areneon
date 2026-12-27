@@ -42,9 +42,15 @@ OWNERS = {
     ],
 )
 def test_the_key_is_the_simulator_sides(name: str, key: str) -> None:
-    """``packages/team-dataset/test/loop-pool.test.ts`` holds ``poolKey`` to the same three."""
+    """``packages/team-dataset/test/loop-pool.test.ts`` holds ``poolKey`` to the same keys."""
     raw = json.loads((SAMPLES / f"training-run-config/valid/{name}.json").read_text())
     assert pool_key(raw) == key
+
+
+def test_the_key_with_the_owners_teams_is_the_simulator_sides() -> None:
+    raw = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+    same_on_both_sides = "bc6159828d849c37b8b2682d2de311dca2cce426036d6aa9c3c2cbcdc0ca9847"
+    assert pool_key({**raw, "private_pool": OWNERS}) == same_on_both_sides
 
 
 def with_teams(path: Path) -> RunConfig:
