@@ -17,7 +17,7 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import __main__ as module
-from areneon_ml.loop import layout
+from areneon_ml.loop import layout, state_rows
 from areneon_ml.loop.__main__ import EXIT_FAULT, EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
@@ -876,6 +876,24 @@ def test_the_service_is_refused_for_a_run_whose_policy_workers_are_on_the_gpu() 
 
 
 PROFILE = ROOT / "config/native-play/colab-l4-v1.json"
+
+
+def test_a_start_on_an_older_damage_set_says_so_and_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_node(monkeypatch)
+    monkeypatch.setattr(state_rows, "ACTIVE_FORMAT", tiny_config().format_id)
+    for name, told in (("probe-damage/1", 1), ("probe-damage/4", 0)):
+
+        def rows(raw: dict[str, Any], name: str = name) -> None:
+            raw["model"]["encoder"]["options"] = {
+                "candidate_features": {"feature_set": name, "feature_set_hash": "a" * 64}
+            }
+
+        config = tmp_path / f"{told}.json"
+        config.write_text(json.dumps(edited_config(rows).raw))
+        assert main(run(config, tmp_path / f"r{told}", 0)) == 0
+        assert capsys.readouterr().err.count("WARNING: the damage rows of") == told
 
 
 def test_a_profile_takes_the_place_of_the_typed_settings(

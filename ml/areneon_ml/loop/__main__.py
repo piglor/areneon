@@ -116,6 +116,7 @@ from areneon_ml.loop.own_model_check import (
 from areneon_ml.loop.play import FEATURES_CONFIG, SHEET_CONFIG, NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
+from areneon_ml.loop.state_rows import older_set_words
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 from areneon_ml.loop.teacher import import_teacher
 from areneon_ml.loop.warm_start import WarmStartError, import_clone
@@ -1452,12 +1453,20 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
         raise ConfigRefusedError("--load-beside-checks needs --early-load-workers")
 
 
-def _run(args: argparse.Namespace) -> dict[str, object]:
-    config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
+def _run_config(path: Path) -> RunConfig:
+    config = read_run_config(json.loads(path.read_text(encoding="utf-8")))
     if config.run_key.startswith("CHANGE-ME"):
         raise RunConfigError(
             "seeds.run_key is still the CHANGE-ME placeholder: give the run its own name"
         )
+    older = older_set_words(config.raw)
+    if older is not None:
+        sys.stderr.write(f"areneon loop: WARNING: {older}\n")
+    return config
+
+
+def _run(args: argparse.Namespace) -> dict[str, object]:
+    config = _run_config(args.config)
     problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
     if problem is not None:
         raise ConfigRefusedError(problem)
