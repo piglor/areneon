@@ -22,6 +22,7 @@ import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
+import { splitGames } from "../src/run-archive-without-games.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const FORMAT = ACTIVE_FORMAT;
@@ -255,6 +256,14 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(new Set(gateEvents(persistent).map((event) => event.pid)).size).toBe(1);
     expect(serviceStarts(persistent)).toHaveLength(1);
     expect(json(persistent, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service" }] });
+  });
+
+  it("holds no file that storing the run without its games would not know", () => {
+    for (let g = 0; g <= GENERATIONS; g++) {
+      const { stored, games } = splitGames([...filesOf(join(persistent, "generations", gen(g))).keys()]);
+      expect(stored).toContain("manifest.json");
+      expect(games.includes("stream.jsonl"), gen(g)).toBe(g > 0);
+    }
   });
 
   it("gives the bytes of the run that starts a play process and a service for each generation", async () => {

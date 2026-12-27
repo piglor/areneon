@@ -82,9 +82,57 @@
       "items": {
         "$ref": "#/$defs/ArchivePart"
       }
+    },
+    "left_out": {
+      "$ref": "#/$defs/LeftOut"
     }
   },
   "$defs": {
+    "LeftOut": {
+      "description": "Optional (a minor change within v1): the generation's files that hold games and were not archived, because the machine pushed without them. A run rebuilt from such an archive goes on without them, and is stored without them again. Present in every generation of such a run, with no file for one that had no games. Absent when the archive is whole, and then every byte and hash stays.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files",
+        "refused_games"
+      ],
+      "properties": {
+        "files": {
+          "description": "The files, sorted by path, each once, with the hash the generation's manifest states (reader-checked: only files that hold games, none of them also archived).",
+          "type": "array",
+          "maxItems": 262144,
+          "items": {
+            "$ref": "#/$defs/ArchivedFile"
+          }
+        },
+        "refused_games": {
+          "$ref": "#/$defs/RefusedGameCounts"
+        }
+      }
+    },
+    "RefusedGameCounts": {
+      "description": "The games that the left-out records of refused games stand for, each once: the run's limit goes on counting them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "refused_choice",
+        "wrong_list"
+      ],
+      "properties": {
+        "refused_choice": {
+          "description": "Games in which the native engine refused a choice from its own list.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "wrong_list": {
+          "description": "Games in which the native engine offered a wrong list.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      }
+    },
     "Codec": {
       "type": "object",
       "additionalProperties": false,

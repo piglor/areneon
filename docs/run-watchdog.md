@@ -263,7 +263,8 @@ the run goes on.
 
 A pruned run on the machine still plays, resumes and is pushed. What verifies every generation whole refuses it there:
 `provenance`, adopting its checkpoints, and the delete from the bucket. For those, pull the run: `run-archive.ts pull`
-brings everything back.
+brings everything back. It does not for a run pushed `--without-games`: the bucket never had its `stream.jsonl` and
+`episodes/`, so what is pruned is gone.
 
 The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
 

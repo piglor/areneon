@@ -7,6 +7,7 @@ import { claimKey, deleteProbeKey, evaluationKey, indexKey, openRun, stopsPrefix
 import { takeClaim } from "../src/run-archive-claim.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
 import { lockFile, lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
+import { chooseWithoutGames, isWithoutGames } from "../src/run-archive-without-games.ts";
 import { commit, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 let root: string;
@@ -97,6 +98,35 @@ describe("the results archive command", () => {
   it("pushes what is committed and says how far the bucket goes", async () => {
     expect(await cli(args("push", makeRun(root, 2)))).toBe(0);
     expect(said).toEqual(["run-archive: generation 0 is in the bucket", "run-archive: generation 1 is in the bucket", `{"run_key":"${RUN_KEY}","confirmed_generation":1}`]);
+  });
+
+  it("stores a run without its games when the push is told to, and every later push and the release go by that", async () => {
+    const dir = makeRun(root, 1);
+    expect(await cli(args("push", dir, "--without-games"))).toBe(0);
+    commit(dir, 1);
+    expect(await cli(args("push", dir))).toBe(0);
+    commit(dir, 2);
+    expect(await cli(args("release", dir, "--anyway"))).toBe(0);
+    expect(await cli(args("push", dir, "--without-games"))).toBe(0);
+    for (const generation of [0, 1, 2]) {
+      const index = JSON.parse(Buffer.from((await store.get(indexKey(RUN_KEY, generation))) as Uint8Array).toString()) as { left_out?: { files: unknown[] } };
+      expect(index.left_out?.files, String(generation)).toHaveLength(2);
+    }
+    expect(await cli(args("release", dir, "--without-games"))).toBe(2);
+    expect(said.at(-1)).toContain("--without-games is for push");
+  });
+
+  it("does not leave out the games of a run that is stored with them, or that reads them again", async () => {
+    const dir = makeRun(root, 1);
+    expect(await cli(args("push", dir))).toBe(0);
+    commit(dir, 1);
+    expect(await cli(args("push", dir, "--without-games"))).toBe(1);
+    expect(said.at(-1)).toContain("games_rule_changed");
+    expect(store.keys()).not.toContain(indexKey(RUN_KEY, 1));
+    const config = JSON.parse(readFileSync(join(dir, "run-config.json"), "utf8")) as { ppo: object };
+    put(dir, "run-config.json", JSON.stringify({ ...config, ppo: { ...config.ppo, search_distill: {} } }));
+    expect(() => chooseWithoutGames(dir, false)).toThrow("a run with search distillation reads the games");
+    expect(isWithoutGames(dir)).toBe(false);
   });
 
   it("follows a run to its last generation, through a store failure", async () => {
