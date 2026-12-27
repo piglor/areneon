@@ -27,7 +27,7 @@ import {
   validateTeam,
 } from "@areneon/showdown-bridge";
 import type { BattleBackend } from "@areneon/differential/battle";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BACKEND, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { MANIFEST_FILE, readDataset, takeJudgedTeam, teamsFile } from "../src/dataset-reader.ts";
 import { writeDataset } from "../src/dataset-io.ts";
@@ -44,7 +44,7 @@ import { mixedPoolCheck } from "../src/mixed-pool-check.ts";
 import { mixedPoolCommand } from "../src/mixed-pool-command.ts";
 import { publicPool, readPublicTeams } from "../src/public-teams.ts";
 import { engine, FORMAT } from "./support.ts";
-import { activeFormatSample } from "@areneon/showdown-bridge";
+import { activeFormatSample, PINNED_NINJASK_COMMIT } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
@@ -359,7 +359,9 @@ describe("public teams beside the dataset", () => {
     const known = entities(generated);
     /** What only one of the public teams brings. */
     const odd = entities(real).filter((entity) => real.filter((team) => entities([team]).includes(entity)).length === 1);
-    const ledger = (admitted: string[]) => ledgerOf([{ count: 60, entities: admitted }]);
+    /** Few entities an item: a ledger lists the pairs of each item, and these games are routed by the entities alone. */
+    const ledger = (admitted: string[]) =>
+      ledgerOf(Array.from({ length: Math.ceil(admitted.length / 8) }, (_, i) => ({ count: 60, entities: admitted.slice(8 * i, 8 * i + 8) })));
     const check = (admitted: string[]) => mixedPoolCheck({ config, pool, forms, standing: newStanding(ledger(admitted), "native", { routing_format: 2, tier: "provisional", experiment_arm: true }) });
     const all = [...new Set([...known, ...entities(real)])].sort();
     const games = planGeneration(config, 1, poolShape(pool)).length;
@@ -403,7 +405,7 @@ describe("public teams beside the dataset", () => {
       const named = (lines = admitted): TrainingRunConfig => {
         const made = structuredClone(config) as unknown as Record<string, unknown>;
         made.experiment_arm = true;
-        (made.generation as Record<string, unknown>).backends = [{ kind: "battle-native", backend_format: 1, backend_commit: BACKEND.backend_commit, admission_hash: admissionHash(lines), routing_format: 2, tier: "provisional" }];
+        (made.generation as Record<string, unknown>).backends = [{ kind: "battle-native", backend_format: 1, backend_commit: PINNED_NINJASK_COMMIT, admission_hash: admissionHash(lines), routing_format: 2, tier: "provisional" }];
         return readTrainingRunConfig(made);
       };
       const plan = (lines = admitted, of = pool) => comparisonPlan({ config: named(lines), pool: of, ledger: admissionLines(lines), engine });
@@ -458,9 +460,32 @@ describe("public teams beside the dataset", () => {
         const main = async (argv: string[], change: Partial<ComparisonPorts> = {}) => {
           const said: string[] = [];
           const say = (text: string) => void said.push(text);
-          const code = await comparisonMain(argv, { source: () => Promise.resolve(() => pool), owners: false, thread: counting("[]"), engine, out: say, err: say, ...change });
+          const code = await comparisonMain(argv, { env: { ARENEON_NINJASK_PYTHONPATH: join(scratch, "ninjask/python") }, source: () => Promise.resolve(() => pool), owners: false, thread: counting("[]"), engine, out: say, err: say, ...change });
           return { code, said: said.join("\n") };
         };
+
+        const built = (record: object | null): void => {
+          mkdirSync(join(scratch, "ninjask"), { recursive: true });
+          rmSync(join(scratch, "ninjask/build.json"), { force: true });
+          if (record !== null) writeFileSync(join(scratch, "ninjask/build.json"), JSON.stringify(record));
+        };
+        beforeEach(() => built({ fork_commit: PINNED_NINJASK_COMMIT, fork_clean: true }));
+
+        it.each([
+          ["without a build record", null, "has no build record"],
+          ["of another commit", { fork_commit: "1".repeat(40), fork_clean: true }, "was built from another commit"],
+          ["with uncommitted changes", { fork_commit: PINNED_NINJASK_COMMIT, fork_clean: false }, "was built from a fork checkout with uncommitted changes"],
+        ])("compares no module %s", async (_, record, words) => {
+          built(record);
+          expect(await main(files(named()), { thread: thread("throw new Error()") })).toEqual({ code: 2, said: expect.stringContaining(`the native module ${words}`) as string });
+        });
+
+        it("compares no other engine than the one the run would play with", async () => {
+          const other = structuredClone(named()) as unknown as { generation: { backends: { backend_commit: string }[] } };
+          (other.generation.backends[0] as { backend_commit: string }).backend_commit = "1".repeat(40);
+          expect(await main(files(other))).toEqual({ code: 2, said: "compare-engines: the run config names another native engine than the pinned one" });
+          expect(await main(files(named()), { env: {} })).toEqual({ code: 2, said: "compare-engines: ARENEON_NINJASK_PYTHONPATH names no native module" });
+        });
 
         it("ends with 0 without a difference and with 1 with one", async () => {
           const equal = await main(files(named()));

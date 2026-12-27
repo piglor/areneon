@@ -10,7 +10,8 @@ const { ARENEON_NINJASK_PYTHON: python = "", ARENEON_NINJASK_PYTHONPATH: module 
 const started: { closeAndWait(): Promise<void> }[] = [];
 try {
   const counts = await compareBattlesOf(engine, workerData as ComparisonTask, (format) => {
-    const command = nativeServerCommand({ repoRoot: fileURLToPath(new URL("../../../", import.meta.url)), python, module, data, format });
+    // Quiet: a crash of the engine could print a team, and the server's stderr would go past this thread to the terminal.
+    const command = { ...nativeServerCommand({ repoRoot: fileURLToPath(new URL("../../../", import.meta.url)), python, module, data, format }), quiet: true };
     const backend = nativeBattleBackend(engine, { command, backend_commit: PINNED_NINJASK_COMMIT, mode: "natural", judge: "all" });
     started.push(backend);
     return backend;

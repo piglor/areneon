@@ -2,7 +2,8 @@
 // it has checked the owner's terminal and that the run directory is a private one. It is the dataset loop's script with the owner's teams in the
 // pool. The driver keeps what is written to stderr out of the terminal.
 import { interimPoolSource, runGenerationCli, UsageError } from "@areneon/showdown-bridge";
-import { beliefWorldsFactory, createBeliefFeatures, datasetPoolSource, nativeGenerationRunner, progressSearchSetup } from "@areneon/team-dataset";
+import { beliefWorldsFactory, createBeliefFeatures, datasetPoolSource, progressSearchSetup } from "@areneon/team-dataset";
+import { nativeGenerationRunner } from "@areneon/team-dataset/native-training";
 import { privateRunSource } from "../src/private-run-source.ts";
 
 try {
