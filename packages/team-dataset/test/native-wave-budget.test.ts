@@ -38,6 +38,13 @@ describe("the settings files", () => {
     expect(() => threadBudget({ writers: 16, routed: DEFAULT_ROUTED })).toThrow("the writers and the routed processes leave the Rust pool no thread");
   });
 
+  it("has a file for an L4 with 12 processors, with two engine threads for each worker", () => {
+    const l4 = profile("colab-l4-6-writers-6-threads-v3.json");
+    expect(machineDifferences(l4, { logical_cpus: 12, gpu_name: "NVIDIA L4", gpu_memory_mib: 23034 })).toEqual([]);
+    expect(l4.native_threads / l4.native_workers).toBe(2);
+    expect(threadBudget({ writers: l4.writers as number, routed: DEFAULT_ROUTED }).rust).toBe(10);
+  });
+
   it("has a file for a G4 with 48 processors, with two engine threads for each worker", () => {
     const g4 = profile("g4-12-writers-v1.json");
     expect(machineDifferences(g4, { logical_cpus: 48, gpu_name: "NVIDIA RTX PRO 6000 Blackwell Server Edition", gpu_memory_mib: 97887 })).toEqual([]);

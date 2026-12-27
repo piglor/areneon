@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -47,11 +48,22 @@ def test_the_settings_on_record_name_files_of_this_checkout() -> None:
     assert profile.early_load_workers, "--load-beside-checks needs them"
 
 
-def test_the_first_settings_on_record_are_kept_for_the_runs_that_used_them() -> None:
-    older = ss.on_record(ROOT, "config/experiments/start-settings-l4-v1.json")
+def test_the_earlier_settings_on_record_are_kept_for_the_runs_that_used_them() -> None:
+    first, second = (
+        ss.on_record(ROOT, f"config/experiments/start-settings-l4-v{n}.json") for n in (1, 2)
+    )
     added = {"--early-start-check": True, "--load-beside-checks": True}
-    assert not set(added) & set(older)
-    assert older | added == ss.on_record(ROOT, ss.L4)
+    assert not set(added) & set(first)
+    assert first | added == second
+    now = ss.on_record(ROOT, ss.L4)
+    assert second | {ss.PLAY: now[ss.PLAY]} == now
+    before, after = (
+        read_native(ROOT / f"config/native-play/{found[ss.PLAY]}.json") for found in (second, now)
+    )
+    # Only the engine's threads: each worker has two, where it had one.
+    named = {"name": before.name, "sha256": before.sha256, "native_threads": before.native_threads}
+    assert replace(after, **named) == before
+    assert [p.native_threads // p.native_workers for p in (before, after)] == [0, 2]
 
 
 def test_the_settings_for_a_g4_train_as_an_l4s_and_fit_its_main_memory() -> None:

@@ -276,6 +276,19 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
   }, 1_800_000);
 
+  it("gives the bytes of the run with the workers and engine threads of either settings file for an L4", async () => {
+    // By their numbers: a service held to a settings file plays on a GPU only.
+    const threads: number[] = [];
+    for (const name of ["colab-l4-6-writers-v3", "colab-l4-6-writers-6-threads-v3"]) {
+      const { native_workers, native_threads } = json<{ native_workers: number; native_threads: number }>(ROOT, "config/native-play", `${name}.json`);
+      const played = join(dir, name);
+      await run(played, "--native-workers", String(native_workers), "--native-threads", String(native_threads));
+      sameRun(played, native_workers);
+      threads.push(json<{ wave: { threads: { rust: number } } }>(played, "native", `${gen(1)}.json`).wave.threads.rust);
+    }
+    expect(threads).toEqual([2, 6]);
+  }, 1_800_000);
+
   it("runs the two checks after the games at once, each in two parts, to the same bytes, with the memory guard on", async () => {
     const split = join(dir, "split-checks");
     // One game worker and two parts: with more of either the guard's sum is above the free memory of the smaller of CI's runners. A runner it does not fit fails here, in the guard's words.

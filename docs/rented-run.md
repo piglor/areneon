@@ -63,7 +63,7 @@ a GPU with 24 GB or more.
   { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
   ```
 
-  The runs start with the settings of `config/experiments/start-settings-l4-v1.json`, which is for one L4. For another card add
+  The runs start with the settings of `config/experiments/start-settings-l4-v3.json`, which is for one L4. For another card add
   `--start-settings FILE`. The trial's result names them, and the experiment is then declared with the same ones.
 
 - [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
