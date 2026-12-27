@@ -210,11 +210,11 @@ const POINTS = 32;
 const NATURES = [["Hardy", 100], ["Timid", 110], ["Brave", 90]] as const;
 
 type Speeds = ReadonlyMap<number, { nature: string; points: number }>;
-const KNOWN = new Map<string, Speeds>();
+const KNOWN = new Map<number, Speeds>();
 
 /** Every Speed the species can play with, and how (halved when something halves it). */
 function speeds(e: Entry, means: Means, halved: boolean): Speeds {
-  const key = `${e.spe} ${means === "points"} ${halved}`;
+  const key = e.spe * 4 + (means === "points" ? 2 : 0) + (halved ? 1 : 0);
   const known = KNOWN.get(key);
   if (known !== undefined) return known;
   const out = new Map<number, { nature: string; points: number }>();
@@ -228,6 +228,12 @@ function speeds(e: Entry, means: Means, halved: boolean): Speeds {
   }
   KNOWN.set(key, out);
   return out;
+}
+
+/** Whether all have a Speed in common; asked far more often than which. */
+function share(of: readonly Speeds[]): boolean {
+  for (const speed of (of[0] as Speeds).keys()) if (of.every((m) => m.has(speed))) return true;
+  return false;
 }
 
 const common = (of: readonly Speeds[]): number[] => [...(of[0] as Speeds).keys()].filter((v) => of.every((m) => m.has(v))).sort((x, y) => x - y);
@@ -253,7 +259,7 @@ export function equalParts(dex: SourceDex, entries: readonly Entry[], pair: Equa
   const clash = (["ability", "item"] as const).some((k) => pair.from_a[k] !== undefined && pair.from_b[k] !== undefined);
   const parts = { a, b, both: clash || pair.a === pair.b ? [] : a.filter((e) => b.includes(e)), others: entries.filter((e) => e.stone === "") };
   // The one that brings a cause has to be as fast too, so natures are allowed from the start there.
-  const means = (["points", "natures", "slowed"] as const).filter((m) => m !== "points" || pair.cause === undefined).find((m) => a.some((x) => b.some((y) => common(holderSpeeds(pair, x, y, m)).length > 0)));
+  const means = (["points", "natures", "slowed"] as const).filter((m) => m !== "points" || pair.cause === undefined).find((m) => a.some((x) => b.some((y) => share(holderSpeeds(pair, x, y, m)))));
   if (means === undefined || (pair.fallen === "own" && parts.both.length === 0)) return undefined;
   const found = { ...parts, means };
   if (pair.cause === undefined) return found;
@@ -310,16 +316,16 @@ export function equalLeads(dex: SourceDex, parts: EqualParts, pair: EqualPair, w
   const beside = wanted === "beside" && pair.fallen === undefined && !(pair.from_a.item !== undefined && pair.from_a.item === pair.from_b.item) && parts.b.some((e) => apart(e, [a]));
   const slowers = (e: Entry): string[] => e.roster.moves.filter((m) => { const { category, target, boosts } = dex.moves.get(m); return category === "Status" && target === "normal" && (boosts as Record<string, number> | undefined)?.["spe"] === -2; });
   const bs = single ? parts.others : taken === "from_b" ? takers : parts.b;
-  const fit = bs.filter((e) => (!beside || apart(e, [a])) && common(holderSpeeds(pair, a, e, means)).length > 0);
+  const fit = bs.filter((e) => (!beside || apart(e, [a])) && share(holderSpeeds(pair, a, e, means)));
   if (fit.length === 0) return undefined;
   const b = one(rather(fit));
   const [ofA, ofB] = single ? [speeds(a, means, halves(pair.from_a) || halves(pair.from_b)), speeds(b, means, false)] : holderSpeeds(pair, a, b, means);
   const slowed = means === "slowed" && !single;
-  const cs = (taken === undefined ? parts.others : taken === "from_a" ? parts.a : parts.b).filter((e) => apart(e, [a, b]) && common([ofA, ofB, speeds(e, means, false)]).length > 0 && (!slowed || slowers(e).length > 0) && (byAbility === undefined || e.roster.abilities.includes(byAbility)) && (learns(a) || learns(b) || learns(e)));
+  const cs = (taken === undefined ? parts.others : taken === "from_a" ? parts.a : parts.b).filter((e) => apart(e, [a, b]) && share([ofA, ofB, speeds(e, means, false)]) && (!slowed || slowers(e).length > 0) && (byAbility === undefined || e.roster.abilities.includes(byAbility)) && (learns(a) || learns(b) || learns(e)));
   if (cs.length === 0) return undefined;
   const c = one(cs);
   const ofC = speeds(c, means, false);
-  const ds = parts.others.filter((e) => apart(e, [a, b, c]) && common([ofA, ofB, ofC, speeds(e, means, false)]).length > 0);
+  const ds = parts.others.filter((e) => apart(e, [a, b, c]) && share([ofA, ofB, ofC, speeds(e, means, false)]));
   if (ds.length === 0) return undefined;
   const d = one(ds);
   const ofD = speeds(d, means, false);
