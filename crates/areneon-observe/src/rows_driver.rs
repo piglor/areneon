@@ -18,8 +18,8 @@
 //! own team, the reader's state and the engine's exported tables ([`RowsEnv`]); the legality of an assumed set is the
 //! `LegalityCache`'s, through the assumed-set machine. The queries are built as the reference builds them (closed objects,
 //! not run through the contract schema: their keys and value types are fixed here). Where the languages differ the driver
-//! refuses, as the assumed sets do, never guesses: an own species the exported tables lack (a cosmetic forme, whose base species
-//! the reference reads from the engine) is an error. An item id the engine does not know keeps its id as its name in the reference,
+//! refuses, as the assumed sets do, never guesses: an own species the exported tables lack is an
+//! error (the reference reads its base species from the engine). An item id the engine does not know keeps its id as its name in the reference,
 //! and here too; the item table holds every item of the engine.
 //!
 //! Known limits (documented, refused rather than approximated): only move requests are featured (Team Preview, a forced switch
@@ -50,20 +50,21 @@ use areneon_observe_core::assumed::{Data, MonFacts};
 use areneon_observe_core::features::choice::{self, Part};
 use areneon_observe_core::features::damage;
 use areneon_observe_core::features::target::{self, Kind};
+use areneon_observe_core::held_facts::HeldFacts;
 use areneon_observe_core::json::{JsonWriter, WriteError};
 use areneon_observe_core::line::Line;
 use areneon_observe_core::public::{POSITIONS, PublicData, PublicReader};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::assumed_driver::{AssumedError, AssumedTables, Declared, Oracle};
+use crate::assumed_driver::{AssumedError, AssumedFiles, AssumedTables, Declared, Oracle};
 use crate::cache::{LegalityCache, Source};
 use crate::corpus::hex;
 use crate::history_driver::Record;
 use crate::jcs::canonicalize;
 use crate::public_driver::{OwnedPublicData, SHAPE_MESSAGE, with_request};
 use crate::sheet_sets::{SheetEntry, parse_sheet};
-use crate::shown_state::{FoeAbilities, Unpriced, to_id};
+use crate::shown_state::{Unpriced, to_id};
 
 pub(crate) use corrected::battle_form;
 use corrected::{Seen, evolving};
@@ -100,10 +101,15 @@ pub fn names_file() -> Result<String, RowsError> {
 pub fn forms_file() -> Result<String, RowsError> {
     crate::active::fixture_file("form-table.json").map_err(RowsError::Data)
 }
+/// The cosmetic forms of the active format's species, each with its base species: the engine data has no row for them.
+///
+/// # Errors
+/// The active regulation record is malformed.
+pub fn cosmetic_forms_file() -> Result<String, RowsError> {
+    crate::active::fixture_file("cosmetic-forms.json").map_err(RowsError::Data)
+}
 /// The terrain ids of the engine (the world facts' data).
 pub const TERRAINS_FILE: &str = "fixtures/native-observation/world-facts/data.json";
-/// The reviewed assumption record (its `hp_rounding`).
-pub const RECORD_FILE: &str = "config/baselines/damage-aware.v1.json";
 /// The data class the probe queries carry (they are never stored).
 pub const DATA_CLASS: &str = "synthetic";
 
@@ -344,6 +350,23 @@ pub enum Sets {
     Sheet,
 }
 
+impl Sets {
+    /// Whether the set takes each Pokemon as it is on the field now. Its readers are told the terrains and follow the held facts; the other
+    /// sets keep the reading their stored rows and hashes were made with.
+    #[must_use]
+    pub const fn corrected(self) -> bool {
+        matches!(self, Sets::Four | Sets::Sheet)
+    }
+}
+
+/// The tables the readers of a seat borrow, for one kind of feature set ([`RowsEnv::with_readers`], [`RowsEnv::leaked_readers`]).
+#[derive(Clone, Copy, Debug)]
+pub struct ReaderTables<'p> {
+    public: &'p PublicData<'p>,
+    /// Each species' first ability by species id, sorted: what the held facts read for a Mega form. `None` for a set that does not read them.
+    abilities: Option<&'p [(&'p str, &'p str)]>,
+}
+
 /// The reference's refusal of a request: an error class and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -417,12 +440,14 @@ fn fatal<T>(why: impl Into<String>) -> R<T> {
 #[derive(Debug, Clone)]
 pub struct RowsEnv {
     pub tables: AssumedTables,
-    pub public: OwnedPublicData,
+    /// The public reader's data; `corrected` also names the terrains, for the sets that read them ([`Sets::corrected`]).
+    public: OwnedPublicData,
+    corrected: OwnedPublicData,
     /// A move's category and target type, by id (`engine-data-2.json`).
     moves: HashMap<String, (String, String)>,
     /// An item's name, by id.
     items: HashMap<String, String>,
-    /// A species' base species name, by species id.
+    /// A species' base species name, by species id, the cosmetic forms too.
     bases: HashMap<String, String>,
     /// A species' name and its first ability as an id, by species id.
     species: HashMap<String, (String, String)>,
@@ -490,6 +515,17 @@ impl RowsEnv {
             let base = string_of(&entry["base_species"], "a base species")?;
             bases.insert(id, names.get(&base).cloned().unwrap_or(base));
         }
+        // As the reader of the reference takes them: a row that holds the base species alone, never in the place of an engine row.
+        let mut forms = Map::new();
+        for (form, base) in read_json(root, &cosmetic_forms_file()?)?["forms"]
+            .as_object()
+            .ok_or_else(|| RowsError::Data("the cosmetic forms are not an object".to_owned()))?
+        {
+            let base = string_of(base, "a cosmetic form's base species")?;
+            forms.insert(form.clone(), json!({"base": base}));
+            let name = names.get(&base).cloned().unwrap_or(base);
+            bases.entry(form.clone()).or_insert(name);
+        }
         let mut items = HashMap::new();
         let item_names = read_json(root, &names_file()?)?;
         for entry in item_names["items"]
@@ -507,11 +543,19 @@ impl RowsEnv {
             .iter()
             .map(|v| string_of(v, "a terrain"))
             .collect::<Result<Vec<_>, _>>()?;
-        let hp_rounding = string_of(&read_json(root, RECORD_FILE)?["hp_rounding"], "hp_rounding")?;
+        let record = AssumedFiles::active(root)
+            .map_err(|e| RowsError::Data(e.to_string()))?
+            .config;
+        let hp_rounding = string_of(&read_json(root, &record)?["hp_rounding"], "hp_rounding")?;
+        let mut data = read_json(root, crate::public_driver::DATA_FILE)?;
+        data["species"] = Value::Object(forms);
+        let public = OwnedPublicData::new(&data).map_err(RowsError::Data)?;
+        data["terrains"] = json!(terrains);
+        let corrected = OwnedPublicData::new(&data).map_err(RowsError::Data)?;
         Ok(Self {
             tables: AssumedTables::load(root).map_err(|e| RowsError::Data(e.to_string()))?,
-            public: OwnedPublicData::new(&read_json(root, crate::public_driver::DATA_FILE)?)
-                .map_err(RowsError::Data)?,
+            public,
+            corrected,
             moves,
             items,
             bases,
@@ -520,6 +564,52 @@ impl RowsEnv {
             terrains,
             hp_rounding,
         })
+    }
+
+    /// Each species' first ability by species id, sorted.
+    fn first_abilities(&self) -> Vec<(&str, &str)> {
+        let mut all: Vec<(&str, &str)> = self
+            .species
+            .iter()
+            .map(|(id, (_, ability))| (id.as_str(), ability.as_str()))
+            .collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// Run `f` with the tables of the readers of `sets`.
+    pub fn with_readers<R>(&self, sets: Sets, f: impl FnOnce(ReaderTables<'_>) -> R) -> R {
+        if !sets.corrected() {
+            return self.public.with(|public| {
+                f(ReaderTables {
+                    public,
+                    abilities: None,
+                })
+            });
+        }
+        let abilities = self.first_abilities();
+        self.corrected.with(|public| {
+            f(ReaderTables {
+                public,
+                abilities: Some(&abilities),
+            })
+        })
+    }
+
+    /// The tables of the readers of `sets` for the life of the process: for readers that live as long as their game. Made once per run.
+    #[must_use]
+    pub fn leaked_readers(&self, sets: Sets) -> ReaderTables<'static> {
+        if !sets.corrected() {
+            return ReaderTables {
+                public: self.public.leaked(),
+                abilities: None,
+            };
+        }
+        let own: &'static Self = Box::leak(Box::new(self.clone()));
+        ReaderTables {
+            public: own.corrected.leaked(),
+            abilities: Some(Box::leak(own.first_abilities().into_boxed_slice())),
+        }
     }
 }
 
@@ -2000,7 +2090,7 @@ impl Game<'_> {
         state: &Value,
         body: &Value,
         actives: &[(char, MonFacts)],
-        seen: Seen<'_>,
+        seen: Option<Seen<'_>>,
     ) -> Result<Result<Value, Refusal>, RowsError> {
         let candidates = self
             .candidates
@@ -2025,12 +2115,12 @@ impl Game<'_> {
         let (set_now, seen) = match self.sets {
             Sets::Four => (
                 SET_4,
-                Some(Seen {
+                seen.map(|seen| Seen {
                     sheet: None,
                     ..seen
                 }),
             ),
-            Sets::Sheet => (SET_SHEET, Some(seen)),
+            Sets::Sheet => (SET_SHEET, seen),
             Sets::One | Sets::Two | Sets::Both => ("", None),
         };
         let hash_now = hash_of(set_now, seen.is_some())?;
@@ -2152,25 +2242,31 @@ pub struct SeatRows<'p> {
     failed: bool,
     /// A request was refused: the reference's stream ends there, and a seat in play forfeits.
     ended: bool,
-    /// What the corrected sets read beside the reader's state: the opponent's abilities as shown, and its sheet in an open-sheet game.
-    abilities: FoeAbilities,
+    /// What the corrected sets read beside the reader's state: what each opposing Pokemon holds and which ability is in force on it, and the
+    /// opponent's sheet in an open-sheet game.
+    held: Option<Box<HeldFacts<'p>>>,
     sheet: Option<Vec<SheetEntry>>,
 }
 
 impl<'p> SeatRows<'p> {
-    /// A reader at the start of the channel of `seat` (`p1` or `p2`).
+    /// A reader at the start of the channel of `seat` (`p1` or `p2`), for the feature sets `tables` are of.
     ///
     /// # Errors
     /// [`RowsError::Reader`] for any other seat.
     #[inline(never)]
-    pub fn new(seat: &str, data: &'p PublicData<'p>) -> Result<Self, RowsError> {
+    pub fn new(seat: &str, tables: ReaderTables<'p>) -> Result<Self, RowsError> {
         let (player, seat) = match seat {
             "p1" => (0, "p1"),
             "p2" => (1, "p2"),
             _ => return Err(RowsError::Reader("unsupported player".to_owned())),
         };
-        let reader = PublicReader::new(player, data)
+        let reader = PublicReader::new(player, tables.public)
             .map(Box::new)
+            .map_err(|_| RowsError::Reader("unsupported player".to_owned()))?;
+        let held = tables
+            .abilities
+            .map(|abilities| HeldFacts::new(seat, abilities).map(Box::new))
+            .transpose()
             .map_err(|_| RowsError::Reader("unsupported player".to_owned()))?;
         Ok(Self {
             reader,
@@ -2179,7 +2275,7 @@ impl<'p> SeatRows<'p> {
             previous: None,
             failed: false,
             ended: false,
-            abilities: FoeAbilities::against(seat),
+            held,
             sheet: None,
         })
     }
@@ -2225,14 +2321,17 @@ impl<'p> SeatRows<'p> {
         lines: &[String],
         team: &[Value],
     ) -> Result<Option<Built>, RowsError> {
+        if game.sets.corrected() != self.held.is_some() {
+            return Err(RowsError::Data(
+                "the seat's readers were opened for another kind of feature set".to_owned(),
+            ));
+        }
         let rest = lines.get(self.fed..).ok_or_else(|| {
             RowsError::Reader("a seat reads one growing channel forward".to_owned())
         })?;
         for line in rest {
             let index = self.fed;
-            if matches!(game.sets, Sets::Four | Sets::Sheet) {
-                self.note(line)?;
-            }
+            self.note(line)?;
             self.feed(index, line)?;
             self.fed += 1;
             if !line.starts_with("|request|") {
@@ -2266,10 +2365,10 @@ impl<'p> SeatRows<'p> {
                         actives.push((letter, mon));
                     }
                 }
-                let seen = Seen {
-                    abilities: &self.abilities,
+                let seen = self.held.as_deref().map(|held| Seen {
+                    held,
                     sheet: self.sheet.as_deref(),
-                };
+                });
                 game.request(index, team, &state, &body, &actives, seen)?
             };
             return Ok(Some(Built { index, features }));
@@ -2277,8 +2376,11 @@ impl<'p> SeatRows<'p> {
         Ok(None)
     }
 
-    /// What the corrected sets keep of a line, before the reader takes it.
+    /// What the corrected sets keep of a line beside the reader.
     fn note(&mut self, line: &str) -> Result<(), RowsError> {
+        let Some(held) = &mut self.held else {
+            return Ok(());
+        };
         let foe = if self.seat == "p1" { "p2" } else { "p1" };
         let packed = line
             .strip_prefix("|showteam|")
@@ -2287,12 +2389,8 @@ impl<'p> SeatRows<'p> {
             let sheet = parse_sheet(packed).map_err(|why| RowsError::Reader(why.to_owned()))?;
             self.sheet = Some(sheet);
         }
-        let reader = &self.reader;
-        self.abilities.read(line, |name| {
-            let state = state_of(reader)?;
-            let roster = state["opponent"]["roster"].as_array();
-            let mon = roster.and_then(|all| all.iter().find(|mon| mon["name"] == name));
-            Ok(mon.and_then(|mon| mon["ability"].as_str().map(str::to_owned)))
+        held.feed(line).map_err(|_| {
+            RowsError::Reader("the held facts do not take a line of the channel".to_owned())
         })
     }
 
@@ -2328,8 +2426,8 @@ pub fn records(
     team: &[Value],
 ) -> Result<Vec<Record>, RowsError> {
     let env = game.env;
-    env.public.with(|data| {
-        let mut rows = SeatRows::new(seat, data)?;
+    env.with_readers(game.sets, |tables| {
+        let mut rows = SeatRows::new(seat, tables)?;
         let mut out = Vec::new();
         while let Some(Built { index, features }) = rows.next_request(game, lines, team)? {
             match features {

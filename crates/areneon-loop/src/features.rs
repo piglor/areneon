@@ -17,11 +17,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use areneon_observe::cache::{LegalityCache, Limits, Source, Verdict};
 use areneon_observe::rows_driver::{
-    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SET_1, SET_4, SET_SHEET, SeatRows, Sets,
+    AssumedSets, Built, Exporter, Game, Kept, ReaderTables, RowsEnv, SET_1, SET_4, SET_SHEET,
+    SeatRows, Sets,
 };
 use areneon_observe::sheet_sets::SheetSets;
 use areneon_observe_core::assumed::Data;
-use areneon_observe_core::public::PublicData;
 use serde_json::{Value, json};
 
 use crate::damage_seat::{SharedSource, SharedTransport};
@@ -52,7 +52,9 @@ impl std::error::Error for FeatureError {}
 /// The exported tables as the builder reads them, for the life of the process.
 struct Tables {
     env: RowsEnv,
-    public: &'static PublicData<'static>,
+    /// The readers' tables of the sets that take each Pokemon as it is on the field now, and of the others.
+    corrected: ReaderTables<'static>,
+    plain: ReaderTables<'static>,
     assumed: &'static Data<'static>,
 }
 
@@ -64,10 +66,11 @@ fn tables(root: &Path) -> Result<&'static Tables, FeatureError> {
         return Ok(tables);
     }
     let env = RowsEnv::load(root).map_err(|e| FeatureError::Failed(e.to_string()))?;
-    let (public, assumed) = (env.public.leaked(), env.tables.leaked());
+    let assumed = env.tables.leaked();
     Ok(TABLES.get_or_init(|| Tables {
+        corrected: env.leaked_readers(Sets::Four),
+        plain: env.leaked_readers(Sets::One),
         env,
-        public,
         assumed,
     }))
 }
@@ -154,7 +157,7 @@ impl FeatureServing {
     /// Whether the set reads the state on the field, so its seats count their rows ([`SeatFeatures::state_rows`]).
     #[must_use]
     pub const fn counts_state(&self) -> bool {
-        matches!(self.sets, Sets::Four | Sets::Sheet)
+        self.sets.corrected()
     }
 
     fn cache(&self) -> Result<LegalityCache, FeatureError> {
@@ -204,8 +207,12 @@ impl SeatFeatures {
     /// The seat is not one the reader takes.
     pub fn open(serving: &FeatureServing, seat: &str) -> Result<Self, FeatureError> {
         // the public reader is a large value before it is boxed, and a worker of the loop has a small stack
-        let public = serving.tables.public;
-        let rows = on_big_stack(|| SeatRows::new(seat, public))
+        let tables = if serving.sets.corrected() {
+            serving.tables.corrected
+        } else {
+            serving.tables.plain
+        };
+        let rows = on_big_stack(|| SeatRows::new(seat, tables))
             .map_err(FeatureError::Failed)?
             .map_err(|e| FeatureError::Failed(e.to_string()))?;
         Ok(Self {

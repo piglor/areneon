@@ -4,6 +4,7 @@
 use core::fmt::Write as _;
 
 use areneon_observe_core::assumed::MonFacts;
+use areneon_observe_core::held_facts::{HeldFact, HeldFacts};
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -12,14 +13,13 @@ use super::{
     parsed_candidates, query_of, text_of,
 };
 use crate::sheet_sets::SheetEntry;
-use crate::shown_state::{
-    FoeAbilities, NO_ABILITY, ShownAbility, ability_to_declare, to_id, unpriced_state,
-};
+use crate::shown_state::{NO_ABILITY, ability_to_declare, to_id, unpriced_state};
 
 /// What the corrected sets read of the channel beside the reader's state.
 #[derive(Clone, Copy)]
 pub(super) struct Seen<'a> {
-    pub abilities: &'a FoeAbilities,
+    /// What each opposing Pokemon holds and which ability is in force on it.
+    pub held: &'a HeldFacts<'a>,
     /// The opponent's sheet; only `probe-damage-sheet/1` is given it.
     pub sheet: Option<&'a [SheetEntry]>,
 }
@@ -76,12 +76,47 @@ pub(super) fn evolving(mut fighter: Fighter) -> Fighter {
     fighter
 }
 
-/// The facts the assumed set is built from, with the form and the ability shown now.
+/// What an opposing Pokemon holds and which ability is in force on it (`shownFoe`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ShownFoe<'a> {
+    /// The ability in force; for a Mega Evolved Pokemon `None` is its form's.
+    in_force: Option<&'a str>,
+    /// Its own ability as far as it was revealed: a gained one is never taken for it.
+    own: Option<&'a str>,
+    /// What it holds and whether that is known; `None` while no line has named the Pokemon.
+    item: Option<(Option<&'a str>, bool)>,
+}
+
+/// `mon` is an entry of the reader's opposing roster.
+fn shown_foe<'a>(held: &'a HeldFacts<'_>, mon: &Value) -> ShownFoe<'a> {
+    let Some(fact) = fact_of(held, mon) else {
+        return ShownFoe::default();
+    };
+    let of_its_form = mon["mega"] == Value::Bool(true) && !fact.ability_borrowed;
+    ShownFoe {
+        in_force: fact.ability.filter(|_| !of_its_form),
+        own: fact.own_ability,
+        item: Some((fact.item, fact.item_known)),
+    }
+}
+
+/// The facts of a roster entry (`factsOf`): a phantom's by its position, any other's by its name.
+fn fact_of<'a>(held: &'a HeldFacts<'_>, mon: &Value) -> Option<HeldFact<'a>> {
+    if mon["phantom"] != Value::Bool(true) {
+        return held.named(mon["name"].as_str()?);
+    }
+    let letter = ["a", "b", "c"]
+        .iter()
+        .position(|letter| mon["active_slot"] == **letter)?;
+    held.at(letter).filter(|fact| fact.phantom)
+}
+
+/// The facts the assumed set is built from, with the form, the item and the ability of now.
 fn facts_now(
     env: &RowsEnv,
     facts: &MonFacts,
     mon: &Value,
-    shown: &ShownAbility,
+    shown: ShownFoe<'_>,
 ) -> Result<MonFacts, RowsError> {
     let id = |text: &str| {
         let mut out = areneon_observe_core::reducer::text::Id::new();
@@ -93,8 +128,11 @@ fn facts_now(
     if let Some(form) = battle_form(env, mon)? {
         now.species = Some(id(&form)?);
     }
-    let ability = shown.in_force.as_ref().or(shown.own.as_ref());
-    now.ability = ability.map(|ability| id(ability)).transpose()?;
+    if let Some((item, known)) = shown.item {
+        now.item = item.map(id).transpose()?;
+        now.item_known = known;
+    }
+    now.ability = shown.in_force.or(shown.own).map(id).transpose()?;
     Ok(now)
 }
 
@@ -205,10 +243,10 @@ impl Pass<'_> {
                 return fatal("an opposing active is not in the state");
             };
             if unpriced_state(mon).is_none() {
-                let shown = seen.abilities.shown(mon);
+                let shown = shown_foe(seen.held, mon);
                 priced.push((
                     *letter,
-                    facts_now(env, facts, mon, &shown).map_err(Stop::Fatal)?,
+                    facts_now(env, facts, mon, shown).map_err(Stop::Fatal)?,
                 ));
             }
         }
@@ -233,7 +271,7 @@ impl Pass<'_> {
                 }
             }
             if let (None, Some(set)) = (unpriced, facts) {
-                match self.priced_foe(mon, set, &seen.abilities.shown(mon), loc) {
+                match self.priced_foe(mon, set, shown_foe(seen.held, mon).in_force, loc) {
                     Err(Stop::Pending) => deferred = true,
                     Err(other) => return Err(other),
                     Ok(foe) => out.extend(foe),
@@ -259,11 +297,11 @@ impl Pass<'_> {
         &mut self,
         mon: &Value,
         set: &FoeFacts,
-        shown: &ShownAbility,
+        in_force: Option<&str>,
         loc: i64,
     ) -> R<Option<Foe>> {
         let given = given_ability(self.env, mon, &set.ability)?;
-        let ability = ability_to_declare(&given, shown.in_force.as_deref(), suppressed(mon));
+        let ability = ability_to_declare(&given, in_force, suppressed(mon));
         // With another ability in force the set's own blocks nothing; the probe judges the declared one.
         if set.status_unchecked && ability.is_none() && self.status_blocked(mon, set)? {
             let shown_hp = mon["hp_num"].as_i64().is_some_and(|hp| hp > 0);
@@ -399,5 +437,78 @@ mod tests {
             evolving(fighter(true, "levitate")).ability.as_deref(),
             Some("levitate")
         );
+    }
+    #[test]
+    fn an_opposing_pokemon_is_shown_with_what_it_holds_and_the_ability_in_force() {
+        let fed = |lines: &[&str]| {
+            let mut held = HeldFacts::new("p1", &[("miloticmega", "multiscale")]).unwrap();
+            for line in lines {
+                held.feed(line).unwrap();
+            }
+            held
+        };
+        let enters = "|switch|p2a: Milotic|Milotic, L50, F|100/100";
+        let milotic = json!({"name": "Milotic", "mega": false, "active_slot": "a"});
+        let own = "|-ability|p2a: Milotic|Competitive|boost";
+        let gained = "|-ability|p2a: Milotic|Levitate|[from] ability: Trace|[of] p1a: Rotom";
+        let held = fed(&[enters, own, "|-item|p2a: Milotic|Leftovers"]);
+        let shown = shown_foe(&held, &milotic);
+        assert_eq!(
+            (shown.in_force, shown.own),
+            (Some("competitive"), Some("competitive"))
+        );
+        assert_eq!(shown.item, Some((Some("leftovers"), true)));
+        let held = fed(&[enters, own, gained, "|-enditem|p2a: Milotic|Sitrus Berry"]);
+        let shown = shown_foe(&held, &milotic);
+        assert_eq!(
+            (shown.in_force, shown.own),
+            (Some("levitate"), Some("competitive"))
+        );
+        assert_eq!(shown.item, Some((None, true)));
+        // Its Mega form's ability is the query's to give, an ability it was handed over since is not.
+        let mega = json!({"name": "Milotic", "mega": true, "active_slot": "a"});
+        let evolves = [
+            enters,
+            "|detailschange|p2a: Milotic|Milotic-Mega, L50, F",
+            "|-mega|p2a: Milotic|Milotic|Miloticite",
+        ];
+        assert_eq!(shown_foe(&fed(&evolves), &mega).in_force, None);
+        let held = fed(&[&evolves[..], &[gained]].concat());
+        assert_eq!(shown_foe(&held, &mega).in_force, Some("levitate"));
+        // A second entry under a name on the field is found by its position, and nobody by a name no line has said.
+        let held = fed(&[enters, "|switch|p2b: Milotic|Milotic, L50, F|80/100", own]);
+        let phantom = json!({"name": "Milotic", "phantom": true, "active_slot": "b"});
+        assert!(fact_of(&held, &phantom).is_some_and(|fact| fact.phantom));
+        let left = json!({"name": "Milotic", "phantom": true, "active_slot": null});
+        assert_eq!(shown_foe(&held, &left), ShownFoe::default());
+        assert_eq!(
+            shown_foe(&held, &json!({"name": "Rotom"})),
+            ShownFoe::default()
+        );
+    }
+
+    #[test]
+    fn a_pokemon_no_line_has_named_keeps_the_readers_item() {
+        let env = env();
+        let id = |text: &str| {
+            let mut out = areneon_observe_core::reducer::text::Id::new();
+            out.write_str(text).unwrap();
+            out
+        };
+        let facts = MonFacts {
+            item: Some(id("leftovers")),
+            item_known: true,
+            ability: Some(id("levitate")),
+            ..MonFacts::default()
+        };
+        let mon = json!({"species": "milotic", "base_species": "milotic"});
+        let now = facts_now(&env, &facts, &mon, ShownFoe::default()).unwrap();
+        assert_eq!((now.item, now.item_known), (facts.item, true));
+        assert_eq!(now.ability, None);
+        let lost = ShownFoe {
+            item: Some((None, true)),
+            ..ShownFoe::default()
+        };
+        assert_eq!(facts_now(&env, &facts, &mon, lost).unwrap().item, None);
     }
 }

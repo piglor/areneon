@@ -358,8 +358,8 @@ fn step_by_step(
     lines: &[String],
     team: &[Value],
 ) -> Result<Vec<Built>, String> {
-    env.public.with(|data| {
-        let mut rows = SeatRows::new(seat, data).map_err(|e| e.to_string())?;
+    env.with_readers(game.sets, |tables| {
+        let mut rows = SeatRows::new(seat, tables).map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for (at, line) in lines.iter().enumerate() {
             if !line.starts_with("|request|") {
@@ -699,9 +699,14 @@ fn a_seat_reads_one_growing_channel_of_a_known_player() {
         Sets::One,
         &mut |_, _| {},
         |game, seat, lines, team| {
-            env.public.with(|data| {
-                assert!(SeatRows::new("p3", data).is_err());
-                let mut rows = SeatRows::new(seat, data).unwrap();
+            env.with_readers(Sets::Four, |tables| {
+                let mut rows = SeatRows::new(seat, tables).unwrap();
+                let error = rows.next_request(game, lines, team).unwrap_err();
+                assert!(error.to_string().contains("another kind"), "{error}");
+            });
+            env.with_readers(game.sets, |tables| {
+                assert!(SeatRows::new("p3", tables).is_err());
+                let mut rows = SeatRows::new(seat, tables).unwrap();
                 assert!(rows.next_request(game, lines, team).unwrap().is_some());
                 let error = rows.next_request(game, &lines[..1], team).unwrap_err();
                 assert!(error.to_string().contains("growing channel"));
@@ -755,8 +760,8 @@ fn a_reader_that_failed_reads_no_further() {
         Sets::Both,
         &mut |_, _| {},
         |game, seat, lines, team| {
-            env.public.with(|data| {
-                let mut rows = SeatRows::new(seat, data).unwrap();
+            env.with_readers(game.sets, |tables| {
+                let mut rows = SeatRows::new(seat, tables).unwrap();
                 let error = loop {
                     match rows.next_request(game, lines, team) {
                         Ok(built) => assert!(built.is_some(), "a missing answer is an error"),
@@ -791,7 +796,7 @@ fn an_own_species_the_table_lacks_is_an_error() {
         &mut |_, _| {},
         |game, seat, lines, team| {
             let mut team = team.to_vec();
-            team[0]["species"] = Value::from("Florges-Blue");
+            team[0]["species"] = Value::from("Nosuchmon");
             step_by_step(&env, game, seat, lines, &team)
         },
     )
@@ -814,7 +819,7 @@ fn a_refused_request_ends_the_seats_rows() {
         Sets::One,
         &mut |_, _| {},
         |game, seat, lines, team| {
-            let mut rows = SeatRows::new(seat, env.public.leaked()).unwrap();
+            let mut rows = SeatRows::new(seat, env.leaked_readers(game.sets)).unwrap();
             loop {
                 let built = rows.next_request(game, lines, team).unwrap().unwrap();
                 if built.features.is_err() {
@@ -833,8 +838,12 @@ fn a_refused_request_ends_the_seats_rows() {
 #[test]
 fn the_leaked_tables_are_the_borrowed_ones() {
     let env = RowsEnv::load(&root()).unwrap();
-    env.public
-        .with(|data| assert_eq!(format!("{data:?}"), format!("{:?}", env.public.leaked())));
+    for sets in [Sets::One, Sets::Sheet] {
+        let leaked = format!("{:?}", env.leaked_readers(sets));
+        env.with_readers(sets, |tables| assert_eq!(format!("{tables:?}"), leaked));
+        // Only the sets of the state on the field are told the terrains.
+        assert_eq!(leaked.contains("mistyterrain"), sets == Sets::Sheet);
+    }
     env.tables
         .with(|data| assert_eq!(format!("{data:?}"), format!("{:?}", env.tables.leaked())));
 }
