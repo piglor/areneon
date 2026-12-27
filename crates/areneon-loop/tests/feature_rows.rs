@@ -60,6 +60,7 @@ fn reference_in(name: &str) -> Option<Vec<(String, Value)>> {
     let mut names: Vec<_> = std::fs::read_dir(Path::new(&dir))
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|path| path.is_file())
         .collect();
     names.sort();
     // every fourth file: the builder itself is held to all of them in its own crate

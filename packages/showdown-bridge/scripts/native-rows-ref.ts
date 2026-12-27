@@ -22,6 +22,9 @@
 //                       words of the probe's refusal (a refusal is part of an answer);
 //   pastes              the sets the builders exported as PokePaste (the set as exported and the engine's text);
 //   legality            the validator's outcome of each pre-validation set the assumed-set builder asked about, by legality key.
+//
+// Some battles are written once more into <out dir>/forms/, with a cosmetic form in the place of its base species on both sides (`cosmeticVariant`): no committed
+// battle has one, and the engine data has no row for them. Such a file also holds the changed channel and team (`lines`, `team`).
 // This file decides nothing: every value is a builder's or the probe's own.
 import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
@@ -178,6 +181,40 @@ export async function rowsReference(file: string, seat: string, document: Battle
   return { file, seat, team_sheets, hashes, records, requests, answers: [...answers.values()], pastes: [...pastes.values()], legality };
 }
 
+/** How many battles are written again with cosmetic forms. */
+const FORM_BATTLES = 6;
+
+/**
+ * `document` with every Pokemon that has a cosmetic form in that form, as the engine would print it, or null when none of them enters the field. A form keeps the name of its
+ * base species: only a details field (`|Name, L50, F|`, `"details":"Name, L50"`) and the set name the form.
+ */
+export function cosmeticVariant(document: BattleDocument, forms: ReadonlyMap<string, string>): BattleDocument | null {
+  let entered = false;
+  const formOf = (whole: string, before: string, base: string): string => (forms.has(base) ? `${before}${forms.get(base)}` : whole);
+  const inForms = (line: string): string => {
+    const now = line.replace(/([|"])([A-Z][A-Za-z]+)(?=, )/g, formOf);
+    entered ||= now !== line && line.startsWith("|switch|");
+    return now;
+  };
+  const channels: BattleDocument["channels"] = {};
+  for (const [seat, channel] of Object.entries(document.channels)) {
+    if (channel !== undefined) channels[seat] = { lines: channel.lines.map(inForms) };
+  }
+  const teams: BattleDocument["teams"] = {};
+  for (const [seat, team] of Object.entries(document.teams)) {
+    teams[seat] = (team as { species: string }[] | undefined)?.map((set) => ({ ...set, species: forms.get(set.species) ?? set.species }));
+  }
+  return entered ? { ...document, channels, teams } : null;
+}
+
+/** A cosmetic form for each base species that has one, by the names the engine prints. */
+export async function cosmeticFormNames(): Promise<Map<string, string>> {
+  const [{ loadEngine }, { cosmeticForms }] = await Promise.all([import("../src/engine.ts"), import("@areneon/public-state")]);
+  const dex = loadEngine(process.env.SHOWDOWN_DIR || undefined).sim.Dex;
+  const { species } = dex.mod(dex.formats.get(ACTIVE_FORMAT).mod);
+  return new Map(Object.entries(cosmeticForms(ACTIVE_FORMAT)).map(([form, base]) => [species.get(base).name, species.get(form).name]));
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const sets = args.includes("--field-state") ? FIELD_STATE_SETS : SETS;
@@ -194,6 +231,19 @@ async function main(): Promise<void> {
     for (const seat of seats) {
       const result = await rowsReference(file, seat, document, formatOf(file), undefined, sets);
       writeFileSync(join(out, referenceName(file, seat)), `${JSON.stringify(result)}\n`);
+      written += 1;
+    }
+  }
+  const forms = await cosmeticFormNames();
+  const variants = files.flatMap((file) => {
+    const document = cosmeticVariant(battleDocument(file), forms);
+    return document === null ? [] : [{ file, document }];
+  });
+  mkdirSync(join(out, "forms"), { recursive: true });
+  for (const { file, document } of variants.slice(0, FORM_BATTLES)) {
+    for (const seat of Object.keys(document.channels).sort()) {
+      const result = await rowsReference(file, seat, document, formatOf(file), undefined, sets);
+      writeFileSync(join(out, "forms", referenceName(file, seat)), `${JSON.stringify({ ...result, lines: document.channels[seat]?.lines, team: document.teams[seat] })}\n`);
       written += 1;
     }
   }

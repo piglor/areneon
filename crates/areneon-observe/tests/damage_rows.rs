@@ -138,6 +138,11 @@ fn fixtures(dir: &Path) -> Vec<Fixture> {
 }
 
 fn lines_of(file: &Value) -> (Vec<String>, Vec<Value>) {
+    // A changed copy of a committed battle carries its own channel and team.
+    if let (Some(lines), Some(team)) = (file["lines"].as_array(), file["team"].as_array()) {
+        let lines = lines.iter().map(|l| l.as_str().unwrap().to_owned());
+        return (lines.collect(), team.clone());
+    }
     let battle: Value = serde_json::from_str(
         &std::fs::read_to_string(root().join(file["file"].as_str().unwrap())).unwrap(),
     )
@@ -834,6 +839,119 @@ fn the_leaked_tables_are_the_borrowed_ones() {
         .with(|data| assert_eq!(format!("{data:?}"), format!("{:?}", env.tables.leaked())));
 }
 
+/// What a channel shows of the state on the field: the kinds the committed battles must hold for the gate to mean anything.
+fn shown_kinds(lines: &[String], kinds: &mut BTreeMap<&'static str, usize>) {
+    let mut terrain = false;
+    let mut count = |kind| *kinds.entry(kind).or_default() += 1;
+    for line in lines {
+        let fields: Vec<&str> = line.split('|').skip(1).collect();
+        let what = fields.get(1).copied().unwrap_or("");
+        let handed = line.contains("|[from] ");
+        match fields.first().copied().unwrap_or("") {
+            "-fieldstart" if what.ends_with(" Terrain") => {
+                if std::mem::replace(&mut terrain, true) {
+                    count("a terrain replaced by another");
+                }
+            }
+            "-fieldend" if what.ends_with(" Terrain") => terrain = false,
+            "-enditem" => count("an item lost"),
+            "-item" if handed => count("an item from elsewhere"),
+            "-ability" if handed => count("an ability from elsewhere"),
+            "-mega" => count("a Mega Evolution"),
+            _ => {}
+        }
+    }
+}
+
+/// Hold the builder of `sets` to the reference of one file: what differs, and the rows counted. Nothing stops at the first difference.
+fn compare_alone(
+    env: &RowsEnv,
+    fixture: &Fixture,
+    (sets, name): (Sets, &str),
+    differences: &mut Vec<String>,
+) -> Option<Alone> {
+    let want = reference_values(&fixture.file);
+    let refusal = reference_refusal(&fixture.file);
+    let ran = run_with(
+        env,
+        &fixture.file,
+        sets,
+        &mut |_, _| {},
+        |game, seat, lines, team| {
+            let built = step_by_step(env, game, seat, lines, team)?;
+            Ok((built, (game.kept.state_rows, game.kept.unpriced.clone())))
+        },
+    );
+    let ((got, counts), run) = match ran {
+        Ok(ran) => ran,
+        Err(why) => {
+            differences.push(format!("{} {name}: {why}", fixture.name));
+            return None;
+        }
+    };
+    let before = differences.len();
+    if got.len() != want.len() + usize::from(refusal.is_some()) {
+        differences.push(format!(
+            "{} {name}: another number of requests",
+            fixture.name
+        ));
+    }
+    let (mut rows, mut compared) = (0, 0);
+    for (built, (index, value)) in got.iter().zip(&want) {
+        let expected = serde_json::json!({name: value[name]});
+        let have = built
+            .features
+            .as_ref()
+            .map(|features| canonicalize(features).unwrap());
+        if built.index != *index || have != Ok(canonicalize(&expected).unwrap()) {
+            differences.push(format!("{} {name}: line {index}", fixture.name));
+        }
+        rows += value[name]["rows"].as_array().map_or(0, Vec::len);
+        compared += 1;
+    }
+    if let Some((index, class, message)) = &refusal {
+        let last = got
+            .last()
+            .map(|last| (last.index, last.features.as_ref().err()));
+        let same = matches!(last, Some((at, Some(have))) if at == *index && have.class == *class && have.message == *message);
+        if !same {
+            differences.push(format!("{} {name}: another refusal", fixture.name));
+        }
+    }
+    if differences.len() == before && matches!(sets, Sets::Four | Sets::Sheet) {
+        assert_eq!(counts.0, rows, "{} {name}: the rows counted", fixture.name);
+    }
+    Some(Alone {
+        compared,
+        state_rows: counts.0,
+        unpriced: counts.1,
+        used: run.used,
+    })
+}
+
+struct Alone {
+    compared: usize,
+    state_rows: usize,
+    unpriced: BTreeMap<&'static str, usize>,
+    used: BTreeSet<String>,
+}
+
+/// Fail with what differs, the first ones by name.
+fn none_differ(what: &str, differences: &[String]) {
+    let first: Vec<&str> = differences.iter().take(30).map(String::as_str).collect();
+    assert!(
+        differences.is_empty(),
+        "{what}: {} differences from the reference:\n{}",
+        differences.len(),
+        first.join("\n")
+    );
+}
+
+const FIELD_STATE: [(Sets, &str); 2] = [
+    (Sets::Four, "probe-damage/4"),
+    (Sets::Sheet, "probe-damage-sheet/1"),
+];
+
 /// The two sets of the state on the field, each alone and its channel read forward: the reference's objects, its queries and no other. In a
 /// closed-sheet game they are the same rows; in an open-sheet game the sheet makes others.
 #[test]
@@ -842,93 +960,92 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
         return;
     };
     let env = RowsEnv::load(&root()).unwrap();
-    let names = [
-        (Sets::Four, "probe-damage/4"),
-        (Sets::Sheet, "probe-damage-sheet/1"),
-    ];
-    let (mut compared, mut refusals, mut state_rows) = (0, 0, 0);
+    let (mut compared, mut refusals, mut state_rows, mut seats) = (0, 0, 0, 0);
     let mut unpriced: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut kinds = BTreeMap::new();
     let mut differ = BTreeMap::from([("closed", 0), ("open", 0)]);
+    let mut differences = Vec::new();
     for fixture in fixtures(&dir) {
+        seats += 1;
+        shown_kinds(&lines_of(&fixture.file).0, &mut kinds);
         let want = reference_values(&fixture.file);
-        let refusal = reference_refusal(&fixture.file);
+        let refused = reference_refusal(&fixture.file).is_some();
         let mut used = BTreeSet::new();
-        for (sets, name) in names {
-            let ((got, counts), run) = run_with(
-                &env,
-                &fixture.file,
-                sets,
-                &mut |_, _| {},
-                |game, seat, lines, team| {
-                    let built = step_by_step(&env, game, seat, lines, team)?;
-                    Ok((built, (game.kept.state_rows, game.kept.unpriced.clone())))
-                },
-            )
-            .unwrap_or_else(|e| panic!("{} {name}: {e}", fixture.name));
-            assert_eq!(
-                got.len(),
-                want.len() + usize::from(refusal.is_some()),
-                "{} {name}: another number of requests",
-                fixture.name
-            );
-            let mut rows = 0;
-            for (built, (index, value)) in got.iter().zip(&want) {
-                assert_eq!(built.index, *index, "{} {name}", fixture.name);
-                let expected = serde_json::json!({name: value[name]});
-                assert_eq!(
-                    built
-                        .features
-                        .as_ref()
-                        .map(|features| canonicalize(features).unwrap()),
-                    Ok(canonicalize(&expected).unwrap()),
-                    "{} {name}: line {index}",
-                    fixture.name
-                );
-                let parsed = feature_rows::parse(&value[name]).unwrap();
-                assert_eq!(parsed.features().feature_set, name);
-                rows += value[name]["rows"].as_array().unwrap().len();
-                compared += 1;
+        let before = differences.len();
+        for set in FIELD_STATE {
+            let Some(alone) = compare_alone(&env, &fixture, set, &mut differences) else {
+                continue;
+            };
+            for (_, value) in &want {
+                let parsed = feature_rows::parse(&value[set.1]).unwrap();
+                assert_eq!(parsed.features().feature_set, set.1);
             }
-            if let Some((index, class, message)) = &refusal {
-                let last = got.last().unwrap();
-                let have = last.features.as_ref().unwrap_err();
-                assert_eq!(
-                    (last.index, &have.class, &have.message),
-                    (*index, class, message),
-                    "{} {name}: another refusal",
-                    fixture.name
-                );
-                refusals += 1;
-            }
-            assert_eq!(counts.0, rows, "{} {name}: the rows counted", fixture.name);
-            state_rows += counts.0;
-            for (cause, count) in counts.1 {
+            compared += alone.compared;
+            refusals += usize::from(refused);
+            state_rows += alone.state_rows;
+            for (cause, count) in alone.unpriced {
                 *unpriced.entry(cause).or_default() += count;
             }
-            used.extend(run.used);
+            used.extend(alone.used);
         }
         let table: BTreeSet<String> = replies(&fixture.file).into_keys().collect();
-        if refusal.is_none() {
-            assert_eq!(
-                used, table,
+        if !refused && differences.len() == before && used != table {
+            differences.push(format!(
                 "{}: the queries asked are not the reference's",
                 fixture.name
-            );
+            ));
         }
         let regime = fixture.file["team_sheets"].as_str().unwrap();
         for (_, value) in &want {
-            let [four, sheet] = names.map(|(_, name)| &value[name]["rows"]);
+            let [four, sheet] = FIELD_STATE.map(|(_, name)| &value[name]["rows"]);
             *differ.get_mut(regime).unwrap() += usize::from(four != sheet);
         }
     }
     println!(
-        "rows gate, the state on the field: {compared} objects and {refusals} refusals; {state_rows} rows, without a number {unpriced:?}; \
-         requests whose rows the sheet changes {differ:?}"
+        "rows gate, the state on the field: {seats} channels, {compared} objects and {refusals} refusals; {state_rows} rows, without a number {unpriced:?}; \
+         requests whose rows the sheet changes {differ:?}; shown in the channels {kinds:?}; {} differences",
+        differences.len()
     );
+    none_differ("the state on the field", &differences);
     assert!(compared > 0 && refusals > 0);
     assert!(unpriced.contains_key("changed_types"));
     assert_eq!(differ["closed"], 0);
     assert!(differ["open"] > 0);
+    assert_eq!(
+        kinds.len(),
+        5,
+        "a kind of change is in no channel: {kinds:?}"
+    );
+}
+
+/// The battles again with a cosmetic form in the place of its base species, on both sides (`<reference>/forms`): the engine data has no row for such a
+/// form, so the reader takes its base species from the exported table, for every set.
+#[test]
+fn a_cosmetic_form_is_read_as_its_base_species_by_every_set() {
+    let plain = [(Sets::One, "probe-damage/1"), (Sets::Two, "probe-damage/2")];
+    let env = RowsEnv::load(&root()).unwrap();
+    for (variable, sets) in [
+        ("ARENEON_ROWS_REF", plain),
+        ("ARENEON_FIELD_STATE_REF", FIELD_STATE),
+    ] {
+        let Some(dir) = directory(variable) else {
+            return;
+        };
+        let mut differences = Vec::new();
+        let mut compared = 0;
+        for fixture in fixtures(&dir.join("forms")) {
+            for set in sets {
+                compared += compare_alone(&env, &fixture, set, &mut differences)
+                    .map_or(0, |alone| alone.compared);
+            }
+        }
+        println!(
+            "rows gate, cosmetic forms: {compared} objects; {} differences",
+            differences.len()
+        );
+        none_differ(variable, &differences);
+        assert!(compared > 0);
+    }
 }
 
 /// A foe shown with a status its sheet's ability blocks (a paralysed Pokemon with Limber on its sheet): its rows have no number and are
