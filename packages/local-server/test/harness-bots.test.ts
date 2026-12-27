@@ -32,14 +32,17 @@ beforeEach(() => {
 describe("playBotVsBot", () => {
   it("starts the challenger only after the sparring bot logged in, and returns both records", async () => {
     const order: string[] = [];
+    let challengerStarted = (): void => {};
+    const started = new Promise<void>((done) => (challengerStarted = done));
     run.mockImplementation(async (o) => {
       if (o.challenge === undefined) {
         order.push("sparring");
         o.onLog?.({ event: "logged_in", name: "s" });
         o.onLog?.({ event: "connected", attempt: 1 });
-        await new Promise((done) => setTimeout(done, 20));
+        await started; // the sparring bot is still in its session when the challenger starts
       } else {
         order.push(`challenger->${o.challenge}`);
+        challengerStarted();
       }
       return battle("battle-f-1");
     });

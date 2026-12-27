@@ -90,8 +90,10 @@ describe("the server's input log file", () => {
   it("reads a tie as an empty winner, and waits for a file that is written late", async () => {
     const dir = tempDir("late");
     const room = `battle-${FIXTURE_FORMAT}-3`;
-    setTimeout(() => logFile(dir, room, { inputLog: [">start {}"], turns: 9 }), 120);
-    expect(await readServerInputLog(dir, FIXTURE_FORMAT, room)).toEqual({ lines: [">start {}"], winner: "", turns: 9 });
+    // The call looks for the file once before it returns its promise, so the file is written after a first look that found none.
+    const read = readServerInputLog(dir, FIXTURE_FORMAT, room);
+    logFile(dir, room, { inputLog: [">start {}"], turns: 9 });
+    expect(await read).toEqual({ lines: [">start {}"], winner: "", turns: 9 });
   });
 
   it("waits for a log the server is still writing, and reads it once it is whole", async () => {
