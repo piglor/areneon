@@ -139,7 +139,8 @@ The network plays the two scripted opponents and, when `--opponent-run-dir` name
 both seats, so both sides play the same teams. All games are on closed sheets. The pairs and the seeds follow from the snapshot: every network
 plays the same games, and a rerun gives the same record. `--max-pairs` plays fewer.
 
-`--side all` (the default) plays every team and `--side holdout` the held-out ones. Only a network of a run on generated teams alone can be tested.
+`--side all` (the default) plays every team and `--side holdout` the held-out ones. A network that trained on public teams is
+refused unless it is tested with `--side holdout` on the snapshot its run config names. One that trained on the project owner's teams is refused.
 
 For each opponent and mode it prints a score (`score_ppm`: a win counts 1, a tie a half, 1000000 is all games won) with a 95% interval:
 

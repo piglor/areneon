@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import sha256_hex
 from areneon_ml.learner.config import read_run_config
+from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_FAULT, EXIT_REFUSED, main
 from areneon_ml.progress.public_test import (
     PublicTestRequest,
@@ -23,6 +24,10 @@ from areneon_ml.progress.public_test import (
 from areneon_ml.progress.run import ProgressError
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
+from tests.ml.learner.support import tiny_config
+from tests.ml.loop.support import make_loop
+from tests.ml.loop.test_private_class import PrivatePlayer
+from tests.ml.model.support import SAMPLES
 from tests.ml.progress.support import make_run
 
 SNAPSHOT = "a" * 64
@@ -190,6 +195,34 @@ def test_what_cannot_be_tested_is_refused_before_a_game(
     with pytest.raises(ProgressError, match="different formats"):
         runs.play(opponent_run_dir=runs.run_dir, opponent_generation=2)
     assert len(runs.asked) == before
+
+
+def test_a_network_that_saw_public_teams_plays_the_held_out_ones_of_its_snapshot_only(
+    runs: Runs, tmp_path: Path
+) -> None:
+    trained = json.loads((SAMPLES / "training-run-config/valid/public-teams.json").read_text())
+    raw = json.loads(json.dumps(tiny_config().raw))
+    raw |= {field: trained[field] for field in ("team_dataset", "public_teams")}
+    config = read_run_config(raw)
+    run_dir = tmp_path / "run"
+    make_loop(run_dir, config, PrivatePlayer(config=config)).run(1)
+    snapshot = raw["public_teams"]["snapshot_hash"]
+    for over in ({"side": "all", "snapshot_hash": snapshot}, {"side": "holdout"}):
+        for who in ({"run_dir": run_dir}, {"opponent_run_dir": run_dir, "opponent_generation": 1}):
+            with pytest.raises(ProgressError, match="trained on public teams"):
+                runs.play(**(who | over))
+    shown = runs.play(run_dir=run_dir, side="holdout", snapshot_hash=snapshot)
+    assert shown["side"] == "holdout"
+    stored = layout.read_json(run_dir / layout.CONFIG)
+    layout.write_json(run_dir / layout.CONFIG, stored | {
+        "lineage_id": "private-x",
+        "private_pool": {
+            "data_class": "private", "snapshot_hash": SNAPSHOT, "pool_commitment": SNAPSHOT,
+            "share_permille": 1,
+        },
+    })  # fmt: skip
+    with pytest.raises(ProgressError, match="private-test"):
+        runs.play(run_dir=run_dir, side="holdout", snapshot_hash=snapshot)
 
 
 def test_the_child_gets_the_request_and_only_its_fixed_words_are_shown(

@@ -99,14 +99,29 @@ def score(pairs: Sequence[Pair]) -> dict[str, int]:
 
 
 def _frozen(
-    run_dir: Path, generation: int, engine_data: Path, format_id: str | None
+    run_dir: Path, generation: int, request: PublicTestRequest, format_id: str | None
 ) -> tuple[RunConfig, dict[str, Any], str]:
-    """A committed pair of a public run, as the child takes it, and its manifest's hash."""
+    """A committed pair, as the child takes it, and its manifest's hash.
+
+    A network that trained on public teams is tested on the held-out ones of that same snapshot: it
+    has seen the others, and another snapshot may hold out teams it trained on.
+    """
     config = read_run_config(layout.read_json(run_dir / layout.CONFIG))
+    if "private_pool" in config.raw:
+        raise ProgressError("a network of a run on the owner's teams is tested by private-test")
+    trained = config.raw.get("public_teams", {}).get("snapshot_hash")
+    if trained is not None and (request.side, request.snapshot_hash) != ("holdout", trained):
+        raise ProgressError(
+            "this network trained on public teams: test it with --side holdout and the snapshot "
+            "its run config names"
+        )
     if format_id is not None and config.format_id != format_id:
         raise ProgressError("the two runs are of different formats")
-    source = _source(run_dir, config, generation, needs_dataset=False)
-    game = GameData.from_table(json.loads(engine_data.read_text(encoding="utf-8")))
+    source = _source(
+        run_dir, config, generation, needs_dataset=False, allow_private=trained is not None
+    )
+    table = json.loads(request.engine_data.read_text(encoding="utf-8"))
+    game = GameData.from_table(table)
     features = features_hash(config)
     pair = {
         "run_dir": str(run_dir),
@@ -161,13 +176,11 @@ def run_public_test(request: PublicTestRequest, *, child: Child = node_child) ->
     if (request.opponent_run_dir is None) != (request.opponent_generation is None):
         raise ProgressError("--opponent-run-dir and --opponent-generation go together")
     run_dir = request.run_dir.resolve()
-    config, pair, manifest = _frozen(run_dir, request.generation, request.engine_data, None)
+    config, pair, manifest = _frozen(run_dir, request.generation, request, None)
     other: dict[str, Any] | None = None
     if request.opponent_run_dir is not None and request.opponent_generation is not None:
         other_dir = request.opponent_run_dir.resolve()
-        _, other, _ = _frozen(
-            other_dir, request.opponent_generation, request.engine_data, config.format_id
-        )
+        _, other, _ = _frozen(other_dir, request.opponent_generation, request, config.format_id)
         if other["checkpoints"] == pair["checkpoints"]:
             raise ProgressError("the opponent is the same network")
     asked = {
