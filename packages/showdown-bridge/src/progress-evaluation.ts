@@ -47,7 +47,7 @@ import { type PreviewSolveActor, previewSolveBudgetMs, previewSolvePolicy, type 
 import { solveControlSeat, solveCountsRecord, solveSeat, type SolveControlTally } from "./preview-solve-progress.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
 import { teamHash } from "./team-class.ts";
-import { runConfigHash, runDataClass, type TrainingRunConfig } from "./training-run-config.ts";
+import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
 
 /** The teams a progress evaluation may play: the validation split, proven synthetic by where it was read from. */
 export interface ProgressTeam {
@@ -284,6 +284,10 @@ export interface ProgressOptions {
   /** Every battle seed of the run's committed `plan.json`s: a progress seed in it is refused. */
   league_seeds: ReadonlySet<string>;
 }
+
+/** The class of what a run makes: `private` as a whole once it trains on teams that are not generated. */
+const runDataClass = (config: Pick<TrainingRunConfig, "private_pool" | "public_teams">): "synthetic" | "private" =>
+  config.private_pool === undefined && config.public_teams === undefined ? "synthetic" : "private";
 
 export interface ProgressResult {
   record: PairedEvaluationRecord;

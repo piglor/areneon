@@ -132,10 +132,6 @@ function checkPrivateTeams(config: TrainingRunConfig): void {
   if (sources.some((source, i) => i > 0 && source <= (sources[i - 1] as string))) fail("public_teams: source_weights must be sorted by source_id and unique");
 }
 
-/** The class of what a run makes: `private` as a whole once it trains on teams that are not generated. */
-export const runDataClass = (config: Pick<TrainingRunConfig, "private_pool" | "public_teams">): "synthetic" | "private" =>
-  config.private_pool === undefined && config.public_teams === undefined ? "synthetic" : "private";
-
 /**
  * `probe-damage-sheet/1` reads the opponent's sheet into the damage rows, so a run names it only beside the encoder option that lets the
  * network read that sheet: a run without the option is to learn nothing from it (it names `probe-damage/4`, in open-sheet games too).
