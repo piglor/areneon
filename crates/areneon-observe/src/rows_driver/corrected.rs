@@ -109,9 +109,14 @@ impl Pass<'_> {
         self.foes = None;
         self.unpriced.clear();
         let slots = array_of(&self.body["active"], "active")?.len();
-        let own = self.own_now(slots)?;
-        let parsed = parsed_candidates(candidates, slots)?;
-        let rows = self.damage_rows(&own, &parsed)?;
+        // Neither depends on an answer of the probe, so the first pass makes them for all.
+        let (own, parsed) = match self.settled.own.take() {
+            Some(made) => made,
+            None => (self.own_now(slots)?, parsed_candidates(candidates, slots)?),
+        };
+        let rows = self.damage_rows(&own, &parsed);
+        self.settled.own = Some((own, parsed));
+        let rows = rows?;
         self.state_rows = rows.len();
         Ok(json!({"feature_set": set, "feature_set_hash": hash, "rows": rows}))
     }
