@@ -905,6 +905,7 @@ export * from "./s0-measures.ts";
 export { type CostComponent, type CostSink, COST_COMPONENTS } from "./search-cost.ts";
 // The differential harness's engine side and what its composition root reads (ADR-030 groundwork G1, #1461).
 export { type ProbeBackend, type ProbeBackendOptions, probeBackend, type QueryFacts, type QueryMon, queryFacts } from "./differential-probe.ts";
+export { NO_ABILITY } from "./mechanics-damage.ts";
 export { batchOf, type BatchRunner, driveSync, type Gen, type ProbeCall, type Settled } from "./probe-batch.ts";
 export { buildFeaturesG } from "./feature-build.ts";
 export { compareSidecarRows, readFeatureRows, type RowsEpisode, type SidecarRowsDifference, type SidecarRowsReport } from "./feature-recompute.ts";
@@ -922,7 +923,7 @@ export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } fro
 export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
 export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
 export { PINNED_NINJASK_COMMIT } from "./ninjask-pin.ts";
-export { battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_DAMAGE_LEDGER, NATIVE_DAMAGE_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, type NativeLedgerFile } from "./native-ledger-names.ts";
+export { battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, type NativeLedgerFile } from "./native-ledger-names.ts";
 export { nativeAbstained, nativeCase, nativeOutcomeCases, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
 export { nativeBatchRunnerOf, type NativeRowCounts } from "./native-probe-rows.ts";
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";

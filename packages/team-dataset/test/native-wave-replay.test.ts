@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { firstReplayDifference, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
+import { withForcedLists } from "./support/listed-record.ts";
 
 const engine = loadEngine();
 const config = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url)), "utf8"))) as object);
@@ -25,7 +26,7 @@ beforeAll(async () => {
 
 const hostOf = (record: NativeGameRecord, steps?: BattleStepOutput[]): WaveHost => ({
   async *play(): AsyncGenerator<WaveEvent> {
-    yield { kind: "record", record, ...(steps === undefined ? {} : { steps }) } as WaveEvent;
+    yield { kind: "record", record: withForcedLists(record), ...(steps === undefined ? {} : { steps }) } as WaveEvent;
     yield { kind: "done", games: 1 };
   },
   close: () => Promise.resolve(),
