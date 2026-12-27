@@ -234,6 +234,12 @@ export function readProgressEvaluationRecord(value: unknown): ProgressEvaluation
 }
 
 type RowV2 = ProgressEvaluationRecordV2["games"][number];
+type DataClass = ProgressEvaluationRecordV2["data_class"];
+
+/** A record of a run with real teams is read only by who expects one. */
+function checkClass(found: DataClass, expected: DataClass): void {
+  if (found !== expected) fail(`data_class is not ${expected}: it belongs to another kind of run`);
+}
 
 /**
  * Read a ProgressEvaluationRecordV2 (ADR-017 erratum E2): every pair is played twice, so a match of n pairs has 2n
@@ -241,9 +247,10 @@ type RowV2 = ProgressEvaluationRecordV2["games"][number];
  * are named anchor-g<A>-<mode> and play an earlier generation; a cross-run match is named run-<mode> and plays
  * another run's frozen pair (a different run key).
  */
-export function readProgressEvaluationRecordV2(value: unknown): ProgressEvaluationRecordV2 {
+export function readProgressEvaluationRecordV2(value: unknown, data_class: DataClass = "synthetic"): ProgressEvaluationRecordV2 {
   if (!validEvaluationV2(value)) throw new ProgressRecordError(`invalid ProgressEvaluationRecordV2: ${JSON.stringify(validEvaluationV2.errors)}`);
   const record = structuredClone(value) as unknown as ProgressEvaluationRecordV2;
+  checkClass(record.data_class, data_class);
   const { plan, matches, games } = record;
   const anchored = matches.some((match) => match.opponent.kind === "anchor");
   const anchorGames = plan.anchor_games_per_match;
@@ -497,9 +504,10 @@ function checkSolveOfMatch(match: MatchV2, rows: readonly RowV2[], identities: S
 type Outcome = ProgressGameRecord["outcome"];
 
 /** Read a ProgressGameRecord: the schema, then the rules; `chosen` is among its candidates and every hash recomputes. */
-export function readProgressGameRecord(value: unknown): ProgressGameRecord {
+export function readProgressGameRecord(value: unknown, data_class: DataClass = "synthetic"): ProgressGameRecord {
   if (!validGame(value)) throw new ProgressRecordError(`invalid ProgressGameRecord: ${JSON.stringify(validGame.errors)}`);
   const record = structuredClone(value) as unknown as ProgressGameRecord;
+  checkClass(record.data_class, data_class);
   for (const decision of record.decisions) {
     if (!decision.candidates.some((candidate) => candidate.choice === decision.chosen)) {
       fail(`the choice of ${decision.player} at request ${decision.request_seq} is not among its candidates`);

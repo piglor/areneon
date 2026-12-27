@@ -125,6 +125,8 @@ from areneon_ml.private.owner_session import OwnerSessionError
 from areneon_ml.private.private_root import PrivateRootError
 from areneon_ml.private.private_run import (
     PrivateRunError,
+    ReportPlaceError,
+    guarded_report,
     guarded_run,
     is_private_run,
     play_script,
@@ -1086,6 +1088,15 @@ def _versus_spec(args: argparse.Namespace, game: GameData) -> VersusSpec | None:
 def _progress(args: argparse.Namespace) -> dict[str, object]:
     run_dir = args.run_dir.resolve()
     config = read_run_config(layout.read_json(run_dir / layout.CONFIG))
+    if args.situational and config.data_class != "synthetic":
+        raise ProgressError("--situational is not made for a run with real teams")
+    root = progress_root(run_dir, args.progress_dir)
+    return guarded_report(config, run_dir, root, lambda: _evaluate(args, run_dir, config, root))
+
+
+def _evaluate(
+    args: argparse.Namespace, run_dir: Path, config: RunConfig, root: Path
+) -> dict[str, object]:
     game = GameData.from_table(json.loads(args.engine_data.read_text(encoding="utf-8")))
     player = NodeProgressPlayer(
         repo=REPO,
@@ -1121,7 +1132,6 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
     except ModeError as exc:
         raise ProgressError(f"--modes: {exc}") from exc
     eval_dataset = eval_dataset_from(args.eval_dataset_dir, args.eval_dataset_hash)
-    root = progress_root(run_dir, args.progress_dir)
     record_games = (
         min(DEFAULT_RECORD_GAMES, args.games) if args.record_games is None else args.record_games
     )
@@ -1855,6 +1865,7 @@ def main(argv: list[str] | None = None) -> int:
     except (
         OwnerSessionError,
         PrivateRootError,
+        ReportPlaceError,
         RunConfigError,
         LoopError,
         SwitchError,

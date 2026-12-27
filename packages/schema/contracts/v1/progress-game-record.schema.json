@@ -25,8 +25,8 @@
       "const": 1
     },
     "data_class": {
-      "description": "Always synthetic: a private class is schema-invalid.",
-      "const": "synthetic"
+      "description": "The class of the run evaluated: private for a run that trains on real teams (its evaluation teams are generated all the same). Added within v1; a reader refuses private unless it was told to expect it.",
+      "enum": ["synthetic", "private"]
     },
     "run_id": {
       "type": "string",

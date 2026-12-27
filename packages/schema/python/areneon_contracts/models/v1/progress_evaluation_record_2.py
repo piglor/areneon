@@ -871,9 +871,9 @@ class ProgressEvaluationRecordV2(BaseModel):
         extra="forbid",
     )
     schema_version: Literal[2]
-    data_class: Literal["synthetic"]
+    data_class: Literal["synthetic", "private"]
     """
-    Always synthetic: a progress evaluation runs on public, synthetic, CC0 data only.
+    The class of the run evaluated: private for a run that trains on real teams (its evaluation teams are generated all the same). Added within v1; a reader refuses private unless it was told to expect it.
     """
     run_id: Annotated[StrictStr, Field(pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
     """

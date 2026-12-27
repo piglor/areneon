@@ -48,6 +48,10 @@ from areneon_ml.report.move_use import CLASS_ORDER, share_ppm
 from areneon_ml.report.move_use import LABEL as MOVE_USE_LABEL
 from areneon_ml.report.page import document
 
+PRIVATE_BANNER = (
+    "Private: this run trains on real teams. Do not publish this page or send it to anybody."
+)
+PRIVATE_NOTE = "It was evaluated on generated teams. This page holds no team and no game."
 BANNER = "Progress view on validation teams. Not the Training gate. Loss is not skill."
 CLAIM = (
     "Allowed claim: the frozen pair of generation G scored s against opponent O on these "
@@ -1266,12 +1270,17 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
     head = (
         f"<h1>Run report: {esc(model.run_key)}</h1>"
         f'<p class="banner">{esc(BANNER)}</p>'
-        '<div class="grid">'
+        + (
+            ""
+            if model.data_class == "synthetic"
+            else f'<p class="banner">{esc(PRIVATE_BANNER)}</p>'
+        )
+        + '<div class="grid">'
         f'<div class="stat"><b>{len(model.generations)}</b>generations committed</div>'
         f'<div class="stat"><b>{evaluated if model.progress_root else NOT_EVALUATED}</b>generations with a progress evaluation</div>'
         f'<div class="stat"><b>{esc(model.format_id)}</b>format</div>'
         f'<div class="stat"><b>{esc(model.lineage_id)}</b>lineage</div></div>'
-        f'<p class="note">Run config hash <code>{esc(model.config_hash)}</code>. Synthetic, public-lineage runs only.</p>'
+        f'<p class="note">Run config hash <code>{esc(model.config_hash)}</code>. {"Synthetic, public-lineage runs only." if model.data_class == "synthetic" else esc(PRIVATE_NOTE)}</p>'
         + (
             ""
             if model.family is None

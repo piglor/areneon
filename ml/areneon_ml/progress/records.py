@@ -1,13 +1,14 @@
 """The progress evaluation's records, read in Python (ADR-017 section 3).
 
 ``read_progress_record`` and ``read_game_record`` validate against the contracts (closed objects,
-integers only, ``data_class`` the constant ``synthetic``) and then apply the rules the contract
-profile cannot say. They are the same rules as the TS readers
-(``packages/showdown-bridge/src/progress-records.ts``): the counts add up and agree with the
-game rows, matches and hashes are sorted and unique, a stored game's choices are among its
-candidates, and every hash and the seed recompute. ``read_progress_record`` also ties the record
-to the run it claims (run key and config hash, the turn cap and latency budgets, each policy id
-from its pair's checkpoints and the match's mode); the TS reader has no policy-id constants.
+integers only) and then apply the rules the contract profile cannot say. A record of a run with
+real teams (``data_class`` ``private``) is refused by a caller that does not expect one. These are
+the rules of the TS readers (``packages/showdown-bridge/src/progress-records.ts``): the counts add
+up and agree with the game rows, matches and hashes are sorted and unique, a stored game's choices
+are among its candidates, and every hash and the seed recompute. ``read_progress_record`` also
+ties the record to the run it claims (run key and config hash, the turn cap and latency budgets,
+each policy id from its pair's checkpoints and the match's mode); the TS reader has no policy-id
+constants.
 """
 
 from __future__ import annotations
@@ -940,6 +941,7 @@ def _read_v2(raw: dict[str, Any], config: RunConfig | None) -> dict[str, Any]:
         validate("progress-evaluation-record-2", raw)
     except ContractError as exc:
         raise ProgressRecordError(str(exc)) from exc
+    _check_class(raw, "synthetic" if config is None else config.data_class)
     plan, matches, games = raw["plan"], raw["matches"], raw["games"]
     _check_plan_v2(raw)
     ids = [m["match_id"] for m in matches]
@@ -960,6 +962,13 @@ def _read_v2(raw: dict[str, Any], config: RunConfig | None) -> dict[str, Any]:
     if config is not None:
         _check_run(raw, config)
     return raw
+
+
+def _check_class(raw: dict[str, Any], expected: str) -> None:
+    if raw["data_class"] != expected:
+        raise ProgressRecordError(
+            f"data_class is not {expected}: the record belongs to another kind of run"
+        )
 
 
 def _check_run(raw: dict[str, Any], config: RunConfig) -> None:
@@ -1185,13 +1194,15 @@ def check_game_baseline(stored: dict[str, Any], match: dict[str, Any], row: dict
         )
 
 
-def read_game_record(raw: object) -> dict[str, Any]:
-    """Validate a ProgressGameRecord: choices among candidates; hashes and seed recompute."""
+def read_game_record(raw: object, data_class: str = "synthetic") -> dict[str, Any]:
+    """Validate a ProgressGameRecord: choices among candidates; hashes and seed recompute. A record
+    of a run with real teams is read only by who expects ``private``."""
     try:
         validate("progress-game-record", raw)
     except ContractError as exc:
         raise ProgressRecordError(str(exc)) from exc
     assert isinstance(raw, dict)  # validate() accepted an object
+    _check_class(raw, data_class)
     for decision in raw["decisions"]:
         if decision["chosen"] not in [c["choice"] for c in decision["candidates"]]:
             raise ProgressRecordError(

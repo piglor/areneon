@@ -130,9 +130,14 @@ def test_a_version_1_record_still_reads_as_it_did_and_a_version_2_is_a_different
         read_progress_record({**v2, "schema_version": 3})
 
 
-def test_a_private_class_is_refused_by_the_schema() -> None:
+def test_a_private_class_is_refused_unless_it_is_asked_for() -> None:
+    game = {**sample(f"{GAME}/valid/played"), "data_class": "private"}
+    assert read_game_record(game, "private") == game
+    with pytest.raises(ProgressRecordError, match="not private"):
+        read_game_record({**game, "data_class": "synthetic"}, "private")
     for name, contract, reader in (
         ("baseline-match", EVALUATION, read_progress_record),
+        ("baseline-match", EVALUATION2, read_progress_record),
         ("played", GAME, read_game_record),
     ):
         raw = sample(f"{contract}/valid/{name}")

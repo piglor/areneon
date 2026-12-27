@@ -47,7 +47,7 @@ import { type PreviewSolveActor, previewSolveBudgetMs, previewSolvePolicy, type 
 import { solveControlSeat, solveCountsRecord, solveSeat, type SolveControlTally } from "./preview-solve-progress.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
 import { teamHash } from "./team-class.ts";
-import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
+import { runConfigHash, runDataClass, type TrainingRunConfig } from "./training-run-config.ts";
 
 /** The teams a progress evaluation may play: the validation split, proven synthetic by where it was read from. */
 export interface ProgressTeam {
@@ -355,6 +355,8 @@ export function damageAwareBaseline(args: { engine: Engine; setup: DamageAwareSe
 
 /** What a stored game is built from. */
 export interface GameFacts {
+  /** The class of the evaluated run; absent: synthetic. */
+  data_class?: ProgressGameRecord["data_class"];
   run_id: string;
   /** The evaluation key that keyed the game's seed in place of `run_id` (#1177); absent: `run_id` did. */
   evaluation_key?: string;
@@ -402,9 +404,10 @@ export function buildProgressGameRecord(facts: GameFacts): ProgressGameRecord {
       : { kind: "played", winner: ({ p1: "p1", p2: "p2", null: "tie" } as const)[String(outcome.winner) as "p1" | "p2" | "null"], turns: outcome.turns };
   const lines = [...record.omniscient_log];
   const team = (seat: Player) => ({ team: facts.teams[seat] as unknown as ProgressGameRecord["teams"]["p1"]["team"], team_hash: record.team_hashes[seat] });
+  const { data_class = "synthetic" } = facts;
   return readProgressGameRecord({
     schema_version: 1,
-    data_class: "synthetic",
+    data_class,
     run_id: facts.run_id,
     ...(facts.evaluation_key === undefined ? {} : { evaluation_key: facts.evaluation_key }),
     generation: facts.generation,
@@ -424,7 +427,7 @@ export function buildProgressGameRecord(facts: GameFacts): ProgressGameRecord {
     ...(facts.opponent_search === undefined ? {} : { opponent_search: facts.opponent_search }),
     ...(facts.solve === undefined ? {} : { solve: facts.solve }),
     ...(facts.opponent_solve === undefined ? {} : { opponent_solve: facts.opponent_solve }),
-  });
+  }, data_class);
 }
 
 /**
@@ -793,6 +796,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
         if (game < recorded) {
           const policies = { [candidate]: policy_id, [rival(candidate)]: opponent_policy } as Record<Player, string>;
           const stored_game = buildProgressGameRecord({
+            data_class: runDataClass(config),
             run_id: config.seeds.run_key,
             ...(evaluationKey === undefined ? {} : { evaluation_key: evaluationKey }),
             generation,
@@ -826,7 +830,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   for (const match of matches) rows.push(...(rowsByMatch.get(match.match_id) as Row[]));
   const record = readProgressEvaluationRecordV2({
     schema_version: 2,
-    data_class: "synthetic",
+    data_class: runDataClass(config),
     run_id: config.seeds.run_key,
     run_config_hash: await runConfigHash(config),
     generation,
@@ -854,7 +858,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     },
     matches,
     games: rows,
-  });
+  }, runDataClass(config));
   return { record, game_records: stored, wall_ms, game_ms };
 }
 
