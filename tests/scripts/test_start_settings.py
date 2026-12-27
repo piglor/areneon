@@ -39,6 +39,16 @@ def test_the_settings_on_record_name_files_of_this_checkout() -> None:
     profile = read_profile(ROOT / found["--learner-profile"])
     assert (profile.micro_batch, profile.shared_parts) == (256, True)
     assert "--learner-micro-batch" not in found
+    # Measured together on an L4: the round is shorter and leaves the same games and weights.
+    assert found["--early-start-check"] is found["--load-beside-checks"] is True
+    assert profile.early_load_workers, "--load-beside-checks needs them"
+
+
+def test_the_first_settings_on_record_are_kept_for_the_runs_that_used_them() -> None:
+    older = ss.on_record(ROOT, "config/experiments/start-settings-l4-v1.json")
+    added = {"--early-start-check": True, "--load-beside-checks": True}
+    assert not set(added) & set(older)
+    assert older | added == ss.on_record(ROOT, ss.L4)
 
 
 def test_the_words_of_the_settings_have_one_order() -> None:
@@ -162,6 +172,8 @@ def test_a_declared_run_gets_the_declared_settings_whether_they_are_typed_or_not
         (["--learner-shared-parts"], "--learner-shared-parts is not among"),
         (["--switch-learner-path"], "--switch-learner-path is not among"),
         (["--no-teacher-prefetch"], "--no-teacher-prefetch is not among"),
+        (["--early-start-check"], "--early-start-check is not among"),
+        (["--load-beside-checks"], "--load-beside-checks is not among"),
         (["--parallel-checks=no"], "--parallel-checks takes no value"),
         (["40"], "40 is not among"),
     ],
@@ -206,3 +218,5 @@ def test_every_file_on_record_holds_settings_the_run_command_takes(file: str) ->
     args = _parser().parse_args(["run", *placed, *rest])
     assert args.parallel_checks is settings.get("--parallel-checks", False)
     assert args.check_processes == int(settings.get("--check-processes", 1))
+    assert args.early_start_check is settings.get("--early-start-check", False)
+    assert args.load_beside_checks is settings.get("--load-beside-checks", False)

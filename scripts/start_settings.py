@@ -27,7 +27,7 @@ from scripts import run_budget
 FIELD = "start_settings"
 FORMAT = "start-settings/1"
 #: The settings for an L4 with 12 CPUs.
-L4 = "config/experiments/start-settings-l4-v1.json"
+L4 = "config/experiments/start-settings-l4-v2.json"
 PLAY = "--native-play"
 #: What can be a start setting: the options with a value, then those without. In this order they are given to the run.
 VALUED = (
@@ -39,7 +39,12 @@ VALUED = (
     "--load-processes",
     "--check-processes",
 )
-SWITCHES = ("--learner-shared-parts", "--parallel-checks")
+SWITCHES = (
+    "--learner-shared-parts",
+    "--parallel-checks",
+    "--load-beside-checks",
+    "--early-start-check",
+)
 #: What a start of a declared run may add, for it changes neither the speed nor the weights; True: it has a value.
 FREE = {"--generations": True, "--prune-keep": True, "--check-only": False, "--profile": False}
 PRODUCTION = "config/production"
