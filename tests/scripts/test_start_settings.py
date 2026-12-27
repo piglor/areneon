@@ -12,6 +12,9 @@ from typing import Any
 import pytest
 from areneon_ml.loop.__main__ import _parser
 from areneon_ml.loop.learner_profile import read_profile
+from areneon_ml.loop.memory_guard import GIB, NativePlay
+from areneon_ml.loop.native_profile import Machine, machine_differences
+from areneon_ml.loop.native_profile import read_profile as read_native
 
 from scripts import start_run
 from scripts import start_settings as ss
@@ -49,6 +52,35 @@ def test_the_first_settings_on_record_are_kept_for_the_runs_that_used_them() -> 
     added = {"--early-start-check": True, "--load-beside-checks": True}
     assert not set(added) & set(older)
     assert older | added == ss.on_record(ROOT, ss.L4)
+
+
+def test_the_settings_for_a_g4_train_as_an_l4s_and_fit_its_main_memory() -> None:
+    found, l4 = (ss.on_record(ROOT, file) for file in (ss.G4, ss.L4))
+    sizes = ("--native-play", "--learner-profile", "--check-processes")
+    assert {k: v for k, v in found.items() if k not in sizes} == {
+        k: v for k, v in l4.items() if k not in sizes
+    }
+    native = read_native(ROOT / f"config/native-play/{found['--native-play']}.json")
+    learner, other = (read_profile(ROOT / s["--learner-profile"]) for s in (found, l4))
+    # Another size of the parts would round the weights differently.
+    assert (learner.micro_batch, learner.shared_parts) == (other.micro_batch, other.shared_parts)
+    card = Machine(48, "NVIDIA RTX PRO 6000 Blackwell Server Edition", 97887)
+    assert machine_differences(native, card) == machine_differences(learner, card) == []
+    checks = int(found["--check-processes"])
+    base = ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "1"]
+    rest = {k: v for k, v in found.items() if k != ss.PLAY}
+    words = [w for k, v in rest.items() for w in ((k,) if v is True else (k, v))]
+    assert _parser().parse_args([*base, *words]).check_processes == checks <= 8
+    assert native.writers is not None
+    play = NativePlay(
+        service_workers=native.native_workers,
+        sheet_threads=native.writers,
+        audit_processes=native.writers,
+        early_load_workers=learner.early_load_workers,
+        early_load_mb=4096,
+        check_processes=checks,
+    )
+    assert sum(play.parts.values()) < 40 * GIB, "a machine with 64 GiB has room for the rest"
 
 
 def test_the_words_of_the_settings_have_one_order() -> None:

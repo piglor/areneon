@@ -1,6 +1,11 @@
 // The thread budget and the number of routed Showdown processes of a native wave generation (ADR-032 section 1).
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chooseRouted, routedCores, threadBudget, WaveBudgetError } from "../src/native-wave-budget.ts";
+import { machineDifferences, type NativeProfile, parseNativeProfile } from "../src/native-profile.ts";
+import { chooseRouted, DEFAULT_ROUTED, routedCores, threadBudget, WaveBudgetError } from "../src/native-wave-budget.ts";
+
+const PROFILES = new URL("../../../config/native-play/", import.meta.url);
+const profile = (file: string): NativeProfile => parseNativeProfile(JSON.parse(readFileSync(new URL(file, PROFILES), "utf8")));
 
 describe("threadBudget", () => {
   it("reproduces the ADR's table: R = 4 and two writers leave 14 Rust threads, R = 0 leaves 20", () => {
@@ -19,6 +24,24 @@ describe("threadBudget", () => {
     expect(() => threadBudget({ writers: -1, routed: 1 })).toThrow(/writers/);
     expect(() => threadBudget({ writers: 2, routed: 1.5 })).toThrow(/routed processes/);
     expect(() => threadBudget({ writers: 2, routed: 1, total: 2 })).toThrow(/thread total/);
+  });
+});
+
+describe("the settings files", () => {
+  // As the play does it: a file names no thread total, so its writers have to fit the default one, whatever the machine has.
+  it.each(readdirSync(PROFILES))("%s leaves the Rust pool a thread", (file) => {
+    expect(threadBudget({ writers: profile(file).writers ?? 2, routed: DEFAULT_ROUTED }).rust).toBeGreaterThanOrEqual(1);
+  });
+
+  it("has room for 15 writers and not for 16, also on a machine with 48 processors", () => {
+    expect(threadBudget({ writers: 15, routed: DEFAULT_ROUTED }).rust).toBe(1);
+    expect(() => threadBudget({ writers: 16, routed: DEFAULT_ROUTED })).toThrow("the writers and the routed processes leave the Rust pool no thread");
+  });
+
+  it("has a file for a G4 with 48 processors, with two engine threads for each worker", () => {
+    const g4 = profile("g4-12-writers-v1.json");
+    expect(machineDifferences(g4, { logical_cpus: 48, gpu_name: "NVIDIA RTX PRO 6000 Blackwell Server Edition", gpu_memory_mib: 97887 })).toEqual([]);
+    expect(g4.native_threads / g4.native_workers).toBe(2);
   });
 });
 

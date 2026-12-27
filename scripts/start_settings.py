@@ -28,6 +28,8 @@ FIELD = "start_settings"
 FORMAT = "start-settings/1"
 #: The settings for an L4 with 12 CPUs.
 L4 = "config/experiments/start-settings-l4-v2.json"
+#: Those for one RTX PRO 6000 with 48 processors.
+G4 = "config/experiments/start-settings-g4-v1.json"
 PLAY = "--native-play"
 #: What can be a start setting: the options with a value, then those without. In this order they are given to the run.
 VALUED = (

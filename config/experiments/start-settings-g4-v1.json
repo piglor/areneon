@@ -1,0 +1,13 @@
+{
+  "format": "start-settings/1",
+  "basis": "For one RTX PRO 6000 with 48 processors. The switches of start-settings-l4-v2 with a G4's files, and the checks in 6 parts. Not measured: the thread numbers and the memory were checked by calculation only. Measured on 2026-12-27 on such a machine: 93.4 s for a generation of 2,304 games with an L4's settings, without damage rows. The learning is that of an L4's settings, but another card rounds differently, so its weights are its own. Other settings go into a new file.",
+  "start_settings": {
+    "--native-play": "g4-12-writers-v1",
+    "--learner-profile": "config/learner/g4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "6",
+    "--parallel-checks": true,
+    "--load-beside-checks": true,
+    "--early-start-check": true
+  }
+}
