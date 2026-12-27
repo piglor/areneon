@@ -1,7 +1,7 @@
 # Keeping the results of a rented run
 
 A rented machine can disappear, so every committed generation of a run is copied to a private results bucket as soon as
-it exists. Public runs only: a run with a private pool or a `private-` lineage is refused.
+it exists. Public runs only: a run that names public or own teams (`public_teams`, `private_pool`), or whose lineage starts with `private-`, is refused.
 
 ## The machine's credential
 

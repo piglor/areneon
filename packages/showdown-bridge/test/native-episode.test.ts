@@ -244,6 +244,18 @@ describe("nativeSeatEpisodes", () => {
     expect(episodes.every((e) => e.data_class === "private")).toBe(true);
   }, 60_000);
 
+  it("stores the private class floor for a pool with others' teams, as the Showdown writer does, also when both teams are generated ones", async () => {
+    const battle = loadRandomCorpus()[0] as ReturnType<typeof loadRandomCorpus>[number];
+    const record = await playRandomBattle(engine, battle);
+    const { pool, indices } = poolOf(battle.teams);
+    const { native } = toNative(record, battle.teams);
+    native.team_indices = indices;
+    const mixed = { ...pool, private: [{ source: "public" as const, snapshot_hash: "a".repeat(64), count: 1, share_permille: 1, holdout: [false] }] };
+    const episodes = await nativeSeatEpisodes(native, mixed, RUN, sides, record.manifest);
+    expect(episodes.map((e) => [e.data_class, (e.provenance.collection as { class_floor?: string }).class_floor])).toEqual([["private", "private"], ["private", "private"]]);
+    expect(episodes.map((e) => jcs(e as unknown as Json))).toEqual((await seatEpisodes(record, indices, mixed, RUN, sides)).map((e) => jcs(e as unknown as Json)));
+  }, 60_000);
+
   it("refuses a record whose team index names another pool team", async () => {
     const battle = loadRandomCorpus()[0] as ReturnType<typeof loadRandomCorpus>[number];
     const record = await playRandomBattle(engine, battle);

@@ -190,8 +190,8 @@ export async function openRun(dir: string): Promise<ArchivedRun> {
   } catch {
     throw new RunArchiveError("run_invalid");
   }
-  // Read before the contract's reader, so that a private run is always named as one.
-  if (/"private_pool"\s*:/.test(JSON.stringify(raw)) || String((raw as { lineage_id?: unknown } | null)?.lineage_id).startsWith("private-")) throw new RunArchiveError("run_private");
+  // Read before the contract's reader, so that a private run is always named as one. A run with public teams is one too: they are other people's.
+  if (/"(?:private_pool|public_teams)"\s*:/.test(JSON.stringify(raw)) || String((raw as { lineage_id?: unknown } | null)?.lineage_id).startsWith("private-")) throw new RunArchiveError("run_private");
   let config: TrainingRunConfig;
   try {
     config = readTrainingRunConfig(raw);

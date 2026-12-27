@@ -100,6 +100,7 @@ export {
   type PrivateTrainingInput,
   PrivateTrainingLoaderError,
 } from "./private-training-loader.ts";
+export { checkPrivateComponents, joinPrivateComponent, type JoinedTeams, type JoinRefusal, privateCount, withoutTeams } from "./private-component.ts";
 export { interimPoolSource, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type PoolSource, closeOnSignals, runGenerationCli, type ServedPair, ServiceLifetimeError, UsageError } from "./generation-cli.ts";
 export { GENERATION_SESSION_FORMAT, parseSessionLine, SessionRequestError } from "./generation-session.ts";
 export { SERVED_WEIGHTS_FILE, SERVED_WEIGHTS_FORMAT, type ServedWeights, servedWeights } from "./served-weights.ts";
@@ -714,7 +715,7 @@ export {
   type PrivateRootCode,
   writePrivateFile,
 } from "./private-root.ts";
-export { PRIVATE_TEST_REFUSALS, PrivateTestRefusal, type PrivateTestRefusalCode, type PrivateTestSeams, type PrivateTestSources, privateTestTeams, runPrivateTestCli, stagedTeams, type TestTeams } from "./private-test-cli.ts";
+export { PRIVATE_TEST_REFUSALS, PrivateTestRefusal, type PrivateTestRefusalCode, type PrivateTestSeams, type PrivateTestSources, privateTestTeams, runPrivateTestCli, stagedTeams, type TestTeams, withFrozenPairs, type FrozenPair, type FrozenPairs } from "./private-test-cli.ts";
 export { opponentName, PRIVATE_TEST_LABEL, type PrivateTestMatch, type PrivateTestRecord, PrivateTestRecordError, privateTestAllowed, privateTestRecordHash, readPrivateTestRecord } from "./private-test-record.ts";
 export { checkSalt, PRIVATE_TEST_PAIRING, PRIVATE_TEST_SEED_DERIVATION, privateTestCommitment, privateTestPairs, privateTestStreams } from "./private-test-seed.ts";
 export { pairsAvailable, type PrivateTestOptions, type PrivateTestResult, type PrivateTestTeam, playPrivateTest } from "./private-test.ts";

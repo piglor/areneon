@@ -246,6 +246,74 @@ class TeamDataset(BaseModel):
     """
 
 
+class PrivatePool(BaseModel):
+    """
+    Optional (a minor change within v1; ADR-015 erratum E1): the owner's own teams, drawn beside the generated ones by a private run. The readers refuse it without team_dataset, with a population and with generation.search_labels, and ask for a lineage_id that starts with private-. Only teams that are not held out are drawn. A config that has it is never committed. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    data_class: Literal["private"]
+    """
+    Always private: the guard of committed files refuses a config by it.
+    """
+    snapshot_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The private snapshot the teams are read from.
+    """
+    pool_commitment: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of the JCS of {salt, sorted canonical team hashes}; the salt stays with the private data.
+    """
+    share_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    The share of seats that play one of the owner's teams, in thousandths, beside the share of public_teams; the two together are at most 1000.
+    """
+
+
+class SourceWeight(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    source_id: Annotated[StrictStr, Field(pattern="^[a-z0-9][a-z0-9-]{0,31}$")]
+    """
+    The source's id in the snapshot's manifest.
+    """
+    weight: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    A whole number of times.
+    """
+
+
+class PublicTeams(BaseModel):
+    """
+    Optional (a minor change within v1): whole teams other players published, drawn beside the generated ones of team_dataset. The snapshot is private, so every Episode, checkpoint and record of such a run is. Only the training side of the snapshot is drawn, never a held-out team. The readers refuse it without team_dataset, with a population and with generation.search_labels. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    path: Annotated[StrictStr, Field(max_length=1024, min_length=1)]
+    """
+    The directory that holds the snapshot's own directory (named by its hash), relative to the directory the generation process runs in or absolute.
+    """
+    snapshot_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of the JCS of the snapshot's manifest, which holds the hash of its teams.
+    """
+    share_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    The share of seats that play a public team, in thousandths. Each seat is drawn on its own (league-team-source/1), so both, one or neither of a game's teams may be public.
+    """
+    source_weights: Annotated[
+        list[SourceWeight] | MISSING, Field(max_length=16, min_length=1)
+    ] = MISSING
+    """
+    Optional: how often a team of a source is drawn, against 1 for a team of a source not named here. Sorted by source_id, each at most once. Absent: every public team is drawn equally often.
+    """
+
+
 class WarmStart(BaseModel):
     """
     Optional (a minor change within v1; ADR-010 erratum A2, ADR-019 section 4): generation 0 is this declared pair of cloned checkpoints instead of the seeded random pair. The ids name checkpoints already in the run's checkpoint store (copied in by an explicit import command, never fetched). At run start each must hash to its id, hold the network of its role, and match the run's encoder version, engine-data hash and model section, and its CheckpointRecord must be a clone record (non-empty training_set_hashes, no parent, synthetic); anything else refuses the run. Generation 0 freezes the pair with no learner step, and the learner state starts fresh from the cloned weights. Naming battle alone (#1165) warm-starts the Battle role only: ppo.value_warmup and ppo.anchor then act on the Battle role only, and Team Preview trains as PPO from the first update. Absent keeps the seeded initialisation and today's bytes and run_config_hash. An older reader refuses a config that has it.
@@ -1312,6 +1380,14 @@ class TrainingRunConfig(BaseModel):
     team_dataset: TeamDataset | MISSING = MISSING
     """
     Optional (a minor change within v1): the generated team dataset the generation loop draws its teams from. Absent means the interim pool of committed fixture teams. The directory is read by the dataset reader, which trusts nothing; the pool takes the dev and training splits, never validation. The dataset hash pins the manifest and every record: a directory that hashes differently is refused.
+    """
+    private_pool: PrivatePool | MISSING = MISSING
+    """
+    Optional (a minor change within v1; ADR-015 erratum E1): the owner's own teams, drawn beside the generated ones by a private run. The readers refuse it without team_dataset, with a population and with generation.search_labels, and ask for a lineage_id that starts with private-. Only teams that are not held out are drawn. A config that has it is never committed. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+    """
+    public_teams: PublicTeams | MISSING = MISSING
+    """
+    Optional (a minor change within v1): whole teams other players published, drawn beside the generated ones of team_dataset. The snapshot is private, so every Episode, checkpoint and record of such a run is. Only the training side of the snapshot is drawn, never a held-out team. The readers refuse it without team_dataset, with a population and with generation.search_labels. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
     """
     warm_start: WarmStart | MISSING = MISSING
     """

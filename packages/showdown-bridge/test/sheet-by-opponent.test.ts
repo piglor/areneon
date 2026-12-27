@@ -3,7 +3,7 @@ import { gameSheetByOpponent } from "../src/league-generation.ts";
 import { sheetCountsByOpponent, teamIsPrivate } from "../src/sheet-by-opponent.ts";
 
 // Stand-in teams only: the pool is described by its size and the count of its private tail, never by a team.
-const SHAPE = { size: 10, private: { count: 3, share_permille: 500 } };
+const SHAPE = { size: 10, private: [{ count: 3, share_permille: 500 }] };
 const counts = (requests: number, refused: number, ...refusals: [string, number][]) => ({ requests, refused, refusals: refusals.map(([code, count]) => ({ code, count })) });
 const plan = (p1: number, p2: number) => ({ teams: { p1, p2 } });
 
@@ -67,9 +67,9 @@ describe("sheet counts by the class of the opponent's team", () => {
   });
 
   it("takes a team as private when its pool index is in the private tail", () => {
-    expect(teamIsPrivate({ size: 10, private: { count: 3, share_permille: 500 } }, 6)).toBe(false);
-    expect(teamIsPrivate({ size: 10, private: { count: 3, share_permille: 500 } }, 7)).toBe(true);
-    expect(teamIsPrivate({ size: 10, private: { count: 3, share_permille: 500 } }, 9)).toBe(true);
+    expect(teamIsPrivate({ size: 10, private: [{ count: 3 }] }, 6)).toBe(false);
+    expect(teamIsPrivate({ size: 10, private: [{ count: 3 }] }, 7)).toBe(true);
+    expect(teamIsPrivate({ size: 10, private: [{ count: 3 }] }, 9)).toBe(true);
     expect(teamIsPrivate({ size: 10 }, 9)).toBe(false);
   });
 });

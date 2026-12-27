@@ -314,6 +314,7 @@ describe("what is never archived", () => {
   it.each([
     ["a private lineage", { lineage_id: "private-main" }, "run_private"],
     ["a private pool", { private_pool: { share_permille: 150 } }, "run_private"],
+    ["public teams", { public_teams: { share_permille: 300 } }, "run_private"],
     ["a config that is not one", { seeds: null }, "run_invalid"],
   ])("%s", async (_, change, code) => {
     const dir = makeRun(root, 1);

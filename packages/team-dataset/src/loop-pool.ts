@@ -21,6 +21,7 @@ import {
   GenerationError,
   type GenerationTeamPool,
   importPaste,
+  joinPrivateComponent,
   type PoolRequest,
   type PoolSource,
   type PokemonSet,
@@ -33,6 +34,7 @@ import {
 import { datasetHash, drawTrainingTeam, readDataset, takeJudgedTeam, trainingPool } from "./dataset-reader.ts";
 import { evaluationDatasetHashes } from "./evaluation-teams.ts";
 import { loadFixtureInputs } from "./fixtures.ts";
+import { publicPool, readPublicTeams } from "./public-teams.ts";
 
 /** The loop's dataset pool with what the inspector lists beside it (read-only facts; the pool is the same value). */
 export interface DatasetPoolDetail {
@@ -95,8 +97,29 @@ function poolOf(engine: Engine, config: PoolRequest, dataset: ReturnType<typeof 
 /** The pool a run config's `team_dataset` names, sorted by team hash so an index names the same team everywhere. */
 export const datasetTeamPool = (engine: Engine, config: PoolRequest): GenerationTeamPool => datasetPoolDetail(engine, config).pool;
 
-/** The port for `runGenerationCli`: the dataset pool when the config names a dataset, else the interim pool. */
+/**
+ * The training side of the snapshot of public teams a run config names, as a private component of `base`. A held-out team cannot come here:
+ * `publicPool` gives one side only. The excluded abilities are left out as in the dataset pool.
+ */
+export function withPublicTeams(engine: Engine, config: PoolRequest, base: GenerationTeamPool, today: string): GenerationTeamPool {
+  const named = config.public_teams;
+  if (named === undefined) return base;
+  const snapshot = readPublicTeams({ engine, format_id: config.format_id, root: named.path, snapshot_hash: named.snapshot_hash, today });
+  const { teams, hashes, sources } = publicPool(snapshot, "training", config.generation.excluded_abilities);
+  const weights = new Map(named.source_weights?.map((entry) => [entry.source_id, entry.weight]));
+  for (const source of weights.keys()) if (!sources.includes(source)) throw new GenerationError("source_weights names a source without a training team in the snapshot");
+  return joinPrivateComponent(
+    base,
+    {
+      source: "public", snapshot_hash: named.snapshot_hash, teams, hashes, share_permille: named.share_permille, holdout: teams.map(() => false),
+      ...(weights.size === 0 ? {} : { weights: sources.map((source) => weights.get(source) ?? 1) }),
+    },
+    (code, position) => new GenerationError(`public teams: ${code}${position === undefined ? "" : ` ${position}`}`),
+  );
+}
+
+/** The port for `runGenerationCli`: the dataset pool when the config names a dataset, else the interim pool; with the public teams it names. */
 export const datasetPoolSource =
-  (interim: PoolSource): PoolSource =>
+  (interim: PoolSource, today: () => string = () => new Date().toISOString().slice(0, 10)): PoolSource =>
   (engine, config) =>
-    config.team_dataset === undefined ? interim(engine, config) : datasetTeamPool(engine, config);
+    withPublicTeams(engine, config, config.team_dataset === undefined ? interim(engine, config) : datasetTeamPool(engine, config), today());

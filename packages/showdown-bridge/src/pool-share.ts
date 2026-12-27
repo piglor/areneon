@@ -11,13 +11,15 @@
 // file that is not owned by the invoking user with mode 0600. Beyond that its request key must be the one
 // derived from this process's own run config (so a file of another format, dataset or excluded-ability list
 // is refused), its hash list must be sorted and unique, and every team must hash to the hash listed for it.
-// The `known_synthetic` set is rebuilt from the verified hash list, which the starter vouched for.
+// The `known_synthetic` set is rebuilt from the verified hash list, which the starter vouched for, without the teams of the private
+// components (the last ones, each component sorted for itself). A file with such teams is private: it lies in the 0700 scratch directory and goes with it.
 
 import { createHash } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { type Json, jcs } from "./canonical-json.ts";
-import { GenerationError, type PoolRequest, type TrainingPool } from "./league-generation.ts";
+import { GenerationError, type PoolRequest, type PrivateComponent, type TrainingPool } from "./league-generation.ts";
 import type { PokemonSet } from "./engine.ts";
+import { privateCount } from "./private-component.ts";
 import { phased } from "./phase-log.ts";
 import { timed, timedAsync } from "./profile.ts";
 import { syntheticTeamHashes, teamHash } from "./team-class.ts";
@@ -25,9 +27,15 @@ import { syntheticTeamHashes, teamHash } from "./team-class.ts";
 /** The version of the pool file's layout. */
 export const POOL_FILE_VERSION = 1;
 
-/** The key a pool file is bound to: SHA-256 of the JCS of what the pool is built from (format, dataset, the excluded abilities as a sorted set). */
+/** The key a pool file is bound to: SHA-256 of the JCS of what the pool is built from (format, dataset, the excluded abilities as a sorted set, the private components if any). */
 export function poolRequestKey(request: PoolRequest): string {
-  const named = { format_id: request.format_id, team_dataset: request.team_dataset ?? null, excluded_abilities: [...request.generation.excluded_abilities].sort() };
+  const named = {
+    format_id: request.format_id,
+    team_dataset: request.team_dataset ?? null,
+    excluded_abilities: [...request.generation.excluded_abilities].sort(),
+    ...(request.public_teams === undefined ? {} : { public_teams: request.public_teams }),
+    ...(request.private_pool === undefined ? {} : { private_pool: request.private_pool }),
+  };
   return createHash("sha256").update(jcs(named as unknown as Json)).digest("hex");
 }
 
@@ -37,7 +45,7 @@ export function poolRequestKey(request: PoolRequest): string {
  */
 export function writePoolFile(path: string, pool: TrainingPool, request: PoolRequest): string {
   const temporary = `${path}.partial`;
-  const bytes = JSON.stringify({ schema_version: POOL_FILE_VERSION, request: poolRequestKey(request), hashes: pool.hashes, teams: pool.teams });
+  const bytes = JSON.stringify({ schema_version: POOL_FILE_VERSION, request: poolRequestKey(request), hashes: pool.hashes, teams: pool.teams, ...(pool.private === undefined ? {} : { private: pool.private }) });
   writeFileSync(temporary, bytes, { mode: 0o600 });
   chmodSync(temporary, 0o600); // whatever the umask said
   renameSync(temporary, path);
@@ -60,7 +68,7 @@ export function readPoolFile(path: string, request: PoolRequest, digest: string,
     throw new GenerationError(`the shared team pool cannot be read: ${(error as Error).name}`);
   }
   if (createHash("sha256").update(bytes).digest("hex") !== digest) throw new GenerationError("the shared team pool is not the file its starter vouched for");
-  let value: { schema_version?: unknown; request?: unknown; hashes?: unknown; teams?: unknown };
+  let value: { schema_version?: unknown; request?: unknown; hashes?: unknown; teams?: unknown; private?: PrivateComponent[] };
   try {
     value = JSON.parse(bytes.toString("utf8")) as typeof value;
   } catch (error) {
@@ -71,9 +79,14 @@ export function readPoolFile(path: string, request: PoolRequest, digest: string,
   const { hashes, teams } = value;
   if (!Array.isArray(hashes) || !Array.isArray(teams) || hashes.length !== teams.length || hashes.length === 0) throw new GenerationError("the shared team pool is empty or its hashes and teams differ in number");
   const listed = hashes as unknown[];
-  if (listed.some((hash, index) => typeof hash !== "string" || (index > 0 && !((listed[index - 1] as string) < hash)))) throw new GenerationError("the shared team pool's hashes are not sorted and unique");
+  // The components are the starter's own (the digest says so); only that they leave a synthetic part is asked, since the class of each team hangs on it.
+  const components = value.private ?? [];
+  const synthetic = listed.length - privateCount({ private: components });
+  if (synthetic < 1 || components.some(({ count }) => !Number.isInteger(count) || count < 1)) throw new GenerationError("the shared team pool's private components do not fit its teams");
+  const starts = new Set(components.map((_, index) => synthetic + privateCount({ private: components.slice(0, index) })));
+  if (listed.some((hash, index) => typeof hash !== "string" || (index > 0 && !starts.has(index) && !((listed[index - 1] as string) < hash)))) throw new GenerationError("the shared team pool's hashes are not sorted and unique");
   if ((teams as unknown[]).some((team, index) => !Array.isArray(team) || teamHash(team) !== listed[index])) throw new GenerationError("a team of the shared team pool does not hash to its listed hash");
-  return { teams: teams as PokemonSet[][], hashes: listed as string[], known_synthetic: syntheticTeamHashes(listed as string[]) };
+  return { teams: teams as PokemonSet[][], hashes: listed as string[], known_synthetic: syntheticTeamHashes(listed.slice(0, synthetic) as string[]), ...(components.length === 0 ? {} : { private: components }) };
 }
 
 /**
