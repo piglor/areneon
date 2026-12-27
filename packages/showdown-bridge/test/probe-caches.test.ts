@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { candidateFeaturesOutcome } from "../src/candidate-features-outcome.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { createFeatureMemo, type FeatureConfigs } from "../src/candidate-features.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import type { SimRuleTable } from "../src/engine.ts";
@@ -141,7 +142,7 @@ describe("the kept scenario", () => {
 
   // A kept start names only the base format, so a restored battle has the target format's own rule table: the rules the scenario
   // removes are back. That is the one known difference to a started scenario, and these two tests are why it changes no number.
-  describe.each([mechanics.format_id, "gen9championsvgc2026regmd"])("a restored battle of %s has the removed rules back", (formatId) => {
+  describe.each([...new Set([mechanics.format_id, ACTIVE_FORMAT])])("a restored battle of %s has the removed rules back", (formatId) => {
     const own = loadMechanicsConfig(formatId);
     const id = scenarioFormatId(own);
     const removed = own.scenario.removed_rule_keys;
