@@ -133,9 +133,10 @@ describe("the player of a recipe", () => {
 
 describe("the battles for an equal pair", () => {
   let pool: TargetedPool;
+  // The pairs asked for here are the slow part of a pool, so nothing can be left out. On a busy runner with coverage on it takes many times as long as alone.
   beforeAll(() => {
     pool = targetedPool(engine, list, armPoolDetail(engine).pool);
-  }, 120_000);
+  }, 600_000);
   const at = (name: string): number => {
     const index = pool.possible.findIndex((p) => combinationName(p.combination) === name);
     expect(index, name).toBeGreaterThanOrEqual(0);
