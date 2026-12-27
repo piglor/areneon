@@ -45,16 +45,20 @@ const config = (change: object = {}, dir = mkdtempSync(join(root, "run-"))): str
   writeFileSync(join(dir, "run-config.json"), JSON.stringify({ ...tiny, generation: { ...tiny.generation, max_turns: 100, excluded_abilities: [], ...change } }));
   return dir;
 };
-type Rule = "rule" | "last";
+/** "rule" plays; "quits" gives no legal answer to its first question and loses at once, so a whole plan costs no battles. */
+type Rule = "rule" | "quits";
 const policyId = (rule: Rule, mode: "sample" | "argmax"): string => `policy:${(rule === "rule" ? "a" : "b").repeat(63)}${mode === "sample" ? 0 : 1}`;
 const frozen = (rule: Rule, dir: string) => ({ run_dir: dir, checkpoints: { preview: (rule === "rule" ? "1" : "2").repeat(64), battle: "3".repeat(64) }, encoder_version: rule, policy_ids: { sample: policyId(rule, "sample"), argmax: policyId(rule, "argmax") } });
+/** Every question of a play, in order. */
+let asked: string[] = [];
 const client = (rule: string): PolicyClient & { start: () => Promise<void>; close: () => Promise<void> } => ({
   start: () => Promise.resolve(),
   close: () => Promise.resolve(),
   ask(_battle, query) {
+    asked.push(JSON.stringify(query));
     const open = query.candidates.filter((c) => !c.pending).map((c) => c.choice);
     const pending = query.candidates.filter((c) => c.pending).map((c) => c.choice);
-    const choice = rule === "rule" ? actorRule({ choices: open, pending }) : ([...open, ...pending].at(-1) as string);
+    const choice = rule === "rule" ? actorRule({ choices: open, pending }) : "quits";
     return Promise.resolve({ schema_version: 1 as const, identity: query.identity, choice, source_policy_id: query.policy_id, elapsed_ms: 0, deadline_outcome: "in_budget" as const });
   },
 });
@@ -68,7 +72,13 @@ const only = (matches: PublicTestMatch[], id: string): PublicTestMatch[] => matc
 describe("the test on public teams", () => {
   it("plays published and completed teams apart, both networks on the same teams, and mirrors when they change places", async () => {
     const dir = config();
-    const [one, other] = [await play(request({ opponent: frozen("last", dir) })), await play(request({ pair: frozen("last", dir), opponent: frozen("rule", dir) }))];
+    const quits = request({ pair: frozen("quits", dir), opponent: frozen("rule", dir) });
+    asked = [];
+    const one = await play(quits);
+    const questions = [...asked];
+    // Real battles, up to 15 turns, on the first pair of each part.
+    const short = config({ max_turns: 15 });
+    const other = await play(request({ opponent: frozen("quits", short), max_pairs: 1 }, short));
     expect(one.teams).toEqual({ published: 8, completed: 2, excluded_ability: 0 });
     expect(new Set(one.matches.map((match) => `${match.match_id} ${match.spreads}`)).size).toBe(12);
     const groups = new Set(snapshot.teams.map((team) => team.group));
@@ -80,19 +90,24 @@ describe("the test on public teams", () => {
     }
     for (const mode of ["sample", "argmax"] as const) {
       const [mine, theirs] = [only(one.matches, `pair-${mode}`), only(other.matches, `pair-${mode}`)];
-      expect(theirs.map((match) => match.pairs)).toEqual(mine.map((match) => match.pairs.map(([a, b, halves]) => [a, b, 4 - halves])));
-      expect(mine[0]?.opponent_policy_id).toBe(policyId("last", mode));
+      expect(theirs.map((match) => match.pairs)).toEqual(mine.map((match) => match.pairs.slice(0, 1).map(([a, b, halves]) => [a, b, 4 - halves])));
+      expect(mine.map((match) => match.forfeits)).toEqual([8, 2]);
+      expect(mine[0]?.opponent_policy_id).toBe(policyId("rule", mode));
     }
-    // The same request plays the same games.
-    expect(await play(request({ opponent: frozen("last", dir) }))).toEqual(one);
-    const said = JSON.stringify(one);
+    expect(only(other.matches, "random-legal-argmax").map((match) => match.forfeits)).toEqual([0, 0]);
+    // The same request plays the same games: every question is the same.
+    asked = [];
+    expect(await play(quits)).toEqual(one);
+    expect(questions.length).toBeGreaterThan(0);
+    expect(asked).toEqual(questions);
+    const said = JSON.stringify([one, other]);
     for (const { row, sets } of snapshot.teams) for (const word of [row.item_id, ...sets.flatMap((set) => [set.species, set.ability, ...set.moves])]) expect(said).not.toContain(`"${word}"`);
     for (const set of teams.flat()) expect(said).not.toContain(set.species);
   });
 
   it("plays the held-out teams alone when asked, no more pairs than asked, and leaves out excluded abilities", async () => {
     const held = snapshot.teams.filter((team) => team.row.holdout);
-    const result = await play(request({ side: "holdout", max_pairs: 1 }));
+    const result = await play(request({ pair: frozen("quits", config()), side: "holdout", max_pairs: 1 }));
     expect(held.length).toBeGreaterThan(1);
     expect(result.teams.published + result.teams.completed).toBe(held.length);
     const groups = new Set(held.map((team) => team.group));
@@ -102,7 +117,7 @@ describe("the test on public teams", () => {
     }
     const ability = (snapshot.teams[0]?.sets[0] as PokemonSet).ability;
     const without = snapshot.teams.filter((team) => !team.sets.some((set) => set.ability === ability)).length;
-    expect((await play(request({ max_pairs: 1 }, config({ excluded_abilities: [ability] })))).teams.excluded_ability).toBe(snapshot.teams.length - without);
+    expect((await play(request({ pair: frozen("quits", root), max_pairs: 1 }, config({ excluded_abilities: [ability] })))).teams.excluded_ability).toBe(snapshot.teams.length - without);
   });
 
   it("refuses too few teams and shows only fixed words", async () => {
@@ -110,6 +125,13 @@ describe("the test on public teams", () => {
     await expect(play(request({}, config({ excluded_abilities: abilities })))).rejects.toThrow(PrivateTestRefusal);
     const expired = await playPublicTest(request(), {}, { engine, today: "2028-01-01" }).catch(publicTestFailure);
     expect(expired).toMatch(/^public-teams: /);
+    // As the script asks: today by the clock and the engine that is installed.
+    vi.stubEnv("SHOWDOWN_DIR", "");
+    try {
+      expect(await playPublicTest(request({ snapshot_hash: "0".repeat(64) }), {}).catch(publicTestFailure)).toMatch(/^public-teams: a file of the snapshot/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect(publicTestFailure(new Error("Pikachu"))).toBe("public-test: failed");
     const done = spawnSync(process.execPath, [join(ROOT, "packages/team-dataset/scripts/public-team-test.ts")], { input: "{}", encoding: "utf8" });
     expect([done.status, done.stdout, done.stderr]).toEqual([1, "", "public-test: failed\n"]);

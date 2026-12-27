@@ -148,6 +148,25 @@ The page holds numbers and no real team. Keep it on the machine and on your own 
 pages (`inspect`, `replay`), no situational summary (`--situational`) and no comparison with another run (`--versus-run-dir`). For how it plays
 real teams, test it on the held-out ones (below).
 
+### Play it on another machine
+
+A snapshot holds the held-out teams too. Another computer of yours that only trains does not need them. Write the training teams into one file, on the computer
+that has the snapshot:
+
+```bash
+node packages/team-dataset/scripts/training-teams.ts --config CONFIG.json
+```
+
+The file is `training-teams/<key>.json` in the directory that `path` names, which must lie below one called `private-data`. The command prints its
+place, its SHA-256 and how many teams it holds. Copy the file to the same place on the other machine, into directories that only you can read
+(`chmod 700`), and leave the snapshot at home. A run that finds the file reads it and not the snapshot, and plays with the same teams. It is
+refused when a public source is past its last day, and with another Showdown version or other settings for the teams.
+
+Each generation played with the file names its SHA-256 in `training-teams.json`. From then on the run plays with this file only: it is refused when
+the file is missing or another one.
+
+The file holds real teams. Do not put it on a rented or shared machine, and do not upload it. Delete it when the run has ended.
+
 ## Teams held out for testing
 
 Teams that share `shared_species` species belong to one group, and so does a chain of them. A group is held out whole or trains whole, so no

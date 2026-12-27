@@ -7,6 +7,7 @@
 //   run-archive.ts push-evaluations --run-dir DIR --bucket NAME [--follow] [--evaluation-dataset DIR]...
 //       the machine: put the finished evaluations and the battle campaign, however it ended, beside the run in the bucket (release does it too, with the
 //       same option); a team dataset other than the run's own must be given, and is read to see that it is synthetic
+//   With --without-games, given at the first push, a run's games stay on the machine; every later push of the run goes by it
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
 //   run-archive.ts claim --run-dir DIR --for RUN --bucket NAME
@@ -44,7 +45,8 @@ import { CAMPAIGN, type CampaignPorts } from "./run-archive-campaign.ts";
 import { checkPlain, evaluationPath, evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { storeUntil, uploadUntil } from "./run-archive-pause.ts";
 import { pullRun } from "./run-archive-pull.ts";
-import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
+import { lockPush, pushCommitted, readPushState, writePushHeartbeat } from "./run-archive-push.ts";
+import { chooseWithoutGames } from "./run-archive-without-games.ts";
 import { processes, releaseLosses, watchEnded } from "./run-archive-release.ts";
 import { checkFile } from "./run-archive-scan.ts";
 import { WatchLog } from "./run-archive-watch.ts";
@@ -81,6 +83,7 @@ const OPTIONS = {
   follow: { type: "boolean" },
   "until-generation": { type: "string" },
   anyway: { type: "boolean" },
+  "without-games": { type: "boolean" },
   "give-up-campaign": { type: "boolean" },
   "evaluation-dataset": { type: "string", multiple: true },
 } as const;
@@ -103,14 +106,14 @@ function pullOptions(argv: readonly string[]): { runKey: string; out: string; py
   return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, toGoOn: toGoOn === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
-function options(argv: readonly string[], releasing: boolean, evaluations: boolean): { dir: string; bucket: string; follows: boolean; until: number | null; anyway: boolean; giveUp: boolean; datasets: string[] } {
+function options(argv: readonly string[], releasing: boolean, evaluations: boolean): { dir: string; bucket: string; follows: boolean; until: number | null; anyway: boolean; giveUp: boolean; withoutGames: boolean; datasets: string[] } {
   const values = parsed(() => parseArgs({ args: [...argv], options: OPTIONS, strict: true, allowPositionals: false }).values);
-  const { "run-dir": dir, bucket, follow, "until-generation": until, anyway, "give-up-campaign": giveUp, "evaluation-dataset": datasets } = values;
+  const { "run-dir": dir, bucket, follow, "until-generation": until, anyway, "give-up-campaign": giveUp, "without-games": withoutGames, "evaluation-dataset": datasets } = values;
   if (releasing ? follow === true || until !== undefined : anyway === true || giveUp === true) throw new UsageError("--anyway and --give-up-campaign are for release, --follow and --until-generation are for push");
   if (dir === undefined || bucket === undefined) throw new UsageError("--run-dir and --bucket are required");
   if (!evaluations && (follow === true) !== (until !== undefined)) throw new UsageError("--follow and --until-generation go together");
   if (until !== undefined && !GENERATION.test(until)) throw new UsageError("--until-generation is a generation number");
-  return { dir: resolve(dir), bucket, follows: follow === true, until: until === undefined ? null : Number(until), anyway: anyway === true, giveUp: giveUp === true, datasets: datasets ?? [] };
+  return { dir: resolve(dir), bucket, follows: follow === true, until: until === undefined ? null : Number(until), anyway: anyway === true, giveUp: giveUp === true, withoutGames: withoutGames === true, datasets: datasets ?? [] };
 }
 
 const report = (error: unknown, deps: RunArchiveDeps): void => {
@@ -358,9 +361,10 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: run.runKey, claim }));
       return 0;
     }
-    const { dir, follows, until, anyway, giveUp, datasets } = options(rest, command === "release", command === "push-evaluations");
+    const { dir, follows, until, anyway, giveUp, withoutGames, datasets } = options(rest, command === "release", command === "push-evaluations");
     if (datasets.length > 0 && command !== "release" && command !== "push-evaluations") throw new UsageError("--evaluation-dataset is for release and push-evaluations");
     if (command !== "push" && (until !== null || (follows && command !== "push-evaluations"))) throw new UsageError("--until-generation is for push, --follow for push and push-evaluations");
+    if (withoutGames && command !== "push") throw new UsageError("--without-games is for push; the other commands go by what the push was told");
     const run = await openRun(dir);
     checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
     const store = deps.openStore(settings, runArchiveLayout(run.runKey));
@@ -388,6 +392,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
         deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
         return 0;
       }
+      if (withoutGames) chooseWithoutGames(dir, readPushState(run) !== null);
       const confirmed = until === null ? await pushOnce(store, run, deps) : await follow(store, run, until, deps);
       deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     } finally {

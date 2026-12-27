@@ -43,7 +43,7 @@ export {
   trainingPool,
   type VerifiedDataset,
 } from "./dataset-reader.ts";
-export { datasetPoolDetail, datasetPoolSource, datasetTeamPool } from "./loop-pool.ts";
+export { datasetPoolDetail, datasetPoolSource, datasetTeamPool, snapshotPoolSource } from "./loop-pool.ts";
 export { datasetTrainingHashes, datasetValidationPool } from "./progress-pool.ts";
 export { progressSearchSetup } from "./progress-search-setup.ts";
 export {
@@ -114,5 +114,7 @@ export {
 export { runInputsCli, type RunInputsDeps } from "./run-inputs-cli.ts";
 export * from "./publish/index.ts";
 export { pointsOf, type PublicPool, publicPool, PUBLIC_TEAMS_FORMAT, type PublicTeams, PublicTeamRefusal, type PublicTeamsReport, readPublicTeams, reportOf } from "./public-teams.ts";
+export { TRAINING_TEAMS_DIR, TRAINING_TEAMS_FORMAT, TrainingTeamsError, trainingTeamsPath, trainingTeamsSource } from "./training-teams-file.ts";
+export { type TrainingTeamsPorts, type TrainingTeamsRequest, trainingTeamsMain } from "./training-teams-command.ts";
 export { type LineUp, lineUp, nearCopy, nearCopyGroups } from "./near-copies.ts";
 export { buildPublicTeams, readIntake, writePublicTeams } from "./public-teams-build.ts";

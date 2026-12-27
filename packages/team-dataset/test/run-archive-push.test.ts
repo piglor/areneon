@@ -66,8 +66,8 @@ describe("the archive of one generation", () => {
     expect(index.parts.slice(0, -1).every((part) => part.raw_size === SEGMENT)).toBe(true);
     const files = await unpacked(store, 1);
     expect([...files.keys()].filter((path) => !path.startsWith("checkpoints/"))).toEqual([
-      "generations/g000001/empty.txt",
       "generations/g000001/episodes/a.json",
+      "generations/g000001/learner-path.json",
       "generations/g000001/manifest.json",
       "generations/g000001/stream.jsonl",
       "metrics/g000001.json",
@@ -335,7 +335,7 @@ describe("what is never archived", () => {
   it.each([
     ["a changed file", (dir: string) => put(dir, "generations/g000000/episodes/a.json", "{}"), "generation_changed"],
     ["a file its manifest does not list", (dir: string) => put(dir, "generations/g000000/more.json", "{}"), "generation_changed"],
-    ["a missing file", (dir: string) => rmSync(join(dir, "generations/g000000/empty.txt")), "generation_changed"],
+    ["a missing file", (dir: string) => rmSync(join(dir, "generations/g000000/learner-path.json")), "generation_changed"],
     ["a link", (dir: string) => symlinkSync("/etc/hostname", join(dir, "generations/g000000/link")), "generation_invalid"],
     ["a missing checkpoint", (dir: string) => rmSync(join(dir, "checkpoints"), { recursive: true }), "generation_invalid"],
     ["a missing manifest", (dir: string) => rmSync(join(dir, "generations/g000000/manifest.json")), "generation_invalid"],
@@ -377,7 +377,7 @@ describe("what is never archived", () => {
   it("any file that names a home directory, before anything of the generation is stored", async () => {
     // As Python's json.dumps and a careful writer would hide it.
     const text = '{"p":"\\u002fhome\\u002fada\\/x"}\n';
-    for (const path of ["backend-events.jsonl", "metrics/g000000.json", "native/g000000.json", "native/profile.json", "warm-start/records/battle.json", "generations/g000000/manifest.json", "generations/g000000/episodes/a.json", "generations/g000000/stream.jsonl", "generations/g000000/empty.txt"]) {
+    for (const path of ["backend-events.jsonl", "metrics/g000000.json", "native/g000000.json", "native/profile.json", "warm-start/records/battle.json", "generations/g000000/manifest.json", "generations/g000000/episodes/a.json", "generations/g000000/stream.jsonl", "generations/g000000/learner-path.json"]) {
       removeDir(join(root, "run.push"));
       removeDir(join(root, "run"));
       const dir = makeRun(root, 1);

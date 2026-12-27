@@ -3,6 +3,7 @@
 # ruff: noqa: E501, PT018
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import random
@@ -204,3 +205,100 @@ def test_a_line_cut_short_is_left_out(tmp_path: Path) -> None:
     assert pa.whole_lines(file) == [] and pa.read_whole(file) == {}
     file.write_text('{"id":"a"}\n{"id":"b"}\n{"id":')
     assert list(pa.read_whole(file)) == ["a", "b"]
+
+
+# ---- a schedule that drops weak choices ----
+
+SCHEDULE = [
+    {"rounds": 4, "choices": 8},
+    {"rounds": 4, "choices": 4},
+    {"rounds": 8, "choices": 2},
+]
+
+
+def _scheduled(design: Json) -> Json:
+    return {**design, "games": {**design["games"], "schedule": SCHEDULE}}
+
+
+def _played(design: Json, full: list[str], *, peek: bool = False) -> list[str]:
+    """What a driver that follows the schedule would have written, from the lines of a full run. One that peeks ranks the choices by
+    the scoring games."""
+    rows = {row["id"]: row for row in map(json.loads, full)}
+    rows["design"]["design_sha256"] = pa.design_hash(design)
+    for m in range(len(design["matchups"])):
+        practice = [rows[f"practice-{m}-{r}"] for r in range(16)]
+        first = 0
+        for stage in SCHEDULE:
+            scoring = [rows[f"scoring-{m}-{s}"] for s in range(8)]
+            seen = [row["scores"] for row in (scoring if peek else practice[:first])]
+            alive = [c for c in range(8) if all(s[c] is not None for s in seen)]
+            if first:
+                alive = [c for c in alive if practice[first - 1]["scores"][c] is not None]
+                alive = sorted(alive, key=lambda c: (-sum(s[c] for s in seen), c))[
+                    : stage["choices"]
+                ]
+            for row in practice[first : first + stage["rounds"]]:
+                row["scores"] = [v if c in alive else None for c, v in enumerate(row["scores"])]
+            first += stage["rounds"]
+    return [json.dumps(row) for row in rows.values()]
+
+
+def test_without_a_schedule_the_result_keeps_every_byte() -> None:
+    design = _design(12)
+    result = pa.analyse(design, _lines(design, lambda _m, c: 0.7 if c == 6 else 0.4))
+    assert (
+        hashlib.sha256(pa.compact(result).encode()).hexdigest()
+        == "14699812de8309a822374debf6973d6dbf8854d5758f7071e98eafe0d0a6268e"
+    )
+
+
+def test_a_design_without_a_schedule_refuses_a_result_that_is_missing() -> None:
+    design = _design(6)
+    rows = [json.loads(line) for line in _lines(design, lambda _m, _c: 0.5)]
+    next(row for row in rows if row["id"] == "practice-2-15")["scores"][3] = None
+    with pytest.raises(ValueError, match="has no result"):
+        pa.analyse(design, [json.dumps(row) for row in rows])
+
+
+def test_a_schedule_replayed_on_full_lines_gives_what_playing_it_gives() -> None:
+    full, design = _design(30), _scheduled(_design(30))
+    lines = _lines(full, lambda _m, c: 0.7 if c == 6 else 0.4, round_ms=4500)
+    played = pa.analyse(design, _played(design, lines))
+    replayed = pa.gains(full, pa.read_rows(lines), 16, pa.mix, SCHEDULE)
+    assert pa.bounds(replayed) == played["gain"]
+    assert replayed != pa.gains(full, pa.read_rows(lines), 16, pa.mix)
+    assert played["games"] == 30 * (64 + 8 * 8 + 16)
+    # A count of fewer full rounds means nothing here: no such version is reported.
+    assert played["gain_by_rounds"] == {} and played["schedule"] == SCHEDULE
+    [speed] = played["speed_of_this_machine_only"]
+    assert speed["within_60_s_by_rounds"] == {"16": 0} and speed["median_ms_by_rounds"] == {
+        "16": 72_000
+    }
+    assert (speed["within_75_s"], speed["within_90_s"]) == (2, 2)
+
+
+def test_the_mix_is_over_the_choices_that_are_left() -> None:
+    table = [[2, 2, 0, 0], [2, 0, 0, 2], [0, 1, 2, 2]]
+    schedule = [{"rounds": 2, "choices": 4}, {"rounds": 1, "choices": 2}]
+    assert pa.follow(schedule, table) == [*table[:2], [0, 1, None, None]]
+    assert pa.averages([[2, 2, 0, 0], [2, 0, 0, 2], [0, 1, None, None]]) == {
+        0: pytest.approx(200 / 3),
+        1: 50,
+    }
+
+
+def test_a_rule_that_peeks_at_the_scoring_games_is_caught() -> None:
+    """The control for the test above: the same games, but the driver drops choices by their scoring results."""
+    design = _scheduled(_design(6))
+    lines = _lines(_design(6), lambda _m, _c: 0.5)
+    pa.analyse(design, _played(design, lines))
+    with pytest.raises(ValueError, match="schedule names"):
+        pa.analyse(design, _played(design, lines, peek=True))
+    # Nor may it play a dropped choice again, or leave out one that is still in.
+    for wrong in (0, None):
+        rows = [json.loads(line) for line in _played(design, lines)]
+        last = next(row for row in rows if row["id"] == "practice-2-15")
+        kept = [c for c, score in enumerate(last["scores"]) if score is not None]
+        last["scores"][kept[0] if wrong is None else ({*range(8)} - {*kept}).pop()] = wrong
+        with pytest.raises(ValueError, match="schedule names"):
+            pa.analyse(design, [json.dumps(row) for row in rows])
