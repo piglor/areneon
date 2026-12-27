@@ -608,11 +608,17 @@ export {
   progressRecordHash,
   type ProgressEvaluationRecord,
   type ProgressEvaluationRecordV2,
+  type ProgressEvaluationRecordV3,
   type ProgressGameRecord,
+  type ProgressGameRecordV2,
+  type PairedEvaluationRecord,
+  type StoredGameRecord,
   ProgressRecordError,
   readProgressEvaluationRecord,
   readProgressEvaluationRecordV2,
+  readProgressEvaluationRecordV3,
   readProgressGameRecord,
+  readProgressGameRecordV2,
 } from "./progress-records.ts";
 export {
   PROGRESS_PAIRING,

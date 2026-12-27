@@ -33,6 +33,7 @@ B = A | {"gpu_name": "card B", "driver_version": "2"}
 def test_the_names_are_those_the_file_is_written_with() -> None:
     assert environment_change.SERVICE_FIELDS == fingerprint.SERVICE_FIELDS
     assert ENVIRONMENT == fingerprint.FINGERPRINT_FILE
+    assert set(fingerprint.FIELDS) - {"r_inv"} == environment_change.COMPARED_FIELDS
 
 
 class Moving(AuditedPlayer):

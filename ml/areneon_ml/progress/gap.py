@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from areneon_ml.progress.modes import match_extra, match_stem, mode_label
-from areneon_ml.progress.records import SCHEMA_V2, is_oracle
+from areneon_ml.progress.records import is_oracle, is_v2
 from areneon_ml.progress.stats import (
     PAIR_INTERVAL_LABEL,
     PPM,
@@ -61,7 +61,7 @@ def play_mode_gap(record: dict[str, Any]) -> dict[str, Any]:
     ``{opponent, match_id, mode, pairs, argmax_ppm, mode_ppm, mean_ppm, low_ppm, high_ppm,
     better, equal, worse}``, the gap being argmax minus the row's mode, so a positive gap means
     argmax scored higher."""
-    if record["schema_version"] != SCHEMA_V2:
+    if not is_v2(record):
         return {"label": GAP_LABEL, "status": V1_NOT_AVAILABLE}
     argmax: dict[str, dict[str, Any]] = {}
     others: list[dict[str, Any]] = []

@@ -132,6 +132,11 @@ The file holds real teams. Do not put it on a rented or shared machine, and do n
 - It can use the native battle engine, but not split into shares.
 - Test its networks only on the test teams of the snapshot it trained with. A test team of a later snapshot can be nearly a team it trained on.
 
+### See how it goes
+
+`progress` and `report` show it, on generated teams: [Follow such a run](public-teams.md#follow-such-a-run). For a run with your own teams they
+run in your own terminal only. If one of them stops, the reason is in `last-error.txt` beside the reports. Do not paste it anywhere.
+
 ## Later changes
 
 Add, change or remove files and run step 3 again. The new snapshot goes on from the last one, so a team stays on its side, training or testing.

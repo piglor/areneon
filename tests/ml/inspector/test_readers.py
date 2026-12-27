@@ -282,9 +282,17 @@ def test_a_sheet_pair_game_row_is_read_and_checked() -> None:
 def test_a_game_row_may_split_its_sheet_counts_by_the_class_of_the_opponent_team() -> None:
     generation = load("generation.json")
     row = generation["games"][0]
-    row["sheet"] = {"requests": 11, "refused": 2, "refusals": [{"code": "a", "count": 2}]}
+    row["sheet"] = {
+        "requests": 11,
+        "refused": 2,
+        "refusals": [{"code": "reader_flagged", "count": 2}],
+    }
     row["sheet_by_opponent"] = {
-        "private": {"requests": 6, "refused": 2, "refusals": [{"code": "a", "count": 2}]},
+        "private": {
+            "requests": 6,
+            "refused": 2,
+            "refusals": [{"code": "reader_flagged", "count": 2}],
+        },
         "synthetic": {"requests": 5, "refused": 0, "refusals": []},
     }
     read = readers.read_generation(generation, 1).games[0]
@@ -294,9 +302,13 @@ def test_a_game_row_may_split_its_sheet_counts_by_the_class_of_the_opponent_team
 
 
 def test_a_split_that_breaks_a_rule_is_refused_with_no_value_in_the_message() -> None:
-    sheet = {"requests": 11, "refused": 2, "refusals": [{"code": "a", "count": 2}]}
+    sheet = {"requests": 11, "refused": 2, "refusals": [{"code": "reader_flagged", "count": 2}]}
     split: dict[str, Any] = {
-        "private": {"requests": 6, "refused": 2, "refusals": [{"code": "a", "count": 2}]},
+        "private": {
+            "requests": 6,
+            "refused": 2,
+            "refusals": [{"code": "reader_flagged", "count": 2}],
+        },
         "synthetic": {"requests": 5, "refused": 0, "refusals": []},
     }
     changes: list[tuple[Callable[[dict[str, Any], dict[str, Any]], object], str]] = [
