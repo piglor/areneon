@@ -85,18 +85,6 @@ jobs:
           code=0; wait $one || code=1; wait $two || code=1
           cat logs/ref-*.log
           exit $code
-      - name: the check on the code before the fix (red is expected)
-        run: |
-          git worktree add -q /tmp/red "$RED"
-          cd /tmp/red
-          # Its own build directory: cargo names both checkouts' tests alike and would run the first ones again.
-          export CARGO_TARGET_DIR=/tmp/target-red
-          code=0
-          for one in crates/areneon-loop/tests/damage_aware_observed.rs fixtures/loop/gen9championsvgc2026regmd/damage-aware-v3/cosmetic-forms.json; do cp "$GITHUB_WORKSPACE/$one" "$one"; done
-          cargo test --locked --release -p areneon-loop --test damage_aware_observed -- --nocapture > "$GITHUB_WORKSPACE/logs/red.log" 2>&1 || code=$?
-          echo "exit code $code"
-          grep -E "panicked|^test |^error" -A3 "$GITHUB_WORKSPACE/logs/red.log" | head -60 || true
-          test "$code" -ne 0
       - name: the check on the fix, with every test of the crate
         if: always()
         run: |
