@@ -1582,6 +1582,10 @@ a resume included, is the full one.
   threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
   own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
   play with 2 writers, and so with 2 such threads and 2 audit processes.
+  At most 15 writers start: the play counts on 24 threads in all, whatever the machine has, and keeps 8 of them for other
+  processes and one for the engine. With 16 it stops with "the writers and the routed processes leave the Rust pool no thread".
+- **The engine threads.** `native_threads` is for all workers together and is shared out in whole numbers, at least one each:
+  with 3 workers 2 and 3 both give each worker one thread, and 6 gives each two.
 - **On an L4 with 12 CPUs** start a new run with `config/native-play/colab-l4-v4.json`, which has 3 writers. A warm generation of
   768 games took 169.9 s with 3 and 189.1 s with 2; 4 and 6 were no faster. With 1,536 games the 3 writers were the limit
   again (38 s of waiting), so measure more writers before a run with generations of that size. A run that has begun keeps its file.

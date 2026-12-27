@@ -6,12 +6,16 @@ import json
 import os
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from areneon_ml.loop.__main__ import _parser
 from areneon_ml.loop.learner_profile import read_profile
+from areneon_ml.loop.memory_guard import GIB, NativePlay
+from areneon_ml.loop.native_profile import Machine, machine_differences
+from areneon_ml.loop.native_profile import read_profile as read_native
 
 from scripts import start_run
 from scripts import start_settings as ss
@@ -39,6 +43,56 @@ def test_the_settings_on_record_name_files_of_this_checkout() -> None:
     profile = read_profile(ROOT / found["--learner-profile"])
     assert (profile.micro_batch, profile.shared_parts) == (256, True)
     assert "--learner-micro-batch" not in found
+    # Measured together on an L4: the round is shorter and leaves the same games and weights.
+    assert found["--early-start-check"] is found["--load-beside-checks"] is True
+    assert profile.early_load_workers, "--load-beside-checks needs them"
+
+
+def test_the_earlier_settings_on_record_are_kept_for_the_runs_that_used_them() -> None:
+    first, second = (
+        ss.on_record(ROOT, f"config/experiments/start-settings-l4-v{n}.json") for n in (1, 2)
+    )
+    added = {"--early-start-check": True, "--load-beside-checks": True}
+    assert not set(added) & set(first)
+    assert first | added == second
+    now = ss.on_record(ROOT, ss.L4)
+    assert second | {ss.PLAY: now[ss.PLAY]} == now
+    before, after = (
+        read_native(ROOT / f"config/native-play/{found[ss.PLAY]}.json") for found in (second, now)
+    )
+    # Only the engine's threads: each worker has two, where it had one.
+    old: dict[str, Any] = {"name": before.name, "sha256": before.sha256}
+    assert replace(after, native_threads=before.native_threads, **old) == before
+    assert [p.native_threads // p.native_workers for p in (before, after)] == [0, 2]
+
+
+def test_the_settings_for_a_g4_train_as_an_l4s_and_fit_its_main_memory() -> None:
+    found, l4 = (ss.on_record(ROOT, file) for file in (ss.G4, ss.L4))
+    sizes = ("--native-play", "--learner-profile", "--check-processes")
+    assert {k: v for k, v in found.items() if k not in sizes} == {
+        k: v for k, v in l4.items() if k not in sizes
+    }
+    native = read_native(ROOT / f"config/native-play/{found['--native-play']}.json")
+    learner, other = (read_profile(ROOT / s["--learner-profile"]) for s in (found, l4))
+    # Another size of the parts would round the weights differently.
+    assert (learner.micro_batch, learner.shared_parts) == (other.micro_batch, other.shared_parts)
+    card = Machine(48, "NVIDIA RTX PRO 6000 Blackwell Server Edition", 97887)
+    assert machine_differences(native, card) == machine_differences(learner, card) == []
+    checks = int(found["--check-processes"])
+    base = ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "1"]
+    rest = {k: v for k, v in found.items() if k != ss.PLAY}
+    words = [w for k, v in rest.items() for w in ((k,) if v is True else (k, v))]
+    assert _parser().parse_args([*base, *words]).check_processes == checks <= 8
+    assert native.writers is not None
+    play = NativePlay(
+        service_workers=native.native_workers,
+        sheet_threads=native.writers,
+        audit_processes=native.writers,
+        early_load_workers=learner.early_load_workers,
+        early_load_mb=4096,
+        check_processes=checks,
+    )
+    assert sum(play.parts.values()) < 40 * GIB, "a machine with 64 GiB has room for the rest"
 
 
 def test_the_words_of_the_settings_have_one_order() -> None:
@@ -162,6 +216,8 @@ def test_a_declared_run_gets_the_declared_settings_whether_they_are_typed_or_not
         (["--learner-shared-parts"], "--learner-shared-parts is not among"),
         (["--switch-learner-path"], "--switch-learner-path is not among"),
         (["--no-teacher-prefetch"], "--no-teacher-prefetch is not among"),
+        (["--early-start-check"], "--early-start-check is not among"),
+        (["--load-beside-checks"], "--load-beside-checks is not among"),
         (["--parallel-checks=no"], "--parallel-checks takes no value"),
         (["40"], "40 is not among"),
     ],
@@ -206,3 +262,5 @@ def test_every_file_on_record_holds_settings_the_run_command_takes(file: str) ->
     args = _parser().parse_args(["run", *placed, *rest])
     assert args.parallel_checks is settings.get("--parallel-checks", False)
     assert args.check_processes == int(settings.get("--check-processes", 1))
+    assert args.early_start_check is settings.get("--early-start-check", False)
+    assert args.load_beside_checks is settings.get("--load-beside-checks", False)
