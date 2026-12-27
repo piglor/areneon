@@ -1,0 +1,393 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: hand-written teams and choices",
+  "id": "fainted-user-eelevate",
+  "what": "Aftermath knocks the user out in the middle of a contact move, with Eelevate as its ability, and the holder faints too: what the hit still does for a user at 0 HP.",
+  "seed": "sodium,11111111111111111111111111111111",
+  "max_turns": 5,
+  "teams": {
+    "p1": [
+      {
+        "name": "Eelektross",
+        "species": "Eelektross",
+        "item": "Eelektrossite",
+        "ability": "Levitate",
+        "moves": [
+          "Poison Fang",
+          "Bulk Up"
+        ],
+        "nature": "Modest",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Noivern",
+        "species": "Noivern",
+        "item": "",
+        "ability": "Telepathy",
+        "moves": [
+          "Super Fang",
+          "Protect",
+          "Tailwind"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Synchronize",
+        "moves": [
+          "Protect",
+          "Moonlight"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Blastoise",
+        "species": "Blastoise",
+        "item": "",
+        "ability": "Torrent",
+        "moves": [
+          "Protect",
+          "Yawn"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Garbodor",
+        "species": "Garbodor",
+        "item": "Leppa Berry",
+        "ability": "Aftermath",
+        "moves": [
+          "Amnesia",
+          "Protect"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Noivern",
+        "species": "Noivern",
+        "item": "",
+        "ability": "Telepathy",
+        "moves": [
+          "Super Fang",
+          "Protect",
+          "Tailwind"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Synchronize",
+        "moves": [
+          "Protect",
+          "Moonlight"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Blastoise",
+        "species": "Blastoise",
+        "item": "",
+        "ability": "Torrent",
+        "moves": [
+          "Protect",
+          "Yawn"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 2 mega, move 1 1",
+      "move 2, move 1 1",
+      "move 2, move 1 1",
+      "move 2, move 1 1",
+      "move 1 1, move 3",
+      "switch 3, pass"
+    ],
+    "p2": [
+      "team 1234",
+      "move 1, move 1 1",
+      "move 1, move 1 1",
+      "move 1, move 1 1",
+      "move 1, move 3",
+      "move 1, move 3",
+      "switch 3, pass"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Eelektross|Poison Fang|p2a: Garbodor",
+    "|-resisted|p2a: Garbodor|1",
+    "|-damage|p2a: Garbodor|0 fnt",
+    "|-damage|p1a: Eelektross|0 fnt|[from] ability: Aftermath|[of] p2a: Garbodor",
+    "|faint|p2a: Garbodor",
+    "|faint|p1a: Eelektross"
+  ]
+}

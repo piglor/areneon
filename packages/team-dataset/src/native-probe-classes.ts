@@ -2,7 +2,7 @@
 // The fresh corpus reaches a pair of effects only as often as games do; two errors of the native probe (a random effect on the user after a
 // move that fails, a second hit judged before the block) were rarer than one query in 80,000. The roster, the moves, the items, the
 // abilities and the conditions come from the pinned vocabulary and engine; no move, item or ability is named here.
-import { type Engine, exportPaste, goldenTeamVocabulary, jcs, type Json, type ParsedMechanicsQuery, type PokemonSet, type ProbeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { type Engine, exportPaste, goldenTeamVocabulary, jcs, type Json, NO_ABILITY, type ParsedMechanicsQuery, type PokemonSet, type ProbeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { answerWords, type KnownErrors } from "./native-probe-known-errors.ts";
 import { nameDex, type NameDex, type Roster } from "./differential-native.ts";
 
@@ -15,6 +15,9 @@ export const CLASS_FAMILIES = [
   "user-condition", "target-condition",
   // Ability against ability.
   "ability-pair",
+  // An ability in force that the set does not give: every ability received, each in every condition; every set's ability suppressed; and
+  // both on a Mega Evolution.
+  "user-declared", "target-declared", "suppressed", "mega-declared",
   // The turn order: one effect with each kind of move in each condition.
   "speed-order",
 ] as const;
@@ -49,6 +52,8 @@ interface Member {
   item?: string;
   move: string;
   mega?: boolean;
+  /** The ability in force, where the set does not give it. */
+  declared?: string;
 }
 
 interface EngineMove {
@@ -57,6 +62,7 @@ interface EngineMove {
   category: string;
   type: string;
   priority: number;
+  basePower: number;
   flags: Record<string, unknown>;
   hasCrashDamage?: boolean;
   recoil?: unknown;
@@ -148,7 +154,7 @@ export function* classSweep(engine: Engine, format: string, maxHp: MaxHp, famili
   const typeOf = (move: string): string => full.moves.get(move).type;
 
   const plain = (r: Roster, move = r.moves[0] as string): Member => ({ species: r.id, ability: r.abilities[0] as string, move });
-  const mon = (m: Member, own: State["own"] = {}, hp: number | null = null, set = paste(engine, dex, full, m)) => ({ set, boosts: { ...ZERO, ...own.boosts }, status: own.status ?? null, hp, mega: m.mega ?? false });
+  const mon = (m: Member, own: State["own"] = {}, hp: number | null = null, set = paste(engine, dex, full, m)) => ({ set, boosts: { ...ZERO, ...own.boosts }, status: own.status ?? null, hp, mega: m.mega ?? false, ...(m.declared === undefined ? {} : { ability: m.declared }) });
   const field = (s: State) => {
     const side = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
     return { weather: s.weather ?? null, terrain: s.terrain ?? null, trick_room: s.trick_room ?? false, sides: [{ ...side, tailwind: s.tailwind ?? false }, side] };
@@ -212,6 +218,32 @@ export function* classSweep(engine: Engine, format: string, maxHp: MaxHp, famili
             const [own, foe] = [mon(member, s.own), mon(other, s.other)];
             yield { family, effect, query: side === "user" ? damage(move, own, foe, s) : damage(move, foe, own, s) };
           }
+        }
+      }
+    } else if (family === "user-declared" || family === "target-declared") {
+      for (const move of shapes) {
+        const [user, target] = [plain((usersOf.get(move) as Roster[])[0] as Roster, move), plain(targets(typeOf(move)).at(-1) as Roster)];
+        for (const declared of [...abilities, NO_ABILITY]) {
+          for (const s of [{}, ...conditions] as State[]) {
+            const query = family === "user-declared" ? damage(move, mon({ ...user, declared }, s.own), mon(target, s.other), s) : damage(move, mon(user, s.other), mon({ ...target, declared }, s.own), s);
+            yield { family, effect: declared, query };
+          }
+        }
+      }
+    } else if (family === "suppressed") {
+      for (const { effect, user, target } of [...kinds.ability, ...kinds.mega]) {
+        for (const move of moves) {
+          const holder = user(move);
+          if (holder !== null) yield { family, effect, query: damage(move, mon({ ...holder, declared: NO_ABILITY }), mon(plain(targets(typeOf(move)).at(-1) as Roster))) };
+          yield { family, effect, query: damage(move, mon(plain((usersOf.get(move) as Roster[])[0] as Roster, move)), mon({ ...target(typeOf(move)), declared: NO_ABILITY })) };
+        }
+      }
+    } else if (family === "mega-declared") {
+      for (const { effect, user, target } of kinds.mega) {
+        const move = moves.find((m) => user(m) !== null && full.moves.get(m).multihit === undefined && full.moves.get(m).basePower > 0) as string;
+        for (const declared of abilities) {
+          yield { family, effect: `${effect} ${declared}`, query: damage(move, mon({ ...(user(move) as Member), declared }), mon(plain(targets(typeOf(move)).at(-1) as Roster))) };
+          yield { family, effect: `${effect} ${declared}`, query: damage(move, mon(plain((usersOf.get(move) as Roster[])[0] as Roster, move)), mon({ ...target(typeOf(move)), declared })) };
         }
       }
     } else if (family === "ability-pair") {

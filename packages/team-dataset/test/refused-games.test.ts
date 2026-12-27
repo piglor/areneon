@@ -72,8 +72,6 @@ describe("the lists of a finished game", () => {
   it("are the pinned enumerator's, or the game is found with the place, and the causes are told apart", () => {
     expect(longer.length).toBeGreaterThan(waiting.offered.length);
     expect(compareLists(record)).toBeNull();
-    const { forced_lists: _none, ...silent } = record;
-    expect(compareLists(silent)).toBeNull();
     const at = { player: "p1", turn: expect.any(Number) as number, request_seq: waiting.request_seq };
     expect(found()).toEqual({ cause: "candidate_list", at: [{ ...at, native: longer }], choices: record.choices });
     expect(found().at[0]?.turn).toBeGreaterThan(0);
@@ -94,6 +92,8 @@ describe("the lists of a finished game", () => {
     const { forced_lists: _none, ...silent } = record;
     expect(compareLists(silent, null)).toBeNull();
     expect(compareLists(silent, "own-waiting-switches/1")).toMatchObject({ cause: "other_list" });
+    // Without a named rule, the pin's own rule holds.
+    expect(compareLists(silent)?.cause).toBe("other_list");
     expect(compareLists(silent, "own-waiting-switches/1")?.at).toHaveLength(all.length);
     expect(compareLists(record, "own-waiting-switches/1")).toBeNull();
   });

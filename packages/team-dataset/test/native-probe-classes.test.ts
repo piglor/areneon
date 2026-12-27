@@ -55,6 +55,19 @@ describe("the class sweep", () => {
     }
   });
 
+  it("declares every ability in force on either side in every condition, every set's ability suppressed, and both on a Mega Evolution", () => {
+    const now = (q: ClassQuery) => q.query.query as unknown as Record<"attacker" | "defender", { ability?: string; mega: boolean }>;
+    for (const [family, side, other] of [["user-declared", "attacker", "defender"], ["target-declared", "defender", "attacker"]] as const) {
+      const queries = firstOf(family, 6000).map(now);
+      expect(new Set(queries.map((q) => q[side].ability)).size).toBeGreaterThan(150);
+      expect(queries.every((q) => q[side].ability !== undefined && q[other].ability === undefined)).toBe(true);
+    }
+    const suppressed = [...sweep(["suppressed"])].map(now);
+    expect(suppressed.every((q) => (q.attacker.ability ?? q.defender.ability) === "noability")).toBe(true);
+    expect(suppressed.some((q) => q.attacker.mega) && suppressed.some((q) => q.defender.mega)).toBe(true);
+    expect(firstOf("mega-declared", 200).map(now).every((q) => (q.attacker.mega ? q.attacker.ability : q.defender.ability) !== undefined)).toBe(true);
+  }, 300_000);
+
   it("crosses every family in one fixed order, each query one the contract takes", () => {
     for (const family of CLASS_FAMILIES) {
       const head = firstOf(family, 40);

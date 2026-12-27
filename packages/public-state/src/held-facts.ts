@@ -20,6 +20,7 @@
 //     that it did not hold (another Pokemon's by Bug Bite or Pluck, or one eaten again): the engine prints the effect after the item is gone.
 //     An effect line while a thrown item is on its way (from the Fling until its `-enditem`) may be that item's, so it says nothing.
 //     A Fling that fails has no `-enditem`: the wait ends with the next action or with the blank line before the end of the turn.
+//   - Poltergeist names the item of its target at each hit. An empty name is a target that has none left, which an earlier line has told.
 //   - Cud Chew's `-enditem` names a berry eaten before, not one that is held.
 //   - An item can act before the line that says it was handed over: `-enditem` (used up at once) or `-item` (it shows itself), then `-item`.
 //     It is then the one received, not the own one. Where the lines allow both, item and own item are unknown. This holds for each item that
@@ -382,7 +383,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
   function itemEffect(kind: string, who: string, args: readonly string[], from: string | undefined, of: string | undefined): void {
     const what = args[1] ?? "";
     if (kind === "-activate" && toId(what) === "abilitycudchew") say(who, { do: "chews" });
-    if (kind === "-activate" && toId(what) === "movepoltergeist" && args[2] !== undefined) say(who, { do: "holds", item: toId(args[2]), effect: false });
+    if (kind === "-activate" && toId(what) === "movepoltergeist" && args[2] !== undefined && args[2] !== "") say(who, { do: "holds", item: toId(args[2]), effect: false });
     if (!flying && (kind === "-activate" || kind === "-block") && what.startsWith(ITEM)) say(who, { do: "holds", item: toId(what.slice(ITEM.length)), effect: true });
     if (flying) return;
     // The `[of]` Pokemon of a healing is the one that was hit, not the holder.
