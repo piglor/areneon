@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { AdmissionError, admissionHash, readAdmissionLines } from "@areneon/differential";
+import { AdmissionError, admissionHash, MIN_FRESH_ITEMS, readAdmissionLines } from "@areneon/differential";
 import { ACTIVE_FORMAT, nativeLedgerPath, PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts";
@@ -48,11 +48,12 @@ describe("the committed native-probe ledger", () => {
     const report = JSON.parse(readFileSync(REPORT, "utf8")) as { admission_hash: string; revoked: number; fresh: { differences: number; count_mismatches: number; answered: number } };
     const lines = text.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(report.fresh.count_mismatches).toBe(0);
-    expect(report.fresh.answered).toBe(200_000);
-    expect(report.admission_hash).toBe(admissionHash(readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT })));
-    // A difference keeps the ledger valid but revokes every entity present at it (docs/architecture/differential.md). The ledger of the fork
-    // before had 14 differences, all move_outcome (#1656), and 59 revoked entities; this one, at the live fork, has none,
-    // so nothing is revoked and `kind:move_outcome` is admitted.
+    const ledger = readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT });
+    expect(report.fresh.answered).toBe(ledger.corpora.find((c) => c.kind === "fresh")?.distinct_items);
+    expect(report.fresh.answered).toBeGreaterThanOrEqual(MIN_FRESH_ITEMS["mechanics-query"]);
+    expect(report.admission_hash).toBe(admissionHash(ledger));
+    // A difference keeps the ledger valid but revokes every entity present at it (docs/architecture/differential.md). This one has none,
+    // so nothing is revoked. It holds the kinds the damage feature sets ask, and no `move_outcome`: such a query goes to the pinned probe.
     const entities = lines.flatMap((l) => (l.entity === undefined ? [] : [l.entity as { id: string; admitted: boolean; counts: { differing: number }[] }]));
     const revoked = lines.flatMap((l) => (l.revoked === undefined ? [] : [(l.revoked as { id: string }).id]));
     const differing = entities.filter((e) => e.counts.some((c) => c.differing > 0));
@@ -62,7 +63,33 @@ describe("the committed native-probe ledger", () => {
     expect(differing).toHaveLength(0);
     expect(report.revoked).toBe(0);
     expect(revoked).toHaveLength(0);
-    expect(entities.find((e) => e.id === "kind:move_outcome")?.admitted).toBe(true);
     expect(entities.find((e) => e.id === "move:revivalblessing")?.admitted).not.toBe(false);
+  });
+});
+
+describe("the committed probe ledger, for the damage features", () => {
+  const report = JSON.parse(readFileSync(REPORT, "utf8")) as {
+    admission_hash: string;
+    corpus: { feature_sets: string[] };
+    revoked: number;
+    fresh: { differences: number; count_mismatches: number; answered: number };
+  };
+  const ledger = readAdmissionLines(readFileSync(LEDGER, "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT });
+
+  it("is of the live fork, and its report is of it and of the damage feature sets", () => {
+    expect(ledger.backend).toMatchObject({ kind: "native-probe", backend_commit: PINNED_NINJASK_COMMIT });
+    expect(report.admission_hash).toBe(admissionHash(ledger));
+    expect(report.corpus.feature_sets).toEqual(["probe-damage/2", "probe-damage/4", "probe-damage-sheet/1"]);
+  });
+
+  it("has 2,400,000 fresh queries without a difference, and nothing revoked", () => {
+    expect(report.fresh).toMatchObject({ answered: 2_400_000, differences: 0, count_mismatches: 0 });
+    expect(report.revoked).toBe(0);
+    expect(ledger.revoked).toHaveLength(0);
+  });
+
+  it("admits the query kinds of the damage features and no other", () => {
+    const kinds = ledger.entities.filter((e) => e.id.startsWith("kind:")).map((e) => [e.id, e.admitted]);
+    expect(kinds.sort()).toEqual([["kind:damage", true], ["kind:damage_hit_steps", true], ["kind:speed_order", true], ["kind:stats", true]]);
   });
 });
