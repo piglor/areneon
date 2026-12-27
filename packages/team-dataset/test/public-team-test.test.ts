@@ -110,6 +110,13 @@ describe("the test on public teams", () => {
     await expect(play(request({}, config({ excluded_abilities: abilities })))).rejects.toThrow(PrivateTestRefusal);
     const expired = await playPublicTest(request(), {}, { engine, today: "2028-01-01" }).catch(publicTestFailure);
     expect(expired).toMatch(/^public-teams: /);
+    // As the script asks: today by the clock and the engine that is installed.
+    vi.stubEnv("SHOWDOWN_DIR", "");
+    try {
+      expect(await playPublicTest(request({ snapshot_hash: "0".repeat(64) }), {}).catch(publicTestFailure)).toMatch(/^public-teams: a file of the snapshot/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect(publicTestFailure(new Error("Pikachu"))).toBe("public-test: failed");
     const done = spawnSync(process.execPath, [join(ROOT, "packages/team-dataset/scripts/public-team-test.ts")], { input: "{}", encoding: "utf8" });
     expect([done.status, done.stdout, done.stderr]).toEqual([1, "", "public-test: failed\n"]);
