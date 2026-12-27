@@ -34,11 +34,16 @@ export const EVALUATION_KINDS: Record<string, RegExp> = {
 
 /** The backend's own homes (never scanned) and the only other places that may name it: the training play script and the admission tools. */
 export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_play\/|^crates\/areneon-loop(-ninjask|-py)?\//;
+/**
+ * The owner's own forms of the play script and of the engine comparison, which ask for their terminal first. They are in the package that no
+ * other code may name, so they are given by a pattern.
+ */
+const OWNER_SCRIPTS = /^packages\/private-[a-z-]+\/scripts\/(?:private-play-generation|compare-engines)\.ts$/;
+const isAllowed = (file: string): boolean => ALLOWED_USERS.has(file) || OWNER_SCRIPTS.test(file);
 export const ALLOWED_USERS = new Set([
   // The training play script (N7 S7 wires it here; named now so the scan never needs loosening).
   "packages/team-dataset/scripts/play-generation.ts",
-  // The same play script for a run on the owner's own teams, which asks for their terminal first, and the entry point it takes the runner from.
-  "packages/private-team-store/scripts/private-play-generation.ts",
+  // The entry point from which the play script for a run on the owner's own teams (`OWNER_SCRIPTS`) takes the runner.
   "packages/team-dataset/src/native-training.ts",
   // What a difference in the check with the run's own model revokes: the loop's driver asks for it. It reads two files, resumes the standing and prints.
   "packages/team-dataset/src/own-model-check.ts",
@@ -48,9 +53,8 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/native-engine-arm-cli.ts",
   // Compares the two engines over the kept record of a training game that the native engine played wrongly: a tool to find an engine fault, no evaluation. It writes nothing but its text.
   "packages/team-dataset/scripts/compare-refused-game.ts",
-  // Compares the two engines on the real teams a run trains with, before it starts: the native engine is what is checked. It gives counts. The owner's own form of it asks for their terminal first.
+  // Compares the two engines on the real teams a run trains with, before it starts: the native engine is what is checked. It gives counts.
   "packages/team-dataset/scripts/compare-engines-thread.ts",
-  "packages/private-team-store/scripts/compare-engines.ts",
   // Counts how many games of a run's plan the native engine would play: it asks the router and plays nothing.
   "packages/team-dataset/src/mixed-pool-check.ts",
   "packages/team-dataset/src/mixed-pool-command.ts",
@@ -152,10 +156,10 @@ export function scanSource(file: string, text: string): Finding[] {
   const kinds = Object.entries(EVALUATION_KINDS).filter(([, pattern]) => pattern.test(file));
   // A dynamic import whose specifier is not a plain literal cannot be resolved statically: refused in an evaluation-kind source.
   if (kinds.length > 0 && (file.endsWith(".py") ? NON_LITERAL_PY_IMPORT.test(text) : NON_LITERAL_IMPORT.test(text))) found.push({ file, what: "an evaluation-kind source has a non-literal dynamic import" });
-  if (ALLOWED_USERS.has(file)) found.push(...reexports(file, text));
+  if (isAllowed(file)) found.push(...reexports(file, text));
   if (!NATIVE_NAMES.test(text)) return found;
   for (const [kind] of kinds) found.push({ file, what: `${kind} source names the native backend` });
-  if (kinds.length === 0 && !ALLOWED_USERS.has(file)) found.push({ file, what: "names the native backend outside the training play script" });
+  if (kinds.length === 0 && !isAllowed(file)) found.push({ file, what: "names the native backend outside the training play script" });
   return found;
 }
 
@@ -284,6 +288,8 @@ describe("the native backend is reachable only from the training play script", (
     expect(scanSource("ml/areneon_ml/loop/records.py", "from areneon_ml.native_play import setup\n")).toHaveLength(1);
     expect(scanSource("packages/team-dataset/scripts/play-generation.ts", ts)).toEqual([]);
     expect(scanSource("packages/native-engine-bridge/src/shadow-sample.ts", ts)).toEqual([]);
+    for (const name of ["private-play-generation", "compare-engines"]) expect(scanSource(`packages/private-x/scripts/${name}.ts`, ts)).toEqual([]);
+    for (const path of ["private-x/scripts/other.ts", "private-x/src/compare-engines.ts", "team-dataset/scripts/compare-engines.ts"]) expect(scanSource(`packages/${path}`, ts), path).toHaveLength(1);
     expect(scanSource("ml/areneon_ml/native_play/rinv.py", py())).toEqual([]);
     expect(scanSource("packages/showdown-bridge/src/progress-pool.ts", "const x = 1;")).toEqual([]);
   });
