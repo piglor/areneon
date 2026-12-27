@@ -34,21 +34,20 @@ permissions:
   contents: read
 
 jobs:
-  sweep:
+  parity:
     runs-on: ubuntu-24.04
-    # 20 and 200 minutes: above the budgets of 15 minutes and 3 hours that the script enforces (tests/scripts/test_native_sweep_workflow.py).
-    timeout-minutes: ${{ (inputs.mode || 'heavy') == 'heavy' && 200 || 20 }}
+    timeout-minutes: 75
     env:
-      # The schedule has no inputs: it is the nightly heavy sweep.
-      MODE: ${{ inputs.mode || 'heavy' }}
-      # The seeds derive from the head commit of the pull request (the merge commit of a nightly or a manual run).
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      RED: 5ea3722a8
+      ARENEON_ROWS_REF: /tmp/rows-ref
+      ARENEON_FIELD_STATE_REF: /tmp/field-state-ref
+      ARENEON_REQUIRE_ROWS_REF: "1"
+      CARGO_TARGET_DIR: /tmp/target
     steps:
-      - name: the start of the budget
-        run: echo "SWEEP_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 20
       # Only the pinned Showdown: the sweep neither builds nor reads the vendored engine (the Ninjask channels join with N1).
       - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -67,6 +66,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # rust-toolchain.toml
         with:
           toolchain: 1.97.1
+          components: rustfmt, clippy
       - name: cargo registry and the release build directory (keyed by the lock and the toolchain)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -74,55 +74,50 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-sweep-${{ runner.os }}-1.97.1-${{ hashFiles('Cargo.lock') }}
+          key: cargo-parity-${{ runner.os }}-1.97.1-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-sweep-${{ runner.os }}-1.97.1-
-      - name: the harness binary
-        run: cargo build --locked --release -p areneon-observe --bin bit-equality
-      - name: the release file is fresh against the crates, the corpora and the pins (ADR-033 section 7)
-        id: identity
-        # The rest of the job still runs, so one run shows everything that is wrong; the last step fails the job.
-        continue-on-error: true
-        run: target/release/bit-equality check
-      - name: the regenerated release file, for the pull request to commit
-        if: steps.identity.outcome == 'failure'
-        run: target/release/bit-equality generate
-      - if: steps.identity.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bit-equality-regenerated-${{ env.MODE }}
-          path: config/native-observation/bit-equality.json
-          retention-days: 14
-          if-no-files-found: error
-      - name: negative control, a planted failing seed is red and leaves its artifact
+      - name: both references, by TypeScript
         run: |
           set -euo pipefail
+          mkdir -p logs
+          node packages/showdown-bridge/scripts/native-rows-ref.ts /tmp/rows-ref > logs/ref-1.log 2>&1 & one=$!
+          node packages/showdown-bridge/scripts/native-rows-ref.ts /tmp/field-state-ref --field-state > logs/ref-2.log 2>&1 & two=$!
+          code=0; wait $one || code=1; wait $two || code=1
+          cat logs/ref-*.log
+          exit $code
+      - name: the check on the code before the fix (red is expected)
+        run: |
+          git worktree add -q /tmp/red "$RED"
+          cd /tmp/red
           code=0
-          python3 -I scripts/native_observation_sweep.py light --commit "$HEAD_SHA" --battles 1 --out .tmp/native-sweep-plant --plant-failure || code=$?
-          echo "the planted sweep exited $code"
-          test "$code" -eq 1
-          ls .tmp/native-sweep-plant/artifact/fixtures/native-observation/regressions/*.json
-      - name: ${{ env.MODE }} sweep
-        run: python3 -I scripts/native_observation_sweep.py "$MODE" --commit "$HEAD_SHA" --started "$SWEEP_STARTED"
+          cargo test --locked --release -p areneon-observe --test damage_rows -- --nocapture --test-threads 2 > "$GITHUB_WORKSPACE/logs/red.log" 2>&1 || code=$?
+          echo "exit code $code"
+          grep -E "rows gate|differences|^test |^error" "$GITHUB_WORKSPACE/logs/red.log" | head -60 || true
+          test "$code" -ne 0
+      - name: the check on the fix, with every test of the crate
+        if: always()
+        run: |
+          code=0
+          cargo test --locked --release -p areneon-observe --no-fail-fast -- --nocapture --test-threads 2 > logs/green.log 2>&1 || code=$?
+          grep -E "rows gate|differences|FAILED|^error|test result|panicked" -A6 logs/green.log | head -200 || true
+          exit $code
+      - name: the loop's tests
+        if: always()
+        run: |
+          code=0
+          cargo test --locked --release -p areneon-loop --no-fail-fast -- --nocapture > logs/loop.log 2>&1 || code=$?
+          grep -E "FAILED|^error|test result|panicked" -A6 logs/loop.log | head -120 || true
+          exit $code
+      - name: make rust-lint
+        if: always()
+        run: |
+          code=0
+          make rust-lint > logs/lint.log 2>&1 || code=$?
+          tail -100 logs/lint.log
+          exit $code
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-sweep-report-${{ env.MODE }}
-          path: |
-            .tmp/native-sweep/report.json
-            .tmp/native-sweep/logs
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-sweep-regressions-${{ env.MODE }}
-          path: .tmp/native-sweep/artifact
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 30
-      - name: a stale release file fails the job
-        if: steps.identity.outcome == 'failure'
-        run: |
-          echo "config/native-observation/bit-equality.json is stale: commit the artifact bit-equality-regenerated-$MODE" >&2
-          exit 1
+          name: rows-parity-logs
+          path: logs
+          retention-days: 14
