@@ -84,7 +84,7 @@ describe("the practice code never holds the real opponent", () => {
 
 describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("a schedule in the analysis", () => {
   it("replayed on the lines of a full run gives the result of the run that played it", async () => {
-    const score = ({ seed, order }: { seed: string; order: string | null }): Partial<GameScore> => ({ score2: Number.parseInt(digest([seed, order]).slice(0, 6), 16) % 3 });
+    const score = ({ seed, order }: { seed: string; order: string | null }): Partial<GameScore> => ({ score2: (Number.parseInt(digest([seed, order]).slice(0, 6), 16) % 3) as 0 | 1 | 2 });
     const sizes = { rounds: 6, draw_limit: 8, scoring: 2, network_scoring: 4 };
     const schedule = [{ rounds: 2, choices: 8 }, { rounds: 1, choices: 4 }, { rounds: 3, choices: 2 }];
     const dir = mkdtempSync(join(tmpdir(), "areneon-schedule-"));

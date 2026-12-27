@@ -96,7 +96,7 @@ describe("runPractice", () => {
 });
 
 /** Results that depend on the battle and our choice only, so that a full and a scheduled run see the same games. */
-const byGame = (game: GameJob): Partial<GameScore> => ({ score2: Number.parseInt(digest([game.seed, game.order]).slice(0, 6), 16) % 3 });
+const byGame = (game: GameJob): Partial<GameScore> => ({ score2: (Number.parseInt(digest([game.seed, game.order]).slice(0, 6), 16) % 3) as 0 | 1 | 2 });
 const SCHEDULE = [{ rounds: 2, choices: 8 }, { rounds: 1, choices: 4 }, { rounds: 3, choices: 2 }];
 const FULL = { rounds: 6, draw_limit: 8, scoring: 2, network_scoring: 4 };
 const scheduled = smallDesign({}, { ...FULL, schedule: SCHEDULE });
@@ -105,7 +105,7 @@ const practiceRows = (rows: Row[]) => rows.filter((r) => r.id.startsWith("practi
 describe("a schedule that drops weak choices", () => {
   it("is not needed: a design without one gives the bytes it always gave", async () => {
     const plain = smallDesign({}, { rounds: 4, draw_limit: 8 });
-    const { lines } = await run(plain, { score: (game) => ({ score2: Number.parseInt(game.seed.slice(-1), 16) % 3 }) });
+    const { lines } = await run(plain, { score: (game) => ({ score2: (Number.parseInt(game.seed.slice(-1), 16) % 3) as 0 | 1 | 2 }) });
     expect(createHash("sha256").update(lines.join("\n")).digest("hex")).toBe("9cfe248c63b7d244edd77a166234f38088ba095f12c3099063117e165086bd19");
     expect(digest(plain)).toBe("62089d0b8ccb2a63386b259d9109726590c300d4701c26968d4034356459d471");
   });
@@ -160,7 +160,7 @@ describe("a schedule that drops weak choices", () => {
   it("never looks at a scoring game: other results there change no practice game", async () => {
     const real = (game: GameJob): boolean => (game.foe[0]?.species as string).length === 64;
     const usual = practiceRows((await run(scheduled, { score: byGame })).rows);
-    const other = await run(scheduled, { score: (game) => (real(game) ? { score2: 2 - (byGame(game).score2 as number) } : byGame(game)) });
+    const other = await run(scheduled, { score: (game) => (real(game) ? { score2: (2 - (byGame(game).score2 as number)) as 0 | 1 | 2 } : byGame(game)) });
     expect(practiceRows(other.rows)).toEqual(usual);
   });
 
