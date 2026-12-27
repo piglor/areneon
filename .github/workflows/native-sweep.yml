@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
-      RED: 5ea3722a8
+      RED: 1a067fa54
       ARENEON_ROWS_REF: /tmp/rows-ref
       ARENEON_FIELD_STATE_REF: /tmp/field-state-ref
       ARENEON_REQUIRE_ROWS_REF: "1"
@@ -92,9 +92,10 @@ jobs:
           # Its own build directory: cargo names both checkouts' tests alike and would run the first ones again.
           export CARGO_TARGET_DIR=/tmp/target-red
           code=0
-          cargo test --locked --release -p areneon-observe --test damage_rows -- --nocapture --test-threads 2 > "$GITHUB_WORKSPACE/logs/red.log" 2>&1 || code=$?
+          for one in crates/areneon-loop/tests/damage_aware_observed.rs fixtures/loop/gen9championsvgc2026regmd/damage-aware-v3/cosmetic-forms.json; do cp "$GITHUB_WORKSPACE/$one" "$one"; done
+          cargo test --locked --release -p areneon-loop --test damage_aware_observed -- --nocapture > "$GITHUB_WORKSPACE/logs/red.log" 2>&1 || code=$?
           echo "exit code $code"
-          grep -E "rows gate|differences|^test |^error" "$GITHUB_WORKSPACE/logs/red.log" | head -60 || true
+          grep -E "panicked|^test |^error" -A3 "$GITHUB_WORKSPACE/logs/red.log" | head -60 || true
           test "$code" -ne 0
       - name: the check on the fix, with every test of the crate
         if: always()
