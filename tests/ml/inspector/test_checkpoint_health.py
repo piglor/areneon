@@ -320,18 +320,24 @@ def test_a_swap_with_the_same_six_changes_nothing_and_an_own_swap_does(tmp_path:
     assert torch.equal(encode(base).mon_cat[6:], own.mon_cat[6:])
 
 
-def test_a_network_that_ignores_the_opponent_reads_no_sensitivity() -> None:
+@pytest.mark.parametrize("open_games", [False, True])
+def test_a_network_that_ignores_the_opponent_reads_no_sensitivity(open_games: bool) -> None:
     net = init_network("preview", game(), TINY_MODEL, seed=1)
-    for module in (net.mon_cat, net.mon_num):  # nothing of any Pokémon reaches the trunk
-        for parameter in module.parameters():
-            parameter.data.zero_()
     decisions = [preview_decision(i) for i in range(6)]
+    if open_games:
+        decisions = [show_sheets(d) for d in decisions]
     donors = [j for j in health.pick_donors(decisions) if j is not None]
     assert len(donors) == len(decisions)
     queries = [encode(d) for d in decisions]
     swapped = [
         encode(health.with_foes_of(d, decisions[j])) for d, j in zip(decisions, donors, strict=True)
     ]
+    reads = health.sensitivity(health.score(net, queries), health.score(net, swapped))
+    assert reads.total_variation > 0
+    assert reads.logit_share > 0
+    for module in (net.mon_cat, net.mon_num):  # nothing of any Pokémon reaches the trunk
+        for parameter in module.parameters():
+            parameter.data.zero_()
     result = health.sensitivity(health.score(net, queries), health.score(net, swapped))
     assert result == health.Sensitivity(0.0, 0.0)
 
@@ -690,3 +696,46 @@ def test_the_report_counts_the_decisions_left_out_of_the_swap(tmp_path: Path) ->
     assert preview.swap_left_out == 5
     assert preview.opponent_swap is None
     assert "5 decisions left out" in health.Report(1, 0, False, (preview,)).text()
+
+
+def refusing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every swapped row of an open game keeps its old shown sheet: the reducer refuses it."""
+    swap = health.with_foes_of
+
+    def broken(decision: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+        moved = swap(decision, other)
+        shown = health._shown_sheet(decision)
+        if shown is not None:
+            at, text = shown
+            moved["observation"]["log"][at] = f"|showteam|p2|{text}"
+        return moved
+
+    monkeypatch.setattr(health, "with_foes_of", broken)
+
+
+def test_a_check_whose_swapped_rows_are_refused_is_not_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = write_run(tmp_path, collapsed=False, sheets="mixed", model=ON_MODEL)
+    refusing(monkeypatch)
+    with pytest.raises(HealthError, match=r"\d+ of 16 swapped Preview decisions were refused"):
+        check(run)
+    assert health.main(["--run-dir", str(run), "--generation", "1"]) == health.EXIT_ERROR
+
+
+def test_one_refused_row_in_a_hundred_is_counted_and_a_second_one_ends_the_check() -> None:
+    decisions = [preview_decision(i) for i in range(100)]
+    everyone = list(range(100))
+    health._require_swaps(decisions, everyone[1:])
+    with pytest.raises(HealthError, match="2 of 100 swapped"):
+        health._require_swaps(decisions, everyone[2:])
+
+
+def test_open_games_without_any_pair_are_not_judged() -> None:
+    closed = [preview_decision(i) for i in range(20)]
+    alike = [show_sheets(preview_decision(3)) for _ in range(5)]  # the same teams: no donor
+    kept = [i for i, j in enumerate(health.pick_donors(closed + alike)) if j is not None]
+    assert kept == list(range(20))
+    with pytest.raises(HealthError, match="none of 5 Preview decisions with open sheets"):
+        health._require_swaps(closed + alike, kept)
+    health._require_swaps(closed + alike[:1], kept)  # a single one can have no pair

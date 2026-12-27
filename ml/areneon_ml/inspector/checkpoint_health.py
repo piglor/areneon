@@ -57,6 +57,8 @@ DEFAULT_SEED = 0
 BATCH_SIZE = 32
 #: The least a sample can hold: a standard deviation and a spread need two decisions.
 MIN_DECISIONS = 2
+#: The check is not made when more than one in this many swapped rows is refused.
+MOST_REFUSED = 100
 
 EXIT_OK = 0
 EXIT_ALARM = 1
@@ -480,6 +482,19 @@ def _swapped(
     return kept, theirs, ours
 
 
+def _require_swaps(decisions: Sequence[dict[str, Any]], kept: Sequence[int]) -> None:
+    """Refuse a check whose swapped rows are refused by more than the odd one: then the swap or the
+    stored decisions are wrong, and no verdict may hide it. Decisions without a donor are no fault,
+    unless no open game at all got a pair."""
+    paired = sum(j is not None for j in pick_donors(decisions))
+    refused = paired - len(kept)
+    if refused * MOST_REFUSED > paired:
+        raise HealthError(f"{refused} of {paired} swapped Preview decisions were refused")
+    opened = {i for i, d in enumerate(decisions) if _shown_sheet(d) is not None}
+    if len(opened) >= MIN_DECISIONS and not opened & set(kept):
+        raise HealthError(f"none of {len(opened)} Preview decisions with open sheets has a swap")
+
+
 def check_role(  # noqa: PLR0913, PLR0917
     run_dir: Path,
     generation: int,
@@ -510,6 +525,7 @@ def check_role(  # noqa: PLR0913, PLR0917
     left_out = 0
     if role == "preview":
         kept, theirs, ours = _swapped(encoder, decisions)
+        _require_swaps(decisions, kept)
         left_out = len(decisions) - len(kept)
         if kept:
             base = Scored(
