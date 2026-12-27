@@ -957,8 +957,11 @@ class Loop:
             standing["threads"] = self.native.threads
         if self.native.profile is not None and self.native.profile.writers is not None:
             standing["writers"] = self.native.profile.writers
-        if self.native.parallel_checks:
-            standing["parallel_checks"] = True
+        asked = {
+            "parallel_checks": self.native.parallel_checks,
+            "rescore_every_graph": self.native.rescore_every_graph,
+        }
+        standing |= {name: True for name, given in asked.items() if given}
         if self.load_beside_checks:
             standing["played"] = str(self._played_marker(generation))
         if self.native.check_processes > 1:

@@ -114,7 +114,7 @@ export interface NativeGenerationInput {
    * The divergence tripwire (the wave path): scores a sample of the attempt's policy decisions again on the batch-1 worker `worker` makes, with the draws the
    * play used, and fails the attempt when an action differs. Absent: no re-score.
    */
-  rescore?: { worker: () => RescoreWorker; /** Test seams: the reviewed bound (default the record under config/native) and where the played priors come from (default the host's sidecar of the attempt). */ bound_ppm?: number; played?: RescoreInput["played"] };
+  rescore?: { worker: () => RescoreWorker; /** Test seams: the reviewed bound (default the record under config/native) and where the played priors come from (default the host's sidecar of the attempt). */ bound_ppm?: number; played?: RescoreInput["played"]; /** At least 32 decisions of each used inference graph as well (default: the 1% alone). */ every_graph?: boolean };
   /**
    * Run the shadow check beside the re-score, not after it (default: after). The outcomes are the same: the attempt waits for both, a failed re-score voids it
    * whatever the shadow says (which is then only in the abort's summary), and nothing is handed back before both have passed. Without a re-score it does nothing.
@@ -393,10 +393,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         input.on_played?.({ attempt, stream_path: join(dir, "stream.jsonl"), training_set: result.set });
         // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
         const truncation = truncationOf(config);
-        const rescoring = async ({ worker, played, bound_ppm }: NonNullable<typeof input.rescore>, written: NativeAttemptResult): Promise<RescoreSeen> => {
+        const rescoring = async ({ worker, played, bound_ppm, every_graph }: NonNullable<typeof input.rescore>, written: NativeAttemptResult): Promise<RescoreSeen> => {
           try {
             const rescoreEnded = startPhase("play", "rescore");
-            const seen = await rescoreAttempt({ attempt, bound_ppm: bound_ppm ?? loadRescoreBound().bound_ppm, played: played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker, processes: checkProcesses });
+            const seen = await rescoreAttempt({ attempt, every_graph: every_graph === true, bound_ppm: bound_ppm ?? loadRescoreBound().bound_ppm, played: played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker, processes: checkProcesses });
             rescoreEnded();
             return seen;
           } catch (error) {

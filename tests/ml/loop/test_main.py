@@ -659,6 +659,28 @@ def test_parallel_checks_are_asked_for_and_only_with_the_native_wave(
     assert [native.parallel_checks for native in made] == [False, True]
 
 
+def test_a_look_at_every_graph_is_asked_for_and_only_with_the_native_wave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    asked = ("--backend-ledger", str(ledger), "--rescore-every-graph")
+    assert main(run(config, tmp_path / "r", 1, *asked)) != 0
+    assert "--rescore-every-graph is for a --native-wave run" in capsys.readouterr().err
+    assert built == []
+    made: list[NativeRun] = []
+    real = NativeRun
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(real(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    main(run(config, tmp_path / "r1", 1, *asked[:2], "--native-wave"))
+    main(run(config, tmp_path / "r2", 1, *asked, "--native-wave"))
+    assert [native.rescore_every_graph for native in made] == [False, True]
+
+
 def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

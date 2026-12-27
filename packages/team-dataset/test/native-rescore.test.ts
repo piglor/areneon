@@ -153,7 +153,8 @@ describe("the sample of the re-score", () => {
     const of = (graph: string) => sample.filter((r) => r.graph === graph);
     expect(of("battle:1024")).toHaveLength(10); // all there are
     expect(of("battle:32")).toHaveLength(GRAPH_SAMPLE); // 300 decisions, about 3 in the 1%
-    const share = rescoreSample(plain).map(key);
+    // Decisions that name no graph are not looked at by graph: the 1% alone.
+    const share = rescoreSample(plain.map(({ graph: _graph, ...ref }) => ref)).map(key);
     const taken = new Set(sample.map(key));
     expect(share).toHaveLength(300);
     expect(share.every((k) => taken.has(k))).toBe(true);
@@ -386,7 +387,7 @@ describe("a generation scored again at batch 1", () => {
     const log = logOf();
     const out = join(dir, "rows");
     mkdirSync(out, { recursive: true });
-    const run = await playNativeGeneration(input(out, { options, ...withPlayed(playedWith(0), batch1(log)) }));
+    const run = await playNativeGeneration(input(out, { options, ...withPlayed(playedWith(0), batch1(log), { every_graph: true }) }));
     expect(run.summary.rescore?.max_prior_diff_ppm).toBe(0);
     expect(log.queries.every((q) => q.candidate_features?.feature_set_hash === hash)).toBe(true);
     // The play's sidecars do not stay in a committed generation: scoring its Episodes needs the rows, so it fails closed, and so does a game the plan does not hold.
@@ -408,12 +409,17 @@ describe("a generation scored again at batch 1", () => {
       writeFileSync(join(copy, "episodes", name), JSON.stringify(episode));
     }
     const { features: _f, ...bare } = { ...base, written: { ...written, games: hashes.map((h, i) => ({ plan_index: i, stored: [{ hash: h, behaviour_policy_id: POLICY }] })) }, seeds: new Map(hashes.map((_, i) => [i, "seed"])) };
-    const baseline = await rescoreAttempt({ ...bare, dir: out });
+    const baseline = await rescoreAttempt({ ...bare, dir: out, every_graph: true });
     // Without the writer's word the graphs are counted from the Episodes: the same as the run's own, which the writer counted.
     expect(baseline.graphs).toEqual(run.summary.rescore?.graphs);
-    expect(Object.keys(baseline.graphs).length).toBeGreaterThan(1);
-    expect(Object.values(baseline.graphs).reduce((n, g) => n + g.sampled, 0)).toBe(baseline.sampled);
-    expect(Object.values(baseline.graphs).reduce((n, g) => n + g.decisions, 0)).toBe(baseline.decisions);
+    const graphs = Object.values(baseline.graphs ?? {});
+    expect(graphs.length).toBeGreaterThan(1);
+    expect(graphs.reduce((n, g) => n + g.sampled, 0)).toBe(baseline.sampled);
+    expect(graphs.reduce((n, g) => n + g.decisions, 0)).toBe(baseline.decisions);
+    // Unless it is asked for, no graph is counted or named.
+    const { graphs: _graphs, ms: _ms, ...counts } = baseline;
+    const { ms: _took, ...plain } = await rescoreAttempt({ ...bare, dir: out });
+    expect(plain).toEqual({ ...counts, sampled: Math.min(256, counts.decisions) });
     const full = await rescoreAttempt({ ...bare, dir: copy });
     const idle = logOf();
     const none = await rescoreAttempt({ ...bare, written: { ...written, games: [] }, worker: batch1(idle) });

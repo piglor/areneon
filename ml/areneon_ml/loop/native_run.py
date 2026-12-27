@@ -87,6 +87,9 @@ class NativeRun:
     #: check's games beside each other (``--check-processes``). What is checked and what fails are
     #: the same for any number, so it enters no hash.
     check_processes: int = 1
+    #: The re-score takes at least 32 decisions of each used inference graph as well
+    #: (``--rescore-every-graph``). It decides only what is checked, so it enters no hash.
+    rescore_every_graph: bool = False
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1

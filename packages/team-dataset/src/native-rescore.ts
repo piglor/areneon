@@ -25,8 +25,8 @@ export interface RescoreSeen {
   attempt: number;
   decisions: number;
   sampled: number;
-  /** By inference graph (`battle:1024`): the policy decisions it answered and how many of them are in the sample. */
-  graphs: Record<string, { decisions: number; sampled: number }>;
+  /** By inference graph (`battle:1024`): the policy decisions it answered and how many of them are in the sample. Only with `every_graph`. */
+  graphs?: Record<string, { decisions: number; sampled: number }>;
   differing: number;
   max_prior_diff_ppm: number;
   bound_ppm: number;
@@ -51,14 +51,14 @@ export interface DecisionRef {
   player: "p1" | "p2";
   policy_id: string;
   request_seq: number;
-  /** The inference graph that answered it (`graphOf`). */
-  graph: string;
+  /** The inference graph that answered it (`graphOf`); only with `every_graph`. */
+  graph?: string;
 }
 
 /** The candidate widths of the inference service's graphs: a decision is answered by the narrowest that holds its candidates. The wave host and the service have the same (`fixtures/native-loop/graph-widths.json` holds all three to it). */
 export const GRAPH_WIDTHS: readonly number[] = [16, 32, 64, 128, 384, 1024];
 
-/** The least decisions of each used graph that are scored again (all of them when it answered fewer). */
+/** With `every_graph`: the least decisions of each used graph that are scored again (all of them when it answered fewer). */
 export const GRAPH_SAMPLE = 32;
 
 /** The graph that answers a decision of `candidates` candidates, as `kind:width`. */
@@ -78,8 +78,8 @@ export function rescoreKey(ref: Pick<DecisionRef, "seed" | "game" | "player" | "
 }
 
 /**
- * The decisions the re-score takes, in key order: the `sampleTarget` smallest keys (ties by position) and, on top of them, those still missing from the
- * `GRAPH_SAMPLE` smallest keys of each graph, so that a rarely used graph is looked at in every generation. A pure function of the decision list.
+ * The decisions the re-score takes, in key order: the `sampleTarget` smallest keys (ties by position) and, for decisions that name their graph, those still
+ * missing from the `GRAPH_SAMPLE` smallest keys of each graph, so that a rarely used graph is looked at in every generation. A pure function of the decision list.
  */
 export function rescoreSample<T extends Pick<DecisionRef, "seed" | "game" | "player" | "request_seq" | "graph">>(refs: readonly T[]): T[] {
   const keyed = refs.map((ref, position) => ({ ref, position, key: rescoreKey(ref) }));
@@ -88,6 +88,7 @@ export function rescoreSample<T extends Pick<DecisionRef, "seed" | "game" | "pla
   const perGraph = new Map<string, number>();
   return keyed
     .filter(({ ref }, rank) => {
+      if (ref.graph === undefined) return rank < target;
       const before = perGraph.get(ref.graph) ?? 0;
       perGraph.set(ref.graph, before + 1);
       return rank < target || before < GRAPH_SAMPLE;
@@ -138,6 +139,8 @@ export interface RescoreInput {
   /** The opponent sheet the run's pair reads, and the run's formats when it has two: a sampled decision's query carries the block it was played with. */
   sheet?: { setup: SheetSetup; formats?: readonly string[] };
   written: NativeAttemptResult;
+  /** Score at least `GRAPH_SAMPLE` decisions of each used inference graph again, on top of the 1% (default: the 1% alone). */
+  every_graph?: boolean;
   /** The seed of each played game, by plan index. */
   seeds: ReadonlyMap<number, string>;
   worker: () => RescoreWorker;
@@ -204,11 +207,11 @@ async function decisionRefs(input: RescoreInput, seen: Map<string, Verified>): P
       const episode = seat ?? (await verifiedFile(input, stored.hash, seen)).episode;
       const decisions = seat === undefined ? (episode as Verified["episode"]).decisions.map((d): WrittenDecision => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) : seat.decisions;
       const mine = decisions.filter((d) => d.refused === undefined && d.source_policy_id === input.policy_id);
-      const counted = mine.some((d) => d.graph === undefined) ? await graphsOf(input, stored.hash, seen) : undefined;
+      const counted = input.every_graph === true && mine.some((d) => d.graph === undefined) ? await graphsOf(input, stored.hash, seen) : undefined;
       for (const { request_seq, graph } of mine) {
         // The seat was written from this Episode: its request is among the Episode's decisions.
         const answered = graph ?? (counted?.get(request_seq) as NonNullable<WrittenDecision["graph"]>);
-        refs.push({ hash: stored.hash, game: game.plan_index, seed, player: episode.player, policy_id: input.policy_id, request_seq, graph: graphOf(answered) });
+        refs.push({ hash: stored.hash, game: game.plan_index, seed, player: episode.player, policy_id: input.policy_id, request_seq, ...(input.every_graph === true ? { graph: graphOf(answered) } : {}) });
       }
     }
   }
@@ -289,9 +292,9 @@ export function temperedPpm(prior_ppm: readonly number[], temperature_ppm: numbe
   return p.map((x) => Math.round((x / total) * 1_000_000));
 }
 
-function countGraphs(refs: readonly DecisionRef[], sample: readonly DecisionRef[]): RescoreSeen["graphs"] {
+function countGraphs(refs: readonly DecisionRef[], sample: readonly DecisionRef[]): NonNullable<RescoreSeen["graphs"]> {
   const of = (list: readonly DecisionRef[], graph: string): number => list.filter((ref) => ref.graph === graph).length;
-  return Object.fromEntries([...new Set(refs.map((ref) => ref.graph))].sort().map((graph) => [graph, { decisions: of(refs, graph), sampled: of(sample, graph) }]));
+  return Object.fromEntries([...new Set(refs.map((ref) => ref.graph as string))].sort().map((graph) => [graph, { decisions: of(refs, graph), sampled: of(sample, graph) }]));
 }
 
 interface PartScore {
@@ -340,7 +343,7 @@ export async function rescoreAttempt(input: RescoreInput): Promise<RescoreSeen> 
   const verified = new Map<string, Verified>();
   const refs = await decisionRefs(input, verified);
   const sample = rescoreSample(refs);
-  const seen = (differing: number, largest: number): RescoreSeen => ({ attempt: input.attempt, decisions: refs.length, sampled: sample.length, graphs: countGraphs(refs, sample), differing, max_prior_diff_ppm: largest, bound_ppm: input.bound_ppm, ms: Math.round(clock() - t0) });
+  const seen = (differing: number, largest: number): RescoreSeen => ({ attempt: input.attempt, decisions: refs.length, sampled: sample.length, ...(input.every_graph === true ? { graphs: countGraphs(refs, sample) } : {}), differing, max_prior_diff_ppm: largest, bound_ppm: input.bound_ppm, ms: Math.round(clock() - t0) });
   if (sample.length === 0) return seen(0, 0);
   const queries = await queriesOf(input, sample, verified);
   const played = input.played(queries);

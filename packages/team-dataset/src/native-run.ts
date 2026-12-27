@@ -348,7 +348,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; played?: string };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; rescore_every_graph?: boolean; played?: string };
   /** The files of the records that are kept of refused games. */
   const refused = new Set<string>();
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
@@ -461,7 +461,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(auditPort === undefined || setting === undefined ? {} : { audit: { ...setting, digest: auditPort.digest, seat: audited } }),
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
-      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1> }, parallel_checks: state.parallel_checks === true, check_processes: checkProcesses }),
+      ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1>, every_graph: state.rescore_every_graph === true }, parallel_checks: state.parallel_checks === true, check_processes: checkProcesses }),
       ...(shares === undefined ? {} : { shares }),
     });
     shares?.finish();

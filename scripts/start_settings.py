@@ -46,6 +46,7 @@ SWITCHES = (
     "--parallel-checks",
     "--load-beside-checks",
     "--early-start-check",
+    "--rescore-every-graph",
 )
 #: What a start of a declared run may add, for it changes neither the speed nor the weights; True: it has a value.
 FREE = {"--generations": True, "--prune-keep": True, "--check-only": False, "--profile": False}
