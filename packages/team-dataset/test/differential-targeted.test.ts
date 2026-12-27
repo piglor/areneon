@@ -100,10 +100,11 @@ describe("the targeted battles", () => {
   let pool: TargetedPool;
   /** The combinations made of the pool's own sets. */
   let drawn: Drawn[];
+  // One pool serves every test below, so the set-up cannot be split. It takes twice as long with coverage on, and longer on a busy runner.
   beforeAll(() => {
     pool = targetedPool(engine, list, armPoolDetail(engine).pool);
     drawn = pool.possible.filter((p): p is Drawn => "parts" in p);
-  }, 120_000);
+  }, 600_000);
 
   it("list every combination once, and tell the ones the pool can form from the ones it cannot", () => {
     const names = combinations(list).map(combinationName);

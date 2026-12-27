@@ -1890,7 +1890,7 @@ A second entry may name the native mechanics probe and its ledger: `{ "kind": "p
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-aec85fc1.jsonl --out .tmp/native-ledger.jsonl
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-aec85fc1-44ad8558bd3a.jsonl --out .tmp/native-ledger.jsonl
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -2097,7 +2097,7 @@ ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the s
 
 ```bash
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-aec85fc1.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-aec85fc1-44ad8558bd3a.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
 gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
 ```
 
