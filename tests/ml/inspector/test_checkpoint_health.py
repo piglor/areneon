@@ -24,6 +24,7 @@ from areneon_ml.model.network import (
     shared_trunk_of,
     tie_trunk,
 )
+from areneon_ml.reducer.errors import ReducerError
 from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.worker.view import encoder_input
 
@@ -125,6 +126,29 @@ def sheet_for(decision: dict[str, Any], *, open_game: bool, variant: int = 0) ->
     return made
 
 
+def _packed(mon: dict[str, Any], name: str, gender: str) -> str:
+    """One Pokémon as the engine shows it: the name, no nickname, no Stat Points and no IVs."""
+    moves = ",".join(m.replace(" ", "") for m in mon["moves"])
+    item, ability = (mon[k].replace(" ", "") for k in ("item", "ability"))
+    return f"{name}||{item}|{ability}|{moves}|{mon['nature']}||{gender}|||{mon['level']}|"
+
+
+def show_sheets(decision: dict[str, Any]) -> dict[str, Any]:
+    """The same Preview decision in a game with open team sheets: the engine's two sheet lines."""
+    log = decision["observation"]["log"]
+    own = decision["observation"]["team"]["team"]
+    lines = []
+    for side in ("p1", "p2"):
+        pokes = [
+            line.split("|")[3].split(", ") for line in log if line.startswith(f"|poke|{side}|")
+        ]
+        sheet = [_packed(mon, poke[0], poke[2]) for mon, poke in zip(own, pokes, strict=True)]
+        lines.append(f"|showteam|{side}|" + "]".join(sheet))
+    at = next(k for k, line in enumerate(log) if line.startswith("|teampreview")) + 1
+    log[at:at] = lines
+    return decision
+
+
 def write_run(  # noqa: PLR0913
     root: Path,
     *,
@@ -165,11 +189,10 @@ def write_run(  # noqa: PLR0913
     lines = [preview_decision(i) for i in range(previews)] + battle_decisions()
     if sheets is not None:
         for n, line in enumerate(lines):
-            line["opponent_sheet"] = sheet_for(
-                line,
-                open_game=sheets == "open" or (n % 2 == 1 and sheets == "mixed"),
-                variant=n,
-            )
+            open_game = sheets == "open" or (n % 2 == 1 and sheets == "mixed")
+            line["opponent_sheet"] = sheet_for(line, open_game=open_game, variant=n)
+            if open_game and n < previews:
+                show_sheets(line)
     stream = layout.generation_dir(run, 1) / "stream.jsonl"
     stream.write_text(
         "".join(json.dumps(line, sort_keys=True, separators=(",", ":")) + "\n" for line in lines),
@@ -576,6 +599,47 @@ def test_a_swap_moves_the_opponents_six_and_their_sheet_together() -> None:
     assert encode_with(encoder, moved).mon_cat.shape[0] > 0  # the encoder reads the row
     bare = health.with_foes_of(closed, other)
     assert "opponent_sheet" not in bare
+
+
+def test_a_swap_between_open_games_moves_the_sheet_the_engine_showed() -> None:
+    """The reducer refuses a shown sheet that does not name the preview's six."""
+    base, other = show_sheets(preview_decision(0)), show_sheets(preview_decision(22))
+    moved = health.with_foes_of(base, other)
+
+    def shown(decision: dict[str, Any], side: str) -> list[str]:
+        log = decision["observation"]["log"]
+        return [line for line in log if line.startswith(f"|showteam|{side}|")]
+
+    assert shown(moved, "p2") == shown(other, "p2") != shown(base, "p2")
+    assert shown(moved, "p1") == shown(base, "p1") != shown(other, "p1")
+    assert torch.equal(encode(moved).mon_cat[:6], encode(base).mon_cat[:6])
+    assert torch.equal(encode(moved).mon_cat[6:], encode(other).mon_cat[6:])
+    log = moved["observation"]["log"]  # negative control: the six without the shown sheet
+    log[log.index(*shown(moved, "p2"))] = shown(base, "p2")[0]
+    with pytest.raises(ReducerError, match="not the team preview's"):
+        encode(moved)
+
+
+def test_an_open_and_a_closed_game_are_never_swapped() -> None:
+    closed, opened = preview_decision(0), show_sheets(preview_decision(22))
+    for one, two in ((closed, opened), (opened, closed)):
+        with pytest.raises(HealthError, match="only one of the two games"):
+            health.with_foes_of(one, two)
+    decisions = [
+        show_sheets(d) if i % 2 else d for i, d in enumerate(map(preview_decision, range(8)))
+    ]
+    donors = health.pick_donors(decisions)
+    assert all(j is not None and (i - j) % 2 == 0 for i, j in enumerate(donors))
+    assert health.pick_donors([closed, opened]) == [None, None]
+
+
+def test_a_stored_decision_the_reducer_refuses_is_an_error_of_the_check() -> None:
+    """The watchdog then notes a check that could not be made; it does not end on it."""
+    broken = show_sheets(preview_decision(0))
+    log = broken["observation"]["log"]
+    log.append(next(line for line in log if line.startswith("|showteam|p2|")))
+    with pytest.raises(HealthError, match=r"cannot be encoded \(MalformedLineError\)"):
+        health._encode(Encoder(game(), TINY_MODEL.encoder), [broken])
 
 
 def encode_with(encoder: Encoder, decision: dict[str, Any]) -> Any:

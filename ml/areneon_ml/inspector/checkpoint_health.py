@@ -44,6 +44,7 @@ from areneon_ml.model.batch import collate
 from areneon_ml.model.encoder import EncodedQuery, Encoder, EncodingError
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
+from areneon_ml.reducer.errors import ReducerError
 from areneon_ml.regulation import engine_data_path
 from areneon_ml.worker.view import encoder_input
 
@@ -243,19 +244,35 @@ def foe_details(decision: dict[str, Any]) -> list[str]:
     return found
 
 
+def _shown_sheet(decision: dict[str, Any]) -> tuple[int, str] | None:
+    """The log's ``|showteam|`` line of the opponent (its index and what follows the side): a game
+    with open team sheets has one, any other game has none."""
+    prefix = f"|showteam|{_foe_side(decision)}|"
+    for i, line in enumerate(decision["observation"]["log"]):
+        if line.startswith(prefix):
+            return i, line[len(prefix) :]
+    return None
+
+
 def with_foes_of(decision: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
     """``decision`` with ``other``'s opponent half: its six lines and, with them, its sheet.
 
-    The ``opponent_sheet`` block names the opponent's six slot by slot, so it moves with them: the
-    row stays what a real game could have stored (open or closed regime as ``other`` had it, and
-    no sheet where ``other`` had none). Nothing else of ``decision`` changes.
+    The ``opponent_sheet`` block and, in a game with open team sheets, the log's ``|showteam|`` line
+    name the opponent's six slot by slot, so both move with them: the row stays what a real game
+    could have stored. Two games of which only one shows its sheets have no such row and are
+    refused. Nothing else of ``decision`` changes.
     """
+    mine, theirs = _shown_sheet(decision), _shown_sheet(other)
+    if (mine is None) != (theirs is None):
+        raise HealthError("only one of the two games shows its team sheets")
     swapped = copy.deepcopy(decision)
     prefix = f"|poke|{_foe_side(decision)}|"
     log = swapped["observation"]["log"]
     at = [i for i, line in enumerate(log) if line.startswith(prefix)]
     for i, text in zip(at, foe_details(other), strict=True):
         log[i] = prefix + text
+    if mine is not None and theirs is not None:
+        log[mine[0]] = f"|showteam|{_foe_side(decision)}|{theirs[1]}"
     if "opponent_sheet" in other:
         swapped["opponent_sheet"] = copy.deepcopy(other["opponent_sheet"])
     else:
@@ -271,12 +288,13 @@ def pick_donors(decisions: Sequence[dict[str, Any]]) -> list[int | None]:
     """For each decision, the next one (cyclically) to swap opponent halves with, else None.
 
     A donor differs in the own team and in the opposing six, and agrees on whether the decision
-    carries an ``opponent_sheet``, so that no swapped row has a sheet where the encoder reads none
-    or none where it needs one. A decision with no donor is left out of the swap measure.
+    carries an ``opponent_sheet`` and whether its game shows the team sheets, so that no swapped row
+    has a sheet where the encoder reads none or none where it needs one. A decision with no donor is
+    left out of the swap measure.
     """
     own = [_own_signature(d) for d in decisions]
     foes = [frozenset(foe_details(d)) for d in decisions]
-    sheets = ["opponent_sheet" in d for d in decisions]
+    sheets = [("opponent_sheet" in d, _shown_sheet(d) is not None) for d in decisions]
     donors: list[int | None] = []
     for i in range(len(decisions)):
         donor = None
@@ -420,7 +438,7 @@ def _format_id(run_dir: Path, generation: int) -> str:
 def _encode(encoder: Encoder, decisions: Sequence[dict[str, Any]]) -> list[EncodedQuery]:
     try:
         return [encoder.encode(encoder_input(d)) for d in decisions]
-    except (EncodingError, KeyError, TypeError, ValueError) as exc:
+    except (EncodingError, ReducerError, KeyError, TypeError, ValueError) as exc:
         raise HealthError(f"a stored decision cannot be encoded ({type(exc).__name__})") from exc
 
 
@@ -454,7 +472,7 @@ def _swapped(
                 encoder.encode(encoder_input(with_foes_of(decisions[i], decisions[j]))),
                 encoder.encode(encoder_input(with_foes_of(decisions[j], decisions[i]))),
             )
-        except (EncodingError, KeyError, TypeError, ValueError):
+        except (EncodingError, ReducerError, KeyError, TypeError, ValueError):
             continue
         kept.append(i)
         theirs.append(both[0])
