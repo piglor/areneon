@@ -21,6 +21,15 @@ export type JoinRefusal = "pool_has_private_component" | "synthetic_overlap" | "
 export const privateCount = (pool: { readonly private?: readonly { readonly count: number }[] }): number => (pool.private ?? []).reduce((sum, component) => sum + component.count, 0);
 
 /**
+ * What the Episodes of a run on this pool carry beside their own class. With other people's or the owner's teams in the pool the whole run is
+ * private, also a game of two generated teams: its networks learned from the others. The floor is stored, so no public run can train on it.
+ */
+export const classFloor = (pool: Pick<TrainingPool, "private">): { class_floor?: "private" } => (pool.private === undefined ? {} : { class_floor: "private" });
+
+/** The key of the private run an Episode must belong to, for the training loader; nothing for a run on generated teams alone. */
+export const privateRun = (pool: Pick<TrainingPool, "private">, run_key: string): { private_run?: string } => (pool.private === undefined ? {} : { private_run: run_key });
+
+/**
  * `base` with `joined` as its last entries. `known_synthetic` stays the synthetic pool's, so `stampTeam` makes every joined team `private`.
  * Refused: a second component of the same kind, a team that is also in the synthetic set (it would be stamped synthetic) and one that another
  * component already holds (it could be held out there).

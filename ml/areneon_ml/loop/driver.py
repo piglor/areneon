@@ -687,9 +687,10 @@ class Loop:
                 teacher_prefetch.finish(teacher, pending)
 
     def _label_options(self) -> dict[str, Any]:
-        """What the config asks the loader to read beside the tensors."""
+        """The class of set the run trains on, and what its config asks the loader to read."""
         ppo = self.config.ppo
         return {
+            "private_pool": self.config.data_class == "private",
             "shaping": ppo.shaping is not None,
             "aux_moves": ppo.aux_moves is not None,
             "aux_opponent": ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),

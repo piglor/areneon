@@ -305,6 +305,13 @@ class RunConfig:
     #: (bit-identical to the eager path); absent is ``False``, the eager path.
     cuda_graphs: bool = False
 
+    @property
+    def data_class(self) -> str:
+        """The class of what the run makes: ``private`` as a whole once it trains on public or
+        own teams, because its networks learned from them; else ``synthetic``."""
+        named = "private_pool" in self.raw or "public_teams" in self.raw
+        return "private" if named else "synthetic"
+
 
 def _schedule(ppo: dict[str, Any]) -> LinearSchedule | None:
     found = ppo.get("learning_rate_schedule")
