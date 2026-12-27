@@ -368,3 +368,20 @@ def test_every_recipe_the_licences_guard_reads_runs_licences(name: str) -> None:
     if check_cuda_separation._is_image_recipe(name):
         assert ci_scope.is_image_recipe(name), name
         assert "licences" in ci_scope.path_jobs(f"ml/gpu-env/{name}", ci_scope.workspace()), name
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "ml/gpu-env/uv.lock",
+        "ml/gpu-env/pyproject.toml",
+        "ml/pyproject.toml",
+        "packages/schema/python/pyproject.toml",
+        "pyproject.toml",
+        "uv.lock",
+    ],
+)
+def test_the_locks_are_checked_when_a_lock_or_what_it_is_made_from_changes(path: str) -> None:
+    assert "py_static" in ci_scope.path_jobs(path, ci_scope.workspace())
+    checks = [step.get("run", "") for step in JOBS["python-static"]["steps"]]
+    assert sum("lock --check --project ml/gpu-env" in run for run in checks) == 1
