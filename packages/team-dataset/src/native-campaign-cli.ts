@@ -38,7 +38,7 @@ import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, s
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
-import { assertTargetedEnough, loadTargetedReasons, nextTry, type Reached, reachedOf, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
+import { assertTargetedEnough, loadTargetedReasons, nextTry, type Reached, reachedOf, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
 import { loadTargetedList, targetedListHash } from "./differential-targeted-list.ts";
 import { openFormatOfPair, PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
 import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
@@ -308,23 +308,49 @@ function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoo
   return { record, progress: () => last };
 }
 
+/** Throwaway: one HP less in the first damage line of a recorded trace, so that the native engine must be seen to differ. */
+function plant(trace: BattleTrace): void {
+  for (const step of trace.steps) {
+    const lines = step.channels.p1 as string[];
+    const at = lines.findIndex((l) => /^\|-damage\|[^|]*\|[1-9]\d+\//.test(l));
+    if (at < 0) continue;
+    lines[at] = (lines[at] as string).replace(/\|(\d+)\//, (_, hp: string) => `|${Number(hp) - 1}/`);
+    console.error(`planted: ${lines[at]}`);
+    return;
+  }
+  throw new CampaignError("no damage line to plant a difference in");
+}
+
 /** The targeted battles of a campaign: their corpus, what they are drawn from, and the recorder of one. */
 function targetedOf(engine: Engine, fresh: CampaignSource, pool: GenerationTeamPool, maxTurns: number, limit: number | undefined) {
   const list = loadTargetedList(engine);
   const whole = targetedPool(engine, list, pool);
-  const drawn = limit === undefined ? whole : { ...whole, possible: whole.possible.slice(0, limit) };
+  void limit;
   const seed = campaignSeed({ backend_commit: fresh.fork_commit });
-  const source: CampaignSource = { ...fresh, targeted: { format: TARGETED_FORMAT, list_sha256: targetedListHash(list) } };
+  // Throwaway: only the short combinations, [place in the whole list, reached so far, 1 when both holders must stand on one side].
+  // Battle j is try 8 + n of combination j % M (the campaign's own corpus ends at try 7), or the n-th later try that stands them beside each other.
+  const text = readFileSync(new URL("short-combinations.json", import.meta.url), "utf8");
+  const chosen = JSON.parse(text) as [number, number, 0 | 1][];
+  const drawn = { ...whole, possible: chosen.map(([i]) => whole.possible[i] as (typeof whole.possible)[number]), need: chosen.map(([, had]) => 5 - had) };
+  const later = (j: number): number => {
+    const [i, , near] = chosen[j % chosen.length] as [number, number, 0 | 1];
+    const n = Math.floor(j / chosen.length);
+    return i + (near === 1 ? 10 + 3 * n : 8 + n) * whole.possible.length;
+  };
+  const planted = process.env["PLANTED_DIFFERENCE"] ?? "";
+  const source: CampaignSource = { ...fresh, targeted: { format: "short-combinations/1", list_sha256: createHash("sha256").update(`${targetedListHash(list)}\n${text}`).digest("hex") } };
   let last: { turn?: number; request_seq?: number } = {};
   const record: ShardPorts["record"] = async (index) => {
     last = {};
     const t0 = performance.now();
-    const { spec, combination, seat } = targetedSpec(engine, seed, drawn, index, maxTurns);
+    const { spec, combination, seat } = targetedSpec(engine, seed, whole, later(index), maxTurns);
     const trace = await traceOf(engine, spec, { onProgress: (p) => void (last = p) });
-    return { trace, ms: performance.now() - t0, targeted: reachedOf(engine, drawn, spec, trace, combination, seat) };
+    const targeted = reachedOf(engine, whole, spec, trace, combination, seat);
+    if (planted !== "" && Number(planted) === index) plant(trace);
+    return { trace, ms: performance.now() - t0, targeted };
   };
   const expected = (index: number): ExpectedBattle => {
-    const { spec } = targetedSpec(engine, seed, drawn, index, maxTurns);
+    const { spec } = targetedSpec(engine, seed, whole, later(index), maxTurns);
     return { seed: spec.seed, format_id: spec.format_id, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
   };
   return { source, drawn, reasons: loadTargetedReasons(list), record, progress: () => last, expected };

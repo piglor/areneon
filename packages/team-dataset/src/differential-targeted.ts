@@ -622,11 +622,12 @@ export interface Tried {
 }
 
 /** The most battles each combination gets: no limit but the corpus's own, and no more than the wanted ones where every target is immune, which no draw of teams can change. */
-export const triesOf = (pool: TargetedPool): number[] => pool.possible.map((p) => (p.immune === undefined ? Infinity : MIN_REACHED));
+export const triesOf = (pool: TargetedPool & { need?: number[] }): number[] => pool.need !== undefined ? Object.assign(pool.need.map(() => 40), { need: pool.need }) : pool.possible.map((p) => (p.immune === undefined ? Infinity : MIN_REACHED));
 
 /** The next battle of combination `at` of the ones `tries` lists, after the ones played (in their order), in a corpus that ends at `battles`: none when it is reached often enough or has no battle left. */
 export function nextTry(tries: readonly number[], at: number, played: readonly Tried[], battles: number): number | undefined {
-  if (played.filter((b) => b.targeted?.reached === true).length >= MIN_REACHED || played.length >= (tries[at] as number)) return undefined;
+  const need = (tries as readonly number[] & { need?: readonly number[] }).need?.[at] ?? MIN_REACHED;
+  if (played.filter((b) => b.targeted?.reached === true).length >= need || played.length >= (tries[at] as number)) return undefined;
   const index = at + played.length * tries.length;
   return index < battles ? index : undefined;
 }
