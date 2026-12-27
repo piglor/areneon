@@ -95,6 +95,8 @@ export interface PrivateComponent {
   holdout: readonly boolean[];
   /** How often each team is drawn against the others, a whole number from 1. Absent: every team equally often. */
   weights?: readonly number[];
+  /** How many of its training teams were left out because they are nearly a held-out team, or are in another component. A report only. */
+  left_out?: number;
 }
 
 /** What a plan needs of a pool: its size and its private components, if any. */

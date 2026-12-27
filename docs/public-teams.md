@@ -98,7 +98,23 @@ Sources are sorted and each has a training team in the snapshot. Held-out teams 
 left out. The start is refused when the snapshot is not the one named, when a source is past its last day, or when a public team is also in the
 generated dataset. It cannot be combined with a population or with search labels.
 
-**Such a run cannot be trained yet.** Its games are played, but their Episodes are private and the learner does not take them.
+**Such a run is private as a whole.** Every game it plays is labelled `private`, also one of two generated teams, and so are its training sets
+and checkpoints. Do not publish any of them. A run on generated teams alone refuses these games, and this run refuses those of any other.
+
+**It is played on Showdown only.** The start is refused when the run config also declares the native battle engine.
+
+What the native engine would play of such a run can be counted without playing a game. Take a run config that names both the snapshot and the
+native engine, and the ledger it names:
+
+```bash
+node packages/team-dataset/scripts/mixed-pool-check.ts --config CONFIG.json --ledger LEDGER.jsonl
+```
+
+It prints counts for the run's first generation: the share of all games the native engine would play, the same share for the games with a
+public team, the teams it cannot play at all (`not_admitted`), and the training teams with a completed spread. It exits with 1 when the first
+share is below 99% (`--min-native-ppm`).
+
+The project owner's own teams can be added to such a run ([Your own teams](own-teams.md)).
 
 ## Teams held out for testing
 

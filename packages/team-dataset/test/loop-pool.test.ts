@@ -2,6 +2,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { admissionHash, admissionLines } from "@areneon/differential";
+import { gameEntities, newStanding } from "@areneon/native-engine-bridge";
 import {
   actorRule,
   planGeneration,
@@ -9,7 +11,9 @@ import {
   privateCount,
   GenerationError,
   playGeneration,
+  type PokemonSet,
   type PolicyClient,
+  readFormTable,
   readTrainingRunConfig,
   stampTeam,
   importPaste,
@@ -21,6 +25,7 @@ import {
   validateTeam,
 } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { BACKEND, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { MANIFEST_FILE, readDataset, takeJudgedTeam, teamsFile } from "../src/dataset-reader.ts";
 import { writeDataset } from "../src/dataset-io.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot } from "../src/fixtures.ts";
@@ -30,6 +35,8 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import * as reader from "../src/dataset-reader.ts";
 import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail, withPublicTeams } from "../src/loop-pool.ts";
 import { buildPublicTeams, readIntake, writePublicTeams } from "../src/public-teams-build.ts";
+import { mixedPoolCheck } from "../src/mixed-pool-check.ts";
+import { mixedPoolCommand } from "../src/mixed-pool-command.ts";
 import { publicPool, readPublicTeams } from "../src/public-teams.ts";
 import { engine, FORMAT } from "./support.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
@@ -336,6 +343,55 @@ describe("public teams beside the dataset", () => {
     const from = pool.teams.length - privateCount(pool);
     const drawn = seats.filter((index) => index >= from).length;
     expect(Math.abs(drawn - seats.length * 0.3)).toBeLessThan(5 * Math.sqrt(seats.length * 0.3 * 0.7));
+  });
+
+  describe("how much of such a run the native engine plays", () => {
+    const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, `fixtures/showdown/${FORMAT}/form-table.json`), "utf8")), { showdown_commit: engine.commit, format_id: FORMAT });
+    const entities = (teams: readonly (readonly PokemonSet[])[]): string[] => [...new Set(teams.flatMap((team) => gameEntities(team, team, forms)))].sort();
+    const { pool, config } = poolWith();
+    const real = pool.teams.slice(-privateCount(pool));
+    const generated = pool.teams.slice(0, -privateCount(pool));
+    const known = entities(generated);
+    /** What only one of the public teams brings. */
+    const odd = entities(real).filter((entity) => real.filter((team) => entities([team]).includes(entity)).length === 1);
+    const ledger = (admitted: string[]) => ledgerOf([{ count: 60, entities: admitted }]);
+    const check = (admitted: string[]) => mixedPoolCheck({ config, pool, forms, standing: newStanding(ledger(admitted), "native", { routing_format: 2, tier: "provisional", experiment_arm: true }) });
+    const all = [...new Set([...known, ...entities(real)])].sort();
+    const games = planGeneration(config, 1, poolShape(pool)).length;
+
+    it("plays all of it when the ledger knows every team", () => {
+      const result = check(all);
+      expect(result).toMatchObject({ games, native_share_ppm: 1_000_000, reasons: [], games_with_real_teams: { native_share_ppm: 1_000_000 } });
+      expect(result.sources).toEqual([{ source: "public", training_teams: real.length, left_out: 0, not_admitted: 0 }]);
+    });
+
+    it("counts the teams and the games it cannot play, without a name", () => {
+      const missing = odd[0] as string;
+      const result = check(all.filter((entity) => entity !== missing));
+      expect(result.sources[0]?.not_admitted).toBe(1);
+      expect(check(["filler:y"])).toMatchObject({ native_share_ppm: 0, reasons: [{ reason: "entity", count: games }], sources: [{ not_admitted: real.length }] });
+      expect(JSON.stringify(result)).not.toContain(missing.split(":").at(-1));
+      const plain = mixedPoolCheck({ config, pool: datasetTeamPool(engine, config), forms, standing: newStanding(ledger(known), "native", { routing_format: 2, tier: "provisional", experiment_arm: true }) });
+      expect(plain).toMatchObject({ games_with_real_teams: { games: 0, native_share_ppm: 1_000_000 }, sources: [] });
+    });
+
+    it("reads the config's own pool, ledger and routing, and says how many teams were completed", () => {
+      const admitted = ledger(all);
+      const raw = (change: (c: Record<string, unknown>) => void = () => undefined): Record<string, unknown> => {
+        const made = structuredClone(config) as unknown as Record<string, unknown>;
+        made.experiment_arm = true;
+        (made.generation as Record<string, unknown>).backends = [{ kind: "battle-native", backend_format: 1, backend_commit: BACKEND.backend_commit, admission_hash: admissionHash(admitted), routing_format: 2, tier: "provisional" }];
+        change(made);
+        return made;
+      };
+      const command = (config: unknown, lines = admissionLines(admitted)) => mixedPoolCommand({ config, ledger: lines, engine, today: TODAY });
+      expect(command(raw())).toMatchObject({ native_share_ppm: 1_000_000, completed_public_teams: { completed: 0, training_teams: real.length } });
+      expect(() => command(raw((c) => delete c.public_teams))).toThrow("names no public teams");
+      expect(() => command(raw((c) => delete (c.generation as Record<string, unknown>).backends))).toThrow("declares no native battle backend");
+      expect(() => command(raw(), admissionLines(ledger(["filler:y"])))).toThrow("the ledger is not the one the run config names");
+      const owners = { data_class: "private", snapshot_hash: "a".repeat(64), pool_commitment: "b".repeat(64), share_permille: 100 };
+      expect(() => command(raw((c) => Object.assign(c, { private_pool: owners, lineage_id: "private-x" })))).toThrow("never reads the owner's teams");
+    });
   });
 
   it("weighs the teams of a source, and refuses a source that has no training team", () => {
