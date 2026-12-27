@@ -195,9 +195,15 @@ describe("a run with public teams beside the generated ones", () => {
     await expect(loadTrainingSet({ ...input, episodes: [bare], private_run: run })).rejects.toMatchObject({ code: "class_floor" });
   });
 
-  it("is not played on the native engine", async () => {
-    const native = { route: () => new Set<number>(), play: () => { throw new Error("not reached"); }, writers: 1 } as unknown as NonNullable<GenerationOptions["native"]>;
-    await expect(playEntries(opts({ native, routed_policy_id: "policy:routed", episodes_dir: join(dir, "native", "episodes") }))).rejects.toThrow("the native play seam plays generated teams only");
+  it("gives the native engine only generated teams and those the config names", async () => {
+    const native = { route: () => { throw new Error("routed"); }, play: () => { throw new Error("not reached"); }, writers: 1 } as unknown as NonNullable<GenerationOptions["native"]>;
+    const change = { native, routed_policy_id: "policy:routed", episodes_dir: join(dir, "native", "episodes") };
+    await expect(playEntries(opts(change))).rejects.toThrow("routed");
+    // One generated team that is in no verified set, and a snapshot the config does not name.
+    const known_synthetic = new Set([...mixed().known_synthetic].slice(1)) as unknown as TrainingPool["known_synthetic"];
+    await expect(playEntries(opts({ ...change, pool: { ...mixed(), known_synthetic } }))).rejects.toThrow("the native engine plays generated teams and those of the snapshots the run config names");
+    const other = mixed();
+    await expect(playEntries(opts({ ...change, pool: { ...other, private: [{ ...at(other.private as NonNullable<TrainingPool["private"]>, 0), snapshot_hash: "b".repeat(64) }] } }))).rejects.toThrow("are not the ones the run config names");
   });
 });
 

@@ -22,8 +22,11 @@ import {
   teamHash,
   type TeamRecord,
   type TrainingRunConfig,
+  OwnerSessionError,
+  showdownBattleBackend,
   validateTeam,
 } from "@areneon/showdown-bridge";
+import type { BattleBackend } from "@areneon/differential/battle";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { BACKEND, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { MANIFEST_FILE, readDataset, takeJudgedTeam, teamsFile } from "../src/dataset-reader.ts";
@@ -35,6 +38,8 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import * as reader from "../src/dataset-reader.ts";
 import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail, withPublicTeams } from "../src/loop-pool.ts";
 import { buildPublicTeams, readIntake, writePublicTeams } from "../src/public-teams-build.ts";
+import { compareBattlesOf, compareEngines, comparisonPlan, type ComparisonTask } from "../src/engine-comparison.ts";
+import { comparisonMain, type ComparisonPorts } from "../src/engine-comparison-command.ts";
 import { mixedPoolCheck } from "../src/mixed-pool-check.ts";
 import { mixedPoolCommand } from "../src/mixed-pool-command.ts";
 import { publicPool, readPublicTeams } from "../src/public-teams.ts";
@@ -391,6 +396,93 @@ describe("public teams beside the dataset", () => {
       expect(() => command(raw(), admissionLines(ledger(["filler:y"])))).toThrow("the ledger is not the one the run config names");
       const owners = { data_class: "private", snapshot_hash: "a".repeat(64), pool_commitment: "b".repeat(64), share_permille: 100 };
       expect(() => command(raw((c) => Object.assign(c, { private_pool: owners, lineage_id: "private-x" })))).toThrow("never reads the owner's teams");
+    });
+
+    describe("compared on both engines", () => {
+      const admitted = ledger(all);
+      const named = (lines = admitted): TrainingRunConfig => {
+        const made = structuredClone(config) as unknown as Record<string, unknown>;
+        made.experiment_arm = true;
+        (made.generation as Record<string, unknown>).backends = [{ kind: "battle-native", backend_format: 1, backend_commit: BACKEND.backend_commit, admission_hash: admissionHash(lines), routing_format: 2, tier: "provisional" }];
+        return readTrainingRunConfig(made);
+      };
+      const plan = (lines = admitted, of = pool) => comparisonPlan({ config: named(lines), pool: of, ledger: admissionLines(lines), engine });
+      const showdown = showdownBattleBackend(engine);
+      /** Showdown as the other engine, which has lost a choice in the first battle of every batch. */
+      const faulty: BattleBackend = {
+        ...showdown,
+        step: (batch) => showdown.step(batch).map((out, n) => {
+          if (n > 0 || !out.ok) return out;
+          const p1 = out.result.requests.p1.map((r) => (r.mask === undefined ? r : { ...r, mask: r.mask.slice(1) }));
+          return { ...out, result: { ...out.result, requests: { ...out.result.requests, p1 } } };
+        }),
+      };
+
+      it("takes the real teams alone, and of those only what the ledger admits", () => {
+        const { task, teams } = plan();
+        expect(teams).toEqual({ compared: real.length, not_admitted: 0 });
+        expect(task.hashes).toEqual(pool.hashes.slice(-real.length));
+        expect(plan(ledger(all.filter((entity) => entity !== odd[0]))).teams).toEqual({ compared: real.length - 1, not_admitted: 1 });
+        expect(() => plan(ledger(["filler:y"]))).toThrow("the native engine plays none of these teams");
+        expect(() => plan(admitted, datasetTeamPool(engine, config))).toThrow("the run config names no real teams");
+        expect(() => comparisonPlan({ config: { ...named(), format_id: "other" }, pool, ledger: "", engine })).toThrow("in the active format only");
+      });
+
+      it("plays every battle once, under both sheet rules, however it is split", async () => {
+        const opened: string[] = [];
+        const run = (task: ComparisonTask) => compareBattlesOf(engine, task, (format) => { opened.push(format); return showdown; });
+        const one = await compareEngines(plan(), 8, 1, run);
+        expect(one).toMatchObject({ battles: 8, differing_battles: 0, first_differences: [] });
+        expect(one.steps).toBeGreaterThan(8);
+        expect(new Set(opened).size).toBe(2);
+        expect(await compareEngines(plan(), 8, 3, run)).toEqual(one);
+        expect(await compareEngines(plan(), 1, 12, run)).toMatchObject({ battles: 1 });
+        await expect(compareEngines(plan(), 8, 2, async (task) => ({ ...(await run(task)), battles: 3 }))).rejects.toThrow("not every battle was compared");
+      }, 300_000);
+
+      it("counts the battles that differ and names no team", async () => {
+        const report = await compareEngines(plan(), 4, 1, (task) => compareBattlesOf(engine, task, () => faulty));
+        expect(report.differing_battles).toBeGreaterThan(0);
+        expect(report.first_differences.map(({ battle }) => battle)).toEqual([...report.first_differences.map(({ battle }) => battle)].sort((a, b) => a - b));
+        for (const one of report.first_differences) expect(Object.keys(one).sort()).toEqual(["battle", "kind", "step"]);
+      }, 300_000);
+
+      describe("from the command line", () => {
+        const thread = (body: string): URL => new URL(`data:text/javascript,${encodeURIComponent(`import { parentPort, workerData as t } from "node:worker_threads"; ${body}`)}`);
+        const counting = (differences: string) => thread(`parentPort.postMessage({ battles: Math.ceil((t.battles - t.first) / t.step), steps: 5, differences: ${differences} });`);
+        const files = (raw: unknown): string[] => {
+          writeFileSync(join(scratch, "compare.json"), JSON.stringify(raw));
+          writeFileSync(join(scratch, "compare.jsonl"), admissionLines(admitted));
+          return ["--config", join(scratch, "compare.json"), "--ledger", join(scratch, "compare.jsonl"), "--battles", "7", "--processes", "2"];
+        };
+        const main = async (argv: string[], change: Partial<ComparisonPorts> = {}) => {
+          const said: string[] = [];
+          const say = (text: string) => void said.push(text);
+          const code = await comparisonMain(argv, { source: () => Promise.resolve(() => pool), owners: false, thread: counting("[]"), engine, out: say, err: say, ...change });
+          return { code, said: said.join("\n") };
+        };
+
+        it("ends with 0 without a difference and with 1 with one", async () => {
+          const equal = await main(files(named()));
+          expect(equal.code).toBe(0);
+          expect(JSON.parse(equal.said)).toMatchObject({ battles: 7, steps: 10, differing_battles: 0 });
+          const differs = await main(files(named()), { thread: counting('t.first === 0 ? [{ battle: 2, kind: "mask", step: 1 }] : []') });
+          expect(differs.code).toBe(1);
+          expect(JSON.parse(differs.said)).toMatchObject({ differing_battles: 1, first_differences: [{ battle: 2 }] });
+        });
+
+        it("ends with 2 and fixed words when it cannot be made", async () => {
+          const owners = { data_class: "private", snapshot_hash: "a".repeat(64), pool_commitment: "b".repeat(64), share_permille: 100 };
+          expect(await main(["--config", "x"])).toEqual({ code: 2, said: expect.stringContaining("--config CONFIG.json --ledger") as string });
+          expect((await main(files({ ...named(), private_pool: owners, lineage_id: "private-x" }))).said).toContain("they start the comparison with their own command");
+          for (const broken of [thread('console.error("SECRET"); throw new Error("SECRET");'), thread("")]) {
+            expect(await main(files(named()), { thread: broken })).toEqual({ code: 2, said: "compare-engines: a part of the comparison failed; the reason is withheld because it can name a team" });
+          }
+          const secret = await main(files(named()), { source: () => Promise.reject(new Error("SECRET")) });
+          expect(secret).toEqual({ code: 2, said: "compare-engines: failed before a battle was played; the reason is withheld because it can name a team" });
+          expect((await main([], { source: () => Promise.reject(new OwnerSessionError("not_a_terminal")) })).said).not.toContain("withheld");
+        });
+      });
     });
   });
 

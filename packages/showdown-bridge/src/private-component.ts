@@ -78,6 +78,15 @@ export function withoutTeams(pool: TrainingPool, drop: (source: PrivateComponent
 }
 
 /**
+ * What may go to the native engine: the generated teams and the components of the pool, which `checkPrivateComponents` has held to the snapshots
+ * the run config names. A team that is neither is refused before a game is routed.
+ */
+export function checkNativeTeams(pool: TrainingPool): void {
+  const generated = pool.hashes.slice(0, pool.teams.length - privateCount(pool));
+  if (!generated.every((hash) => pool.known_synthetic.has(hash))) throw new GenerationError("the native engine plays generated teams and those of the snapshots the run config names: this pool holds others");
+}
+
+/**
  * The guard of a generation: it plays exactly the components its run config names, `private_pool` (the owner's teams) and `public_teams`, each
  * the named snapshot at the stated share and without a held-out team. Another one is refused, because its Episodes would be written into a run
  * directory made for others; and so is a pool that lacks a named one, which would silently train on the generated teams alone.

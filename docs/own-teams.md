@@ -1,6 +1,6 @@
 # Your own teams
 
-How to check your own teams and make a fixed copy of them. No run trains on that copy yet. You do this yourself, in your own terminal. The command
+How to check your own teams and make a fixed copy of them. Then a run can train on them. You do all this yourself, in your own terminal. The command
 refuses to run for an AI agent.
 
 It uses no network and no password. It prints only counts, file numbers, Pokemon numbers, line numbers and a fixed sentence for each
@@ -48,6 +48,9 @@ For the exact words of the rule a team breaks, run `node packages/showdown-bridg
 teams, on your screen only. Do not share it.
 
 ## 3. Make the snapshot
+
+**Wait with this step until the project has settled where these teams are stored.** The private storage bucket is the place of record, and this
+command makes a copy on this computer alone. Steps 1 and 2 can be done now.
 
 A run names a snapshot, a fixed copy, so that the teams cannot change under it. This step needs the DuckDB tool, once:
 
@@ -102,10 +105,19 @@ uv run python -m areneon_ml.loop run --config CONFIG.json --run-dir private-data
 
 Run the same command again to go on after a stop.
 
+If the run uses the native battle engine, compare the engines on its teams first. Put the config into the run directory (`chmod 700`), then:
+
+```bash
+node packages/private-team-store/scripts/compare-engines.ts --config private-data/runs/my-run/CONFIG.json --ledger LEDGER.jsonl --processes 12
+```
+
+It prints counts and no team. When it exits with 1, a battle differed: do not start the run.
+
 - A team that is nearly a test team is left out, whether that test team is yours or a public one. A public team that you have too counts as yours.
 - Everything the run makes is private: do not publish its checkpoints or games.
 - When it stops with an error, the reason is in `last-error.txt` in the run directory. It can quote a team, so do not paste it anywhere.
-- It plays on Showdown only. The start is refused when the run config also declares the native battle engine.
+- It can use the native battle engine, but not split into shares.
+- Test its networks only on the test teams of the snapshot it trained with. A test team of a later snapshot can be nearly a team it trained on.
 
 ## Later changes
 

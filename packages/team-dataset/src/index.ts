@@ -115,6 +115,7 @@ export {
 export { runInputsCli, type RunInputsDeps } from "./run-inputs-cli.ts";
 export * from "./publish/index.ts";
 export { type MixedPoolCheck, mixedPoolCheck, type MixedPoolInput } from "./mixed-pool-check.ts";
+export { comparisonMain, type ComparisonPorts } from "./engine-comparison-command.ts";
 export { mixedPoolCommand, type MixedPoolReport } from "./mixed-pool-command.ts";
 export { pointsOf, type PublicPool, publicPool, PUBLIC_TEAMS_FORMAT, type PublicTeams, PublicTeamRefusal, type PublicTeamsReport, readPublicTeams, reportOf } from "./public-teams.ts";
 export { type LineUp, lineUp, nearCopy, nearCopyGroups } from "./near-copies.ts";

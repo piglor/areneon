@@ -101,7 +101,9 @@ generated dataset. It cannot be combined with a population or with search labels
 **Such a run is private as a whole.** Every game it plays is labelled `private`, also one of two generated teams, and so are its training sets
 and checkpoints. Do not publish any of them. A run on generated teams alone refuses these games, and this run refuses those of any other.
 
-**It is played on Showdown only.** The start is refused when the run config also declares the native battle engine.
+**It can be played on the native battle engine** in one process. A generation split into shares, over processes or machines, is for generated
+teams only and is refused. The record kept of a game that the native engine played wrongly is private too: only the project owner plays it again,
+in their own terminal.
 
 What the native engine would play of such a run can be counted without playing a game. Take a run config that names both the snapshot and the
 native engine, and the ledger it names:
@@ -113,6 +115,19 @@ node packages/team-dataset/scripts/mixed-pool-check.ts --config CONFIG.json --le
 It prints counts for the run's first generation: the share of all games the native engine would play, the same share for the games with a
 public team, the teams it cannot play at all (`not_admitted`), and the training teams with a completed spread. It exits with 1 when the first
 share is below 99% (`--min-native-ppm`).
+
+Before a run on these teams starts, compare the two engines on them:
+
+```bash
+node packages/team-dataset/scripts/compare-engines.ts --config CONFIG.json --ledger LEDGER.jsonl --processes 12
+```
+
+It plays 10,000 battles (`--battles`) between the training teams, half of them with open team sheets, on Showdown with scripted players, and
+plays each again on the native engine. It prints counts, and for the first 20 battles that differ their number, the kind of difference and the
+step. It exits with 1 when any battle differs: do not start the run then. Teams that the ledger does not admit are counted and left out, because
+the run plays them on Showdown. Without a difference, at most about 3 battles in 10,000 differ, at 95% confidence, for battles of this kind. The
+same config plays the same battles again. The native engine is named by the same environment variables as for a run. Do not run it in CI: it
+reads real teams.
 
 The project owner's own teams can be added to such a run ([Your own teams](own-teams.md)).
 

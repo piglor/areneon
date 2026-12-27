@@ -21,7 +21,7 @@ import { configuredSetHash, featureSetOf } from "./feature-build.ts";
 import { approvedFeatureSetRebind, FeatureSetRebindError, REBIND_DIR } from "./feature-set-rebind.ts";
 import { BELIEF_EVIDENCE_MODES, type BeliefEvidenceMode, type BeliefFeaturesFactory, type BeliefFeaturesPort, createSheetBuilder, type SheetSetup, sheetStatement } from "./belief-features.ts";
 import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
-import { checkPrivateComponents, classFloor, privateCount, privateRun } from "./private-component.ts";
+import { checkNativeTeams, checkPrivateComponents, classFloor, privateCount, privateRun } from "./private-component.ts";
 import { type SheetByOpponent, sheetCountsByOpponent, teamIsPrivate } from "./sheet-by-opponent.ts";
 import { checkScenario } from "./mechanics-scenario.ts";
 import { activeClosedSheetBelief } from "./closed-sheet-prior.ts";
@@ -1006,8 +1006,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   let natives: GamePlan[] = [];
   if (options.native !== undefined) {
     if (options.routed_policy_id === undefined) throw new GenerationError("the native play seam needs routed_policy_id: the games it routes to Showdown are played under it");
-    // The native engine is admitted for generated teams alone; a decision to admit others removes this line.
-    if (options.pool.private !== undefined) throw new GenerationError("the native play seam plays generated teams only: this pool holds others");
+    checkNativeTeams(pool);
     if (options.labels !== undefined) throw new GenerationError("the native play seam does not support search labels yet");
     checkNativeEpisodesDir(options.episodes_dir);
     const routed = options.native.route(shardGames);

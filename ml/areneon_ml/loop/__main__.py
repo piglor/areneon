@@ -1496,11 +1496,6 @@ def _refuse_config(config: RunConfig) -> None:
         raise RunConfigError(
             "seeds.run_key is still the CHANGE-ME placeholder: give the run its own name"
         )
-    if routing_of(config) is not None and config.data_class == "private":
-        raise ConfigRefusedError(
-            "the native battle engine plays generated teams only: this run names others "
-            "(public_teams or private_pool), so leave generation.backends out"
-        )
 
 
 def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
