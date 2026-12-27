@@ -4,12 +4,14 @@ import type { PokemonSet } from "@areneon/showdown-bridge";
 import { traceOf } from "../src/differential-battle.ts";
 import { buildable, readSourceReached, type SourceChange, sourceChangeName, sourceChanges, sourceParts } from "../src/differential-changed-source.ts";
 import { combinationName, reachedOf, type TargetedPool, targetedPool, targetedSpec } from "../src/differential-targeted.ts";
-import { loadRoster, loadTargetedList } from "../src/differential-targeted-list.ts";
+import { loadRoster, loadTargetedList, type TargetedList } from "../src/differential-targeted-list.ts";
 import { armPoolDetail } from "../src/native-engine-arm-cli.ts";
 import { engine } from "./support.ts";
 
 const list = loadTargetedList(engine);
 const lists = list.changed_sources;
+// These tests ask for the ways a source changes and for nothing else. The other combinations take most of the time a pool takes, so it is made without them.
+const only: TargetedList = { ...list, second_hit_abilities: [], multi_hit: [], spread: [], equal_handlers: { ...list.equal_handlers, pairs: [], fallen: [] } };
 
 // The kinds that a reading of the engines found before any battle did.
 const GUARD = "banefulbunker > given ability:infiltrator > safeguard";
@@ -22,7 +24,7 @@ const INSTRUCTED = "ragingfury > repeated > protect";
 
 let pool: TargetedPool;
 beforeAll(() => {
-  pool = targetedPool(engine, list, armPoolDetail(engine).pool);
+  pool = targetedPool(engine, only, armPoolDetail(engine).pool);
 }, 120_000);
 
 describe("the lists for a changed source", () => {
@@ -73,6 +75,8 @@ describe("the lists for a changed source", () => {
   it("name every way once, and the known ones can be formed", () => {
     const names = sourceChanges(lists).map(sourceChangeName);
     expect(new Set(names).size).toBe(names.length);
+    expect(pool.possible.length).toBeGreaterThan(1000);
+    expect(pool.possible.every((p) => p.combination.source !== undefined)).toBe(true);
     expect(pool.possible.map((p) => combinationName(p.combination))).toEqual(expect.arrayContaining([...KNOWN, INSTRUCTED]));
   });
 
