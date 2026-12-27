@@ -1368,8 +1368,8 @@ def sources_registry(run_dir: Path, *, allow_pruned: bool = False) -> dict[str, 
     previous: dict[str, str] | None = None
     for generation in range(newest.generation + 1):
         path = layout.generation_dir(run_dir, generation)
-        facts = layout.verify_generation(
-            path, generation, allow_pruned=allow_pruned and generation < newest.generation
+        facts = layout.verify_without_games(
+            run_dir, generation, allow_pruned=allow_pruned and generation < newest.generation
         )
         if generation == 0:
             # A warm start's generation 0 holds the clone records: their training sets are

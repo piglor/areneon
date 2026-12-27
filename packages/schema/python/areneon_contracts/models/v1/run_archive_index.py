@@ -16,6 +16,24 @@ from pydantic import (
 )
 
 
+class RefusedGameCounts(BaseModel):
+    """
+    The games that the left-out records of refused games stand for, each once: the run's limit goes on counting them.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    refused_choice: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    Games in which the native engine refused a choice from its own list.
+    """
+    wrong_list: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    Games in which the native engine offered a wrong list.
+    """
+
+
 class Codec(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -67,6 +85,21 @@ class ArchivePart(BaseModel):
     """
     Size before compression: a reader stops when a part unpacks to more.
     """
+
+
+class LeftOut(BaseModel):
+    """
+    Optional (a minor change within v1): the generation's files that hold games and were not archived, because the machine pushed without them. A run rebuilt from such an archive goes on without them. Absent when the archive is whole, and then every byte and hash stays.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    files: Annotated[list[ArchivedFile], Field(max_length=262144, min_length=1)]
+    """
+    The files, sorted by path, each once, with the hash the generation's manifest states (reader-checked: only files that hold games, none of them also archived).
+    """
+    refused_games: RefusedGameCounts
 
 
 class RunArchiveIndex(BaseModel):
@@ -123,3 +156,4 @@ class RunArchiveIndex(BaseModel):
     """
     The stored pieces, in order.
     """
+    left_out: LeftOut | MISSING = MISSING

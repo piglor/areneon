@@ -11,12 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { InMemoryObjectStore } from "@areneon/object-store";
-import { ACTIVE_FORMAT, engineDataPath, generationName } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataPath, generationName, readRunArchiveIndex } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { indexesPrefix, openRun, runArchiveLayout, sha256Of } from "../src/run-archive.ts";
 import { isBulkFile, pullRun } from "../src/run-archive-pull.ts";
 import { pushCommitted } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
+import { noteWithoutGames } from "../src/run-archive-without-games.ts";
 import { buildRunInputs, fetchRunInputs, runInputLayout, uploadRunInputs } from "../src/run-inputs.ts";
 import { put, watchState } from "./run-archive-support.ts";
 import { COMMIT, configFor, configText, RUN_KEY, SOURCE } from "./run-inputs-support.ts";
@@ -161,6 +162,41 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const left = Object.keys(uninterrupted).filter((path) => path.startsWith("generations/g000000/") && isBulkFile(path));
     expect(left).toHaveLength(left_out?.files as number);
     expect(tree()).toEqual(Object.fromEntries(Object.entries(uninterrupted).filter(([path]) => !left.includes(path))));
+    lose();
+  }, 300_000);
+
+  it("goes on to the same bytes from a bucket that never had the games", async () => {
+    // The first machine, up to generation 1 again: the same bytes as before.
+    await fetchInputs();
+    run(1);
+    noteWithoutGames(runDir());
+    const bucket = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
+    expect(await push(bucket, { judged_generation: 1, used_seconds: 500 })).toBe(1);
+    const list = async (): Promise<string[]> => {
+      const indexes = await Promise.all((await bucket.list(indexesPrefix(RUN_KEY))).map(async (key) => readRunArchiveIndex(JSON.parse(Buffer.from((await bucket.get(key)) as Uint8Array).toString()))));
+      return indexes.flatMap((index) => index.left_out?.files.map(({ path }) => path) ?? []);
+    };
+    const left = await list();
+    expect(left).toEqual(Object.keys(uninterrupted).filter((path) => /^generations\/g00000[01]\/(stream\.jsonl$|episodes\/|refused-games\/)/.test(path)));
+    expect(left.length).toBeGreaterThan(0);
+    // Killed in generation 2; what it had is gone.
+    await killedWhen(() => existsSync(partial()));
+    lose();
+
+    // Without --to-go-on the loop's own export reads the rebuilt run too, and accepts that exactly these files are missing.
+    await fetchInputs();
+    await pull(bucket);
+    expect(run(2)).toMatchObject({ resumed_from: 1, played: [2], learner_state_hash: learnerState });
+    expect(tree()).toEqual(Object.fromEntries(Object.entries(uninterrupted).filter(([path]) => !left.includes(path))));
+    expect(await push(bucket, { judged_generation: 2, used_seconds: 800 })).toBe(2);
+    expect((await list()).some((path) => path.startsWith("generations/g000002/"))).toBe(true);
+    lose();
+
+    // A third machine, the way a machine goes on; a file that the list does not name may not be missing.
+    await fetchInputs();
+    await pull(bucket, true);
+    rmSync(join(runDir(), "generations/g000002/learner-2.safetensors"));
+    expect(() => run(3)).toThrow("differ from its manifest");
     lose();
   }, 300_000);
 });

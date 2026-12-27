@@ -52,6 +52,7 @@ export interface RunArchiveIndex {
    * @maxItems 65536
    */
   parts: [ArchivePart, ...ArchivePart[]];
+  left_out?: LeftOut;
 }
 /**
  * This interface was referenced by `RunArchiveIndex`'s JSON-Schema
@@ -103,4 +104,36 @@ export interface ArchivePart {
    * Size before compression: a reader stops when a part unpacks to more.
    */
   raw_size: number;
+}
+/**
+ * Optional (a minor change within v1): the generation's files that hold games and were not archived, because the machine pushed without them. A run rebuilt from such an archive goes on without them. Absent when the archive is whole, and then every byte and hash stays.
+ *
+ * This interface was referenced by `RunArchiveIndex`'s JSON-Schema
+ * via the `definition` "LeftOut".
+ */
+export interface LeftOut {
+  /**
+   * The files, sorted by path, each once, with the hash the generation's manifest states (reader-checked: only files that hold games, none of them also archived).
+   *
+   * @minItems 1
+   * @maxItems 262144
+   */
+  files: [ArchivedFile, ...ArchivedFile[]];
+  refused_games: RefusedGameCounts;
+}
+/**
+ * The games that the left-out records of refused games stand for, each once: the run's limit goes on counting them.
+ *
+ * This interface was referenced by `RunArchiveIndex`'s JSON-Schema
+ * via the `definition` "RefusedGameCounts".
+ */
+export interface RefusedGameCounts {
+  /**
+   * Games in which the native engine refused a choice from its own list.
+   */
+  refused_choice: number;
+  /**
+   * Games in which the native engine offered a wrong list.
+   */
+  wrong_list: number;
 }

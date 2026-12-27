@@ -31,6 +31,7 @@ import { claimsPrefix, evaluationsPrefix, indexesPrefix, indexKey, openRun, pars
 import { evaluationPath, storedEvaluations } from "./run-archive-evaluation.ts";
 import { confirmedBy, storedIndex, writePushState } from "./run-archive-push.ts";
 import { EVENT_LOG, runFiles } from "./run-archive-records.ts";
+import { leftOutFile, noteWithoutGames, writeLeftOut } from "./run-archive-without-games.ts";
 import { noteWatched, storedAcceptedStops, storedChain, writeWatch } from "./run-archive-watch.ts";
 
 export interface PullReceipt {
@@ -43,7 +44,7 @@ export interface PullReceipt {
   readonly slim: boolean;
   /** Pulled with --to-go-on: older generations lack their bulk files. The run can go on from it, but nothing may be adopted or deleted by it. */
   readonly to_go_on?: true;
-  /** The files a slim pull, or one to go on, left out, over all its generations. */
+  /** The files a slim pull, or one to go on, left out, over all its generations, and the games that were never stored. */
   readonly left_out?: { readonly files: number; readonly bytes: number };
   /** The hash of every generation's index, from 0. */
   readonly index_hashes: readonly string[];
@@ -249,7 +250,7 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   const input: PullInput = slim ? { ...asked, readOnly: true } : asked;
   const { store, runKey } = input;
   const out = resolve(input.out);
-  const taken = ["", ".pull", ".push", ".watch"].filter((suffix) => occupied(out + suffix));
+  const taken = ["", ".pull", ".push", ".watch", ".left-out.json"].filter((suffix) => occupied(out + suffix));
   if (taken.length > 0) throw new RunArchiveError("output_exists", `; in the way: ${taken.map((suffix) => basename(out) + suffix).join(", ")}`);
   const objects = await runObjects(store, runKey);
   const chain = await readChain(store, runKey, objects);
@@ -265,6 +266,7 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   if (watch === null && input.readOnly !== true) throw new RunArchiveError("watch_missing");
   const count = wanted(chain.indexes, input);
   const [indexes, hashes] = [chain.indexes.slice(0, count), chain.hashes.slice(0, count)];
+  const withoutGames = indexes.some((index) => index.left_out !== undefined);
   const scratch = onDisk(() => {
     mkdirSync(dirname(out), { recursive: true });
     return mkdtempSync(join(dirname(out), `.${basename(out)}.partial-`));
@@ -273,7 +275,8 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   const beside = join(scratch, "pull");
   try {
     onDisk(() => mkdirSync(beside));
-    const leftOut = { files: 0, bytes: 0 };
+    const games = indexes.flatMap((index) => index.left_out?.files ?? []);
+    const leftOut = { files: games.length, bytes: games.reduce((sum, file) => sum + file.size, 0) };
     const whole = input.toGoOn === true ? oldestWhole(count, await archivedConfig(store, indexes[0] as RunArchiveIndex, scratch)) : 0;
     for (const index of indexes) {
       const isWanted = (path: string): boolean => (slim ? !(isBulkFile(path) || (path.startsWith("checkpoints/") && index.generation < count - 1)) : index.generation >= whole || !isBulkFile(path));
@@ -286,6 +289,8 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
       if (index.generation < count - 1) saveRecords(index, partial, join(beside, "records", generationName(index.generation)));
       input.say?.(`generation ${index.generation} is rebuilt`);
     }
+    // The list of what the run lacks on purpose, which the loop's export reads beside it.
+    if (withoutGames) onDisk(() => writeLeftOut(leftOutFile(partial), indexes));
     if (occupied(join(partial, SHEET_CONFIG))) {
       const made = input.sheetConfig(parse(join(partial, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig);
       if (made !== readFileSync(join(partial, SHEET_CONFIG), "utf8")) throw new RunArchiveError("sheet_config_mismatch");
@@ -299,7 +304,7 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
         throw new RunArchiveError("provenance_failed");
       }
     }
-    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(input.toGoOn === true ? { to_go_on: true as const } : {}), ...(slim || input.toGoOn === true ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
+    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(input.toGoOn === true ? { to_go_on: true as const } : {}), ...(slim || input.toGoOn === true || withoutGames ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
     const results = join(scratch, "evaluations");
     onDisk(() => mkdirSync(results));
     for (const index of evaluations) await unpackFiles(store, index, results, () => true);
@@ -308,6 +313,11 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
     onDisk(() => {
       writeFileSync(join(beside, "receipt.json"), `${JSON.stringify(receipt)}\n`, { flush: true });
       writeWatch(join(scratch, "watch"), input.readOnly === true ? null : watch, accepted);
+      // That list, and that the run goes on being stored without its games, before the run is there.
+      if (withoutGames) {
+        renameSync(leftOutFile(partial), leftOutFile(out));
+        noteWithoutGames(out);
+      }
       // The watchdog's state first: the run never stands there without its hours and its stop.
       renameSync(join(scratch, "watch"), `${out}.watch`);
       if (watch !== null) noteWatched(out, watch);

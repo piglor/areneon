@@ -40,7 +40,7 @@ export function commit(dir: string, generation: number, { metrics = true } = {})
   const files: Record<string, string> = {};
   for (const [path, content] of [
     ["episodes/a.json", `{"episode":${generation}}`],
-    ["empty.txt", ""],
+    ["learner-path.json", ""],
     ["stream.jsonl", `{"decision":${generation}}\n`.repeat(200)],
   ] as const) {
     files[path] = put(dir, `${own}/${path}`, content);

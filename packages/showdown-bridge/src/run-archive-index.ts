@@ -6,7 +6,8 @@
 //   - every file belongs to this generation: its own directory, a checkpoint,
 //     or a file of the run (`isArchivedRunFile`); its manifest and the run config are there;
 //   - the pieces are `segment_size` long but the last, and add up to the files;
-//   - the index of generation 0 names no previous index and every other does.
+//   - the index of generation 0 names no previous index and every other does;
+//   - the files left out are the generation's own ones that hold games (`holdsGames`), and none is archived as well.
 // Reader messages are fixed words that quote no path or value.
 //
 // Stored as JCS bytes (`runArchiveIndexBytes`), named by the SHA-256 of them.
@@ -53,6 +54,12 @@ export function isArchivedRunFile(path: string, generation: number): boolean {
   return path === ARCHIVED_RUN_CONFIG || path === `metrics/${name}.json` || path === `native/${name}.json` || WARM_START.test(path) || isGrowingRunFile(path);
 }
 
+/**
+ * Whether a file of a generation, its path in the generation's directory, holds games: the decisions, the Episodes, the records of refused
+ * games. An archive made without the games leaves out these and no other. The same rule as `holds_games` in `areneon_ml.loop.left_out`.
+ */
+export const holdsGames = (name: string): boolean => /^(?:stream\.jsonl|episodes\/.+|refused-games\/.+)$/.test(name);
+
 const CHECKPOINT = /^checkpoints\/[0-9a-f]{64}\.safetensors$/;
 
 /** Read a RunArchiveIndex: the schema, then the rules above. Returns a copy. */
@@ -71,6 +78,8 @@ export function readRunArchiveIndex(value: unknown): RunArchiveIndex {
   if (index.parts.some((part, at) => (at < index.parts.length - 1 ? part.raw_size !== index.segment_size : part.raw_size > index.segment_size))) fail("every part but the last must hold one whole segment");
   const total = (sizes: readonly number[]): number => sizes.reduce((sum, size) => sum + size, 0);
   if (total(index.files.map((file) => file.size)) !== total(index.parts.map((part) => part.raw_size))) fail("the parts must hold exactly the files' bytes");
+  const missing = index.left_out?.files.map((file) => file.path) ?? [];
+  if (missing.some((path, at) => !isSafeRelativePath(path) || !path.startsWith(own) || !holdsGames(path.slice(own.length)) || path <= (missing[at - 1] ?? "") || paths.includes(path))) fail("only files that hold games may be left out, sorted by path, each once and none of them archived");
   if ((index.generation === 0) !== (index.previous_index_hash === undefined)) fail("generation 0 names no previous index and every other generation names one");
   if (!index.run_records_kept && paths.some(isGrowingRunFile)) fail("an archive that kept no run records cannot hold one");
   return index;

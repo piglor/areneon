@@ -53,7 +53,16 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     copy.files = copy.files.filter((f: Rec) => !/^(backend-events|native\/[a-z])/.test(f.path) || /^native\/g0/.test(f.path));
     copy.parts = [part(100, "8"), part(100, "9"), part(20, "d")];
   });
-  const valid: Cases = { "run-archive-index/records-not-kept": late, "run-archive-index/first-generation": first, "run-archive-index/later-generation": second };
+  const withoutGames: Rec = change((copy) => {
+    copy.files.splice(2, 1);
+    copy.parts = [part(100, "8"), part(100, "9"), part(30, "d")];
+    copy.left_out = {
+      files: [file("generations/g000001/episodes/e.json", 20, "3"), file("generations/g000001/refused-games/game-1-ab.json", 9, "4"), file("generations/g000001/stream.jsonl", 50, "5")],
+      refused_games: { refused_choice: 0, wrong_list: 1 },
+    };
+  });
+  const without = (edit: (left: Rec) => void): Rec => mutated(withoutGames, (copy) => edit(copy.left_out as Rec));
+  const valid: Cases = { "run-archive-index/without-games": withoutGames, "run-archive-index/records-not-kept": late, "run-archive-index/first-generation": first, "run-archive-index/later-generation": second };
   const invalid: Cases = {
     "run-archive-index/extra-field": change((copy) => (copy.note = "x")),
     "run-archive-index/next-version": change((copy) => (copy.schema_version = 2)),
@@ -66,6 +75,8 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     "run-archive-index/short-part-hash": change((copy) => (copy.parts[0].sha256 = "8".repeat(63))),
     "run-archive-index/negative-generation": change((copy) => (copy.generation = -1)),
     "run-archive-index/records-unsaid": change((copy) => delete copy.run_records_kept),
+    "run-archive-index/left-out-uncounted": without((left) => delete left.refused_games),
+    "run-archive-index/left-out-nothing": without((left) => (left.files = [])),
     "run-archive-index/no-parts": change((copy) => (copy.parts = [])),
   };
   const readerInvalid: Cases = {
@@ -89,6 +100,11 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     "run-archive-index/sizes-differ": change((copy) => (copy.parts[2].raw_size = 49)),
     "run-archive-index/records-kept-and-not": change((copy) => (copy.run_records_kept = false)),
     "run-archive-index/first-with-previous": mutated(first, (copy) => (copy.previous_index_hash = "b".repeat(64))),
+    "run-archive-index/left-out-learner-state": without((left) => (left.files[1].path = "generations/g000001/learner-1.safetensors")),
+    "run-archive-index/left-out-other-generation": without((left) => (left.files[0].path = "generations/g000000/episodes/e.json")),
+    "run-archive-index/left-out-unsorted": without((left) => left.files.reverse()),
+    "run-archive-index/left-out-unsafe-path": without((left) => (left.files[0].path = "generations/g000001/episodes/../e.json")),
+    "run-archive-index/left-out-and-archived": change((copy) => (copy.left_out = { files: [copy.files[2]], refused_games: { refused_choice: 0, wrong_list: 0 } })),
     "run-archive-index/later-without-previous": change((copy) => delete copy.previous_index_hash),
   };
   // `no-manifest` keeps the other rules: the manifest itself is renamed, not joined by a second file.

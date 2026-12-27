@@ -10,6 +10,7 @@ import { generationName, isArchivedRunFile, isGrowingRunFile, type RunArchiveInd
 import { type ArchivedRun, newestGeneration, parse, RunArchiveError, SEGMENT_BYTES, sha256Of, walk, ZSTD_LEVEL } from "./run-archive.ts";
 import { checkRecordSize, keepRecords, keptRecords, runFiles } from "./run-archive-records.ts";
 import { checkFile, checkText } from "./run-archive-scan.ts";
+import { countRefused, isWithoutGames, splitGames } from "./run-archive-without-games.ts";
 
 /** One file of an archive: its path in the run directory, and its bytes when they are not simply the file's. */
 export interface Source {
@@ -28,24 +29,28 @@ interface GenerationManifest {
 
 const byPath = (a: Source, b: Source): number => (a.path < b.path ? -1 : 1);
 
-async function generationFiles(run: ArchivedRun, generation: number, reading: boolean): Promise<{ sources: Source[]; manifest: GenerationManifest; kept: boolean }> {
+async function generationFiles(run: ArchivedRun, generation: number, reading: boolean): Promise<{ sources: Source[]; games: Source[]; manifest: GenerationManifest; kept: boolean }> {
   const own = `generations/${generationName(generation)}`;
   const manifest = parse(join(run.dir, own, "manifest.json")) as GenerationManifest & { run_config_hash: string };
   if (manifest.run_config_hash !== run.configHash) throw new RunArchiveError("generation_changed");
-  const sources: Source[] = walk(run.dir, own).map((path) => ({ path }));
+  const names = walk(run.dir, own).map((path) => path.slice(own.length + 1));
+  const split = isWithoutGames(run.dir) ? splitGames(names) : { stored: names, games: [] };
+  const place = (name: string): Source => ({ path: `${own}/${name}` });
+  const sources = split.stored.map(place);
+  const games = split.games.map(place).sort(byPath);
   for (const id of new Set(Object.values(manifest.checkpoints))) sources.push({ path: `checkpoints/${id}.safetensors` });
   for (const path of runFiles(run.dir)) {
     if (!isArchivedRunFile(path, generation) || isGrowingRunFile(path)) continue;
     if (path.startsWith("native/")) checkRecordSize(readFileSync(join(run.dir, path)));
     sources.push({ path });
   }
-  if (reading) return { sources: sources.sort(byPath), manifest, kept: false };
+  if (reading) return { sources: sources.sort(byPath), games, manifest, kept: false };
   await keepRecords(run.dir);
   const records = keptRecords(run.dir, generation);
   // The newest generation's time is not over: wait for its records rather than go without.
   if (records === null && newestGeneration(run.dir) === generation) throw new RunArchiveError("run_busy");
   for (const [path, bytes] of records ?? []) sources.push({ path, bytes });
-  return { sources: sources.sort(byPath), manifest, kept: records !== null };
+  return { sources: sources.sort(byPath), games, manifest, kept: records !== null };
 }
 
 /** What an index says of the rest of the archive when it is made. */
@@ -119,16 +124,21 @@ export const readGeneration = (run: ArchivedRun, generation: number, known: Know
 
 async function pack(run: ArchivedRun, generation: number, known: Known, reading: boolean, sink: PartSink | undefined, segmentBytes: number): Promise<RunArchiveIndex> {
   let sources: Source[];
+  let games: Source[];
   let manifest: GenerationManifest;
   let kept: boolean;
   try {
-    ({ sources, manifest, kept } = await generationFiles(run, generation, reading));
-    if (sink !== undefined) checkSources(run.dir, sources);
+    ({ sources, games, manifest, kept } = await generationFiles(run, generation, reading));
+    if (sink !== undefined) {
+      checkSources(run.dir, sources);
+      for (const { path } of games) checkText(path); // the index names them
+    }
   } catch (error) {
     throw error instanceof RunArchiveError ? error : new RunArchiveError("generation_invalid");
   }
   const { files, parts } = await packFiles(run.dir, sources, sink, segmentBytes);
-  checkFiles(generation, files, manifest);
+  const left = games.length === 0 ? [] : (await packFiles(run.dir, games, undefined, segmentBytes)).files;
+  checkFiles(generation, [...files, ...left], manifest);
   return {
     schema_version: 1,
     data_class: "synthetic",
@@ -142,6 +152,7 @@ async function pack(run: ArchivedRun, generation: number, known: Known, reading:
     codec: { name: "zstd", level: ZSTD_LEVEL, library: process.versions.zstd as string },
     files,
     parts,
+    ...(left.length === 0 ? {} : { left_out: { files: left as NonNullable<RunArchiveIndex["left_out"]>["files"], refused_games: countRefused(join(run.dir, "generations", generationName(generation))) } }),
   };
 }
 
