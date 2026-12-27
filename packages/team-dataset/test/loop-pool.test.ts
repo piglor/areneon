@@ -1,6 +1,6 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, admissionLines } from "@areneon/differential";
 import { gameEntities, newStanding } from "@areneon/native-engine-bridge";
@@ -37,6 +37,8 @@ import { KnownHashes, referencePoolHash } from "../src/dedupe.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import * as reader from "../src/dataset-reader.ts";
 import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail, withPublicTeams } from "../src/loop-pool.ts";
+import { publicTrainingTeams, trainingTeamsMain, type TrainingTeamsPorts } from "../src/training-teams-command.ts";
+import { joinTrainingTeams, poolKey, TrainingTeamsError, trainingTeamsPath, trainingTeamsText } from "../src/training-teams-file.ts";
 import { buildPublicTeams, readIntake, writePublicTeams } from "../src/public-teams-build.ts";
 import { compareBattlesOf, compareEngines, comparisonPlan, type ComparisonTask } from "../src/engine-comparison.ts";
 import { comparisonMain, type ComparisonPorts } from "../src/engine-comparison-command.ts";
@@ -532,6 +534,115 @@ describe("public teams beside the dataset", () => {
     const base = { ...datasetTeamPool(engine, config), known_synthetic: new Set(pool.hashes) } as never;
     expect(() => withPublicTeams(engine, config, base, TODAY)).toThrow("public teams: synthetic_overlap 1");
     expect(() => withPublicTeams(engine, config, pool, TODAY)).toThrow("public teams: pool_has_private_component");
+  });
+
+  describe("in a training teams file", () => {
+    const place = join(scratch, "elsewhere", "private-data");
+    mkdirSync(place, { recursive: true, mode: 0o700 });
+    cpSync(root, join(place, "public"), { recursive: true });
+    chmodSync(join(place, "public"), 0o700);
+    const path = join(place, "public");
+    const { config, pool: made } = poolWith({ path, source_weights: [{ source_id: "league-a", weight: 4 }] });
+    const config_path = join(place, "config.json");
+    writeFileSync(config_path, JSON.stringify(config));
+    const command = async (raw: string = config_path, change: Partial<TrainingTeamsPorts> = {}) => {
+      const lines: string[] = [];
+      const say = (text: string) => void lines.push(text);
+      return [await trainingTeamsMain(["--config", raw], { source: publicTrainingTeams(interim), owners: false, engine, today: TODAY, out: say, err: say, ...change }), lines.join()] as const;
+    };
+    const file = trainingTeamsPath(path, config);
+    const pool = (today = TODAY) => datasetPoolSource(interim, () => today)(engine, config);
+
+    it("gives the same pool without the snapshot, and no held-out team is in it", async () => {
+      expect((await command())[0]).toBe(0);
+      expect((await command())[0]).toBe(0); // the same file again
+      const text = readFileSync(file, "utf8");
+      for (const { hash, row } of snapshot.teams) expect(text.includes(hash)).toBe(!row.holdout);
+      expect(snapshot.teams.some(({ row }) => row.holdout)).toBe(true);
+      rmSync(join(path, built.snapshot_hash), { recursive: true });
+      expect(pool()).toEqual(made);
+      expect(() => pool("2027-12-28")).toThrow("a source is past its last day");
+      expect(pool("2027-12-27")).toEqual(made);
+      cpSync(join(root, built.snapshot_hash), join(path, built.snapshot_hash), { recursive: true });
+    });
+
+    it("is for one pool: the settings that decide it, not the place of the snapshot", () => {
+      expect(poolKey({ ...config, public_teams: { ...named({ source_weights: [{ source_id: "league-a", weight: 4 }] }), path: "/other" } })).toBe(poolKey(config));
+      const generation = { excluded_abilities: ["Levitate"] };
+      for (const change of [{ public_teams: named() }, { generation }, { format_id: "other" }, { private_pool: { data_class: "private", snapshot_hash: "0".repeat(64), pool_commitment: "0".repeat(64), share_permille: 1 } as const }, { team_dataset: { path: "", dataset_hash: "0".repeat(64) } }]) {
+        expect(poolKey({ ...config, ...change })).not.toBe(poolKey(config));
+      }
+    });
+
+    it("refuses a file that was changed, or made for something else, with fixed words", () => {
+      const plain = datasetTeamPool(engine, config);
+      const good = JSON.parse(trainingTeamsText(engine, config, made, null)) as Record<string, unknown> & { components: { teams: PokemonSet[][]; hashes: string[] }[] };
+      const refusal = (edit: (raw: typeof good) => unknown, line = (raw: unknown) => `${jcs(raw as never)}\n`): string => {
+        const raw = structuredClone(good);
+        edit(raw);
+        try {
+          joinTrainingTeams(engine, config, line(raw), plain, "9999-12-31");
+          return "accepted";
+        } catch (error) {
+          return error instanceof TrainingTeamsError ? error.code : String(error);
+        }
+      };
+      const [first] = good.components as [(typeof good.components)[number]];
+      expect(refusal(() => undefined)).toBe("accepted"); // without public sources there is no last day
+      expect(refusal(() => undefined, () => "{")).toBe("bad_value");
+      expect(refusal(() => undefined, (raw) => JSON.stringify(raw, null, 1))).toBe("bad_value");
+      expect(refusal((raw) => (raw.note = "x"))).toBe("bad_value");
+      expect(refusal((raw) => (raw.format = "training-teams/2"))).toBe("bad_value");
+      expect(refusal((raw) => ((raw.components as unknown[])[0] = {}))).toBe("bad_value");
+      expect(refusal((raw) => (raw.pool_key = "0".repeat(64)))).toBe("other_pool");
+      expect(refusal((raw) => (raw.showdown_commit = "0".repeat(40)))).toBe("other_engine");
+      expect(refusal((raw) => ((raw.components[0] as typeof first).hashes[0] = "0".repeat(64)))).toBe("team_invalid");
+      expect(refusal((raw) => ((raw.components[0] as typeof first).teams[0] as PokemonSet[]).pop())).toBe("team_invalid");
+      expect(refusal((raw) => ((raw.components[0] as unknown as { share_permille: number }).share_permille = 1000))).toBe("pool_differs");
+      expect(refusal((raw) => raw.components.push(structuredClone(first)))).toBe("pool_differs");
+      expect(refusal((raw) => (raw.components = []))).toBe("pool_differs");
+    });
+
+    it("is not written with a held-out team, or for a pool without real ones", () => {
+      const [component] = made.private as [NonNullable<typeof made.private>[number]];
+      const held = { ...made, private: [{ ...component, holdout: component.holdout.map((_, i) => i === 0) }] };
+      expect(() => trainingTeamsText(engine, config, held, null)).toThrow("the pool holds a held-out team");
+      expect(() => trainingTeamsText(engine, config, { ...made, private: [{ ...component, holdout: [] }] }, null)).toThrow("the pool holds a held-out team");
+      expect(() => trainingTeamsText(engine, config, datasetTeamPool(engine, config), null)).toThrow("names no real teams");
+    });
+
+    it("is read from a private directory only, and never written over", async () => {
+      expect((await command())[0]).toBe(0);
+      const kept = readFileSync(file, "utf8");
+      writeFileSync(file, "x");
+      expect(await command()).toEqual([2, "training-teams: another file is there for this config: move it away first"]);
+      expect(() => pool()).toThrow("training teams: the file does not have the form this version writes");
+      rmSync(file);
+      mkdirSync(file);
+      expect(() => pool()).toThrow("training teams: the file cannot be read");
+      rmSync(file, { recursive: true });
+      writeFileSync(file, kept);
+      chmodSync(dirname(file), 0o755);
+      expect(() => pool()).toThrow("must have mode 0700");
+      expect((await command())[1]).toContain("must have mode 0700");
+      chmodSync(dirname(file), 0o700);
+    });
+
+    it("says what is wrong with the request, and withholds any other reason", async () => {
+      const other = (raw: object): string => {
+        writeFileSync(join(place, "other.json"), JSON.stringify(raw));
+        return join(place, "other.json");
+      };
+      const { public_teams: _none, ...without } = config;
+      expect((await command(other(without)))[1]).toContain("names no real teams");
+      expect((await command(config_path, { owners: true }))[1]).toContain("does not name the owner's teams");
+      const owners = { ...config, lineage_id: "private-x", private_pool: { data_class: "private", snapshot_hash: "0".repeat(64), pool_commitment: "0".repeat(64), share_permille: 1 } };
+      expect((await command(other(owners)))[1]).toContain("they make the file with their own command");
+      expect((await command("/does/not/exist"))[1]).toBe("training-teams: failed; the reason is withheld because it can name a team");
+      const said: string[] = [];
+      expect(await trainingTeamsMain([], { source: publicTrainingTeams(interim), owners: false, err: (text) => void said.push(text) })).toBe(2);
+      expect(said).toEqual(["training-teams: --config CONFIG.json"]);
+    });
   });
 
   it("is today's by the clock unless told otherwise, and is not asked for without the field", () => {
