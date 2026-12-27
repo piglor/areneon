@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 20
+          fetch-depth: 25
       # Only the pinned Showdown: the sweep neither builds nor reads the vendored engine (the Ninjask channels join with N1).
       - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
@@ -89,6 +89,8 @@ jobs:
         run: |
           git worktree add -q /tmp/red "$RED"
           cd /tmp/red
+          # Its own build directory: cargo names both checkouts' tests alike and would run the first ones again.
+          export CARGO_TARGET_DIR=/tmp/target-red
           code=0
           cargo test --locked --release -p areneon-observe --test damage_rows -- --nocapture --test-threads 2 > "$GITHUB_WORKSPACE/logs/red.log" 2>&1 || code=$?
           echo "exit code $code"
