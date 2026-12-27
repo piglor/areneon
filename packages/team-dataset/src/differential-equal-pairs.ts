@@ -7,7 +7,7 @@
 // handlers it collects for the event are read (`readEqualPair`).
 //
 // Some pairs need more than two holders that meet: an ability passed on first, a Pokemon that is frozen, a switch at the right time. For each of
-// these a battle is written by hand (`config/differential/equal-handler-recipes.v3.json`): the leads, those that wait, and the choices of the
+// these a battle is written by hand (`config/differential/equal-handler-recipes.v4.json`): the leads, those that wait, and the choices of the
 // first turns. After these turns the players go on as in the other battles.
 //
 // The same leads serve one more question: what an ability or item does after its holder's own move when that move, or the answer to it, has
@@ -19,7 +19,7 @@ import { type Actor, type Engine, type PokemonSet, randomBelow } from "@areneon/
 import type { Roster, SourceDex, SourceMove } from "./differential-changed-source.ts";
 import { fallenParts } from "./differential-fallen.ts";
 
-export const EQUAL_RECIPES_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-recipes.v3.json");
+export const EQUAL_RECIPES_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-recipes.v4.json");
 export const EQUAL_PAIRS_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-pairs.v3.json");
 
 /** What brings a handler: one of the three. */
