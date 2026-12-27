@@ -173,7 +173,7 @@ pub struct SeatTables {
     public: &'static PublicData<'static>,
     proto_names: Vec<String>,
     assumed: AssumedTables,
-    /// Species id to its name and its base species' id.
+    /// Species id to its name and its base species' id; a cosmetic form, which the engine data has no row for, has its id as its name.
     species: HashMap<String, (String, String)>,
     /// Item id to name.
     items: HashMap<String, String>,
@@ -229,8 +229,22 @@ impl SeatTables {
         let names = read_json(root, DATA_FILE)?;
         let baseline = read_json(root, BASELINE_FILE)?;
         let assumed = AssumedTables::load(root).map_err(|e| ObservedError::Data(e.to_string()))?;
+        // As the wrapper of the reference's reader: a cosmetic form is known by its base species.
+        let forms_file =
+            active::fixture_file("cosmetic-forms.json").map_err(ObservedError::Data)?;
+        let forms: Vec<(String, String)> = read_json(root, &forms_file)?["forms"]
+            .as_object()
+            .ok_or_else(|| ObservedError::Data("the cosmetic forms are not an object".to_owned()))?
+            .iter()
+            .map(|(form, base)| Some((form.clone(), base.as_str()?.to_owned())))
+            .collect::<Option<_>>()
+            .ok_or_else(|| ObservedError::Data("a cosmetic form is bad".to_owned()))?;
+        let leaked: Vec<(&'static str, &'static str)> = forms
+            .iter()
+            .map(|(form, base)| (&*form.clone().leak(), &*base.clone().leak()))
+            .collect();
         let public: &'static PublicData<'static> = Box::leak(Box::new(PublicData {
-            species: &[],
+            species: Box::leak(leaked.into_boxed_slice()),
             terrains: &[],
             volatile_copy: Some(VolatileCopy {
                 not_copied: leak_strings(strings(&copy["not_copied"], "not_copied")?),
@@ -252,6 +266,9 @@ impl SeatTables {
                 return Err(ObservedError::Data("a species entry is bad".to_owned()));
             };
             species.insert(id.to_owned(), (name.to_owned(), base.to_owned()));
+        }
+        for (form, base) in forms {
+            species.entry(form.clone()).or_insert((form, base));
         }
         let terrains = engine["terrains"]
             .as_array()
