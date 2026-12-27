@@ -11,7 +11,7 @@ on:
     paths:
       - .github/workflows/speed-test-smoke.yml
       - config/throughput/colab-speed-test-inputs-2.json
-      - config/training/colab-speed-test-inputs.json
+      - config/training/colab-speed-test-inputs-2.json
       - notebooks/speed-test.ipynb
       - packages/team-dataset/src/opponent-sheet-source.ts
       - packages/team-dataset/src/throughput/generation-launcher.ts

@@ -27,6 +27,7 @@ from areneon_ml.loop.native_service import ServiceCommandError, profiled_flags, 
 
 from scripts import native_profile as base
 from scripts import speed_test as st
+from tests.native_ledger_names import native_ledger_name
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = (st.NATIVE_PROFILE, st.MORE_THREADS_PROFILE)
@@ -137,6 +138,11 @@ def test_the_config_is_the_public_one_for_the_live_ledger_with_the_low_learning_
         "history_facts": True,
         "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "0" * 64},
     }
+    # A Pokemon can show nine moves in the active formats; the older file, which runs have used, has eight places.
+    assert (
+        config["model"]["encoder"].pop("max_moves")
+        == public["model"]["encoder"].pop("max_moves") + 1
+    )
     assert config["model"] == public["model"] and config["learner"] == public["learner"]
     active = json.loads((ROOT / base.ACTIVE_REGULATION).read_text())
     assert config["sheet_regimes"] == {
@@ -315,6 +321,20 @@ def test_the_committed_files_agree_with_the_pins() -> None:
         backend["admission_hash"],
         backend["backend_commit"],
     )
+
+
+def test_the_config_names_the_native_engine_and_the_ledger_of_this_checkout() -> None:
+    source = (ROOT / "packages/showdown-bridge/src/ninjask-pin.ts").read_text()
+    pinned = re.search(r'PINNED_NINJASK_COMMIT = "([0-9a-f]{40})"', source)
+    backend = committed(st.CONFIG)["generation"]["backends"][0]
+    form = (
+        ROOT
+        / "config/backends"
+        / native_ledger_name(committed(st.CONFIG)["format_id"], "battle-form")
+    )
+    header = json.loads(form.read_text().splitlines()[0])["header"]
+    assert pinned is not None and backend["backend_commit"] == pinned[1]
+    assert backend["admission_hash"] == header["admission_hash"]
 
 
 @pytest.mark.parametrize(
