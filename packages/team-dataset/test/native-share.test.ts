@@ -99,6 +99,13 @@ describe("one share of a native generation", () => {
     expect(sameShare(...(copies as [ShareManifest, ShareManifest]))).toBe(true);
   }, 300_000);
 
+  it("is not made for a run on teams that are not generated", async () => {
+    const ordered = await input("others", 1, 0);
+    const { pool } = ordered.options;
+    const others = { ...pool, private: [{ source: "public" as const, snapshot_hash: "a".repeat(64), count: 1, share_permille: 300, holdout: [false] }] };
+    await expect(ownNativeOrder({ ...ordered, options: { ...ordered.options, pool: others } })).rejects.toThrow("played in shares with generated teams only");
+  });
+
   it("writes the same bytes when it is played again", async () => {
     const inputs = [await input("again-a", 2, 0), await input("again-b", 2, 0, standIn(), { writers: 1 })];
     for (const one of inputs) await playNativeShare(one);

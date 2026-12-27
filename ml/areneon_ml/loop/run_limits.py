@@ -41,7 +41,7 @@ REFUSALS = {
     "learning_rate_collapsed": "a new network of this format and size collapsed at this learning"
     " rate or a lower one (config/experiments/collapsed-learning-rates.json)",
     "population_run": "a population run is not supported",
-    "private_run": "a private lineage does not run here",
+    "private_run": "a private lineage, or a run on teams that are not generated, does not run here",
     "dataset_missing": "the run config names no readable team dataset",
     "dataset_not_synthetic": "the team dataset is not labelled synthetic",
     "credentials_on_command_line": "a credential option or variable is on the command line",
@@ -229,7 +229,8 @@ def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
         codes.append("learning_rate_collapsed")
     if raw.get("population") is not None:
         codes.append("population_run")
-    if str(raw.get("lineage_id", "")).startswith(PRIVATE_LINEAGE):
+    real_teams = raw.get("public_teams") is not None or raw.get("private_pool") is not None
+    if real_teams or str(raw.get("lineage_id", "")).startswith(PRIVATE_LINEAGE):
         codes.append("private_run")
     try:
         folder = start.repo / raw["team_dataset"]["path"]

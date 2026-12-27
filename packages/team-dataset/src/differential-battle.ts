@@ -86,7 +86,7 @@ export const battleFreshSeed = (engine: Engine): string => freshSeed({ backend_c
  * index)` (the reducer sweep's draw), on `pool` (the loop's own pool function: dev and training splits only). With `openFormatId` half
  * of the pair's battles are played in that format (`isOpenPairBattle`); every other battle, and every seed and team, is the same without it. `draws` is the word of a pair campaign's rule for its scripted battles.
  */
-export function freshSpec(seed: string, pool: GenerationTeamPool, index: number, formatId: string, maxTurns: number, mixes: readonly FreshMix[] = FRESH_MIXES, pair?: PairActors, openFormatId?: string, draws?: string): TraceSpec {
+export function freshSpec(seed: string, pool: Pick<GenerationTeamPool, "teams">, index: number, formatId: string, maxTurns: number, mixes: readonly FreshMix[] = FRESH_MIXES, pair?: PairActors, openFormatId?: string, draws?: string): TraceSpec {
   const mix = mixes[index % mixes.length] as FreshMix;
   // `draws` gives the scripted players seeds and teams of their own: without it a corpus of three mixes and one of four share every third battle.
   const streams = leagueGameStreams(draws === undefined || mix === "pair" ? `${seed}/${mix}` : `${seed}/${draws}/${mix}`, 1, index);

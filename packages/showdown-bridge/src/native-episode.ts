@@ -15,6 +15,7 @@ import { playerChannel } from "./player-channel.ts";
 import { decodeRequestShared } from "./request-shared.ts";
 import { type CANDIDATE_RULE } from "./waiting-switches.ts";
 import type { ForfeitCause, Player } from "./runner.ts";
+import { classFloor } from "./private-component.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
@@ -219,6 +220,7 @@ export async function nativeSeatEpisodes(
         known_synthetic: pool.known_synthetic,
         behaviour_policy_id: sides[player],
         collection: { kind: "league", run_id, seed: record.seed, opponent_policy_id: sides[rival] },
+        ...classFloor(pool),
       },
       { verify },
     );

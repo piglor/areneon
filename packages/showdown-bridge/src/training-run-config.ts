@@ -80,6 +80,7 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
     throw new TrainingRunConfigError("ppo.shaping cannot be combined with ppo.search_distill: the search labels read the value head as a score");
   }
   checkSheetRegimes(config);
+  checkPrivateTeams(config);
   checkSheetRows(config.model.encoder.options, (message) => new TrainingRunConfigError(message));
   checkBackends(config);
   if (config.population !== undefined && config.warm_start?.preview !== undefined) {
@@ -108,6 +109,27 @@ function checkSheetRegimes(config: TrainingRunConfig): void {
   if (config.population !== undefined) fail("cannot be combined with a population (its records are version 2)");
   if (config.generation.search_labels !== undefined) fail("cannot be combined with generation.search_labels (the search plays the closed format)");
   if (named !== undefined && sheet.closed_sheet_source !== "belief") fail("cannot be combined with the opponent_sheet encoder option unless closed_sheet_source is belief (the revealed-only/1 block of a mixed run is built by no run yet)");
+}
+
+/**
+ * The rules of `private_pool` and `public_teams` the profile cannot say. The teams are drawn beside a generated dataset; a population draws
+ * its teams by another plan, which knows no further component; and the search's belief is matched to the generator, which did not make these
+ * teams. A run on the owner's teams is a `private-` lineage, the name by which the tools for public runs refuse it.
+ */
+function checkPrivateTeams(config: TrainingRunConfig): void {
+  const fail = (message: string): never => {
+    throw new TrainingRunConfigError(message);
+  };
+  if (config.private_pool !== undefined && !config.lineage_id.startsWith("private-")) fail("private_pool: the lineage_id of such a run starts with private-");
+  for (const field of ["private_pool", "public_teams"] as const) {
+    if (config[field] === undefined) continue;
+    if (config.team_dataset === undefined) fail(`${field}: needs a team_dataset: the teams are drawn beside generated ones`);
+    if (config.population !== undefined) fail(`${field}: cannot be combined with a population`);
+    if (config.generation.search_labels !== undefined) fail(`${field}: cannot be combined with generation.search_labels`);
+  }
+  if ((config.private_pool?.share_permille ?? 0) + (config.public_teams?.share_permille ?? 0) > 1000) fail("private_pool and public_teams: the shares together are above 1000");
+  const sources = (config.public_teams?.source_weights ?? []).map((entry) => entry.source_id);
+  if (sources.some((source, i) => i > 0 && source <= (sources[i - 1] as string))) fail("public_teams: source_weights must be sorted by source_id and unique");
 }
 
 /**

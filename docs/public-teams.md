@@ -1,6 +1,7 @@
 # Public tournament teams
 
-How a snapshot of whole teams that players published is made and checked. No run reads such a snapshot yet.
+A run can train on whole teams that players published, beside the generated ones. This page says how a snapshot of such teams is made and
+checked.
 
 **A source needs the project owner's decision first.** Until it is recorded, do not download, store or read teams of that source.
 
@@ -78,6 +79,78 @@ In the first two, only the sets that share the most moves are asked. A seeded dr
 snapshot. `sets` in the report counts them, `completed_teams` counts the teams with at least one. Such a team is not the one its player played:
 say how many there are wherever a result with these teams is given.
 
+## Training with a snapshot
+
+Name it in the run config, beside the generated dataset (`team_dataset`), which stays the larger part:
+
+```json
+"public_teams": {
+  "path": ".tmp/public-teams",
+  "snapshot_hash": "<hash>",
+  "share_permille": 300,
+  "source_weights": [{ "source_id": "league-a", "weight": 4 }]
+}
+```
+
+`path` is the directory that holds the snapshot's own one. `share_permille` is the share of seats that play a public team, drawn for each seat
+on its own. `source_weights` is optional: a team of a source listed there is drawn that many times as often as one of a source that is not.
+Sources are sorted and each has a training team in the snapshot. Held-out teams are never drawn, and teams with an ability of `excluded_abilities` are
+left out. The start is refused when the snapshot is not the one named, when a source is past its last day, or when a public team is also in the
+generated dataset. It cannot be combined with a population or with search labels.
+
+**Such a run is private as a whole.** Every game it plays is labelled `private`, also one of two generated teams, and so are its training sets
+and checkpoints. Do not publish any of them. A run on generated teams alone refuses these games, and this run refuses those of any other.
+
+**It can be played on the native battle engine** in one process. A generation split into shares, over processes or machines, is for generated
+teams only and is refused. The record kept of a game that the native engine played wrongly is private too: only the project owner plays it again,
+in their own terminal.
+
+What the native engine would play of such a run can be counted without playing a game. Take a run config that names both the snapshot and the
+native engine, and the ledger it names:
+
+```bash
+node packages/team-dataset/scripts/mixed-pool-check.ts --config CONFIG.json --ledger LEDGER.jsonl
+```
+
+It prints counts for the run's first generation: the share of all games the native engine would play, the same share for the games with a
+public team, the teams it cannot play at all (`not_admitted`), and the training teams with a completed spread. It exits with 1 when the first
+share is below 99% (`--min-native-ppm`).
+
+Before a run on these teams starts, compare the two engines on them:
+
+```bash
+node packages/team-dataset/scripts/compare-engines.ts --config CONFIG.json --ledger LEDGER.jsonl --processes 12
+```
+
+It plays 10,000 battles (`--battles`) between the training teams, half of them with open team sheets, on Showdown with scripted players, and
+plays each again on the native engine. It prints counts, and for the first 20 battles that differ their number, the kind of difference and the
+step. It exits with 1 when any battle differs: do not start the run then. Teams that the ledger does not admit are counted and left out, because
+the run plays them on Showdown. Without a difference, at most about 3 battles in 10,000 differ, at 95% confidence, for battles of this kind. The
+same config plays the same battles again. The native engine is named by the same environment variables as for a run,
+and must be the pinned build, with its `build.json` beside it. Do not run it in CI: it
+reads real teams.
+
+The project owner's own teams can be added to such a run ([Your own teams](own-teams.md)).
+
+### Play it on another machine
+
+A snapshot holds the held-out teams too. Another computer of yours that only trains does not need them. Write the training teams into one file, on the computer
+that has the snapshot:
+
+```bash
+node packages/team-dataset/scripts/training-teams.ts --config CONFIG.json
+```
+
+The file is `training-teams/<key>.json` in the directory that `path` names, which must lie below one called `private-data`. The command prints its
+place, its SHA-256 and how many teams it holds. Copy the file to the same place on the other machine, into directories that only you can read
+(`chmod 700`), and leave the snapshot at home. A run that finds the file reads it and not the snapshot, and plays with the same teams. It is
+refused when a public source is past its last day, and with another Showdown version or other settings for the teams.
+
+Each generation played with the file names its SHA-256 in `training-teams.json`. From then on the run plays with this file only: it is refused when
+the file is missing or another one.
+
+The file holds real teams. Do not put it on a rented or shared machine, and do not upload it. Delete it when the run has ended.
+
 ## Teams held out for testing
 
 Teams that share `shared_species` species belong to one group, and so does a chain of them. A group is held out whole or trains whole, so no
@@ -88,3 +161,28 @@ the test would look better than it is. Stat Points are never taken from a held-o
 
 The split belongs to the snapshot. Test a network on the held-out teams of the snapshot it was trained with: another snapshot may hold out
 other teams.
+
+## Test a network on them
+
+```bash
+.venv/bin/python -m areneon_ml.loop public-test --run-dir RUN --generation 40 \
+  --opponent-run-dir OTHER_RUN --opponent-generation 40 \
+  --engine-data ENGINE_DATA.json --snapshot-hash HASH --out .tmp/public-tests
+```
+
+The network plays the two scripted opponents and, when `--opponent-run-dir` names one, another run's network. Every pair of teams is played from
+both seats, so both sides play the same teams. All games are on closed sheets. The pairs and the seeds follow from the snapshot: every network
+plays the same games, and a rerun gives the same record. `--max-pairs` plays fewer.
+
+`--side all` (the default) plays every team and `--side holdout` the held-out ones. A network that trained on public teams is
+refused unless it is tested with `--side holdout` on the snapshot its run config names. One that trained on the project owner's teams is refused.
+
+For each opponent and mode it prints a score (`score_ppm`: a win counts 1, a tie a half, 1000000 is all games won) with a 95% interval:
+
+- `all_teams`: every team. `published_only`: the teams whose spreads were all published. The two kinds never play each other.
+- `groups`: how many groups of alike teams took part. Alike teams give alike results, and the interval allows for it. With few groups or few
+  pairs it is still too narrow.
+- `not_covered_by_holdout`: see above. Give it beside a result on held-out teams.
+
+For runs with several seeds, test each seed's network against the other arm's network of the same seed. The spread between the seeds is not in the
+interval. The record in `--out` holds counts and group numbers, no team. Keep it local all the same.
