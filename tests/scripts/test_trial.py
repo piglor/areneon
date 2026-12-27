@@ -348,6 +348,21 @@ def test_the_hours_count_the_slower_later_round_and_the_speed_stop_the_second_ro
     assert [one["hours"] for one in found["sizes"]] == [45.1, 15.0, 13.0, 26.3]
 
 
+def test_a_trial_that_is_too_slow_by_its_second_round_can_be_a_go_by_its_later_ones(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    one(root, "plain-sheet", 9000, 2304, STEADY)  # a run beside the trial's four counts for nothing
+    code, found = answer(root, capsys, "--money", "23")
+    assert (code, found["sizes"][0]["verdict"], found["sizes"][0]["cost"]) == (1, "stop", 25.0)
+    later(root, tr.SHEET, (850, 850))
+    later(root, tr.CONTROL, (700, 700))
+    code, found = answer(root, capsys, "--money", "23")
+    assert (code, found["sizes"][0]["verdict"], found["sizes"][0]["cost"]) == (0, "go", 22.57)
+    assert set(found["runs"]) == set(tr.RUNS)
+
+
 @pytest.mark.parametrize(("seconds", "mode"), [((), ""), ((820,), "sampled"), ((820, 850), "full")])
 def test_without_two_later_rounds_the_hours_are_those_of_the_second_round(
     root: Path, capsys: pytest.CaptureFixture[str], seconds: tuple[int, ...], mode: str
