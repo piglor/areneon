@@ -529,9 +529,10 @@ For both causes:
   `{"kind":"skipped","skipped":{"cause":"reader_capacity","plan_index":N}}` (or `"refused_choice"`). The `done` line's `games` counts records plus skips, and its `stats` carry
   `reader_capacity_skips` and `refused_choice_skips`, each when there is at least one.
 - Skipping is an opt-in of the host (`Host::skipping`); the worker opts in, the Python binding does not, so the legacy Python wave path still fails closed.
-- The cap, shared by the two causes and by both engines, is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skip_cap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
+- The cap, shared by the two causes and by both engines, is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skipCap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
   One game is the smallest skip that can matter at any size; beyond one in a hundred the refusals are no longer an outlier and the attempt fails closed as before
-  (`N games were skipped, over the cap of M`). The TypeScript host and `playNative` hold the same cap.
+  with the number of games of each cause. Only the generation (`native-wave-host.ts`, `playNative`) counts, over all its workers. A worker has no limit of its own: it holds a share of the plan,
+  so its share alone could stop a run that is far below the cap.
 - Any other refusal class of the reader (an unknown id, an unknown line, a malformed field) still voids the attempt.
 - In the generation's files the skipped game keeps its row in `generation.json` with `outcome: "skipped"`, no winner, 0 turns and no Episode, and for a
   refused choice `skip_cause: "refused_choice"` (a skipped row without it met the capacity of the reader or the encoder). The

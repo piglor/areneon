@@ -8,7 +8,7 @@
 //!
 //! Fail closed (ADR-010 erratum A10): any host or policy error, or an answer that is not a probability row, fails the
 //! attempt as a whole and nothing is committed. The one exception is a game whose reader refuses a line for capacity
-//! (`CapacityOverflow`): a host that skips such games ([`Host::skipping`]) drops that game alone, within its cap, and the
+//! (`CapacityOverflow`): a host that skips such games ([`Host::skipping`]) drops that game alone, and the
 //! attempt reports it. The loop reads no candidate text, channel or seed: only the rows'
 //! counts and ids and the encoder's buffers of the players' own views.
 

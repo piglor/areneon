@@ -38,9 +38,7 @@ use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy};
 use crate::record::{Forfeit, NativeGameRecord, RefusedGame};
 use crate::sampler::Player;
-use crate::wave::{
-    AttemptError, Config, Half, Handle, RecordMode, Skip, Stats, infer_half, skip_cap,
-};
+use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Skip, Stats, infer_half};
 
 /// The methods the extension may export, in the order of the host's loop. A source scan of this file requires
 /// the public methods of [`Host`] to be exactly these.
@@ -229,8 +227,6 @@ pub struct Host<E: Engine> {
     /// The games a seat forfeited.
     forfeits: Vec<Forfeit>,
     observer: Arc<dyn Observer>,
-    /// The most games the attempt may skip; zero while skipping is off (every refusal then fails the attempt).
-    skip_cap: usize,
     stats: Stats,
 }
 
@@ -281,19 +277,16 @@ impl<E: Engine> Host<E> {
             refused_games: Vec::new(),
             forfeits: Vec::new(),
             observer: cfg.observer.clone(),
-            skip_cap: 0,
             stats: Stats::default(),
         })
     }
 
     /// Let the attempt skip a game whose reader refuses a line for capacity, whose engine refuses a candidate it listed as
-    /// legal, or whose feature rows cannot be built: the game has no record and no rows, the next game of the plan takes its slot and [`Host::skipped`] names it. The games that are lost by it are held to [`skip_cap`] of the
-    /// plan's games; one more fails the attempt, and any other reader refusal still does. A game without feature rows is not lost: the caller
-    /// has it played elsewhere and holds the number of them, over all its hosts, to its own cap. Call it before the first
-    /// `advance`.
+    /// legal, or whose feature rows cannot be built: the game has no record and no rows, the next game of the plan takes its slot and
+    /// [`Host::skipped`] names it. Any other reader refusal still fails the attempt. There is no limit here: a host may hold only a share of
+    /// a generation, so the caller counts the games of all its hosts against the generation's cap. Call it before the first `advance`.
     #[must_use]
     pub fn skipping(mut self) -> Self {
-        self.skip_cap = skip_cap(self.plan.len());
         for phase in &mut self.halves {
             if let Phase::Idle(half) = phase {
                 half.allow_skips();
@@ -430,16 +423,6 @@ impl<E: Engine> Host<E> {
         self.skipped.extend(done.take_skipped());
         self.refused_games.extend(done.take_refused_games());
         self.forfeits.extend(done.take_forfeits());
-        // A game without feature rows is not lost, the caller has it played elsewhere: it holds those of all its hosts to one cap.
-        let lost = self.skipped.iter().filter(|s| s.cause.counter().is_some());
-        let skipped = lost.count();
-        if skipped > self.skip_cap {
-            return Err(AttemptError::SkipCap {
-                skipped,
-                cap: self.skip_cap,
-            }
-            .into());
-        }
         let waited = Waited {
             rows: done.row_count(),
             answer_len: done.answer_len(),

@@ -397,7 +397,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         wanted.set(entry.game, entry);
       }
       const ready = new Map<number, { record: NativeGameRecord; steps?: BattleStepOutput[] } | { forfeit: NativeForfeit } | { skip: NativeSkip }>();
-      let skips = 0;
+      const skipCauses: SkipCause[] = [];
       const rerouted = new Set<number>();
       const unfeatured = new Map<number, string>();
       let wrong: OfferedListError | undefined;
@@ -442,8 +442,9 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
             unfeatured.set(event.skipped.plan_index, event.skipped.detail);
             continue;
           }
-          // The host holds its own share to the cap; the generation's cap is held here, over all the hosts' shares.
-          if (++skips > skipCap(ctx.skips_of ?? entries.length)) throw new WaveSkipCapError("the wave host skipped more games than the attempt's cap allows");
+          // The one place where the cap is held: a worker plays a share of the games and only names the ones it skips.
+          skipCauses.push(event.skipped.cause);
+          if (skipCauses.length > skipCap(ctx.skips_of ?? entries.length)) throw new WaveSkipCapError(`the wave host skipped more games than the attempt's cap allows: ${SKIP_CAUSES.map((cause) => `${skipCauses.filter((one) => one === cause).length} ${cause}`).join(", ")}`);
           ready.set(event.skipped.plan_index, { skip: { plan_index: event.skipped.plan_index, skipped: event.skipped.cause } });
         } else {
           const { record } = event;
@@ -481,7 +482,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       }
       if (!done) throw new WaveHostError("the wave host's answer ended without its done line");
       if (wrong !== undefined) throw wrong;
-      if (rerouted.size > 0) throw new RerouteError(rerouted, skips, unfeatured);
+      if (rerouted.size > 0) throw new RerouteError(rerouted, skipCauses.length, unfeatured);
       // The games are played: the threads load while the last ones are written.
       options.replays?.warm();
       if (handed !== entries.length) throw new WaveHostError("the wave host finished without all of the attempt's games");
