@@ -100,7 +100,7 @@ export {
   type PrivateTrainingInput,
   PrivateTrainingLoaderError,
 } from "./private-training-loader.ts";
-export { checkPrivateComponents, joinPrivateComponent, type JoinedTeams, type JoinRefusal, privateCount } from "./private-component.ts";
+export { checkPrivateComponents, joinPrivateComponent, type JoinedTeams, type JoinRefusal, privateCount, withoutTeams } from "./private-component.ts";
 export { interimPoolSource, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type PoolSource, closeOnSignals, runGenerationCli, type ServedPair, ServiceLifetimeError, UsageError } from "./generation-cli.ts";
 export { GENERATION_SESSION_FORMAT, parseSessionLine, SessionRequestError } from "./generation-session.ts";
 export { SERVED_WEIGHTS_FILE, SERVED_WEIGHTS_FORMAT, type ServedWeights, servedWeights } from "./served-weights.ts";

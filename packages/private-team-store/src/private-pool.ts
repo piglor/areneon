@@ -31,6 +31,9 @@ export const PRIVATE_POOL_REFUSALS = {
   share_invalid: "the share is not a whole number of permille from 1 to 1000",
   pool_has_private_component: "the pool already has a component of the owner's teams",
   synthetic_overlap: "a private team is also in the synthetic pool",
+  not_named: "the run config names no snapshot of the owner's teams",
+  salt_unreadable: "the pool salt cannot be read or is not 64 hex digits",
+  commitment_differs: "the training teams are not the ones the run config commits to",
   private_overlap: "a private team is also among the public ones",
 } as const;
 export type PrivatePoolRefusalCode = keyof typeof PRIVATE_POOL_REFUSALS;

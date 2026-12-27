@@ -121,6 +121,14 @@ from areneon_ml.loop.warm_start import WarmStartError, import_clone
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES
+from areneon_ml.private.owner_session import OwnerSessionError
+from areneon_ml.private.private_root import PrivateRootError
+from areneon_ml.private.private_run import (
+    PrivateRunError,
+    guarded_run,
+    is_private_run,
+    play_script,
+)
 from areneon_ml.private.private_test import PrivateTestRequest, private_test_main
 from areneon_ml.progress import evaluation_key as evaluation_key_option
 from areneon_ml.progress.best_response import (
@@ -1476,11 +1484,28 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
-    config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
+    raw = json.loads(args.config.read_text(encoding="utf-8"))
+    return guarded_run(
+        raw if isinstance(raw, dict) else {}, args.run_dir, lambda: _train(args, raw)
+    )
+
+
+def _refuse_config(config: RunConfig) -> None:
+    """What a valid run config may still not be started with."""
     if config.run_key.startswith("CHANGE-ME"):
         raise RunConfigError(
             "seeds.run_key is still the CHANGE-ME placeholder: give the run its own name"
         )
+    if routing_of(config) is not None and config.data_class == "private":
+        raise ConfigRefusedError(
+            "the native battle engine plays generated teams only: this run names others "
+            "(public_teams or private_pool), so leave generation.backends out"
+        )
+
+
+def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
+    config = read_run_config(raw)
+    _refuse_config(config)
     problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
     if problem is not None:
         raise ConfigRefusedError(problem)
@@ -1555,7 +1580,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         inference_cpu=args.inference_cpu,
         generation_timeout_s=args.generation_timeout_minutes * 60.0,
         play_script=(
-            "packages/team-dataset/scripts/play-generation.ts"
+            play_script(REPO)
+            if is_private_run(config.raw)
+            else "packages/team-dataset/scripts/play-generation.ts"
             if config.team_dataset
             else "packages/showdown-bridge/scripts/play-generation.ts"
         ),
@@ -1765,7 +1792,8 @@ def _sigterm_as_exit() -> Iterator[None]:
 
 
 def _refusal_code(command: str, error: Exception) -> int:
-    may_pass = not isinstance(error, (RunConfigError, ConfigRefusedError))
+    refusals = (RunConfigError, ConfigRefusedError, OwnerSessionError, PrivateRootError)
+    may_pass = not isinstance(error, refusals)
     return EXIT_FAULT if command == "run" and may_pass else EXIT_REFUSED
 
 
@@ -1825,10 +1853,13 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             out = _records(args)
-    except PlayError as exc:
+    except (PlayError, PrivateRunError) as exc:
         print(f"areneon_ml.loop: {exc}", file=sys.stderr)
-        return EXIT_PLAY
+        cause = exc.cause if isinstance(exc, PrivateRunError) else exc
+        return EXIT_PLAY if isinstance(cause, PlayError) else _refusal_code(args.command, cause)
     except (
+        OwnerSessionError,
+        PrivateRootError,
         RunConfigError,
         LoopError,
         SwitchError,

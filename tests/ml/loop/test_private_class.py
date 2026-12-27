@@ -9,8 +9,10 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.loop import layout
+from areneon_ml.loop.__main__ import EXIT_REFUSED, main
 from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.play import PlayRequest
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.loop.support import FakePlayer, Killed, killer, make_loop, manifests
@@ -69,6 +71,25 @@ def test_such_a_run_is_private_to_its_checkpoints_and_goes_on_after_a_stop_uncha
                 layout.generation_dir(whole, number) / "records" / f"{role}.json"
             )
             assert record["data_class"] == "private"
+
+
+def test_the_command_refuses_the_native_engine_for_such_a_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = json.loads(json.dumps(_public_teams().raw))
+    full = json.loads((SAMPLES / "training-run-config/valid/native-backend-full.json").read_text())
+    raw["generation"]["backends"] = full["generation"]["backends"]
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(raw))
+    code = main(
+        [
+            *("run", "--config", str(config), "--run-dir", str(tmp_path / "run")),
+            *("--engine-data", str(engine_data_path(ACTIVE_FORMAT)), "--generations", "1"),
+        ]
+    )
+    assert code == EXIT_REFUSED
+    assert "plays generated teams only" in capsys.readouterr().err
+    assert not (tmp_path / "run").exists()
 
 
 def test_a_set_of_the_other_class_is_refused(tmp_path: Path) -> None:

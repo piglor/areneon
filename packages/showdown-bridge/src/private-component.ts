@@ -1,7 +1,7 @@
 // The parts of a team pool that are not synthetic: the owner's own teams and the public teams other players published, each drawn for its own
 // share of the seats. They are the last entries of the pool, one component after the other.
 //
-// `@areneon/private-team-store` joins the owner's teams, `@areneon/team-dataset` the snapshot of public teams. The rules are the same for both,
+// The private team package joins the owner's teams, `@areneon/team-dataset` the snapshot of public teams. The rules are the same for both,
 // so they are here once. Nothing here says which team a refusal is about, only its 1-based position.
 
 import type { PokemonSet } from "./engine.ts";
@@ -48,6 +48,33 @@ export function joinPrivateComponent(base: TrainingPool, joined: JoinedTeams, re
     known_synthetic: base.known_synthetic,
     private: [...(base.private ?? []), { count: teams.length, ...component }],
   };
+}
+
+/**
+ * `pool` without the teams of its private components that `drop` names (by component and the team's place in the pool). Each component says how
+ * many it lost; its share of the seats stays. One that would lose every team is refused.
+ */
+export function withoutTeams(pool: TrainingPool, drop: (source: PrivateComponent["source"], index: number) => boolean, refuse: () => Error): TrainingPool {
+  let start = pool.teams.length - privateCount(pool);
+  const teams = pool.teams.slice(0, start);
+  const hashes = pool.hashes.slice(0, start);
+  const components = (pool.private ?? []).map((component) => {
+    const own = Array.from({ length: component.count }, (_, k) => k);
+    const kept = own.filter((k) => !drop(component.source, start + k));
+    if (kept.length === 0) throw refuse();
+    teams.push(...kept.map((k) => pool.teams[start + k] as PokemonSet[]));
+    hashes.push(...kept.map((k) => pool.hashes[start + k] as string));
+    start += component.count;
+    const { weights } = component;
+    return {
+      ...component,
+      count: kept.length,
+      holdout: kept.map((k) => component.holdout[k] as boolean),
+      ...(weights === undefined ? {} : { weights: kept.map((k) => weights[k] as number) }),
+      left_out: (component.left_out ?? 0) + own.length - kept.length,
+    };
+  });
+  return { ...pool, teams, hashes, ...(components.length === 0 ? {} : { private: components }) };
 }
 
 /**

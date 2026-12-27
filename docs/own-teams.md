@@ -70,10 +70,42 @@ It checks the files again and makes nothing unless every one is ready. The last 
 Snapshot made: 150 new, 0 changed or back again, 0 taken out.
 Teams in it: 150. For training: 117. Kept back for testing: 30. Too much like a test team to train on: 3.
 Snapshot hash: <64 characters>
+Pool commitment: <64 characters>
 ```
 
 About one team in five is kept back for testing, by chance. No run may train on those, nor on a team with five or more of the same Pokemon.
-Give the snapshot hash to whoever sets up the run. It does not show your teams.
+Give the snapshot hash and the pool commitment to whoever sets up the run. They do not show your teams. The commitment is made with a secret
+number in `private-data/pool-salt`: do not share or delete that file.
+
+## 4. Train with them
+
+You start such a run yourself, in your own terminal. An assistant can write the run config but is refused when it tries to start the run.
+
+The run config needs a `lineage_id` that starts with `private-`, a generated dataset (`team_dataset`) and the two values of step 3:
+
+```json
+"private_pool": {
+  "data_class": "private",
+  "snapshot_hash": "<snapshot hash>",
+  "pool_commitment": "<pool commitment>",
+  "share_permille": 150
+}
+```
+
+`share_permille` is the share of seats that play one of your teams. [Public teams](public-teams.md) can be named beside it. The run directory
+must be inside `private-data/` and open to you only:
+
+```bash
+mkdir -m 700 -p private-data/runs && mkdir -m 700 private-data/runs/my-run
+uv run python -m areneon_ml.loop run --config CONFIG.json --run-dir private-data/runs/my-run --engine-data ENGINE_DATA.json --generations 10
+```
+
+Run the same command again to go on after a stop.
+
+- A team that is nearly a test team is left out, whether that test team is yours or a public one. A public team that you have too counts as yours.
+- Everything the run makes is private: do not publish its checkpoints or games.
+- When it stops with an error, the reason is in `last-error.txt` in the run directory. It can quote a team, so do not paste it anywhere.
+- It plays on Showdown only. The start is refused when the run config also declares the native battle engine.
 
 ## Later changes
 
