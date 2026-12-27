@@ -212,7 +212,7 @@ pub struct Report {
     pub stages: Json,
     /// Each damage-aware seat's report; empty unless a damage-aware seat played.
     pub seats: Vec<Json>,
-    /// The games the host skipped, by plan index; empty for nearly every wave.
+    /// The games the host skipped, in plan order; empty for nearly every wave.
     pub skipped: Vec<Skip>,
     /// What is left of the games skipped for a refused choice; each is in its game's `skipped` line.
     pub refused_games: Vec<RefusedGame>,
@@ -220,7 +220,7 @@ pub struct Report {
     pub forfeits: Vec<Forfeit>,
 }
 
-/// The counters with the games skipped added, one counter for each cause that skipped any ([`SkipCause::counter`]);
+/// The counters with the games skipped added, one counter for each counted cause that skipped any ([`SkipCause::counter`]);
 /// unchanged when none was, so a wave that skipped nothing keeps its bytes.
 ///
 /// # Errors
@@ -232,11 +232,12 @@ pub fn with_skips(stats: Json, skipped: &[Skip]) -> Result<Json, ContractError> 
     let Json::Obj(mut pairs) = stats else {
         return contract("the host's stats are whole numbers under lowercase names, at most 64");
     };
-    for cause in SkipCause::ALL {
-        let count = skipped.iter().filter(|s| s.cause == cause).count();
-        if count > 0 {
-            pairs.push((cause.counter().to_owned(), int(count as u64)?));
-        }
+    let mut counts = BTreeMap::new();
+    for counter in skipped.iter().filter_map(|s| s.cause.counter()) {
+        *counts.entry(counter).or_insert(0) += 1;
+    }
+    for (counter, count) in counts {
+        pairs.push((counter.to_owned(), int(count)?));
     }
     check_counters(&pairs)?;
     Ok(Json::Obj(pairs))
@@ -263,22 +264,19 @@ pub fn end_lines(records: usize, report: Option<&Report>) -> Vec<String> {
     let skipped: &[Skip] = report.map_or(&[], |r| r.skipped.as_slice());
     let refused_games: &[RefusedGame] = report.map_or(&[], |r| r.refused_games.as_slice());
     lines.extend(skipped.iter().map(|skip| {
-        let mut pairs = vec![
+        let plan_index = Json::Int(i64::from(skip.plan_index));
+        let mut said = vec![
             ("cause".to_owned(), Json::str(skip.cause.word())),
-            (
-                "plan_index".to_owned(),
-                Json::Int(i64::from(skip.plan_index)),
-            ),
+            ("plan_index".to_owned(), plan_index),
         ];
-        let mut refused = refused_games.iter();
-        if let Some(game) = refused.find(|game| game.plan_index == skip.plan_index) {
-            pairs.push(("refused".to_owned(), game.to_json()));
+        if let SkipCause::FeatureRows(why) = &skip.cause {
+            said.push(("detail".to_owned(), Json::str(why)));
         }
-        Json::obj([
-            ("kind", Json::str("skipped")),
-            ("skipped", Json::Obj(pairs)),
-        ])
-        .jcs()
+        let mut left = refused_games.iter();
+        if let Some(game) = left.find(|game| game.plan_index == skip.plan_index) {
+            said.push(("refused".to_owned(), game.to_json()));
+        }
+        Json::obj([("kind", Json::str("skipped")), ("skipped", Json::Obj(said))]).jcs()
     }));
     let forfeits: &[Forfeit] = report.map_or(&[], |r| r.forfeits.as_slice());
     lines.extend(forfeits.iter().map(|lost| {
@@ -401,6 +399,7 @@ mod tests {
             forced_lists: Vec::new(),
             winner: None,
             turns: 1,
+            feature_state: None,
         }
     }
 
@@ -493,6 +492,12 @@ mod tests {
             cause: SkipCause::RefusedChoice,
         }
     }
+    fn unfeatured(plan_index: u32) -> Skip {
+        Skip {
+            plan_index,
+            cause: SkipCause::FeatureRows("a rule".to_owned()),
+        }
+    }
 
     #[test]
     fn a_skipped_game_accounts_for_its_place_in_the_plan() {
@@ -506,6 +511,7 @@ mod tests {
             request_seq: 1,
             code: "reader_flagged",
             turns: 1,
+            feature_state: None,
         };
         let one = checked_records(&request, vec![record(0, [0, 1])], &[], &[lost(1)]).unwrap();
         assert_eq!(one.len(), 1);
@@ -545,6 +551,11 @@ mod tests {
             with_skips(stats.clone(), &[refused(0)]).unwrap().jcs(),
             r#"{"games_started":2,"refused_choice_skips":1}"#
         );
+        // a game that is played again elsewhere is not counted
+        assert_eq!(
+            with_skips(stats.clone(), &[unfeatured(0)]).unwrap().jcs(),
+            stats.jcs()
+        );
         assert_eq!(
             with_skips(stats, &[refused(0), full(1), refused(2)])
                 .unwrap()
@@ -562,7 +573,7 @@ mod tests {
             stats: counters,
             stages,
             seats: Vec::new(),
-            skipped: vec![full(1), refused(3)],
+            skipped: vec![full(1), refused(3), unfeatured(4)],
             refused_games: vec![RefusedGame {
                 plan_index: 3,
                 turn: 4,
@@ -576,10 +587,11 @@ mod tests {
                 request_seq: 4,
                 code: "assumed_set",
                 turns: 3,
+                feature_state: None,
             }],
         };
         let lines = events_of(&records, Some(&report));
-        assert_eq!(lines.len(), 5);
+        assert_eq!(lines.len(), 6);
         assert_eq!(lines[0], r#"{"kind":"record","record":{"plan_index":0}}"#);
         assert_eq!(
             lines[1],
@@ -591,12 +603,16 @@ mod tests {
         );
         assert_eq!(
             lines[3],
+            r#"{"kind":"skipped","skipped":{"cause":"feature_rows","detail":"a rule","plan_index":4}}"#
+        );
+        assert_eq!(
+            lines[4],
             r#"{"forfeit":{"cause":"crash","detail":"no candidate features: assumed_set","loser":"p2","plan_index":2,"request_seq":4,"turns":3,"winner":"p1"},"kind":"forfeit"}"#
         );
         assert!(
-            lines[4].starts_with(r#"{"games":4,"kind":"done""#),
+            lines[5].starts_with(r#"{"games":5,"kind":"done""#),
             "{}",
-            lines[4]
+            lines[5]
         );
     }
 

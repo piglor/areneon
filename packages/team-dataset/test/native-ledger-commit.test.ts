@@ -63,6 +63,7 @@ describe("the committed native-probe ledger", () => {
     expect(differing).toHaveLength(0);
     expect(report.revoked).toBe(0);
     expect(revoked).toHaveLength(0);
+    for (const kind of ["kind:damage", "kind:speed_order", "kind:stats"]) expect(entities.find((e) => e.id === kind)?.admitted, kind).toBe(true);
     expect(entities.find((e) => e.id === "move:revivalblessing")?.admitted).not.toBe(false);
   });
 });

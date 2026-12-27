@@ -210,6 +210,7 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
         forced_lists: Vec::new(),
         winner: outcome.winner,
         turns: outcome.turns,
+        feature_state: None,
     }
 }
 

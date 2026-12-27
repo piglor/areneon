@@ -28,6 +28,7 @@ import { playUnitTask, unitTaskOf } from "./native-unit.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
 import { sheetBuild } from "./sheet-pool.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
+import { checkFeaturesServed, probeBackendOf } from "./native-features-config.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
 import { type PlayUnits, playUnits } from "./native-units.ts";
@@ -347,13 +348,14 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
-  if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; played?: string };
   /** The files of the records that are kept of refused games. */
   const refused = new Set<string>();
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
   const task = unitTaskOf(state);
+  // A run's record names the probe its config names, so a host that would not ask that probe plays nothing. A unit's share on Showdown asks the pinned one, as Showdown play always does.
+  if (context.native_wave === undefined && task?.order.play.kind !== "showdown" && probeBackendOf(config) !== undefined) throw new NativeRunError("the run config names a native probe, which only a native wave serves");
+  if (context.native_wave !== undefined && wave_host === undefined && config.model.encoder.options?.candidate_features !== undefined) checkFeaturesServed(engine, config, context.native_wave.workers === undefined ? undefined : commandList("ARENEON_WAVE_SERVICE_COMMAND", "inference service program"));
   const standingEnded = startPhase("play", "standing");
   const root = readRootOnce(task?.standing.ledger ?? state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).

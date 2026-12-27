@@ -67,6 +67,8 @@ for i in range(first, end):
     if i == fake.get("fail_at"):
         sys.exit(1)
     if i == fake.get("dies_at"):
+        while "opens_at" in fake and not (here / "opened").exists():
+            time.sleep(0.01)
         died = here / "died"
         died.write_text(died.read_text() + "x" if died.exists() else "x")
         if len(died.read_text()) <= fake["deaths"]:
@@ -92,6 +94,9 @@ for i in range(first, end):
     if fake.get("says"):
         line["note"] = fake["says"]
     with out.open("a") as handle:
+        if i == fake.get("opens_at"):
+            (here / "opened").touch()
+            time.sleep(60)
         handle.write(json.dumps(line) + "\\n")
 """
 PYTHON = """#!{python}
@@ -151,7 +156,8 @@ class Machine:
         for entry in record["files"]:
             data = (self.out / entry["path"]).read_bytes()
             assert hashlib.sha256(data).hexdigest() == entry["sha256"], entry["path"]
-            assert data.endswith(b"\n") or "shard-" not in entry["path"]
+            # A shard whose process was ended before its first whole line is empty.
+            assert data == b"" or data.endswith(b"\n") or "shard-" not in entry["path"]
         return state["state"], state["cause"], state["battle"]
 
     def indices(self, folder: str) -> list[int]:
@@ -494,6 +500,18 @@ def test_a_battle_that_may_have_ended_in_a_difference_is_not_played_again(
     assert machine() != module.DONE
     assert machine.end()[0] == end
     assert (machine.root / "died").read_text() == "x"
+
+
+def test_a_process_ended_before_its_first_line_leaves_an_empty_shard_and_the_next_start_plays_it(
+    machine: Machine,
+) -> None:
+    machine.fake(opens_at=7, dies_at=35, deaths=1, torn='{"index": 35, "exer')
+    assert machine() == module.UNFINISHED
+    assert machine.end()[0] == "stopped"
+    assert (machine.out / "shards" / "shard-007.jsonl").read_bytes() == b""
+    machine.fake()
+    assert machine() == module.DONE
+    assert machine.indices("shards") == list(range(3, 64, 4))
 
 
 def test_a_line_half_written_is_left_for_later(tmp_path: Path) -> None:
