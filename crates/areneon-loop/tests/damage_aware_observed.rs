@@ -267,8 +267,13 @@ fn play(
 #[test]
 fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
     on_a_worker(|| {
-        // the second is one game whose first terrain another one replaced: both readers keep it
-        let fixtures = [load(), read("replaced-terrain.json")];
+        // the second is one game whose first terrain another one replaced: both readers keep it; the third has a cosmetic form on
+        // both sides, which the engine data has no row for
+        let fixtures = [
+            load(),
+            read("replaced-terrain.json"),
+            read("cosmetic-forms.json"),
+        ];
         let tables = SeatTables::shared(&root()).expect("the seat tables");
         let mut decisions = 0;
         let mut scored = 0;
@@ -298,7 +303,7 @@ fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
             scored += uint(&game["counts"]["scored_decisions"]);
         }
         assert!(
-            decisions == 206 && scored == 164,
+            decisions == 219 && scored == 176,
             "{decisions} decisions, {scored} scored"
         );
     });

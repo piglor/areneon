@@ -165,7 +165,8 @@ find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the h
 
 When the run command fails (a helper that hangs, a dead inference service, a kill), nothing of the generation in flight is
 committed. The watchdog says so in its log with the fault, the generation and the try, and starts the run again after 30
-seconds. It does so in every way of starting it.
+seconds. It does so in every way of starting it. A native host that dies in play is such a failure: the generation is played
+natively again, never on Showdown.
 
 - **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
   supervisor or a reboot. Every new generation gives three

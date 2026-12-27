@@ -81,6 +81,7 @@ a GPU with 24 GB or more.
   small one after one:
 
   ```bash
+  cd ~/areneon
   nohup setsid .venv/bin/python -m scripts.trial start trial-sheet >> .tmp/trial/trial-sheet.log 2>&1 &
   sleep 60; tail -n 5 .tmp/trial/trial-sheet.log
   ```
@@ -90,6 +91,7 @@ a GPU with 24 GB or more.
   timed, so do not touch that one:
 
   ```bash
+  cd ~/areneon
   pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 20
   ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker' | grep -v loop.watchdog
   nvidia-smi --query-gpu=memory.used --format=csv
@@ -99,12 +101,14 @@ a GPU with 24 GB or more.
 - [ ] Look from time to time, until it says `FINISHED` or `STOPPED`:
 
   ```bash
+  cd ~/areneon
   .venv/bin/python -m scripts.run_status
   ```
 
   Then play the other three, **one after the other**: look at each in the same way, and start the next when it has finished:
 
   ```bash
+  cd ~/areneon
   nohup setsid .venv/bin/python -m scripts.trial start trial-control >> .tmp/trial/trial-control.log 2>&1 &
   sleep 60; tail -n 5 .tmp/trial/trial-control.log
   ```
@@ -133,6 +137,7 @@ a GPU with 24 GB or more.
   `scripts/run_budget.py` describes its fields. Do not publish the logs of these runs: hours beside shares allow an estimate of the limits. 12 hours for setup, final matches and the campaign are added, which is a guess, and the hours this machine has run:
 
   ```bash
+  cd ~/areneon
   .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
   ```
 
@@ -149,6 +154,7 @@ a GPU with 24 GB or more.
 - [ ] Only if you were asked for it: measure a small part of what the 12 hours are for. **This block has not been tried yet:**
 
   ```bash
+  cd ~/areneon
   TABLE=$(sed -n 's/.* --engine-data \([^ ]*\) .*/\1/p' .tmp/trial/trial-sheet.log | head -n 1)
   export PATH="$(python3 -c 'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])'):$PATH"
   { time node packages/team-dataset/scripts/evaluation-teams.ts --training .tmp/trial/train-md-v1 --out .tmp/evaluation-teams

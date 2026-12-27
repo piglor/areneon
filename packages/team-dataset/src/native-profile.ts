@@ -86,7 +86,7 @@ export function profileDifferences(profile: NativeProfile, asked: AskedSettings)
 
 const SERVICE_MODULE = "areneon_ml.native_play.service";
 /** What a service command may give beside a profile: files, and the slots the profile itself names. */
-const PROFILED_FLAGS = new Set(["--worker-bin", "--dex", "--open-dex", "--root", "--engine-data", "--damage-aware-config", "--sheet-config", "--rinv-cache", "--slots"]);
+const PROFILED_FLAGS = new Set(["--worker-bin", "--dex", "--open-dex", "--root", "--engine-data", "--damage-aware-config", "--sheet-config", "--features-config", "--rinv-cache", "--slots"]);
 
 /**
  * The flags of a service command; one that holds anything but files beside a profile is refused. Every other flag can change the speed without a word, so only the known ones are let

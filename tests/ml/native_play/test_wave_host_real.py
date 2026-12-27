@@ -185,10 +185,11 @@ if HAVE and not HAVE_SEAT and os.environ.get("ARENEON_REQUIRE_NINJASK") == "1":
     raise RuntimeError("ARENEON_REQUIRE_NINJASK=1: the native probe process and both commits")
 LEDGER = REPO / "config" / "backends" / native_ledger_name(FORMAT, "probe-ledger")
 BACKEND_COMMIT = "b" * 40
+FORM_TABLE = REPO / "fixtures" / "showdown" / FORMAT / "form-table.json"
 
 
 def admission_line(
-    tamper: bool = False, admitted: bool = True, form_table: Path | None = None
+    tamper: bool = False, admitted: bool = True, form_table: Path | None = FORM_TABLE
 ) -> str:
     """A self-consistent test record (the real one is the 200,000-decision admission run)."""
     record: dict[str, Any] = {
@@ -220,7 +221,9 @@ def admission_line(
     return json.dumps({"record": record, "record_hash": digest})
 
 
-def damage_config(tmp_path: Path, admission: str | None, form_table: object = None) -> Path:
+def damage_config(
+    tmp_path: Path, admission: str | None, form_table: object = str(FORM_TABLE)
+) -> Path:
     assert DATA is not None
     path = tmp_path / "damage-aware.json"
     config: dict[str, Any] = {
@@ -313,30 +316,27 @@ def test_a_wave_seating_the_damage_aware_without_an_admitted_record_is_refused(
         assert str(tmp_path) not in err, name
 
 
-FORM_TABLE = REPO / "fixtures" / "showdown" / FORMAT / "form-table.json"
-
-
 @pytest.mark.skipif(not HAVE_SEAT, reason="needs the native probe process and both commits")
-def test_a_configured_form_table_is_read_and_bound_by_the_admission_record(tmp_path: Path) -> None:
-    """With `form_table` the ledger holds the engine's forme table (a declared Mega is named by
-    its Mega forme and answered natively where the ledger admits it); the record must then bind
-    the table's hash, which only a table that was read has."""
-    config = damage_config(tmp_path, admission_line(form_table=FORM_TABLE), str(FORM_TABLE))
+def test_the_form_table_is_required_and_bound_by_the_admission_record(tmp_path: Path) -> None:
+    """The ledger holds the engine's forme table (a declared Mega is named by its Mega forme and
+    answered natively where the ledger admits it), and the record binds the table's hash. A
+    configuration without the table is refused: every Mega query would go to Showdown."""
+    config = damage_config(tmp_path, admission_line())
     code, events, err = play_seat(tmp_path, config, "forms")
     assert code == 0, err
     assert [e["kind"] for e in events] == ["record"] * 4 + ["done"]
     assert len(events[-1]["seat_reports"]) == 4
-    # a record that does not bind the table, or binds one the config omits, is refused
+    # a record that does not bind the table is refused
     (tmp_path / "unbound").mkdir()
-    unbound = damage_config(tmp_path / "unbound", admission_line(), str(FORM_TABLE))
+    unbound = damage_config(tmp_path / "unbound", admission_line(form_table=None))
     code, events, err = play_seat(tmp_path, unbound, "run-unbound")
     assert (code, events) == (1, [])
     assert "admission" in err
     (tmp_path / "absent").mkdir()
-    absent = damage_config(tmp_path / "absent", admission_line(form_table=FORM_TABLE))
+    absent = damage_config(tmp_path / "absent", admission_line(), form_table=None)
     code, events, err = play_seat(tmp_path, absent, "run-absent")
     assert (code, events) == (1, [])
-    assert "admission" in err
+    assert "form_table is required" in err
 
 
 @pytest.mark.skipif(not HAVE_SEAT, reason="needs the native probe process and both commits")
@@ -347,7 +347,7 @@ def test_a_form_table_that_is_not_a_readable_path_is_refused(tmp_path: Path) -> 
         ("missing", str(tmp_path / "no-such-table.json"), "the form table does not read"),
     ):
         (tmp_path / name).mkdir()
-        config = damage_config(tmp_path / name, admission_line(form_table=FORM_TABLE), value)
+        config = damage_config(tmp_path / name, admission_line(), value)
         code, events, err = play_seat(tmp_path, config, f"run-{name}")
         assert (code, events) == (1, []), name
         assert rule in err, (name, err)

@@ -520,14 +520,11 @@ fn a_finished_game_hands_over_the_list_of_each_forced_switch_and_nothing_else_ch
 }
 
 #[test]
-fn refused_choices_over_the_cap_void_the_attempt_and_so_does_one_without_the_opt_in() {
+fn a_host_that_may_skip_names_every_refused_choice_and_one_without_the_opt_in_voids_the_attempt() {
     let plan = plan(9);
     let mut h = refusing_host(&plan, 9, &[0, 1]).skipping();
-    let error = run_with_policy(&mut h, &mut FakePolicy).unwrap_err();
-    assert_eq!(
-        error,
-        HostError::Attempt(AttemptError::SkipCap { skipped: 2, cap: 1 })
-    );
+    let records = run_with_policy(&mut h, &mut FakePolicy).unwrap();
+    assert_eq!((records.len(), h.skipped().len()), (7, 2));
     let mut h = refusing_host(&plan, 9, &[0]);
     let error = run_with_policy(&mut h, &mut FakePolicy).unwrap_err();
     assert!(
@@ -540,10 +537,16 @@ fn refused_choices_over_the_cap_void_the_attempt_and_so_does_one_without_the_opt
 #[test]
 fn each_skip_cause_has_its_own_word_and_counter() {
     assert_eq!(
-        SkipCause::ALL.map(|cause| (cause.word(), cause.counter())),
         [
-            ("reader_capacity", "reader_capacity_skips"),
-            ("refused_choice", "refused_choice_skips"),
+            SkipCause::ReaderCapacity,
+            SkipCause::RefusedChoice,
+            SkipCause::FeatureRows("a rule".to_owned()),
+        ]
+        .map(|cause| (cause.word(), cause.counter())),
+        [
+            ("reader_capacity", Some("reader_capacity_skips")),
+            ("refused_choice", Some("refused_choice_skips")),
+            ("feature_rows", None),
         ]
     );
 }

@@ -1025,8 +1025,8 @@ class Loop:
         change.write(work)
 
     def _say_on_showdown(self, summary: dict[str, Any]) -> None:
-        """A generation that moved the run to Showdown says so, with the native host's own words
-        when it was the host that failed, and the decision when an audited one differed."""
+        """A generation that moved the run to Showdown says so, and the decision when an audited
+        one differed."""
         moved = any(
             event["kind"] == "mode" and event["backend_mode"] == "showdown"
             for event in summary["events"]
@@ -1034,7 +1034,7 @@ class Loop:
         found = on_showdown(read_run_log(self.run_dir)) if moved else None
         if found is None:
             return
-        words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
+        words = ""
         for seen in summary.get("audit_failures", []):
             what = COMPARISONS.get(seen["comparison"], f"comparison {seen['comparison']}")
             requests = ", ".join(str(seq) for seq in seen["request_seqs"][:10])

@@ -1634,6 +1634,13 @@ For a run whose encoder reads the opponent sheet, the run writes `native/sheet-c
 command (`--sheet-config`). A run with `sheet_regimes` also needs the open format's export: the run takes `<open format>.json`
 from the directory of `--dex` (`--open-dex` names another), and refuses to start without it.
 
+For a run whose encoder reads damage rows (`candidate_features`), the run writes `<run-dir>.play/features-config.json` and adds it
+to the command (`--features-config`). It takes the format's exports from the directory of `--dex`, which must be the `format`
+directory `make ninjask` wrote. The file holds this machine's paths, so it lies beside the run directory and is not archived. The
+run's config must name a committed probe ledger (a `probe-native` entry in `generation.backends`), or the run is refused.
+To choose the number of Showdown probe processes of each game worker, write the file yourself
+(`native-features-config.ts --pinned-processes N`) and name it in the command.
+
 Before anything plays, the run checks what the command names: the game worker must be the build of the run's engine commit
 (`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
 must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
@@ -1878,7 +1885,7 @@ The native backend plays training generations only (ADR-031); evaluation, progre
   "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
 ```
 
-A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. Native play does not serve it yet, so a run that names one is refused at the start.
+A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. The ledger must be a committed file under `config/backends` and of the same engine commit as the run's battle ledger, or the run is refused at the start.
 
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
@@ -2151,6 +2158,7 @@ export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/package
 ```
 
    A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
+   A run whose encoder reads `candidate_features` needs two things. Its config names the probe's ledger: a `probe-native` entry after the battle entry in `generation.backends`, with the admission hash of a ledger committed under `config/backends`. And its service command needs `"--features-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-features-config.ts --config <config> --ninjask-data <repo>/.tmp/ninjask/data --out <file>`. The run is refused before its first game when the file is missing or was written for another config or checkout. `--pinned-processes N` (default 1) sets how many Showdown probe processes each worker may start; it changes the speed, never a row. A game whose rows a worker cannot build is played on Showdown instead: the attempt starts again without it, and the generation's native summary lists it under `unfeatured`, with the number of games by cause. These games, the games sent to Showdown for a wrong list and the skipped games together may be at most one in a hundred of the plan; more is treated as a defect and fails the attempt.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 
@@ -2171,15 +2179,15 @@ The host-core time counts the service process (role `wave_service`), every worke
 
 The damage-aware baseline plays natively: the wave path routes `damage-aware@v3` games to the native host (`native_actors` of `playNativeGeneration`, set by `native-run.ts`; every other path keeps the router's default actors), `native-wave-request.ts` maps `damage-aware@v3` to seat code 3 (MC-DA, #665), and the wave host takes the seat's configuration, which names the admission record, with `--damage-aware-config` (it refuses a plan that seats the damage-aware without one). The host command above carries it; write the file once, after step 1.3 (the pins and the paths are written out, the file is local):
 
-The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687, lands with PR #717; without the key every Mega query goes to the pinned probe). The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
+The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687); a configuration without the key is refused, because every Mega query would go to the pinned probe. The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
 
 ```bash
 SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
 jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
   --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-aec85fc1.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
   '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
-    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmc.json"),
-    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),
+    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmd.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmd.json"),
+    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmd/form-table.json"),
     pinned:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/probe-service.ts")]},
     legality:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/legality-service.ts")]}}' > .tmp/mc/damage-aware.json
 ```

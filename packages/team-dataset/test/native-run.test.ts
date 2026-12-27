@@ -62,7 +62,7 @@ describe("the native generation runner", () => {
     const battle = { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: "a".repeat(64), routing_format: 2, tier: "full" };
     const probe = { kind: "probe-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: "b".repeat(64) };
     const named = { ...(without as object), generation: { ...(without as { generation: object }).generation, backends: [battle, probe] } };
-    await expect(nativeGenerationRunner(context(named as never, "x"))).rejects.toThrow("names a native probe, which native play does not serve yet");
+    await expect(nativeGenerationRunner(context(named as never, "x"))).rejects.toThrow("names a native probe, which only a native wave serves");
     vi.stubEnv("ARENEON_NINJASK_PYTHON", "");
     await expect(nativeGenerationRunner(context(withBackend, "x"))).rejects.toThrow("ARENEON_NINJASK_PYTHON");
   });
@@ -383,6 +383,18 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost() })(both)).rejects.toThrow(/native probe router/);
   });
 
+  it("plays a run that names a native probe or reads damage rows only where a service of Rust workers was given its features file", async () => {
+    stub();
+    const probe = { kind: "probe-native", backend_format: 1, backend_commit: "0".repeat(40), admission_hash: "0".repeat(64) };
+    const encoder = { ...withBackend.model.encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: "0".repeat(64) } } };
+    const rows = { ...withBackend, generation: { ...withBackend.generation, backends: [...(withBackend.generation.backends ?? []), probe] }, model: { ...withBackend.model, encoder } } as never;
+    const play = (native_wave?: { workers?: number }) => nativeRunnerWith({ audit: auditPort() })({ ...wave(rows, "x", native_wave), ...(native_wave === undefined ? { native_wave: undefined } : {}) } as never);
+    await expect(play()).rejects.toThrow("which only a native wave serves");
+    await expect(play({})).rejects.toThrow("only a native wave of Rust workers");
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify(["serve"]));
+    await expect(play({ workers: 2 })).rejects.toThrow("its service command needs --features-config");
+  });
+
   it("plays one share instead of the generation when the state asks for it, on Showdown without a wave host and natively only with one", async () => {
     stub();
     const environment = JSON.parse(readFileSync(root("fixtures/native-loop/inference-env-in-process.json"), "utf8")) as object;
@@ -392,12 +404,13 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     writeFileSync(python, `#!/bin/sh\ncat <<'END'\n${JSON.stringify(environment)}\nEND\n`, { mode: 0o755 });
     const base = wave(withBackend, home);
     const standing = resumeStanding(base.state as never);
-    const { play, ...own } = await ownNativeOrder({
-      options: { engine, config: withBackend, generation: 1, policy_id: base.policy_id, client, pool: base.pool }, standing, backend: { backend_commit: battleBackendOf(withBackend)?.backend_commit } as never, forms: { forms: [] } as never,
+    const orderOf = (config: typeof withBackend) => ownNativeOrder({
+      options: { engine, config, generation: 1, policy_id: base.policy_id, client, pool: base.pool }, standing, backend: { backend_commit: battleBackendOf(withBackend)?.backend_commit } as never, forms: { forms: [] } as never,
       attempt: 1, pair: { of_generation: 0, preview: PAIR.preview, battle: PAIR.battle }, code_commit: execFileSync("git", ["-C", root("."), "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
       route: () => new Set(), entities: () => [],
     });
-    const ask = async (name: string, kind: "native" | "showdown", context: object = base): Promise<{ order: ShareOrder; found: ReturnType<ReturnType<typeof localExchange>["finished"]>; ran: unknown }> => {
+    const mine = await orderOf(withBackend);
+    const ask = async (name: string, kind: "native" | "showdown", context: object = base, { play, ...own } = mine): Promise<{ order: ShareOrder; found: ReturnType<ReturnType<typeof localExchange>["finished"]>; ran: unknown }> => {
       const { native_games: _none, ...native } = play;
       const order = { schema_version: 1, data_class: "synthetic", ...own, shares: 2, play: kind === "showdown" ? { kind } : { ...native, audit: { kind: "full" }, shadow_games: [] } } as ShareOrder;
       const exchange = join(home, name);
@@ -410,6 +423,11 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(showdown.ran).toEqual({ training_set_hash: "", examples: 0, summary: {} });
     expect([...showdown.found.keys()]).toEqual([1]);
     expect(showdown.found.get(1)?.manifest).toMatchObject({ play: { kind: "showdown" }, games: { played: [1, 3, 5] } });
+    // A config that names a native probe changes nothing here: the share on Showdown asks the pinned one.
+    const probe = { kind: "probe-native", backend_format: 1, backend_commit: "0".repeat(40), admission_hash: "0".repeat(64) };
+    const named = { ...withBackend, generation: { ...withBackend.generation, backends: [...(withBackend.generation.backends ?? []), probe] } } as unknown as typeof withBackend;
+    const beside = await ask("beside-a-probe", "showdown", { native_wave: undefined, config: named }, await orderOf(named));
+    expect(beside.found.get(1)?.manifest).toMatchObject({ play: { kind: "showdown" }, games: { played: [1, 3, 5] } });
     // No game of the share is played natively, so the host wrote nothing down: it is asked.
     const native = await ask("native", "native");
     expect(native.found.get(1)?.manifest).toMatchObject({ play: { kind: "native", audit: { checked: 0 } }, environment: { r_inv: { queries: expect.any(Number) } } });

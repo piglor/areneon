@@ -101,6 +101,7 @@ from areneon_ml.loop.native_service import (
     SERVICE_COMMAND,
     WAVE_HOST_COMMAND,
     ServiceCommandError,
+    features_file,
     profiled_flags,
     service_command,
     sheet_flags,
@@ -112,9 +113,10 @@ from areneon_ml.loop.own_model_check import (
     drop_check,
     record_check,
 )
-from areneon_ml.loop.play import SHEET_CONFIG, NodePlayer, PlayError
+from areneon_ml.loop.play import FEATURES_CONFIG, SHEET_CONFIG, NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
+from areneon_ml.loop.state_rows import older_set_words
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 from areneon_ml.loop.teacher import import_teacher
 from areneon_ml.loop.warm_start import WarmStartError, import_clone
@@ -1311,7 +1313,9 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
         slots = None if profile is None else profile.service_slots
         command = service_command(os.environ, slots)
         ProgramFiles(worker_program(command), REPO).read()
-        sheet_flags(raw, command, Path(SHEET_CONFIG))  # refuses what the play would only find out
+        # Both refuse what the play would only find out.
+        sheet_flags(raw, command, Path(SHEET_CONFIG))
+        features_file(raw, command, Path(FEATURES_CONFIG))
         # A run without a native backend is refused for that, in its own words.
         for backend in raw["generation"].get("backends", []):
             if backend["kind"] != "battle-native":
@@ -1506,6 +1510,9 @@ def _refuse_config(config: RunConfig) -> None:
         raise RunConfigError(
             "seeds.run_key is still the CHANGE-ME placeholder: give the run its own name"
         )
+    older = older_set_words(config.raw)
+    if older is not None:
+        sys.stderr.write(f"areneon loop: WARNING: {older}\n")
 
 
 def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:

@@ -76,17 +76,28 @@ export class RefusedGameError extends Error {
   override name = "RefusedGameError";
 }
 
-/** An attempt with games whose lists were wrong: they are Showdown's to play. Every one has its record. */
+/** An attempt with games that are Showdown's to play: their lists were wrong, and each has its record, or the host could not build their feature rows. */
 export class RerouteError extends Error {
   override name = "RerouteError";
   readonly games: ReadonlySet<number>;
   /** How many games the same attempt skipped. */
   readonly skipped: number;
-  constructor(games: ReadonlySet<number>, skipped: number) {
-    super(`the native engine offered a wrong list in ${games.size} games: Showdown plays them`);
+  /** Those of `games` without feature rows, each with the rule that failed. */
+  readonly unfeatured: ReadonlyMap<number, string>;
+  constructor(games: ReadonlySet<number>, skipped: number, unfeatured: ReadonlyMap<number, string> = new Map()) {
+    const [why] = unfeatured.values();
+    super(`the native engine offered a wrong list, or its host could not build the feature rows, in ${games.size} games: Showdown plays them${why === undefined ? "" : ` (${why})`}`);
+    this.unfeatured = unfeatured;
     this.games = games;
     this.skipped = skipped;
   }
+}
+
+/** The games of an attempt that the cap on skipped games counts, by what happened to them: the end of the error that stops the generation. */
+export function countedGames(rerouted: number, unfeatured: ReadonlyMap<number, string>, skipped: number): string {
+  const rules = [...new Set(unfeatured.values())];
+  const without = unfeatured.size === 0 ? "" : ` (${rules.slice(0, 3).join("; ")}${rules.length > 3 ? "; ..." : ""})`;
+  return `${unfeatured.size} without feature rows${without}, ${rerouted - unfeatured.size} with a wrong list, ${skipped} skipped`;
 }
 
 /** A list that differs from the pinned enumerator's in a way no rule explains: native play ends, as for a tensor that differs. */
