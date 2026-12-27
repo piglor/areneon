@@ -1,4 +1,4 @@
-// The snapshot of public tournament teams a run may train on beside its generated ones, and its reader.
+// The snapshot of public tournament teams, and its reader. No run reads one yet.
 //
 // These are whole teams other players published: neither synthetic nor the owner's. They are handled as `private` everywhere (every file says so,
 // so the data-class guard refuses to commit one), and a game with one of them is private for both players. Where each came from is recorded: the

@@ -1,7 +1,6 @@
 # Public tournament teams
 
-A run can train on whole teams that players published, beside the generated ones. This page says how a snapshot of such teams is made and
-checked. The training loop does not read a snapshot yet.
+How a snapshot of whole teams that players published is made and checked. No run reads such a snapshot yet.
 
 **A source needs the project owner's decision first.** Until it is recorded, do not download, store or read teams of that source.
 

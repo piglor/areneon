@@ -1,6 +1,6 @@
 # Your own teams
 
-How to hand in your own teams, so that a run can train on them and be tested on them. You do this yourself, in your own terminal. The command
+How to check your own teams and make a fixed copy of them. No run trains on that copy yet. You do this yourself, in your own terminal. The command
 refuses to run for an AI agent.
 
 It uses no network and no password. It prints only counts, file numbers, Pokemon numbers, line numbers and a fixed sentence for each
@@ -81,6 +81,8 @@ Add, change or remove files and run step 3 again. The new snapshot goes on from 
 
 - A changed team counts as a new team. The old one stays in the snapshot.
 - A team whose file is gone stays too. To take such teams out, add `--retire-missing`.
+
+The snapshot is on this computer only. Keep a backup of `private-data/` in a place of your own.
 
 Do not delete the latest snapshot in `private-data/snapshots/`. Without it, the next one draws the test teams anew, and a team a network has
 trained on could become a test team.
