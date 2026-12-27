@@ -302,6 +302,7 @@ def test_the_play_writes_the_damage_rows_file_beside_the_run_directory(
         *("--features-config", str(out)),
     ]
     assert json.loads(out.read_text()) == [
+        *NODE_FLAGS,
         "/repo/packages/team-dataset/scripts/native-features-config.ts",
         *("--config", RUN["config"]),
         *("--ninjask-data", "/data"),
