@@ -90,8 +90,16 @@ describe("the server's input log file", () => {
   it("reads a tie as an empty winner, and waits for a file that is written late", async () => {
     const dir = tempDir("late");
     const room = `battle-${FIXTURE_FORMAT}-3`;
-    setTimeout(() => logFile(dir, room, { inputLog: [">start {}"], turns: 9 }), 120);
-    expect(await readServerInputLog(dir, FIXTURE_FORMAT, room)).toEqual({ lines: [">start {}"], winner: "", turns: 9 });
+    vi.useFakeTimers();
+    try {
+      const read = readServerInputLog(dir, FIXTURE_FORMAT, room);
+      await vi.advanceTimersByTimeAsync(1_000); // many looks that find nothing
+      logFile(dir, room, { inputLog: [">start {}"], turns: 9 });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await read).toEqual({ lines: [">start {}"], winner: "", turns: 9 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("waits for a log the server is still writing, and reads it once it is whole", async () => {

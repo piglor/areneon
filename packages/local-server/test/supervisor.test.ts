@@ -6,6 +6,11 @@ import { acquireCopyLock, type HeldLock } from "../src/copy-lock.ts";
 import { supervise, type SupervisorConfig, type SupervisorIO } from "../src/index.ts";
 import { tempDir } from "./helpers.ts";
 
+/** Bounds a wait for the server process to start and print: a hang fails, a slow machine does not. */
+const START_LIMIT_MS = 10_000;
+/** Room for two such waits and the stop. */
+const TEST_TIMEOUT_MS = 30_000;
+
 const leftovers: number[] = [];
 afterEach(() => {
   for (const pid of leftovers.splice(0)) {
@@ -82,7 +87,7 @@ function harness(kill?: SupervisorIO["kill"]): Harness {
     log: () => logText,
     signal: (name) => onSignal(name),
     async spawned() {
-      await expect.poll(() => parsed().length, { timeout: 5_000 }).toBeGreaterThan(0);
+      await expect.poll(() => parsed().length, { timeout: START_LIMIT_MS }).toBeGreaterThan(0);
       const pid = parsed()[0]?.["pid"] as number;
       leftovers.push(pid);
       return pid;
@@ -92,7 +97,7 @@ function harness(kill?: SupervisorIO["kill"]): Harness {
 
 const IDLE = "console.log('up'); setInterval(() => {}, 1000);\n";
 
-describe("supervise", () => {
+describe("supervise", { timeout: TEST_TIMEOUT_MS }, () => {
   it.each([
     ["a stop line", "stop", (h: Harness) => h.input.write("noise\nst") && h.input.write("op\n")],
     ["stdin EOF", "eof", (h: Harness) => h.input.end()],
@@ -106,7 +111,7 @@ describe("supervise", () => {
     writeFileSync(config.manifestPath, JSON.stringify({ pid, port: 1 }));
     expect(groupAlive(pid)).toBe(true);
     // The server's output is forwarded to the log.
-    await expect.poll(h.log).toContain("up");
+    await expect.poll(h.log, { timeout: START_LIMIT_MS }).toContain("up");
     trigger(h);
     expect(await result).toBe(0);
     expect(groupAlive(pid)).toBe(false);
@@ -152,7 +157,7 @@ describe("supervise", () => {
     const h = harness();
     const result = supervise(config, h.io);
     const pid = await h.spawned();
-    await expect.poll(h.log).toContain("up");
+    await expect.poll(h.log, { timeout: START_LIMIT_MS }).toContain("up");
     h.input.end();
     expect(await result).toBe(0);
     expect(groupAlive(pid)).toBe(false);
