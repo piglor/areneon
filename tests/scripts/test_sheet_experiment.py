@@ -141,6 +141,24 @@ def test_every_run_starts_from_nothing_on_synthetic_teams_with_the_fixed_inputs(
     ]
 
 
+def test_the_later_rounds_of_the_trial_count_for_the_hours_and_not_for_the_speed_stop(
+    root: Path,
+) -> None:
+    _, before = written(root, games=2304)
+    (root / se.FILES).rename(root / "before")
+    runs = {key: dict(run) for key, run in TIMED["runs"].items()}
+    runs[trial.SHEET]["later_seconds"], runs[trial.CONTROL]["later_seconds"] = 680, 420
+    (root / "result.json").write_text(json.dumps(TIMED | {"runs": runs}))
+    _, after = written(root, games=2304)
+    key = "sheet-experiment-sheet-a"
+    assert after["limits"] == before["limits"]
+    assert after["limits"][key]["calibration_seconds"] == 780
+    assert after["max_hours"] == before["max_hours"]
+    # Of each of the two seeds 35 rounds, 200 s shorter in the two runs together.
+    saved = before["budget"]["expected_hours"] - after["budget"]["expected_hours"]
+    assert saved == pytest.approx(2 * 35 * 200 / 3600, abs=0.11)
+
+
 def test_one_seed_gives_the_two_runs_of_that_seed(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

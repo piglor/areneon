@@ -318,6 +318,48 @@ def test_a_size_has_the_time_that_was_measured_or_lies_on_the_line_between(
     assert tr.generation_seconds(runs, tr.SHEET, games) == seconds
 
 
+def later(root: Path, key: str, seconds: Sequence[int], mode: str = "sampled") -> None:
+    """The rounds after those with the full audit, of a run that has been `timed`."""
+    run = root / ".tmp/runs" / key
+    config = read_run_config(json.loads((run / "run-config.json").read_text()))
+    audit = {"mode": mode, "checked": 9, "mismatched": 0, "ms": 5}
+    for number, each in zip(tr.LATER, seconds, strict=False):
+        peaks = metrics.Peaks(None, tensor_audit=audit)
+        phases = {"play": each * 600, "train": each * 400}
+        counts = metrics.Counts(games=2000)
+        metrics.write_metrics(run, metrics.build_metrics(config, number, phases, counts, peaks))
+
+
+def test_the_hours_count_the_slower_later_round_and_the_speed_stop_the_second_round(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    assert tr.LATER == (6, 7)
+    later(root, tr.SHEET, (820, 850))
+    later(root, tr.CONTROL, (700, 690))
+    sizes = ("2304x40", "2304x5", "2304x3", "768x40")
+    _, found = answer(root, capsys, *(word for size in sizes for word in ("--size", size)))
+    runs = found["runs"]
+    assert [runs[key]["later_seconds"] for key in tr.RUNS] == [850, 700, None, None]
+    assert [runs[key]["seconds"] for key in tr.RUNS] == [1000, 800, 400, 333]
+    # For each of two seeds five rounds of 1,800 s and 35 of 1,550 s, then the 10 hours on top.
+    # The small runs have no later rounds, so that size keeps the time of the second one.
+    assert [one["hours"] for one in found["sizes"]] == [45.1, 15.0, 13.0, 26.3]
+
+
+@pytest.mark.parametrize(("seconds", "mode"), [((), ""), ((820,), "sampled"), ((820, 850), "full")])
+def test_without_two_later_rounds_the_hours_are_those_of_the_second_round(
+    root: Path, capsys: pytest.CaptureFixture[str], seconds: tuple[int, ...], mode: str
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    later(root, tr.SHEET, seconds, mode)
+    _, found = answer(root, capsys)
+    assert found["runs"][tr.SHEET]["later_seconds"] is None
+    assert [one["hours"] for one in found["sizes"]] == [50.0]
+
+
 def test_no_trial_is_judged_without_the_limits(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
