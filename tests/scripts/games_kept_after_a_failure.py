@@ -6,11 +6,13 @@ RUNTIME is the folder where `notebooks/preview-practice.ipynb` ran in smoke mode
 older checkout and its tiny random network are used again, with the driver of THIS clone in place of
 the pinned one, so a change that the older checkout cannot run fails here. A first machine plays
 until one of its game processes is killed. A second one, which has only the results folder, goes on
-and must play the rest and nothing twice.
+and must play the rest and nothing twice. Last, the same games are played with a schedule that drops
+half of the choices after the first round.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -93,6 +95,15 @@ def main(runtime: Path) -> None:
     print(
         f"{len(kept) - 1} finished units were kept after the failure; {len(lines) - 1} in the end"
     )
+
+    design = pp.read_json(stage.design)
+    design["games"]["schedule"] = [{"rounds": 1, "choices": 8}, {"rounds": 1, "choices": 4}]
+    dropping = replace(
+        stage, design=folder / "schedule.json", out=folder / "three/lines.jsonl", machine="three"
+    )
+    pp.write_whole(dropping.design, json.dumps(design))
+    pp.play(dropping, 30, lambda: None, steps)
+    pp.check_smoke(pa.analyse(design, pa.whole_lines(dropping.out)))
 
 
 if __name__ == "__main__":
