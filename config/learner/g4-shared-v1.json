@@ -1,0 +1,15 @@
+{
+  "format": "learner-profile/1",
+  "name": "g4-shared-v1",
+  "status": "provisional",
+  "basis": "Not chosen by a measurement. The parts of colab-l4-shared-v1, for another size would round the weights differently. More memory for the training data on the card: on 2026-12-27 a generation of 2,304 games did not fit 4,096 MB, needs about 20 GB (calculated), and the card held at most 13.6 of 97.9 GB. Eight workers for early loading: four took 139 s of processor time, and a faster play leaves them less time.",
+  "machine": {
+    "logical_cpus": 48,
+    "gpu_name": "RTX PRO 6000",
+    "gpu_memory_mib": 97887
+  },
+  "micro_batch": 256,
+  "resident_mb": 32768,
+  "shared_parts": true,
+  "early_load_workers": 8
+}

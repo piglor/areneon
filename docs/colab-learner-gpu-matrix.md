@@ -47,7 +47,7 @@ effect of a faster setting is measured, not assumed.
 
 `PROFILE = "graphs"` (7 cases) measures the learner's CUDA graph replay (`Learner(..., cuda_graphs=True)`, off by
 default) on the network the production M-D plan trains, whatever `MODEL` says: model `production-md`, the training
-sizes with the encoder options of `config/training/colab-speed-test-inputs.json`, the file the speed test trains with.
+sizes with the encoder options of `config/training/colab-speed-test-inputs.json`; the speed test trains with the same options.
 What the network reads is listed there and nowhere else. Its sheet blocks are synthetic: for each example the opponents the channel previewed get a
 predicted sheet under a belief source, with ids of the engine data and parts per million derived from the Episode
 and request (`scripts/learner_benchmark.py`, `with_sheets`). The setting is the production one: micro-batch 256,

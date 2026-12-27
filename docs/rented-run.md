@@ -63,7 +63,7 @@ a GPU with 24 GB or more.
   { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
   ```
 
-  The runs start with the settings of `config/experiments/start-settings-l4-v1.json`, which is for one L4. For another card add
+  The runs start with the settings of `config/experiments/start-settings-l4-v3.json`, which is for one L4. For another card add
   `--start-settings FILE`. The trial's result names them, and the experiment is then declared with the same ones.
 
 - [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
@@ -144,7 +144,9 @@ a GPU with 24 GB or more.
   `verdict` is `go` when the cost is no more than the sum above which the owner is asked again, and the hours no more than the
   experiment may take; the exit code is then 0. `hours` and `cost` count every run of every seed. The result names neither limit. For another number of
   seeds add `--seeds 1`. `"estimated": true` marks a size with another number of games than the trial played: its
-  time is calculated from the two it played. `machine` says how long this machine has run. If the experiment will use a
+  time is calculated from the two it played. The time of a generation is that of the second. The first five compare every decision with the
+  check's own and are slower: a trial run played to generation 7 also gives `later_seconds`, and the generations after the fifth then count
+  with that. `machine` says how long this machine has run. If the experiment will use a
   machine with another price, give that one with `--price` and this one's with `--trial-price`. The
   price is 1.03 USD an hour, one L4 on demand; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12-spot` (the names are in
   `config/run-host/prices.json`, each with the day it was read). For another size add it, as in `--size 1536x40`.

@@ -1,0 +1,13 @@
+{
+  "format": "start-settings/1",
+  "basis": "For one L4 with 12 CPUs. The settings of start-settings-l4-v1 and two more: the stream is read while the checks after the games run, and the next pair is checked while the generation is sealed. Measured on 2026-12-27 in whole rounds of 2,304 games with a sampled audit, with networks that had learned nothing: 323.8 s with both and with eight writers, against 361.1 and 361.0 s with the first file's settings. The rounds left the same games and the same weights. Not measured: the two with six writers, as here; the phases of that session give them about 30 of the 37 s. At least 30 GB of main memory stayed available, and the card held up to 12.5 of 23.0 GB, read once a second. Not measured either: damage rows, which need more. Neither of the two changes a game or a weight. Other settings go into a new file.",
+  "start_settings": {
+    "--native-play": "colab-l4-6-writers-v3",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "3",
+    "--parallel-checks": true,
+    "--load-beside-checks": true,
+    "--early-start-check": true
+  }
+}
