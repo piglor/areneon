@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalTeamHash, type Engine, importPaste, jcs, type PokemonSet, recordHash, resolveFormat, teamHash, validateTeam } from "@areneon/showdown-bridge";
+import { nearCopyGroups } from "./near-copies.ts";
 
 export const PUBLIC_TEAMS_FORMAT = "public-teams/1";
 export const PUBLIC_TEAMS_MANIFEST = "manifest.json";
@@ -177,19 +178,8 @@ const mostHeldOut = (teams: number, rule: SplitRule): number => Math.floor((team
  * held out if the share is not passed by it. So a group larger than the share always trains, and the held-out part is never larger than asked for.
  */
 export function splitTeams(teams: readonly (readonly PokemonSet[])[], rule: SplitRule): Split {
-  const species = teams.map((team) => new Set(team.map((set) => set.species)));
-  const parent = teams.map((_, i) => i);
-  const root = (i: number): number => {
-    let at = i;
-    while (parent[at] !== at) at = parent[at] as number;
-    return at;
-  };
-  species.forEach((mine, i) => {
-    for (let j = 0; j < i; j++) if ([...(species[j] as Set<string>)].filter((one) => mine.has(one)).length >= rule.shared_species) parent[root(i)] = root(j);
-  });
-  const members = new Map<number, number[]>();
-  teams.forEach((_, i) => members.set(root(i), [...(members.get(root(i)) ?? []), i]));
-  const order = [...members.values()]
+  const groups = nearCopyGroups(teams.map((team) => new Set(team.map((set) => set.species))), rule.shared_species);
+  const order = groups
     .map((group) => ({ group, key: recordHash(["public-team-split/1", rule.seed, group.map((i) => plainKey(teams[i] as PokemonSet[])).sort(codeUnits)[0]]) }))
     .sort((a, b) => codeUnits(a.key, b.key));
   const most = mostHeldOut(teams.length, rule);

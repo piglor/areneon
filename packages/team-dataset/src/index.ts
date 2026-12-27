@@ -113,5 +113,6 @@ export {
 } from "./run-inputs.ts";
 export { runInputsCli, type RunInputsDeps } from "./run-inputs-cli.ts";
 export * from "./publish/index.ts";
-export { type PublicPool, publicPool, PUBLIC_TEAMS_FORMAT, type PublicTeams, PublicTeamRefusal, type PublicTeamsReport, readPublicTeams, reportOf } from "./public-teams.ts";
+export { pointsOf, type PublicPool, publicPool, PUBLIC_TEAMS_FORMAT, type PublicTeams, PublicTeamRefusal, type PublicTeamsReport, readPublicTeams, reportOf } from "./public-teams.ts";
+export { type LineUp, lineUp, nearCopy, nearCopyGroups } from "./near-copies.ts";
 export { buildPublicTeams, readIntake, writePublicTeams } from "./public-teams-build.ts";
