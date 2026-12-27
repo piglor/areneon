@@ -61,8 +61,8 @@ def test_the_earlier_settings_on_record_are_kept_for_the_runs_that_used_them() -
         read_native(ROOT / f"config/native-play/{found[ss.PLAY]}.json") for found in (second, now)
     )
     # Only the engine's threads: each worker has two, where it had one.
-    named = {"name": before.name, "sha256": before.sha256, "native_threads": before.native_threads}
-    assert replace(after, **named) == before
+    old: dict[str, Any] = {"name": before.name, "sha256": before.sha256}
+    assert replace(after, native_threads=before.native_threads, **old) == before
     assert [p.native_threads // p.native_workers for p in (before, after)] == [0, 2]
 
 
