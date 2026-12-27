@@ -30,17 +30,18 @@ const plansOf = (name: string, tries: number): (FallenPlan | undefined)[] => {
 };
 
 describe("the battles for a user that falls in its own move", () => {
-  it.each(["magician:own > rockyhelmet", "magician:own > flareblitz", "shellbell:own > roughskin", "shellbell:own > destinybond", "lifeorb:own > aftermath", "lifeorb:own > innardsout", "lifeorb:own > spikyshield", "lifeorb:own > doubleedge"])("bring %s about in most battles", { timeout: 300_000 }, async (name) => {
+  it.each(["magician:own > rockyhelmet", "magician:own > flareblitz", "shellbell:own > roughskin", "shellbell:own > destinybond", "lifeorb:own > aftermath", "lifeorb:own > innardsout", "lifeorb:own > spikyshield", "lifeorb:own > doubleedge"])("bring %s about often", { timeout: 300_000 }, async (name) => {
     const at = pool.possible.findIndex((p) => combinationName(p.combination) === `fallen user > ${name}`);
+    // Life Orb with Spiky Shield comes about in three of four battles (539 of 720). Of 24 battles fewer than 10 would be very unlikely.
     let reached = 0;
-    for (let k = 0; k < 8; k++) {
+    for (let k = 0; k < 24; k++) {
       const { spec, combination } = targetedSpec(engine, "fallen", pool, at + k * pool.possible.length, 20);
       const trace = await traceOf(engine, spec);
       if (readEqualPair(engine, trace, combination.equal as EqualPair)) reached += 1;
       // The same fall is not counted for another cause.
       expect(readEqualPair(engine, trace, { ...(combination.equal as EqualPair), fallen: "own", from_b: { move: "explosion" } })).toBe(false);
     }
-    expect(reached).toBeGreaterThanOrEqual(4);
+    expect(reached).toBeGreaterThanOrEqual(10);
   });
 
   it("say so when no species has both", () => {
