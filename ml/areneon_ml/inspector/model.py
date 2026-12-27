@@ -35,6 +35,7 @@ from areneon_ml.inspector.readers import (
     read_plan,
     read_team_set,
     refuse_population,
+    skip_counts,
 )
 from areneon_ml.learner.config import RunConfig, RunConfigError, read_run_config
 from areneon_ml.loop import layout
@@ -132,15 +133,17 @@ def read_run_dir_config(run_dir: Path, *, allow_population: bool = False) -> Run
 
 
 def refuse_non_public(config: RunConfig) -> None:
-    """Refuse a run whose lineage is named private (ADR-017 section 4a).
+    """Refuse a run whose lineage is named private (ADR-017 section 4a), or that trains on teams
+    that are not generated.
 
-    This matches the lineage name only, so it is a guard against an obvious mistake and not the
+    This reads the config only, so it is a guard against an obvious mistake and not the
     defence. The defence is the data: ``read_episode_facts`` refuses any Episode that is not
     labelled synthetic and ``cc0-synthetic`` (and its opponent team synthetic), and the pool comes
     from the loop's own function over a verified synthetic dataset or the committed fixture teams.
     """
     lineage = config.lineage_id.lower()
-    if lineage.startswith("private") or "private" in lineage.split("-"):
+    named = lineage.startswith("private") or "private" in lineage.split("-")
+    if named or config.data_class != "synthetic":
         raise InspectError(
             "the run's lineage is not a public one: only synthetic public runs are inspected"
         )
@@ -352,9 +355,10 @@ def _check_counts(
 ) -> None:
     """generation.json, league-run.json and the plan's rows must tell one story."""
     played = sum(1 for g in games if g.row.outcome == "played")
-    skipped = sum(1 for g in games if g.row.outcome == "skipped")
-    forfeits = len(games) - played - skipped
-    if (gen_file.forfeits, record.played, record.forfeits, record.reader_capacity_skips) != (
+    skipped = skip_counts(g.row for g in games)
+    forfeits = len(games) - played - sum(skipped)
+    counted = (record.reader_capacity_skips, record.refused_choice_skips)
+    if (gen_file.forfeits, record.played, record.forfeits, counted) != (
         forfeits,
         played,
         forfeits,

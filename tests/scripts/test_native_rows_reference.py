@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from scripts import native_encoder_features as features
 from scripts import native_encoder_gate as gate
 from scripts import native_encoder_options as options
 from scripts import native_rows_reference as rows
@@ -29,3 +30,12 @@ def test_the_lineage_set_is_a_ported_set_and_main_writes_the_file(tmp_path: Path
     body = json.loads(out.read_text(encoding="utf-8"))
     assert body["data_class"] == "synthetic"
     assert set(body["configs"]) == {"harness"}
+    assert set(body["features"]) == {key for key, _, _ in features.decision_queries()}
+
+
+def test_the_feature_digests_cover_queries_with_rows() -> None:
+    found = [pair for job in rows.feature_reference().values() for pair in job]
+    sent = [item for item, _ in found if item is not None]
+    assert {item["feature_set"] for item in sent} == {"probe-damage/1"}
+    assert sum(digest is not None for item, digest in found if item is not None) > 50
+    assert any(item is not None and item["rows"] for item, _ in found)

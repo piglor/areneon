@@ -7,10 +7,10 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { engineDataHash, jcs, readEngineDataAny, runGenerationCli, searchConfigHash, loadSearchConfig } from "@areneon/showdown-bridge";
+import { engineDataHash, engineDataPath, jcs, loadSearchConfig, readEngineDataAny, runGenerationCli, searchConfigHash } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ACTIVE_FORMAT } from "../../showdown-bridge/src/active-regulation.ts";
-import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
+import { GOLDEN_FORMAT } from "../../showdown-bridge/src/golden.ts";
 import { trainingTeamPool } from "../../showdown-bridge/src/league-generation.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { writeCheckpoint } from "../../showdown-bridge/test/checkpoint-store.ts";
@@ -19,7 +19,7 @@ import { FORMAT } from "./support.ts";
 
 const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/fake-policy-worker.ts", import.meta.url));
 const SHARD = fileURLToPath(new URL("./labels-shard-script.ts", import.meta.url));
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 
 let dir: string;
 let PREVIEW = "";
@@ -40,7 +40,7 @@ function configFile(): string {
   raw.generation.baseline_games = [];
   raw.generation.max_turns = 4;
   const labels = raw.generation.search_labels as Record<string, unknown>;
-  labels.search_config_hash = searchConfigHash(loadSearchConfig(FORMAT, "rerank-1-label.v2.a2eddd7d"));
+  labels.search_config_hash = searchConfigHash(loadSearchConfig(FORMAT, "rerank-1-label.v3.a2eddd7d"));
   labels.label_share_ppm = 500_000;
   labels.start_generation = 3;
   const file = join(dir, "config.json");

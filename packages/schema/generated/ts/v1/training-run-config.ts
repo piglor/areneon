@@ -175,7 +175,7 @@ export interface TrainingRunConfig {
       device?: "cuda";
     };
     /**
-     * Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
+     * Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1, probe-damage/4 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
      */
     search_labels?: {
       /**
@@ -391,6 +391,72 @@ export interface TrainingRunConfig {
      * SHA-256 of the JCS of {manifest_hash, splits: {dev, validation, training}}: the dataset manifest's own hash and, per split, the sorted record_hash list of the records the reader verified (empty training list for the committed layout). A swapped, added or removed record changes it.
      */
     dataset_hash: string;
+  };
+  /**
+   * Optional (a minor change within v1; ADR-015 erratum E1): the owner's own teams, drawn beside the generated ones by a private run. The readers refuse it without team_dataset, with a population and with generation.search_labels, and ask for a lineage_id that starts with private-. Only teams that are not held out are drawn. A config that has it is never committed. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+   */
+  private_pool?: {
+    /**
+     * Always private: the guard of committed files refuses a config by it.
+     */
+    data_class: "private";
+    /**
+     * The private snapshot the teams are read from.
+     */
+    snapshot_hash: string;
+    /**
+     * SHA-256 of the JCS of {salt, sorted canonical team hashes}; the salt stays with the private data.
+     */
+    pool_commitment: string;
+    /**
+     * The share of seats that play one of the owner's teams, in thousandths, beside the share of public_teams; the two together are at most 1000.
+     */
+    share_permille: number;
+  };
+  /**
+   * Optional (a minor change within v1): whole teams other players published, drawn beside the generated ones of team_dataset. The snapshot is private, so every Episode, checkpoint and record of such a run is. Only the training side of the snapshot is drawn, never a held-out team. The readers refuse it without team_dataset, with a population and with generation.search_labels. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+   */
+  public_teams?: {
+    /**
+     * The directory that holds the snapshot's own directory (named by its hash), relative to the directory the generation process runs in or absolute.
+     */
+    path: string;
+    /**
+     * SHA-256 of the JCS of the snapshot's manifest, which holds the hash of its teams.
+     */
+    snapshot_hash: string;
+    /**
+     * The share of seats that play a public team, in thousandths. Each seat is drawn on its own (league-team-source/1), so both, one or neither of a game's teams may be public.
+     */
+    share_permille: number;
+    /**
+     * Optional: how often a team of a source is drawn, against 1 for a team of a source not named here. Sorted by source_id, each at most once. Absent: every public team is drawn equally often.
+     *
+     * @minItems 1
+     * @maxItems 16
+     */
+    source_weights?: [
+      {
+        /**
+         * The source's id in the snapshot's manifest.
+         */
+        source_id: string;
+        /**
+         * A whole number of times.
+         */
+        weight: number;
+      },
+      ...{
+        /**
+         * The source's id in the snapshot's manifest.
+         */
+        source_id: string;
+        /**
+         * A whole number of times.
+         */
+        weight: number;
+      }[]
+    ];
   };
   /**
    * Optional (a minor change within v1; ADR-010 erratum A2, ADR-019 section 4): generation 0 is this declared pair of cloned checkpoints instead of the seeded random pair. The ids name checkpoints already in the run's checkpoint store (copied in by an explicit import command, never fetched). At run start each must hash to its id, hold the network of its role, and match the run's encoder version, engine-data hash and model section, and its CheckpointRecord must be a clone record (non-empty training_set_hashes, no parent, synthetic); anything else refuses the run. Generation 0 freezes the pair with no learner step, and the learner state starts fresh from the cloned weights. Naming battle alone (#1165) warm-starts the Battle role only: ppo.value_warmup and ppo.anchor then act on the Battle role only, and Team Preview trains as PPO from the first update. Absent keeps the seeded initialisation and today's bytes and run_config_hash. An older reader refuses a config that has it.
@@ -760,10 +826,17 @@ export interface Encoder {
    */
   options?: {
     /**
-     * ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
+     * ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-damage/4 has the rows of probe-damage/1 alone, corrected for what a Pokemon on the field is now (its form, its types, its ability in force); probe-damage-sheet/1 has those rows with the opponent's sets read from the opponent's sheet in an open-sheet game and needs the opponent_sheet option. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
      */
     candidate_features?: {
-      feature_set: "probe-damage/1" | "probe-damage/2" | "probe-damage/3" | "probe-damage-belief/1" | "probe-outcome/1";
+      feature_set:
+        | "probe-damage/1"
+        | "probe-damage/2"
+        | "probe-damage/3"
+        | "probe-damage/4"
+        | "probe-damage-sheet/1"
+        | "probe-damage-belief/1"
+        | "probe-outcome/1";
       feature_set_hash: string;
     };
     /**

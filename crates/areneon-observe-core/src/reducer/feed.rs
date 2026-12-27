@@ -8,6 +8,7 @@ use core::fmt::Write;
 use crate::capacity::{DERIVED, MOVES, ROSTER, VOLATILES};
 use crate::error::Field;
 use crate::fixed::{FixedStr, FixedVec};
+use crate::held_facts::HeldFacts;
 use crate::history::{FactsError, HistoryReader};
 use crate::json::{JsonWriter, WriteError};
 
@@ -21,7 +22,7 @@ use super::text::{
     Class, Fail, Id, Name, Parsed, Repr, ReprList, Res, cap, error_text, hp_number, integer,
     level_of, name_of, parse_ref, prefixed, put, refuse, side_prefix, to_id, volatile_shape,
 };
-use super::vocab::{Vocab, has};
+use super::vocab::{Vocab, has, strip_derived};
 
 /// An inconsistency of the reducer's own indices (never reached by a channel).
 pub const INTERNAL: &str = "reducer: an internal index is out of range";
@@ -40,6 +41,8 @@ const HP_PERCENT: i64 = 100;
 const TYPELESS: &str = "???";
 /// The `[from]` tag of a Fling that ends no item.
 const FLING_SOURCE: &str = "move: Fling";
+/// What the engine has a Pokemon with no usable move do.
+const STRUGGLE: &str = "struggle";
 /// Roster indices a request may list.
 const LISTED: usize = 16;
 /// Move ids of one position a request may list (the history reader keeps 16 of them).
@@ -145,6 +148,8 @@ pub struct Reducer<'a> {
     state: State,
     sides: [Side; 2],
     history: Option<HistoryReader<'a>>,
+    /// What each opposing Pokemon holds and which ability is in force on it.
+    held: HeldFacts<'a>,
     preview_own: u32,
     shown: [[Option<Name>; POSITIONS]; 2],
     disguise: [[Option<Disguise>; POSITIONS]; 2],
@@ -214,7 +219,7 @@ const fn index_error<T>() -> Res<T> {
 fn no_state(kind: &str) -> Option<(usize, Option<usize>)> {
     Some(match kind {
         "" | "upkeep" | "-center" | "-combine" | "-nothing" | "-ohko" => (0, Some(0)),
-        "gen" | "rule" | "-crit" | "-fieldactivate" | "-mustrecharge" | "-zbroken" => (1, Some(1)),
+        "gen" | "rule" | "-crit" | "-mustrecharge" | "-zbroken" => (1, Some(1)),
         "rated" => (0, Some(1)),
         "uhtml" | "uhtmlchange" | "-hint" | "-message" => (1, None),
         "cant" | "-prepare" => (2, Some(3)),
@@ -277,6 +282,7 @@ impl<'a> Reducer<'a> {
                 Side::new(if seat == 0 { "p2" } else { "p1" }),
             ],
             history,
+            held: HeldFacts::new(player, vocab.form_abilities)?,
             preview_own: 0,
             shown: [[None; POSITIONS]; 2],
             disguise: [[None; POSITIONS]; 2],
@@ -673,11 +679,54 @@ impl<'a> Reducer<'a> {
         if kind == "item" {
             let item = vocab.item(name)?;
             let mon = self.mon_mut(r)?;
-            mon.item = Some(item);
-            mon.item_known = true;
+            if mon.own {
+                mon.item = Some(item);
+                mon.item_known = true;
+            }
         } else if kind == "ability" {
             let ability = vocab.ability(name)?;
-            self.mon_mut(r)?.ability = Some(ability);
+            self.own_ability(r, Some(ability))?;
+        }
+        Ok(())
+    }
+
+    /// `_own_ability`: an own Pokemon's ability as a line says it, until the next request states it. An opponent's
+    /// comes from the held facts.
+    fn own_ability(&mut self, r: MonRef, ability: Option<Id>) -> Res {
+        let mon = self.mon_mut(r)?;
+        if mon.own {
+            mon.ability = ability;
+        }
+        Ok(())
+    }
+
+    /// `_show_held`: the opposing roster gets the facts of the tracker, by position on the field and by name on the
+    /// bench. An added entry (Illusion) off the field keeps what it had.
+    fn show_held(&mut self) -> Res {
+        let vocab = self.vocab;
+        for index in 0..self.side(1)?.roster.len() {
+            let letter = self
+                .side(1)?
+                .slots
+                .iter()
+                .position(|slot| *slot == Some(index));
+            let mon = self.mon((1, index))?;
+            let held = match (letter, &mon.name) {
+                (Some(letter), _) => self.held.at(letter),
+                (None, Some(name)) if !mon.phantom => self.held.named(name.as_str()),
+                _ => None,
+            };
+            let Some(held) = held else {
+                continue;
+            };
+            let item = held.item.map(|id| vocab.item(id)).transpose()?;
+            let ability = held.ability.map(|id| vocab.ability(id)).transpose()?;
+            let (known, lost) = (held.item_known, held.item_lost);
+            let mon = self.mon_mut((1, index))?;
+            mon.item = item;
+            mon.item_known = known;
+            mon.item_lost = lost;
+            mon.ability = ability;
         }
         Ok(())
     }
@@ -702,7 +751,12 @@ impl<'a> Reducer<'a> {
         if let Some(history) = self.history.as_mut() {
             history.feed(raw);
         }
-        self.dispatch(&p)
+        self.dispatch(&p)?;
+        self.held.feed(raw)?;
+        if self.held.take_changed() {
+            self.show_held()?;
+        }
+        Ok(())
     }
 
     /// `feed` of a `|request|` line, with its body parsed by the driver (or the refusal the driver found in it).
@@ -802,6 +856,7 @@ impl<'a> Reducer<'a> {
             "-weather" => self.weather(p),
             "-fieldstart" => self.fieldstart(p),
             "-fieldend" => self.fieldend(p),
+            "-fieldactivate" => self.fieldactivate(p),
             "-sidestart" => self.sidestart(p),
             "-sideend" => self.sideend(p),
             "-swapsideconditions" => self.swapsideconditions(p),
@@ -968,9 +1023,11 @@ impl<'a> Reducer<'a> {
         p.arity(1, Some(1))?;
         self.require_stall_outcome()?;
         self.state.turn = integer(p.arg(0))?;
+        self.expire_activations(0);
         self.actions = 0;
         self.actor = None;
         self.guards.clear();
+        self.end_guards()?;
         let turn = self.state.turn;
         for side in &mut self.sides {
             for mon in side.roster.as_mut_slice() {
@@ -1088,12 +1145,15 @@ impl<'a> Reducer<'a> {
             }
             "upkeep" => {
                 self.actor = None;
+                self.expire_activations(1);
+                self.end_guards()?;
                 Ok(())
             }
             "-singleturn" => {
                 let (s, _, _) = self.ref_of(p.arg(0))?;
                 let shown = to_id(p.arg(1).strip_prefix("move: ").unwrap_or(p.arg(1)))?;
                 if has(self.vocab.ally_side_moves, shown.as_str()) {
+                    self.start_guard(s, shown)?;
                     let entry = (u8::try_from(s).unwrap_or(0), shown);
                     if !self
                         .guards
@@ -1469,6 +1529,7 @@ impl<'a> Reducer<'a> {
         mon.types = None;
         mon.temp_species = None;
         mon.ability_suppressed = false;
+        mon.called.clear();
         if let Some(base) = mon.moves_base.take() {
             mon.moves_revealed = base;
         }
@@ -1755,25 +1816,18 @@ impl<'a> Reducer<'a> {
         mon.hp_den = shown.hp_den;
         mon.status = shown.status;
         mon.fainted = shown.fainted;
-        if (
-            shown.item,
-            shown.item_known,
-            shown.item_lost,
-            shown.item_received,
-        ) != (
-            before.item,
-            before.item_known,
-            before.item_lost,
-            before.item_received,
-        ) {
-            mon.item = shown.item;
-            mon.item_known = shown.item_known;
-            mon.item_lost = shown.item_lost;
-            mon.item_received = shown.item_received;
-        }
-        if (shown.ability, shown.ability_received) != (before.ability, before.ability_received) {
-            mon.ability = shown.ability;
-            mon.ability_received = shown.ability_received;
+        // What an opposing Pokemon holds and its ability come from the held facts.
+        if mon.own {
+            if (shown.item, shown.item_known, shown.item_lost)
+                != (before.item, before.item_known, before.item_lost)
+            {
+                mon.item = shown.item;
+                mon.item_known = shown.item_known;
+                mon.item_lost = shown.item_lost;
+            }
+            if shown.ability != before.ability {
+                mon.ability = shown.ability;
+            }
         }
         if shown.mega != before.mega {
             mon.mega = shown.mega;
@@ -1791,6 +1845,7 @@ impl<'a> Reducer<'a> {
                 push(&mut mon.moves_revealed, Field::Moves, *id)?;
             }
         }
+        mon.called = shown.called;
         mon.recent = shown.recent;
         mon.active_slot = letter;
         mon.brought = Some(true);
@@ -1955,8 +2010,8 @@ impl<'a> Reducer<'a> {
             mon.level = Some(details.level);
             mon.gender = gender;
             mon.shiny = details.shiny;
-            mon.ability = Some(ability);
         }
+        self.own_ability(r, Some(ability))?;
         if let Some(slot) = self.shown.get_mut(s).and_then(|row| row.get_mut(letter)) {
             *slot = Some(named);
         }
@@ -2115,10 +2170,10 @@ impl<'a> Reducer<'a> {
         p.arity(1, Some(4))?;
         if p.argc() > 1 && to_id(p.arg(1))?.as_str() == "moveskillswap" {
             let r = self.mon_of(p.arg(0))?;
-            self.mon_mut(r)?.ability = None;
+            self.own_ability(r, None)?;
             if let Some(holder) = p.tag("of") {
                 let other = self.mon_of(holder)?;
-                self.mon_mut(other)?.ability = None;
+                self.own_ability(other, None)?;
             }
         }
         Ok(())
@@ -2177,12 +2232,7 @@ impl<'a> Reducer<'a> {
         self.require_stall_outcome()?;
         self.actor = Some(Held::Live(r));
         let from = p.tag("from");
-        if from.is_none() {
-            let mon = self.mon_mut(r)?;
-            if !mon.moves_revealed.as_slice().contains(&move_id) {
-                push(&mut mon.moves_revealed, Field::Moves, move_id)?;
-            }
-        }
+        self.reveal_move(r, move_id, p)?;
         if from.is_some_and(|tag| tag != "lockedmove") {
             return Ok(());
         }
@@ -2202,6 +2252,35 @@ impl<'a> Reducer<'a> {
             self.stalling = Some(Held::Live(r));
             self.stalling_move = move_id;
             self.stalling_side = self.ref_of(p.arg(0))?.0;
+        }
+        Ok(())
+    }
+
+    /// `_reveal_move`: a move no other effect called is the Pokemon's own. A called move that goes on in the next turn (a
+    /// charge, a rampage) names its caller no more when a choice item forbids it. Such a line has no animation
+    /// (`[still]`), as the first turn of a chosen charge has: it says nothing if that move was
+    /// called since the Pokemon entered or last chose one, whatever else was called in between (Magic Bounce).
+    fn reveal_move(&mut self, r: MonRef, move_id: Id, p: &Parsed<'_>) -> Res {
+        let place = self.vocab.moves.binary_search(&move_id.as_str());
+        let Some(place) = place.ok().and_then(|at| u16::try_from(at).ok()) else {
+            return index_error();
+        };
+        let mon = self.mon_mut(r)?;
+        if p.tag("from").is_some() {
+            if !mon.own && !mon.called.as_slice().contains(&place) {
+                push(&mut mon.called, Field::Moves, place)?;
+            }
+            return Ok(());
+        }
+        if p.tag("still").is_some() && mon.called.as_slice().contains(&place) {
+            return Ok(());
+        }
+        if move_id.as_str() != STRUGGLE {
+            // No set holds Struggle: it does not end what was called.
+            mon.called.clear();
+        }
+        if !mon.moves_revealed.as_slice().contains(&move_id) {
+            push(&mut mon.moves_revealed, Field::Moves, move_id)?;
         }
         Ok(())
     }
@@ -2460,6 +2539,61 @@ impl<'a> Reducer<'a> {
         Ok(())
     }
 
+    /// `_fieldactivate`: a field condition the engine announces only as `-fieldactivate` (Fairy Lock) is up from this turn;
+    /// the `turn` line ends it after its fixed duration (`field_activations` of the history data).
+    fn fieldactivate(&mut self, p: &Parsed<'_>) -> Res {
+        p.arity(1, Some(1))?;
+        let Some(name) = p.arg(0).strip_prefix("move: ") else {
+            return Ok(());
+        };
+        let found = to_id(name)?;
+        if self.activation(found.as_str()).is_none() {
+            return Ok(());
+        }
+        let turn = self.state.turn;
+        add_id(
+            &mut self.state.field_conditions,
+            Field::FieldConditions,
+            found,
+        )?;
+        if counter_get(self.state.field_started.as_slice(), found.as_str()).is_none() {
+            push(
+                &mut self.state.field_started,
+                Field::FieldConditions,
+                (found, turn),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The duration of a field condition announced only by `-fieldactivate`, from the history data.
+    fn activation(&self, id: &str) -> Option<i64> {
+        let data = self.vocab.history?;
+        data.field_activations
+            .iter()
+            .find(|(name, _)| *name == id)
+            .map(|&(_, duration)| duration)
+    }
+
+    /// The end of the activated conditions whose duration has run out. The engine counts a condition down in the residual phase,
+    /// before `|upkeep`, so an end-of-turn request already sees it gone (`early` is 1 at that line); the `turn` line is the
+    /// fallback for a log without one.
+    fn expire_activations(&mut self, early: i64) {
+        let turn = self.state.turn;
+        let Some(data) = self.vocab.history else {
+            return;
+        };
+        for &(name, duration) in data.field_activations {
+            let began = counter_get(self.state.field_started.as_slice(), name);
+            if began.is_some_and(|began| turn - began >= duration - early) {
+                self.state
+                    .field_conditions
+                    .remove_where(|id| id.as_str() == name);
+                remove_counter::<FIELD_CONDITIONS>(&mut self.state.field_started, name);
+            }
+        }
+    }
+
     fn fieldend(&mut self, p: &Parsed<'_>) -> Res {
         let found = self.field_effect(p)?;
         if has(self.vocab.terrains, found.as_str()) {
@@ -2490,6 +2624,43 @@ impl<'a> Reducer<'a> {
             );
         }
         Ok((self.side_index(side)?, found))
+    }
+
+    /// The side-wide guard (a stalling move of the user's side) a `-singleturn` starts: the engine's side holds it until the
+    /// turn's residual, so a request in the middle of the turn sees it.
+    fn start_guard(&mut self, s: usize, shown: Id) -> Res {
+        if !self
+            .vocab
+            .stall_moves
+            .is_some_and(|moves| has(moves, shown.as_str()))
+        {
+            return Ok(());
+        }
+        let turn = self.state.turn;
+        let side = self.side_mut(s)?;
+        if counter_get(side.condition_started.as_slice(), shown.as_str()).is_none() {
+            push(
+                &mut side.condition_started,
+                Field::SideConditions,
+                (shown, turn),
+            )?;
+        }
+        put_counter(&mut side.conditions, Field::SideConditions, shown, 1)
+    }
+
+    /// The turn's residual ends the side-wide guards (the engine prints no line for it).
+    fn end_guards(&mut self) -> Res {
+        let (Some(stall), ally) = (self.vocab.stall_moves, self.vocab.ally_side_moves) else {
+            return Ok(());
+        };
+        for s in 0..2 {
+            let side = self.side_mut(s)?;
+            for guard in ally.iter().filter(|g| has(stall, g)) {
+                remove_counter::<SIDE_CONDITIONS>(&mut side.conditions, guard);
+                remove_counter::<SIDE_CONDITIONS>(&mut side.condition_started, guard);
+            }
+        }
+        Ok(())
     }
 
     fn sidestart(&mut self, p: &Parsed<'_>) -> Res {
@@ -2540,7 +2711,7 @@ impl<'a> Reducer<'a> {
             None
         };
         let mon = self.mon_mut(r)?;
-        if ability {
+        if ability && mon.own {
             mon.ability = Some(found);
         }
         add_id(&mut mon.volatiles, Field::Volatiles, found)?;
@@ -2598,6 +2769,10 @@ impl<'a> Reducer<'a> {
         mon.volatiles.remove_where(|id| *id == found);
         if let Some(base) = base {
             mon.derived.remove_where(|(key, _)| *key == base);
+            // The engine has one volatile (`stockpile`) that the lines print as `stockpile1`, `stockpile2` and end as
+            // `-end|Stockpile`: the numbered forms end with it.
+            mon.volatiles
+                .remove_where(|id| strip_derived(id.as_str()) == base.as_str());
         }
         if found.as_str() == "typechange" {
             mon.types = None;
@@ -2610,20 +2785,16 @@ impl<'a> Reducer<'a> {
         let r = self.mon_of(p.arg(0))?;
         let item = self.vocab.item(p.arg(1))?;
         let mon = self.mon_mut(r)?;
-        mon.item = Some(item);
-        mon.item_known = true;
-        mon.item_lost = false;
-        // An item that came from elsewhere is not the Pokemon's own: a `[from]` other than Frisk, which shows the target's own item.
-        if let Some(origin) = p.tag("from")
-            && to_id(origin)?.as_str() != "abilityfrisk"
-        {
-            mon.item_received = true;
+        if mon.own {
+            mon.item = Some(item);
+            mon.item_known = true;
+            mon.item_lost = false;
         }
         if let Some(holder) = p.tag("of") {
             if to_id(p.tag("from").unwrap_or(""))?.as_str() == "abilityfrisk" {
                 let frisker = self.mon_of(holder)?;
                 let ability = self.vocab.ability("Frisk")?;
-                self.mon_mut(frisker)?.ability = Some(ability);
+                self.own_ability(frisker, Some(ability))?;
             }
         }
         Ok(())
@@ -2636,9 +2807,11 @@ impl<'a> Reducer<'a> {
             self.vocab.item(p.arg(1))?;
         }
         let mon = self.mon_mut(r)?;
-        mon.item = None;
-        mon.item_known = true;
-        mon.item_lost = true;
+        if mon.own {
+            mon.item = None;
+            mon.item_known = true;
+            mon.item_lost = true;
+        }
         Ok(())
     }
 
@@ -2650,16 +2823,14 @@ impl<'a> Reducer<'a> {
         let r = self.mon_of(p.arg(0))?;
         let ability = self.vocab.ability(p.arg(1))?;
         let mon = self.mon_mut(r)?;
-        mon.ability = Some(ability);
-        mon.ability_suppressed = false;
-        // An ability a move or another ability gave or copied is not the Pokemon's own.
-        if p.tag("from").is_some() || p.tag("of").is_some() {
-            mon.ability_received = true;
+        if mon.own {
+            mon.ability = Some(ability);
         }
+        mon.ability_suppressed = false;
         if let (Some(source), Some(holder)) = (p.tag("from"), p.tag("of")) {
             if matches!(to_id(source)?.as_str(), "abilitytrace" | "moveroleplay") {
                 let other = self.mon_of(holder)?;
-                self.mon_mut(other)?.ability = Some(ability);
+                self.own_ability(other, Some(ability))?;
             }
         }
         Ok(())
@@ -2836,6 +3007,12 @@ mod tests {
         protect_breaker_moves: &[],
         volatile_not_copied: &[],
         shed_tail_copies: &[],
+        smart_target_moves: &[],
+        multiaccuracy_moves: &[],
+        field_activations: &[("fairylock", 2)],
+        protocol_starts: &[],
+        volatile_overwrites: &[],
+        field_removals: &[],
     };
 
     /// A vocabulary of small lists; `conditions` is `None` for a version 1 table.
@@ -2863,6 +3040,7 @@ mod tests {
             shed_tail_copies: Some(leak(vec!["substitute"])),
             stall_moves: Some(leak(stall)),
             ally_side_moves: leak(ally),
+            form_abilities: &[],
             history: history.then_some(&HISTORY),
         }
     }
@@ -2905,6 +3083,79 @@ mod tests {
             reducer.feed(line).unwrap();
         }
         reducer
+    }
+
+    #[test]
+    fn a_field_condition_announced_only_by_fieldactivate_lasts_its_duration() {
+        let up = |reducer: &Reducer<'static>| {
+            (
+                reducer
+                    .state
+                    .field_conditions
+                    .as_slice()
+                    .iter()
+                    .any(|id| id.as_str() == "fairylock"),
+                counter_get(reducer.state.field_started.as_slice(), "fairylock"),
+            )
+        };
+        let mut reducer = start(&vocab(true, true));
+        reducer.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|upkeep").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|turn|2").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|upkeep").unwrap();
+        assert_eq!(up(&reducer), (false, None));
+        reducer.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        assert_eq!(up(&reducer), (true, Some(2)));
+        reducer.feed("|turn|4").unwrap();
+        assert_eq!(up(&reducer), (false, None));
+        // other `-fieldactivate` lines change nothing, and a reducer without the history data keeps the old state
+        reducer.feed("|-fieldactivate|move: Pay Day").unwrap();
+        reducer.feed("|-fieldactivate|Delta Stream").unwrap();
+        assert_eq!(up(&reducer), (false, None));
+        assert!(reducer.feed("|-fieldactivate").is_err());
+        let mut bare = start(&vocab(true, false));
+        bare.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        bare.feed("|turn|2").unwrap();
+        assert_eq!(up(&bare), (false, None));
+    }
+
+    #[test]
+    fn a_side_wide_guard_is_a_condition_of_its_side_until_the_turns_residual() {
+        let held = |reducer: &Reducer<'static>, side: usize| {
+            let side = reducer.sides.get(side).unwrap();
+            (
+                counter_get(side.conditions.as_slice(), "qg01"),
+                counter_get(side.condition_started.as_slice(), "qg01"),
+            )
+        };
+        let mut reducer = start(&vocab(true, true));
+        assert_eq!(held(&reducer, 0), (None, None));
+        reducer.feed("|move|p1a: P0|qg01|p1a: P0").unwrap();
+        reducer.feed("|-singleturn|p1a: P0|move: qg01").unwrap();
+        assert_eq!(held(&reducer, 0), (Some(1), Some(1)));
+        assert_eq!(held(&reducer, 1), (None, None));
+        // a second use in the turn keeps the one entry and the turn it started
+        reducer.feed("|-singleturn|p1a: P0|move: qg01").unwrap();
+        assert_eq!(held(&reducer, 0), (Some(1), Some(1)));
+        reducer.feed("|upkeep").unwrap();
+        assert_eq!(held(&reducer, 0), (None, None));
+        // the turn line takes it off as well, and a guard of the other side is that side's
+        reducer.feed("|-singleturn|p2a: O|move: qg01").unwrap();
+        assert_eq!(held(&reducer, 1), (Some(1), Some(1)));
+        reducer.feed("|turn|2").unwrap();
+        assert_eq!(held(&reducer, 1), (None, None));
+        // a vocabulary without the stall table has no guard to start
+        let mut v = vocab(true, false);
+        v.stall_moves = None;
+        let mut bare = start(&v);
+        bare.feed("|-singleturn|p1a: P0|move: qg01").unwrap();
+        bare.feed("|upkeep").unwrap();
+        assert_eq!(held(&bare, 0), (None, None));
     }
 
     /// Feed lines until one fails; the failure and its position.
@@ -2955,9 +3206,10 @@ mod tests {
                     .map(|id| format!("|-start|p2a: O|{id}")),
             );
             assert_cap(&v, &input, Field::Derived);
-            // revealed moves (8)
-            let input = lines((1..=9).map(|n| format!("|move|p2a: O|m{n:02}|p1a: P0")));
+            // revealed moves (16)
+            let input = lines((1..=17).map(|n| format!("|move|p2a: O|m{n:02}|p1a: P0")));
             assert_cap(&v, &input, Field::Moves);
+            assert!(fails(&v, &input[..16]).is_none());
             // types of a type change (4)
             let input = lines(["|-start|p2a: O|typechange|fire/grass/ice/rock/water".to_owned()]);
             assert_cap(&v, &input, Field::Volatiles);
@@ -3396,7 +3648,7 @@ mod tests {
     }
 
     #[test]
-    fn a_received_item_or_ability_of_a_disguised_pokemon_moves_to_the_real_one_on_the_replace() {
+    fn an_item_a_disguised_pokemon_received_moves_to_the_real_one_on_the_replace() {
         big(|| {
             let v = vocab(true, false);
             let mut reducer = start(&v);
@@ -3405,27 +3657,25 @@ mod tests {
                 "|poke|p2|a, L50",
                 "|poke|p2|b, L50",
                 "|switch|p2b: Shown|a, L50|50/100",
-                // a Trick and a Skill Swap land on the shown entry, which is the Illusion user
+                // a Trick lands on the shown entry, which is the Illusion user
                 "|-item|p2b: Shown|Leftovers|[from] move: Trick",
-                "|-ability|p2b: Shown|Pressure|[from] move: Skill Swap",
             ] {
                 reducer.feed(line).unwrap();
             }
             let shown = roster_of(&reducer, 1);
-            assert!(shown[0].item_received && shown[0].ability_received);
+            assert_eq!(shown[0].item.as_ref().map(Id::as_str), Some("leftovers"));
             reducer
                 .feed("|replace|p2b: Zorua|b, L50, F|30/100")
                 .unwrap();
             let opponent = roster_of(&reducer, 1);
-            // the real Pokemon holds the flags, and the shown entry is back as it was at the switch-in
-            assert!(opponent[1].item_received && opponent[1].ability_received);
-            assert!(!opponent[0].item_received && !opponent[0].ability_received);
+            // the real Pokemon holds the item, and the shown entry is back as it was at the switch-in
+            assert_eq!(opponent[1].item.as_ref().map(Id::as_str), Some("leftovers"));
+            assert!(opponent[0].item.is_none() && !opponent[0].item_known);
         });
     }
 
     #[test]
-    fn frisk_shows_the_targets_own_item_so_it_is_no_received_item_and_names_the_frisker_s_ability()
-    {
+    fn frisk_shows_the_targets_item_and_names_the_frisker_s_ability() {
         big(|| {
             let v = vocab(true, false);
             let mut reducer = start(&v);
@@ -3440,7 +3690,6 @@ mod tests {
             }
             let target = roster_of(&reducer, 1);
             assert_eq!(target[0].item.as_ref().map(Id::as_str), Some("leftovers"));
-            assert!(!target[0].item_received);
             let frisker = roster_of(&reducer, 0);
             let named = frisker
                 .iter()

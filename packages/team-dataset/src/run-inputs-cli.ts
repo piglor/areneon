@@ -3,7 +3,9 @@
 // process.
 //
 //   run-inputs.ts publish --run-config FILE --dataset-dir DIR --commit SHA --bucket NAME
-//       owner: build the manifest, put the files and then the manifest in the inputs bucket
+//                         [--generations N --limits FILE [--declaration FILE] -- <options of scripts/start_run.py>]
+//       owner: build the manifest, put the files and then the manifest in the inputs bucket; with --generations also how
+//       the run is started, so that a new machine can go on with it by one command (scripts/continue_run.py)
 //   run-inputs.ts fetch --run-key KEY --out DIR --bucket NAME (--manifest-hash HEX | --no-pin) [--repo DIR]
 //       rented machine: pull, check every size and hash, then check the dataset hash and the commit
 //
@@ -31,7 +33,7 @@
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import type { Engine } from "@areneon/showdown-bridge";
-import { buildRunInputs, fetchRunInputs, RunInputError, runInputLayout, uploadRunInputs } from "./run-inputs.ts";
+import { buildRunInputs, fetchRunInputs, RunInputError, runInputLayout, type RunStart, uploadRunInputs } from "./run-inputs.ts";
 
 export interface RunInputsDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -56,6 +58,9 @@ const OPTIONS = {
   "manifest-hash": { type: "string" },
   "no-pin": { type: "boolean" },
   repo: { type: "string" },
+  generations: { type: "string" },
+  limits: { type: "string" },
+  declaration: { type: "string" },
 } as const;
 
 function need(value: string | undefined, name: string): string {
@@ -63,10 +68,20 @@ function need(value: string | undefined, name: string): string {
   return value;
 }
 
+/** How the run is started; undefined when nothing of it is given. */
+function startOf(values: { generations?: string; limits?: string; declaration?: string }, options: readonly string[]): RunStart | undefined {
+  const { generations, limits, declaration } = values;
+  if (generations === undefined && limits === undefined && declaration === undefined && options.length === 0) return undefined;
+  if (!/^[1-9][0-9]{0,5}$/.test(need(generations, "generations"))) throw new UsageError("--generations is a number of generations");
+  return { generations: Number(generations), options, limitsFile: need(limits, "limits"), ...(declaration === undefined ? {} : { declarationFile: declaration }) };
+}
+
 /** Run the command; returns the exit code. */
 export async function runInputsCli(argv: readonly string[], deps: RunInputsDeps): Promise<number> {
   try {
-    const [command, ...rest] = argv;
+    const cut = argv.indexOf("--"); // what follows is for the start, not for this command
+    const [command, ...rest] = cut < 0 ? argv : argv.slice(0, cut);
+    const startOptions = cut < 0 ? [] : argv.slice(cut + 1);
     if (command !== "publish" && command !== "fetch") throw new UsageError("usage: run-inputs publish|fetch ...");
     let values;
     try {
@@ -83,11 +98,13 @@ export async function runInputsCli(argv: readonly string[], deps: RunInputsDeps)
     const bucket = need(values.bucket, "bucket");
     const settings = R2Settings.fromEnvironment(deps.env, argv, bucket);
     if (command === "publish") {
-      const inputs = await buildRunInputs({ engine: deps.engine(), configFile: need(values["run-config"], "run-config"), datasetDir: need(values["dataset-dir"], "dataset-dir"), commit: need(values.commit, "commit") });
+      const start = startOf(values, startOptions);
+      const inputs = await buildRunInputs({ ...(start === undefined ? {} : { start }), engine: deps.engine(), configFile: need(values["run-config"], "run-config"), datasetDir: need(values["dataset-dir"], "dataset-dir"), commit: need(values.commit, "commit") });
       const hash = await uploadRunInputs(deps.openStore(settings, runInputLayout(inputs.manifest.run_key)), inputs);
       deps.out(JSON.stringify({ manifest_hash: hash, run_key: inputs.manifest.run_key, files: inputs.manifest.files.length }));
       return 0;
     }
+    if (startOf(values, startOptions) !== undefined) throw new UsageError("--generations, --limits, --declaration and start options are for publish");
     const runKey = need(values["run-key"], "run-key");
     const pin = values["manifest-hash"];
     if ((pin === undefined) === (values["no-pin"] !== true)) throw new UsageError("fetch needs exactly one of --manifest-hash HEX or --no-pin");

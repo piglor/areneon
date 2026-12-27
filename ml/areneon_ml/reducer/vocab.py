@@ -167,6 +167,19 @@ _HISTORY_KEYS = frozenset(
 )
 
 
+# Present only when the format has such moves (a table of a format without them keeps its bytes).
+_HISTORY_OPTIONAL_KEYS = frozenset(
+    {
+        "smart_target_moves",
+        "multiaccuracy_moves",
+        "field_activations",
+        "protocol_starts",
+        "volatile_overwrites",
+        "field_removals",
+    }
+)
+
+
 def read_history_facts(
     commit: str, format_id: str, data_dir: Path | None = None
 ) -> dict[str, Any] | None:
@@ -179,7 +192,11 @@ def read_history_facts(
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != _HISTORY_KEYS or data["schema_version"] != 1:
+    if (
+        not isinstance(data, dict)
+        or set(data) - _HISTORY_OPTIONAL_KEYS != _HISTORY_KEYS
+        or data["schema_version"] != 1
+    ):
         raise VocabularyError(f"{path.name} is not a history-facts table")
     body = {k: v for k, v in data.items() if k != "history_facts_data_hash"}
     if sha256_hex(jcs(body)) != data["history_facts_data_hash"]:
@@ -233,6 +250,9 @@ class Vocabulary:
     # protocol, kept in the state under its own id, and every index, prior or roster lookup takes
     # its base.
     cosmetic_forms: Mapping[str, str] = field(default_factory=dict)
+    # Forme id -> its ability, for the formes that have exactly one: every Mega form is among them,
+    # which is what the held facts read it for (`held_facts.py`).
+    form_abilities: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_engine_data(
@@ -275,6 +295,11 @@ class Vocabulary:
             format_id=str(data["format_id"]),
             species_base={str(r["id"]): str(r["base_species"]) for r in data["species"]},
             cosmetic_forms=forms,
+            form_abilities={
+                str(r["id"]): str(r["abilities"][0])
+                for r in data["species"]
+                if r["id"] != r["base_species"] and len(r["abilities"]) == 1
+            },
             moves=_ids(data, "moves"),
             items=_ids(data, "items"),
             abilities=_ids(data, "abilities"),
@@ -340,6 +365,11 @@ class Vocabulary:
         resolves only against that kind's vocabulary or the conditions."""
         if self.conditions is not None:
             self.resolve_volatile(found, kind)
+
+    @staticmethod
+    def without_derived(found: str) -> str:
+        """The id without its derived number or stat suffix (`stockpile2` is `stockpile`)."""
+        return _DERIVED_SUFFIX.sub("", found)
 
     def resolve_volatile(self, found: str, kind: str | None = None) -> str:
         """The vocabulary id a volatile resolves to (see `volatile`): the id itself, or the id

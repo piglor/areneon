@@ -8,6 +8,8 @@ import contextlib
 import json
 import re
 import subprocess
+import sys
+import time
 import traceback
 import types
 import urllib.error
@@ -19,6 +21,8 @@ from typing import Any
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from areneon_ml.loop import memory_guard
+from areneon_ml.loop.native_run import DEFAULT_WRITERS
 
 from scripts import native_profile as np
 from scripts import speed_test as st
@@ -34,10 +38,6 @@ MODULES = {"np": "scripts/native_profile.py", "st": "scripts/speed_test.py"}
 #: Files the notebook runs from its pinned commit.
 PINNED_FILES = (
     *MODULES.values(),
-    st.CONFIG,
-    st.PLAN,
-    st.NATIVE_PROFILE,
-    st.MORE_THREADS_PROFILE,
     "packages/team-dataset/scripts/opponent-sheet-source.ts",
     "packages/team-dataset/scripts/native-sheet-config.ts",
     "scripts/native_module_release.py",
@@ -98,9 +98,25 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
         "SMOKE_ONLY",
         "USE_DRIVE",
         "MAX_HOURS",
+        "PARALLEL_CHECKS",
+        "CHECK_PROCESSES",
         "DISCONNECT_AT_END",
     }
     assert values["REPO"] == "piglor/areneon" and values["SMOKE_ONLY"] is False
+    assert values["PARALLEL_CHECKS"] is False and values["CHECK_PROCESSES"] == 1
+
+
+def test_both_switches_of_the_checks_reach_the_smoke_and_the_training_loop() -> None:
+    calls = [
+        {word.arg: ast.unparse(word.value) for word in node.keywords}
+        for source in _code()
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "st.make_stage"
+    ]
+    assert len(calls) == 2
+    for call in calls:
+        assert call["parallel_checks"] == "PARALLEL_CHECKS"
+        assert call["check_processes"] == "CHECK_PROCESSES"
 
 
 def test_the_helpers_are_the_only_project_imports_and_come_after_the_fetch() -> None:
@@ -135,7 +151,7 @@ def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_pl
         "np.machine_facts(",
         "st.smoke_config(",
         "st.require_time(DEADLINE",
-        "st.checkpoint_step(full",
+        "st.train(full",
         "st.play_pairs(full",
         "st.summarise(played, plan",
         "np.delete_weights(",
@@ -182,7 +198,11 @@ def test_the_working_tree_defines_every_function_and_keyword_the_notebook_uses()
 
 def test_the_pinned_commit_has_every_file_function_and_keyword_the_notebook_uses() -> None:
     pin = _pinned()
-    for path in PINNED_FILES:
+    helper = _git("show", f"{pin}:{MODULES['st']}").stdout
+    names = ("CONFIG", "PLAN", "NATIVE_PROFILE", "MORE_THREADS_PROFILE")  # the pin's own files
+    own = [re.search(rf'^{name} = "(.+)"$', helper, re.MULTILINE) for name in names]
+    assert all(own)
+    for path in (*PINNED_FILES, *(found[1] for found in own if found is not None)):
         assert _git("cat-file", "-e", f"{pin}:{path}").returncode == 0, f"{path} is not in the pin"
     _check_calls(lambda path: _git("show", f"{pin}:{path}").stdout)
 
@@ -197,6 +217,27 @@ def test_the_pin_is_in_the_history_and_its_module_was_built_from_the_same_crates
     for path in st.MODULE_SOURCES:
         built, pinned = (_git("rev-parse", f"{c}:{path}").stdout for c in (module[1], pin))
         assert built and built == pinned, f"{path} differs between the module and the pin"
+
+
+def test_the_pinned_service_takes_the_setting_the_test_plays_with() -> None:
+    pin = _pinned()
+    helper = _git("show", f"{pin}:{MODULES['st']}").stdout
+    service = _git("show", f"{pin}:ml/areneon_ml/native_play/service.py").stdout
+    for text in (helper, service):
+        assert re.search(rf'^REGIMES_ENV = "{st.REGIMES_ENV}"$', text, re.MULTILINE)
+    assert 'REGIMES = ("apart", "together")' in service
+
+
+def test_the_result_so_far_is_shown_between_its_own_marks(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    plan = json.loads((ROOT / st.PLAN).read_text())
+    store = st.Store(tmp_path)
+    _own("show_so_far", st=st, np=np, store=store, plan=plan, COMMIT="c")(1)
+    begin, block, end = capsys.readouterr().out.splitlines()
+    assert (begin, end) == ("=== RESULT SO FAR BEGIN ===", "=== RESULT SO FAR END ===")
+    assert json.loads(block)["commit"] == "c"
+    assert "after=show_so_far" in "\n".join(_code())
 
 
 def test_the_result_is_printed_once_and_the_weights_are_deleted_in_the_last_cell() -> None:
@@ -253,17 +294,144 @@ def test_the_gpu_use_is_read_from_nvidia_smis_lines() -> None:
     assert use("") == use("no devices were found") == {}
 
 
-def test_a_failing_step_is_written_down_and_does_not_stop_the_notebook() -> None:
-    failures: list[str] = []
-    guard = _own("step", contextlib=contextlib, traceback=traceback, failures=failures)
+def _guard(tmp: Path, **changed: Any) -> dict[str, Any]:
+    """The notebook's own guard of a step and what it writes to."""
+    names: dict[str, Any] = {
+        "contextlib": contextlib,
+        "traceback": traceback,
+        "time": types.SimpleNamespace(strftime=time.strftime, sleep=lambda _s: None),
+        "st": st,
+        "HERE": tmp,
+        "root": tmp,
+        "host": "h",
+        "store": st.Store(tmp / "drive/s"),
+        "failures": [],
+        "failure": {},
+        **changed,
+    }
+    names["note_failure"] = _own("note_failure", **names)
+    names["keep_logs"] = _own("keep_logs", **names)
+    return names | {"step": _own("step", **names)}
+
+
+def test_a_failing_step_is_written_down_and_does_not_stop_the_notebook(tmp_path: Path) -> None:
+    names = _guard(tmp_path)
+    failures, guard = names["failures"], names["step"]
     with guard("the runs"):
         pass
-    assert failures == []
+    assert failures == [] and names["failure"] == {}
     with guard("the runs"):
         raise ValueError("no luck")
     assert failures == ["the runs: ValueError: no luck"]
+    assert names["failure"]["reason"] == "no luck"
     with pytest.raises(KeyboardInterrupt), guard("the runs"):
         raise KeyboardInterrupt
+
+
+def test_logs_drive_does_not_take_are_tried_again_and_never_cost_the_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tries: list[int] = []
+
+    def busy(*_: Any) -> list[str]:
+        tries.append(1)
+        if len(tries) in (1, 3, 4, 5, 6):
+            raise OSError("Drive is busy")
+        return ["a.log"]
+
+    monkeypatch.setattr(st, "keep_evidence", busy)
+    names = _guard(tmp_path)
+    with names["step"]("the runs"):
+        raise ValueError("no luck")
+    assert names["failure"]["files_kept"] == ["a.log"] and len(tries) == 2
+    never = _guard(tmp_path)
+    with never["step"]("the runs"):
+        raise ValueError("no luck")
+    assert len(tries) == 6, "four times, then the test goes on"
+    assert never["failures"] == ["the runs: ValueError: no luck"]
+    assert never["failure"]["reason"] == "no luck" and "files_kept" not in never["failure"]
+    assert "could not all be saved: Drive is busy" in capsys.readouterr().out
+
+    def unreadable(*_: Any) -> None:
+        raise OSError("no such disk")
+
+    monkeypatch.setattr(st, "failure_facts", unreadable)
+    with never["step"]("the last run"):
+        raise ValueError("again")
+    assert never["failures"][1:] == ["the last run: ValueError: again"]
+
+
+def test_the_block_says_why_the_training_loop_failed_and_the_logs_outlive_the_clean_up(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cells from the training loop to the last one, with a loop that fails on purpose."""
+    said = "areneon_ml.loop: the learner ran out of GPU memory"
+    program = f"import sys; print('generation 1'); print({said!r}, file=sys.stderr); sys.exit(5)"
+    folder = tmp_path / ".tmp/speed-test-full"
+    folder.mkdir(parents=True)
+    ctx = np.Context(
+        tmp_path, folder / "out", folder / "c", folder / "p", folder / "run",
+        tmp_path, tmp_path, {}, 1, 2,
+    )  # fmt: skip
+    step = np.Step("2 generations", (sys.executable, "-u", "-c", program), str(tmp_path))
+    monkeypatch.setattr(st, "checkpoint_step", lambda _stage: step)
+    monkeypatch.setattr(st, "make_stage", lambda *_a, **_k: st.Stage(ctx, {}))
+    monkeypatch.setattr(st, "input_facts", lambda _c: {"encoder_options": [], "notes": []})
+    monkeypatch.setattr(st, "size_note", lambda _c: "size")
+    checked = {"micro_batch": 64, "fits": True, "left_mib": 6650, "enough": True}
+    smoke_store = st.Store(tmp_path / "smoke")
+    smoke_store.save("learner-h", {"memory_check": [checked]})
+    colab = Colab()
+    names = _guard(tmp_path) | {
+        "np": np,
+        "to_play": True,
+        "SMOKE_ONLY": False,
+        "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
+        "DISCONNECT_AT_END": True,
+        "COMMIT": "c",
+        "DEADLINE": float("inf"),
+        "machine": {"vcpus": 12},
+        "plan": json.loads((ROOT / st.PLAN).read_text()),
+        "config": {},
+        "installed": None,
+        "pins": {},
+        "smoke_store": smoke_store,
+        "with_gpu_use": lambda work: (work(), {}),
+        "notes_on": lambda *_: [],
+        "in_drive": True,
+        "drive": colab,
+        "files": colab,
+        "runtime": colab,
+        "end": colab.unassign,
+        "threading": types.SimpleNamespace(Timer=colab.timer),
+        "watchdog": None,
+    }
+    for number, source in enumerate(_code()[4:], 5):
+        exec(compile(source, f"cell {number}", "exec"), names)
+    printed = capsys.readouterr().out.splitlines()
+    block = json.loads(printed[printed.index("=== RESULT JSON BEGIN ===") + 1])
+    assert block["stopped_by"].startswith(
+        f"the training loop: CommandFailed: {said} (exit status 5"
+    )
+    facts = block["failure"]
+    assert facts["exit_status"] == 5 and facts["last_output"] == f"generation 1\n{said}"
+    assert facts["disk_free_gib"] > 0 and "gpu_memory" in facts
+    assert block["memory_check"]["sizes"] == [checked]
+    assert "chosen limit, not a measured one" in block["memory_check"]["note"]
+    assert block["learner_micro_batch"] == 64 and list(block["machines"]) == ["h"]
+    assert not folder.exists(), "the weights are deleted"
+    [kept] = (tmp_path / "drive/s").glob("failed-h-*")
+    assert said in (kept / "speed-test-full/training.log").read_text()
+    assert "speed-test-full/training.log" in facts["files_kept"]
+    assert said in "\n".join(printed[: printed.index("=== RESULT JSON BEGIN ===")])
+
+
+def test_the_memory_is_checked_before_the_real_size_is_trained() -> None:
+    smoke, full = _code()[3], _code()[4]
+    trained = smoke.index("st.train(smoke, check_memory=True)")
+    assert trained < smoke.index("st.require_memory(") < smoke.index("st.play_pairs(smoke")
+    assert "check_memory" not in full, "the weights the arms play with are not the check's"
 
 
 def test_every_step_after_a_failure_is_left_out_and_the_result_is_printed_anyway() -> None:
@@ -323,6 +491,8 @@ def _run_last_cell(tmp: Path, colab: Colab, **changed: Any) -> None:
         "text": "{}",
         "result": {},
         "SMOKE_ONLY": False,
+        "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "failures": [],
         "plan": json.loads((ROOT / st.PLAN).read_text()),
@@ -430,40 +600,80 @@ def test_the_notes_say_what_the_interval_covers_and_warn_of_stolen_time() -> Non
     assert notes({"ratio": {"warm": {"pairs": 1}}, "pairs": pairs[:1]}, []) == []
 
 
-def _time_is_up(tmp: Path, colab: Colab, *, in_drive: bool, smoke_only: bool = False) -> None:
+def _time_is_up(tmp: Path, colab: Colab, **changed: Any) -> dict[str, Any]:
+    failure: dict[str, Any] = {}
     names = {
         "MAX_HOURS": 3.0,
-        "SMOKE_ONLY": smoke_only,
+        "SMOKE_ONLY": False,
         "COMMIT": "c",
-        "in_drive": in_drive,
+        "in_drive": True,
         "store": st.Store(tmp),
         "plan": json.loads((ROOT / st.PLAN).read_text()),
         "st": st,
         "np": np,
         "drive": colab,
         "end": colab.unassign,
+        "threading": types.SimpleNamespace(Timer=colab.timer),
+        "failures": [],
+        "failure": failure,
+        "note_failure": lambda stage, exc: failure.update(stage=stage, reason=str(exc)),
+        "keep_logs": lambda: colab.did.append("logs"),
+        **changed,
     }
     _own("time_is_up", **names)()
+    return names
 
 
 def test_the_last_resort_ends_the_runtime_only_after_drive_has_the_results(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     good = Colab()
-    _time_is_up(tmp_path, good, in_drive=True)
-    assert good.did == ["flush 10", "end"]
-    assert json.loads((tmp_path / "result.json").read_text())["stopped_by"] == "the time limit"
-    assert "COSTS UNITS" not in capsys.readouterr().out
+    _time_is_up(tmp_path, good)
+    assert good.did == ["timer 20", "logs", "flush 10", "end"]
+    saved = json.loads((tmp_path / "result.json").read_text())
+    assert saved["stopped_by"] == "the time limit"
+    assert saved["failure"] == {"stage": "full", "reason": "the time limit"}
+    out = capsys.readouterr().out
+    assert "RESULT SO FAR BEGIN" in out and "COSTS UNITS" not in out
     for colab, in_drive in ((Colab(flush=TimeoutError("slow")), True), (Colab(), False)):
         _time_is_up(tmp_path, colab, in_drive=in_drive)
-        assert "end" not in colab.did
+        assert "end" not in colab.did and not colab.pending, "it stays for the owner to copy from"
         out = capsys.readouterr().out
         assert (
             "RESULT SO FAR BEGIN" in out and "THE RUNTIME IS STILL RUNNING AND COSTS UNITS" in out
         )
     smoke = Colab()
-    _time_is_up(tmp_path, smoke, in_drive=False, smoke_only=True)
+    _time_is_up(tmp_path, smoke, in_drive=False, SMOKE_ONLY=True)
     assert smoke.did == ["end"], "a smoke measured nothing that could be lost"
+
+
+def test_a_drive_that_never_answers_cannot_keep_the_runtime_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    colab = Colab()
+
+    class StillHanging(BaseException):
+        """Stands in for a call that does not return."""
+
+    def hang() -> None:
+        assert "RESULT SO FAR END" in capsys.readouterr().out, "the block comes before Drive"
+        raise StillHanging
+
+    with pytest.raises(StillHanging):
+        _time_is_up(tmp_path, colab, keep_logs=hang)
+    assert colab.did == ["timer 20"]
+    [ends] = colab.pending.values()
+    ends()
+    assert colab.did == ["timer 20", "end"]
+
+
+def test_the_time_limit_does_not_replace_an_earlier_failure(tmp_path: Path) -> None:
+    colab = Colab()
+    first = {"reason": "the learner ran out of memory"}
+    _time_is_up(tmp_path, colab, failures=["the training loop: x"], failure=first)
+    saved = json.loads((tmp_path / "result.json").read_text())
+    assert saved["stopped_by"] == "the time limit; before it: the training loop: x"
+    assert saved["failure"] == first and "logs" not in colab.did
 
 
 def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
@@ -473,6 +683,8 @@ def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
         "np": np,
         "machine": {"vcpus": 12, "ram_gib": 50, "ram_available_gib": 48, "disk_free_gib": 90},
         "SMOKE_ONLY": False,
+        "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "HERE": tmp,
         "runtime": colab,
@@ -642,6 +854,8 @@ def test_a_wrong_commit_is_a_plain_sentence_and_nothing_runs_from_it(
         "REPO": "o/r",
         "HERE": tmp_path,
         "runtime": colab,
+        "PARALLEL_CHECKS": False,
+        "CHECK_PROCESSES": 1,
         "DISCONNECT_AT_END": True,
         "end": colab.unassign,
         "threading": types.SimpleNamespace(Timer=colab.timer),
@@ -686,7 +900,67 @@ def test_the_runner_runs_the_cells_in_order_with_the_given_parameters(tmp_path: 
         run_notebook(write_notebook(tmp_path / "bad.ipynb", "A = 1", "A / 0"), {})
 
 
-def test_the_workflow_runs_the_notebook_twice_and_starts_for_every_file_it_reads() -> None:
+def test_the_runner_can_replace_a_setting_of_a_module_the_notebook_imports(tmp_path: Path) -> None:
+    (tmp_path / "a_module.py").write_text("SETTING = 1\n")
+    load = f"import sys\nsys.path.insert(0, {str(tmp_path)!r})\nimport a_module as m"
+    notebook = write_notebook(tmp_path / "n.ipynb", "A = 1", load, "B = m.SETTING + A")
+    try:
+        assert run_notebook(notebook, {"m.SETTING": 5, "A": 2})["B"] == 7
+        with pytest.raises(SystemExit, match="m has no OTHER"):
+            run_notebook(notebook, {"m.OTHER": 5})
+        with pytest.raises(SystemExit, match=r"no cell makes x\.SETTING"):
+            run_notebook(notebook, {"x.SETTING": 5})
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("a_module", None)
+
+
+def test_the_smokes_smaller_profile_is_one_worker_with_a_thread_that_the_stage_accepts() -> None:
+    text = WORKFLOW.read_text()
+    changes = "jq '.native_workers = 1 | .native_threads = 1'"
+    assert f'{changes} "$GITHUB_WORKSPACE/config/native-play/colab-l4-v4.json"' in text
+    smaller = json.loads((ROOT / st.NATIVE_PROFILE).read_text())
+    smaller |= {"native_workers": 1, "native_threads": 1}
+    st.check_threads(smaller, json.loads((ROOT / st.MORE_THREADS_PROFILE).read_text()))
+    assert text.count('st.NATIVE_PROFILE="\\"$RUNNER_TEMP/runner-profile.json\\""') == 3
+    assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v4.json"
+    assert "no-memory-guard" not in text + NOTEBOOK.read_text()
+
+
+@pytest.mark.parametrize(
+    ("workflow", "sheets"),
+    [("speed-test-smoke", True), ("two-units-smoke", True), ("learning-rate-pilot-smoke", False)],
+)
+def test_the_loop_of_every_smoke_fits_the_runner_by_the_loops_own_guard(
+    workflow: str, sheets: bool, tmp_path: Path
+) -> None:
+    """13,197 MB is the least a loop has found on the smaller
+    of the two kinds of runner. The pilot reads no sheet."""
+    text = (WORKFLOW.parent / f"{workflow}.yml").read_text()
+    made = re.search(
+        r"jq '\.native_workers = (\d+) \| \.native_threads = 1' .*runner-profile", text
+    )
+    workers = int(made[1]) if made else 3  # the settings files' own
+    parts = max([1, *map(int, re.findall(r"CHECK_PROCESSES=(\d+)", text))])
+    play = memory_guard.NativePlay(
+        service_workers=workers,
+        sheet_threads=DEFAULT_WRITERS if sheets else 0,
+        audit_processes=DEFAULT_WRITERS,
+        check_processes=parts,
+    )
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text(f"MemAvailable: {(13197 - 300) * 1024} kB\n")
+    memory_guard.check(
+        game_processes=1,
+        policy_workers=1,
+        members=1,
+        metrics_dir=tmp_path,
+        meminfo=meminfo,
+        native=play,
+    )
+
+
+def test_the_workflow_runs_the_notebook_three_times_and_starts_for_every_file_it_reads() -> None:
     doc: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text())
     assert doc["permissions"] == {"contents": "read"}
     trigger: dict[str, Any] = doc["on"] if "on" in doc else doc[True]
@@ -695,5 +969,5 @@ def test_the_workflow_runs_the_notebook_twice_and_starts_for_every_file_it_reads
     assert all((ROOT / path).is_file() for path in paths)
     runs = [step.get("run", "") for step in doc["jobs"]["smoke"]["steps"]]
     smokes = [r for r in runs if "SMOKE_ONLY=true USE_DRIVE=false" in r]
-    assert len(smokes) == 2
+    assert len(smokes) == 3, "whole, once more, and with a loop that fails"
     assert "secrets." not in WORKFLOW.read_text()

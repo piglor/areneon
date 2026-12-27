@@ -2,7 +2,7 @@
 // mode and the event log; every state the log reaches is a log `readBackendEvents` accepts.
 import { admissionHash, type BackendAdmission, backendEventHead, readBackendEvents } from "@areneon/differential";
 import { beforeAll, describe, expect, it } from "vitest";
-import { adoptionBlockers, afterShadow, clearTaint, haltOnCanary, newStanding, nextAttempt, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
+import { adoptionBlockers, afterShadow, clearTaint, haltOnCanary, haltOnRowsDifference, newStanding, nextAttempt, routeGame, setMode, type Standing, StandingError } from "../src/index.ts";
 import type { BattleStepOutput, BattleTrace } from "@areneon/differential/battle";
 import { REFERENCE_LIMIT, runShadow, type ShadowReport } from "../src/index.ts";
 import { BACKEND, classes, echo, entitiesOf, ledgerOf, reportOf, traceNamed } from "./shadow-support.ts";
@@ -176,6 +176,16 @@ describe("a privacy canary failure", () => {
     const halted = haltOnCanary(newStanding(ledger), at(3));
     const after = afterShadow(halted, { ...at(4), report: await reportOf(ledger, 4, 1, "differs"), entities: TEAM });
     expect(after.standing.mode).toBe("showdown");
+  });
+  it("of a feature row also taints every earlier native generation, once, and the pair of the run is no longer adoptable", () => {
+    const played = history(history(newStanding(ledger), 1), 3);
+    const s = haltOnRowsDifference(played, at(5));
+    expect(s.events.map((e) => [e.kind, e.cause, e.generations ?? e.backend_mode])).toEqual([["taint", "shadow_difference", [1, 3]], ["mode", "canary_failure", "showdown"]]);
+    expect([s.mode, s.tainted, adoptionBlockers(s).length > 0]).toEqual(["showdown", [1, 3], true]);
+    readBackendEvents([...s.events]);
+    // Tainted already, or nothing played natively before: the halt alone.
+    expect(haltOnRowsDifference(s, at(6)).events.slice(2).map((e) => e.kind)).toEqual(["mode"]);
+    expect(haltOnRowsDifference(newStanding(ledger), at(1)).events.map((e) => e.kind)).toEqual(["mode"]);
   });
   it("lifts only by the owner's decision", () => {
     const halted = haltOnCanary(newStanding(ledger), at(3));

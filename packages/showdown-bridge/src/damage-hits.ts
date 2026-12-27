@@ -127,6 +127,8 @@ export function extractHits(frames: readonly PublicFrame[], ctx: HitContext): Hi
       if (body.some((l) => !ALLOWED.has(l.kind))) return "extra_line";
       if (body.filter((l) => l.kind === "-crit").length > 1) return "extra_line";
       for (const m of [attackerMon, before]) {
+        // A Pokemon with any volatile is refused as evidence. The shared reader keeps `stockpile1`/`stockpile2` after `-end|Stockpile` (its file cannot change), so a Pokemon
+        // that once used Stockpile stays refused for the rest of its time in play; the reducer and the history facts end the numbered forms.
         if ([m.volatiles.length > 0, m.temp_species !== null, m.ability_suppressed, m.phantom === true].some(Boolean)) return "volatile";
         if (!m.own && [m.item_received, m.ability_received, m.item_lost].some(Boolean)) return "changed_mon";
       }

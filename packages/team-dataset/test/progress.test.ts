@@ -110,6 +110,18 @@ const options = (change: Partial<ProgressOptions> = {}): ProgressOptions => ({
   ...change,
 });
 
+describe("a run with real teams", () => {
+  it("is evaluated on the same generated teams, and all its records are private", async () => {
+    const public_teams = { path: "not-read", snapshot_hash: "b".repeat(64), share_permille: 300 };
+    const found = await playProgress(options({ config: readTrainingRunConfig({ ...config, public_teams }) }));
+    const plain = await playProgress(options());
+    expect(found.record).toMatchObject({ schema_version: 3, data_class: "private" });
+    expect([...found.game_records.values()].map((game) => [game.schema_version, game.data_class])).toEqual([...plain.game_records.values()].map(() => [2, "private"]));
+    expect([...found.game_records.values()].map((game) => game.teams)).toEqual([...plain.game_records.values()].map((game) => game.teams));
+    expect(plain.record).toMatchObject({ schema_version: 2, data_class: "synthetic" });
+  });
+});
+
 describe("progressPlan", () => {
   it("pairs the validation teams disjointly, as many pairs as asked", () => {
     const plan = progressPlan(options({ games: 10 })); // every pair twice: 5 pairs
@@ -172,6 +184,23 @@ describe("playProgress", () => {
       expect(JSON.parse(jcs(readProgressGameRecord(stored) as unknown as Json))).toEqual(stored);
     }
   }, 120_000);
+
+  it.each(["actor-rule-argmax", "random-legal-sample"])("plays %s alone, with the games the whole evaluation plays in it", async (only_match) => {
+    const whole = await playProgress(options({ client: actorClient() }));
+    const client = actorClient();
+    const { record, game_records } = await playProgress(options({ client, only_match }));
+    expect(record.matches).toEqual(whole.record.matches.filter((m) => m.match_id === only_match));
+    expect(record.games).toEqual(whole.record.games.filter((row) => row.match_id === only_match));
+    expect(record.plan).toEqual(whole.record.plan);
+    expect([...game_records.keys()]).toEqual([`${only_match}-0.json`]);
+    expect(client.modes).toEqual(new Set([only_match.split("-").at(-1)]));
+    expect(() => readProgressEvaluationRecordV2(JSON.parse(jcs(record as unknown as Json)))).not.toThrow();
+  }, 120_000);
+
+  it("refuses an unknown match, and one match beside an option that adds others", async () => {
+    await expect(playProgress(options({ only_match: "previous-argmax" }))).rejects.toThrow(/--only-match must be one of actor-rule-argmax, actor-rule-sample, random-legal-argmax, random-legal-sample/);
+    await expect(playProgress(options({ only_match: "actor-rule-argmax", damage_aware: { setup: damageAwareSetup(engine, FORMAT), match_budget_ms: 1 } }))).rejects.toThrow(/plays that match alone/);
+  });
 
   describe("against the damage-aware baseline (ADR-018 slice 4)", () => {
     const setup = damageAwareSetup(engine, FORMAT);

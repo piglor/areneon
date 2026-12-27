@@ -1,6 +1,6 @@
 import { NoCandidateError } from "./actor-rule.ts";
 import { EnumeratorDefectError } from "./choice-judge.ts";
-import { PolicyProtocolError } from "./policy-protocol.ts";
+import { EncoderCapacityError, PolicyProtocolError } from "./policy-protocol.ts";
 import {
   type Actor,
   BattleAbortedError,
@@ -150,6 +150,7 @@ export type IncidentClass =
   | "invalid_team"
   | "no_candidate"
   | "policy_protocol"
+  | "encoder_capacity"
   | "baseline_failure"
   | "engine_error"
   | "engine_crash"
@@ -181,6 +182,7 @@ function incidentClass(error: unknown): IncidentClass {
   if (error instanceof EnumeratorDefectError) return "enumerator_defect";
   if (error instanceof InvalidTeamError) return "invalid_team";
   if (error instanceof NoCandidateError) return "no_candidate";
+  if (error instanceof EncoderCapacityError) return "encoder_capacity";
   if (error instanceof PolicyProtocolError) return "policy_protocol";
   if (error instanceof BaselineFailureError) return "baseline_failure";
   if (error instanceof BattleAbortedError) return "engine_error";

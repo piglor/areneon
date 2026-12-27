@@ -1,0 +1,396 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: hand-written teams and choices",
+  "id": "infiltrator-mummy-reflect",
+  "what": "Mummy takes Infiltrator after the first hit of Dual Wingbeat: the second hit still ignores Reflect.",
+  "seed": "sodium,1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+  "max_turns": 2,
+  "teams": {
+    "p1": [
+      {
+        "name": "Noivern",
+        "species": "Noivern",
+        "item": "",
+        "ability": "Infiltrator",
+        "moves": [
+          "Dual Wingbeat",
+          "Protect"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Venusaur",
+        "species": "Venusaur",
+        "item": "",
+        "ability": "Overgrow",
+        "moves": [
+          "Protect",
+          "Sludge Bomb",
+          "Synthesis",
+          "Growth"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Blastoise",
+        "species": "Blastoise",
+        "item": "",
+        "ability": "Torrent",
+        "moves": [
+          "Protect",
+          "Surf",
+          "Aqua Jet",
+          "Yawn"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Pikachu",
+        "species": "Pikachu",
+        "item": "",
+        "ability": "Static",
+        "moves": [
+          "Protect",
+          "Nuzzle",
+          "Thunderbolt",
+          "Charm"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Cofagrigus",
+        "species": "Cofagrigus",
+        "item": "",
+        "ability": "Mummy",
+        "moves": [
+          "Protect",
+          "Rest",
+          "Will-O-Wisp",
+          "Substitute"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Alakazam",
+        "species": "Alakazam",
+        "item": "",
+        "ability": "Synchronize",
+        "moves": [
+          "Protect",
+          "Skill Swap",
+          "Reflect",
+          "Light Screen"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Venusaur",
+        "species": "Venusaur",
+        "item": "",
+        "ability": "Overgrow",
+        "moves": [
+          "Protect",
+          "Sludge Bomb",
+          "Synthesis",
+          "Growth"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Pikachu",
+        "species": "Pikachu",
+        "item": "",
+        "ability": "Static",
+        "moves": [
+          "Protect",
+          "Nuzzle",
+          "Thunderbolt",
+          "Charm"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 2, move 1",
+      "move 1 1, move 3"
+    ],
+    "p2": [
+      "team 1234",
+      "move 1, move 3",
+      "move 2, move 1"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Noivern|Dual Wingbeat|p2a: Cofagrigus",
+    "|-damage|p2a: Cofagrigus|92/100",
+    "|-activate|p2a: Cofagrigus|ability: Mummy|p1a: Noivern|[ability] Infiltrator",
+    "|-damage|p2a: Cofagrigus|84/100",
+    "|-hitcount|p2a: Cofagrigus|2"
+  ]
+}

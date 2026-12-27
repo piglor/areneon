@@ -1,7 +1,8 @@
 """The declared limits of a rented run, and what must hold before it starts.
 
 The limits are one JSON file, written before the run and never changed during it: every number the
-watchdog (``areneon_ml.loop.watchdog``) stops a run on is in it, none is in code. The file is
+watchdog (``areneon_ml.loop.watchdog``) stops a run on is in it, none is in code. (One rule is the
+same for every run and has its own reviewed file: :mod:`areneon_ml.loop.refused_games`.) The file is
 closed (an unknown or missing key is refused), holds integers only and is named by its hash.
 
 :func:`preflight` refuses a start whose inputs are not what the owner declared. Each refusal has a
@@ -37,8 +38,10 @@ REFUSALS = {
     "limits_generations": "--generations is above the limits file's max_generations",
     "config_unreadable": "the run config cannot be read",
     "run_key_placeholder": "the run config's run_key is still the CHANGE-ME placeholder",
+    "learning_rate_collapsed": "a new network of this format and size collapsed at this learning"
+    " rate or a lower one (config/experiments/collapsed-learning-rates.json)",
     "population_run": "a population run is not supported",
-    "private_run": "a private lineage does not run here",
+    "private_run": "a private lineage, or a run on teams that are not generated, does not run here",
     "dataset_missing": "the run config names no readable team dataset",
     "dataset_not_synthetic": "the team dataset is not labelled synthetic",
     "credentials_on_command_line": "a credential option or variable is on the command line",
@@ -48,7 +51,19 @@ REFUSALS = {
     "tree_dirty": "the checkout has changed tracked files",
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
-    "probe_not_served": "the run config names a native probe, which native play does not serve yet",
+    "probe_ledger_missing": "the run config names a native probe whose ledger the setup did not"
+    " record: only the probe ledger of the installed engine commits may be used",
+    "native_play_slow": "the run config names a native engine, but the start has neither"
+    " --native-profile nor --native-wave, so the run would play on the slow path; give"
+    " --native-profile config/native-play/<name>.json, or to want it so --allow-slow-native"
+    " and, among the run's own options, --unaudited-experiment",
+    "native_profile_missing": "--native-wave without --native-profile plays with settings no speed"
+    " test describes; give --native-profile config/native-play/<name>.json, or"
+    " --unmeasured-native-settings to type them by hand",
+    "native_unaudited": "--allow-slow-native needs --unaudited-experiment among the run's own"
+    " options: the run command refuses the slow path without it",
+    "memory_guard_off": "--no-memory-guard switches off the check that the run fits the memory;"
+    " leave it out, or add --allow-no-memory-guard to want it so",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
     "watch_state_missing": "the run has generations but no state of a watchdog; if no watchdog ever"
     " watched it, say so with --never-watched",
@@ -86,6 +101,8 @@ class RunLimits:
     forfeit_ppm: int
     #: The generations whose networks are checked for a collapse.
     collapse_generations: tuple[int, ...]
+    #: In how many of them in a row a network has an alarm before the run is stopped.
+    collapse_alarms_in_a_row: int
     disk_used_permille: int
     #: Committed generations that may wait for their copy in the results bucket.
     max_unpushed_generations: int
@@ -116,6 +133,10 @@ _NUMBERS = (
 )
 
 
+#: May be left out, which is 1: the first alarm stops the run.
+IN_A_ROW = "collapse_alarms_in_a_row"
+
+
 def _whole(value: object, least: int = 1) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
@@ -129,7 +150,7 @@ def read_limits(path: Path) -> RunLimits:
     keys = {"format", "run_key", "collapse_generations", *_NUMBERS}
     if (
         not isinstance(raw, dict)
-        or set(raw) != keys
+        or set(raw) - {IN_A_ROW} != keys
         or raw["format"] != FORMAT
         or not isinstance(raw["run_key"], str)
         or not all(_whole(raw[name]) for name in _NUMBERS)
@@ -137,11 +158,16 @@ def read_limits(path: Path) -> RunLimits:
         or not raw["collapse_generations"]
         or not all(_whole(g) for g in raw["collapse_generations"])
         or raw["plateau_games"] % 2  # every team pair is played from both seats
+        or not _whole(raw.get(IN_A_ROW, 1))
     ):
         raise PreflightError(["limits_invalid"])
+    checked, in_a_row = raw["collapse_generations"], raw.get(IN_A_ROW, 1)
+    if in_a_row > 1 and checked != list(range(checked[0], checked[0] + len(checked))):
+        raise PreflightError(["limits_invalid"])  # "in a row" needs every generation between
     return RunLimits(
         run_key=raw["run_key"],
-        collapse_generations=tuple(raw["collapse_generations"]),
+        collapse_generations=tuple(checked),
+        collapse_alarms_in_a_row=in_a_row,
         hash=sha256_hex(jcs(raw)),
         **{name: raw[name] for name in _NUMBERS},
     )
@@ -162,11 +188,34 @@ class Start:
     head: str
     dirty: bool
     stopped: bool
+    #: The owner wants a native run on the slow path (``--allow-slow-native``).
+    slow_native: bool = False
+    #: The owner wants a run whose memory is not checked (``--allow-no-memory-guard``).
+    unguarded_memory: bool = False
 
 
 #: Where the run-host setup records what it installed: the commit and, for the native engine, the
 #: ledger's hash and every file by its path in the checkout with its hash.
 INSTALLED = ".tmp/run-host/installed.json"
+
+
+#: The learning rates at which the new networks of a format collapsed.
+COLLAPSED_RATES = (
+    Path(__file__).resolve().parents[3] / "config/experiments/collapsed-learning-rates.json"
+)
+
+
+def _collapsed_rate(raw: Mapping[str, Any]) -> bool:
+    """Whether the run learns at a rate at which networks of its format and size collapsed, or
+    does not say at which rate it learns."""
+    rates_known = json.loads(COLLAPSED_RATES.read_text(encoding="utf-8"))["rates"]
+    known = next((one for one in rates_known if raw.get("format_id") in one["formats"]), None)
+    if known is None or raw.get("model", {}).get("d_model", 0) < known["d_model"]:
+        return False
+    ppo = raw.get("ppo", {})
+    rates = [ppo.get("learning_rate_micro")]
+    rates.append(ppo.get("learning_rate_schedule", {}).get("final_micro", 0))
+    return any(rate is None or rate >= known["learning_rate_micro"] for rate in rates)
 
 
 def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
@@ -176,9 +225,12 @@ def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
         codes.append("run_key_placeholder")
     if run_key != start.limits.run_key:
         codes.append("limits_other_run")
+    if _collapsed_rate(raw):
+        codes.append("learning_rate_collapsed")
     if raw.get("population") is not None:
         codes.append("population_run")
-    if str(raw.get("lineage_id", "")).startswith(PRIVATE_LINEAGE):
+    real_teams = raw.get("public_teams") is not None or raw.get("private_pool") is not None
+    if real_teams or str(raw.get("lineage_id", "")).startswith(PRIVATE_LINEAGE):
         codes.append("private_run")
     try:
         folder = start.repo / raw["team_dataset"]["path"]
@@ -189,6 +241,18 @@ def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
         if not isinstance(manifest, dict) or manifest.get("data_class") != "synthetic":
             codes.append("dataset_not_synthetic")
     return codes
+
+
+def _probe_ledger_recorded(
+    raw: Mapping[str, Any], probe: Mapping[str, Any], files: Mapping[str, str]
+) -> bool:
+    """Whether the setup recorded the ledger of this probe's engine commit, one file an engine
+    pair. What is in it is held to the config when the run starts."""
+    commit = re.escape(str(probe.get("backend_commit"))[:8])
+    name = (
+        rf"config/backends/{raw.get('format_id')}\.native-probe\.admission\.\w{{8}}-{commit}\.jsonl"
+    )
+    return any(re.fullmatch(name, path) for path in files)
 
 
 def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
@@ -206,13 +270,31 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     probes = [b for b in backends if b.get("kind") == "probe-native"]
     if {b.get("admission_hash") for b in backends if b not in probes} - {ledger}:
         codes.append("ledger_other")
-    if probes:
-        codes.append("probe_not_served")
+    if any(not _probe_ledger_recorded(raw, probe, files) for probe in probes):
+        codes.append("probe_ledger_missing")
     for path, digest in files.items():
         file = start.repo / path
         if not file.is_file() or layout.sha256_file(file) != digest:
             return [*codes, "native_changed"]
     return codes
+
+
+def _native_play_codes(start: Start, raw: Mapping[str, Any], names: Sequence[str]) -> list[str]:
+    """What keeps a native run from the fast play. The run command itself takes a start on the
+    slow path with ``--unaudited-experiment``, which says nothing about its speed."""
+    backends = raw.get("generation", {}).get("backends", [])
+    if all(b.get("kind") == "probe-native" for b in backends) or "--native-profile" in names:
+        return []
+    if "--native-wave" not in names:
+        if not start.slow_native:
+            return ["native_play_slow"]
+        return [] if "--unaudited-experiment" in names else ["native_unaudited"]
+    return [] if "--unmeasured-native-settings" in names else ["native_profile_missing"]
+
+
+def _memory_guard_off(names: Sequence[str]) -> bool:
+    """Whether the run's options switch its memory guard off, shortened as its parser allows."""
+    return any(n.startswith("--no-m") and "--no-memory-guard".startswith(n) for n in names)
 
 
 def is_secret(name: str) -> bool:
@@ -238,5 +320,8 @@ def preflight(start: Start) -> None:
     except (OSError, ValueError):
         raise PreflightError([*codes, "config_unreadable"]) from None
     codes += _config_codes(start, raw) + _host_codes(start, raw)
+    codes += _native_play_codes(start, raw, names)
+    if _memory_guard_off(names) and not start.unguarded_memory:
+        codes.append("memory_guard_off")
     if codes:
         raise PreflightError(codes)

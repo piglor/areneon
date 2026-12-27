@@ -56,9 +56,9 @@ from areneon_ml.native_play import setup
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index, make_buckets
 from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM, tempered_masked_softmax
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark as lb
-from tests.ml.model.support import FORMAT_DIR
 
 PRECISIONS = ("fp32", "bf16")
 DEFAULT_ROWS = (1, 8, 32, 128, 512, 2048)
@@ -107,7 +107,7 @@ def role_queries(
 ) -> tuple[RunConfig, GameData, dict[str, list[EncodedQuery]]]:
     """The run config, the game data and the encoded queries per role of the random-play corpus."""
     config = lb.benchmark_config(model, 256, 1, device_name)
-    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    game = GameData.from_table(json.loads(engine_data_path(ACTIVE_FORMAT).read_text()))
     steps, _ = lb.synthetic_set(config, game, decisions)
     pool: dict[str, list[EncodedQuery]] = {role: [] for role in ROLES}
     for trajectory in steps:

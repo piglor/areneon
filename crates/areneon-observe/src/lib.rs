@@ -39,5 +39,7 @@ pub mod references;
 pub mod rows_driver;
 pub mod service;
 pub mod sheet_block;
+pub mod sheet_sets;
+pub mod shown_state;
 pub mod store;
 pub mod world_driver;

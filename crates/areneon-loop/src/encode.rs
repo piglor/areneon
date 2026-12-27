@@ -13,8 +13,8 @@
 //!   `areneon-observe`, held equal to the Python `Encoder` by the encoder-view gate; `tests/rows_gate.rs` holds this
 //!   path (incremental feed, arena layout) equal to a fresh Python run in CI.
 //! * **Fail closed.** An option set outside the native predicate ([`EncodeError::Options`], from the encoder's own
-//!   refusal) and `candidate_features` ([`EncodeError::Features`]: the `probe-outcome/1` rows arrive with the probe
-//!   service, step L4b) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
+//!   refusal) and every feature set with more than the damage rows ([`EncodeError::Features`]: this arena has no
+//!   tensors for them) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
 //!   request the encoder cannot read and an arena that is too small fail the attempt.
 //! * **Layout.** The state tensors have a fixed stride per row ordinal (`mon_*` hold [`MAX_ROWS`] token rows of
 //!   which the first `mon_rows` are written, the rest zero); the candidate tensors are ragged, a row's candidates
@@ -40,22 +40,30 @@ use std::sync::{Arc, Mutex, PoisonError};
 use areneon_observe::encoder_driver::EncoderData;
 use areneon_observe::history_driver::Record;
 use areneon_observe::player_view::Regime;
+use areneon_observe::public_driver::with_request;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
-use areneon_observe::reducer_driver::{feed_line, make_reducer};
+use areneon_observe::reducer_driver::{fail_record, feed_line, make_reducer};
+use areneon_observe_core::encoder::options::FeatureSetId;
 use areneon_observe_core::encoder::sha256::first4;
 use areneon_observe_core::encoder::sheet::Sheet;
 use areneon_observe_core::encoder::{
     Candidate as EncCandidate, Chart, Config, Encoder, Input, Layout, MAX_ROWS, Out,
     Request as EncRequest, SLOTS,
 };
+use areneon_observe_core::held_facts::{HeldFact, HeldFacts};
 use areneon_observe_core::history::{HistoryData, SlotCondition};
+use areneon_observe_core::public::{PublicData, PublicReader, VolatileCopy};
+use areneon_observe_core::reducer::state::Mon;
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::engine::Request;
+use crate::features::{FeatureError, FeatureServing, SeatFeatures};
+use crate::observed::{on_big_stack, state_json};
 use crate::policy::{NULL_DIGEST, Observer};
+use crate::record::StateRows;
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
@@ -69,6 +77,7 @@ use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon
 use crate::routing::RoutingLedger;
 
 const REQUEST: &str = "|request|";
+const SHOWTEAM: &str = "|showteam|";
 
 /// Why a seat's request could not become a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,8 +86,7 @@ pub enum EncodeError {
     Data(String),
     /// The encoder options are outside the native predicate (the encoder's own refusal).
     Options(String),
-    /// `candidate_features` is set: the feature rows come with the probe service (step L4b), so no feature set is
-    /// served yet. Carries the set's id.
+    /// The `candidate_features` set is not one the arena has tensors for. Carries the set's id.
     Features(&'static str),
     /// The seat is not `p1` or `p2`.
     Seat(String),
@@ -88,9 +96,9 @@ pub enum EncodeError {
     Channel(SeatLogError),
     /// The reducer refused a line or the channel shrank. Carries the reader's record of the refusal.
     Reader(String),
-    /// The reducer refused a line for want of capacity (the refusal class `CapacityOverflow`: a Pokemon past a fixed
-    /// bound of the reader). The one reader refusal a wave may skip a game for, within its cap; any other fails closed.
-    /// Carries the reader's record of the refusal.
+    /// The game holds more than there is a place for: the reducer refused a line for want of capacity (the refusal class
+    /// `CapacityOverflow`), or a Pokemon has shown more moves than the encoder's `max_moves`. The one refusal of either a wave
+    /// may skip a game for, within its cap; any other fails closed. Carries the record of the refusal.
     ReaderCapacity(String),
     /// The seat's last request is missing or not one the encoder reads.
     Request(&'static str),
@@ -109,6 +117,11 @@ pub enum EncodeError {
     /// fallback to another block or to Showdown for the one game): the engine declined a scenario the routing ledger had
     /// admitted, or the block is of another shape than the option names. Carries the rule that failed.
     Sheet(String),
+    /// The feature rows of a request could not be built (a service, a table or the reader failed): a loud failure of the attempt.
+    /// Carries the rule.
+    FeatureRows(String),
+    /// The feature builder refuses the request, so the seat forfeits the game, as it does in the reference. Carries the code.
+    FeatureRefused(&'static str),
     /// A game is not guaranteed servable: the routing ledger does not admit an engine entity of the game's blocks (carries
     /// the entity's id) or the block's belief cannot name the opponent's formes. Raised only for a game that was not
     /// screened out at its start.
@@ -133,6 +146,8 @@ impl fmt::Display for EncodeError {
                 write!(f, "rows: {what}: {want} wanted, {have} held")
             }
             Self::Sheet(why) => write!(f, "rows: opponent sheet: {why}"),
+            Self::FeatureRows(why) => write!(f, "rows: {why}"),
+            Self::FeatureRefused(code) => write!(f, "rows: no candidate features: {code}"),
             Self::Unrouted(why) => write!(f, "rows: opponent sheet: game is not servable: {why}"),
         }
     }
@@ -202,17 +217,50 @@ fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
         protect_breaker_moves: leak_list(h.protect_breaker_moves),
         volatile_not_copied: leak_list(h.volatile_not_copied),
         shed_tail_copies: leak_list(h.shed_tail_copies),
+        smart_target_moves: leak_list(h.smart_target_moves),
+        multiaccuracy_moves: Box::leak(
+            h.multiaccuracy_moves
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
+        field_activations: Box::leak(
+            h.field_activations
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
+        protocol_starts: leak_list(h.protocol_starts),
+        volatile_overwrites: Box::leak(
+            h.volatile_overwrites
+                .iter()
+                .map(|(m, ids)| (leak_str(m), leak_list(ids)))
+                .collect::<Vec<(&'static str, &'static [&'static str])>>()
+                .into_boxed_slice(),
+        ),
+        field_removals: Box::leak(
+            h.field_removals
+                .iter()
+                .map(|(m, ids)| (leak_str(m), leak_list(ids)))
+                .collect::<Vec<(&'static str, &'static [&'static str])>>()
+                .into_boxed_slice(),
+        ),
     }))
 }
 
 fn leak_vocab(v: &Vocab<'_>) -> &'static Vocab<'static> {
-    let species: Vec<(&'static str, &'static str)> = v
-        .species
-        .iter()
-        .map(|(id, base)| (leak_str(id), leak_str(base)))
-        .collect();
+    let pairs = |list: &[(&str, &str)]| -> &'static [(&'static str, &'static str)] {
+        Box::leak(
+            list.iter()
+                .map(|(id, other)| (leak_str(id), leak_str(other)))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        )
+    };
     Box::leak(Box::new(Vocab {
-        species: Box::leak(species.into_boxed_slice()),
+        species: pairs(v.species),
         moves: leak_list(v.moves),
         items: leak_list(v.items),
         abilities: leak_list(v.abilities),
@@ -225,6 +273,7 @@ fn leak_vocab(v: &Vocab<'_>) -> &'static Vocab<'static> {
         shed_tail_copies: leak_some(v.shed_tail_copies),
         stall_moves: leak_some(v.stall_moves),
         ally_side_moves: leak_list(v.ally_side_moves),
+        form_abilities: pairs(v.form_abilities),
         history: v.history.map(leak_history),
     }))
 }
@@ -322,6 +371,7 @@ fn leak_slice<T>(list: Vec<T>) -> &'static [T] {
 struct Statics {
     encoder: &'static Encoder<'static>,
     vocab: &'static Vocab<'static>,
+    public: &'static PublicData<'static>,
 }
 
 /// One build: its engine-data root, its configuration and what it leaked.
@@ -390,7 +440,22 @@ fn build_statics(root: &Path, config: Config) -> Result<Statics, EncodeError> {
     )
     .map_err(|why| EncodeError::Options(why.0.to_owned()))?;
     let encoder: &'static Encoder<'static> = Box::leak(Box::new(encoder));
-    Ok(Statics { encoder, vocab })
+    // As the bridge's trapping check has its reader: no species table and no terrain ids.
+    let public: &'static PublicData<'static> = Box::leak(Box::new(PublicData {
+        species: &[],
+        terrains: &[],
+        volatile_copy: vocab.not_copied.zip(vocab.shed_tail_copies).map(
+            |(not_copied, shed_tail_copies)| VolatileCopy {
+                not_copied,
+                shed_tail_copies,
+            },
+        ),
+    }));
+    Ok(Statics {
+        encoder,
+        vocab,
+        public,
+    })
 }
 
 /// The encoder, the teams of the pool and the regime of the format: what every game of a run shares. Built once;
@@ -398,10 +463,12 @@ fn build_statics(root: &Path, config: Config) -> Result<Statics, EncodeError> {
 pub struct RowEncoder {
     encoder: &'static Encoder<'static>,
     vocab: &'static Vocab<'static>,
+    public: &'static PublicData<'static>,
     teams: Vec<Vec<Value>>,
     regime: Regime,
     candidate_budget: usize,
     sheets: Option<Arc<SheetServing>>,
+    features: Option<Arc<FeatureServing>>,
 }
 
 /// What a run needs to give the encoder the `opponent_sheet` block: the belief's setup, the engine probe the own trapping check
@@ -594,7 +661,7 @@ impl RowEncoder {
     /// widest the half could need).
     ///
     /// # Errors
-    /// The data cannot be loaded, `config` sets `candidate_features` ([`EncodeError::Features`]) or an option the
+    /// The data cannot be loaded, `config` names a feature set the arena has no tensors for ([`EncodeError::Features`]) or an option the
     /// native encoder refuses ([`EncodeError::Options`]).
     pub fn load(
         root: &Path,
@@ -603,18 +670,51 @@ impl RowEncoder {
         regime: Regime,
         candidate_budget: usize,
     ) -> Result<Self, EncodeError> {
-        if let Some(set) = &config.options.candidate_features {
+        // the rows alone have a tensor here: not the arrays of the wider sets, nor the belief's rows, which no builder here makes
+        if let Some(set) = &config.options.candidate_features
+            && (set.id.reads_arrays() || set.id == FeatureSetId::DamageBelief1)
+        {
             return Err(EncodeError::Features(set.id.name()));
         }
         let shared = statics(root, config)?;
         Ok(Self {
             encoder: shared.encoder,
             vocab: shared.vocab,
+            public: shared.public,
             teams,
             regime,
             candidate_budget,
             sheets: None,
+            features: None,
         })
+    }
+
+    /// Serve the `candidate_features` option: each query carries the rows `serving` builds. An encoder with the option and no
+    /// serving fails every row with [`EncodeError::FeatureRows`].
+    ///
+    /// # Errors
+    /// The configuration has no such option, or it names another feature set or hash.
+    pub fn with_features(mut self, serving: Arc<FeatureServing>) -> Result<Self, EncodeError> {
+        let Some(named) = &self.encoder.config().options.candidate_features else {
+            return Err(EncodeError::Options(
+                "a feature serving needs the candidate_features encoder option".to_owned(),
+            ));
+        };
+        let (set, hash) = serving.names();
+        if named.id.name() != set || hash.map(str::as_bytes) != Some(named.hash.as_slice()) {
+            return Err(EncodeError::Options(
+                "the candidate_features option names another feature set than the one served"
+                    .to_owned(),
+            ));
+        }
+        self.features = Some(serving);
+        Ok(self)
+    }
+
+    /// Whether this encoder has a feature set.
+    #[must_use]
+    pub const fn reads_features(&self) -> bool {
+        self.encoder.config().options.candidate_features.is_some()
     }
 
     /// Serve the `opponent_sheet` option: each request's block is built from the belief (closed regime) or the engine's
@@ -761,6 +861,8 @@ pub struct RowOut<'o> {
     pub cand_tok: &'o mut [i64],
     pub team_tok: &'o mut [i64],
     pub pending: &'o mut [f32],
+    /// The numbers of the candidate slots; empty without a feature set.
+    pub cand_num: &'o mut [f32],
 }
 
 impl RowOut<'_> {
@@ -774,6 +876,7 @@ impl RowOut<'_> {
         self.cand_tok.fill(0);
         self.team_tok.fill(0);
         self.pending.fill(0.0);
+        self.cand_num.fill(0.0);
     }
 }
 
@@ -846,6 +949,8 @@ pub struct RowArena {
     cand_tok: Vec<i64>,
     team_tok: Vec<i64>,
     pending: Vec<f32>,
+    /// Empty without a feature set, and then no tensor of the arena.
+    cand_num: Vec<f32>,
 }
 
 impl RowArena {
@@ -867,6 +972,7 @@ impl RowArena {
             cand_tok: vec![0; candidates * SLOTS * layout.cand_tok],
             team_tok: vec![0; candidates * picks],
             pending: vec![0.0; candidates],
+            cand_num: vec![0.0; candidates * SLOTS * layout.cand_num],
         }
     }
 
@@ -902,7 +1008,7 @@ impl RowArena {
             stride,
             per,
         };
-        vec![
+        let mut tensors = vec![
             int("mon_cat", &self.mon_cat, MAX_ROWS * l.mon_cat, Per::Row),
             float("mon_num", &self.mon_num, MAX_ROWS * l.mon_num, Per::Row),
             int("field_cat", &self.field_cat, l.field_cat, Per::Row),
@@ -921,7 +1027,17 @@ impl RowArena {
             ),
             int("team_tok", &self.team_tok, self.picks, Per::Candidate),
             float("pending", &self.pending, 1, Per::Candidate),
-        ]
+        ];
+        // the one tensor a feature set adds, last: an arena without one is the arena it was
+        if l.cand_num > 0 {
+            tensors.push(float(
+                "cand_num",
+                &self.cand_num,
+                SLOTS * l.cand_num,
+                Per::Candidate,
+            ));
+        }
+        tensors
     }
 
     /// The row's slices, cleared. A row is written whole each time it is parked.
@@ -951,6 +1067,7 @@ impl RowArena {
         }
         let (mc, mn) = (MAX_ROWS * l.mon_cat, MAX_ROWS * l.mon_num);
         let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
+        let cn = SLOTS * l.cand_num;
         Ok(RowOut {
             mon_cat: part(&mut self.mon_cat, "mon_cat", ordinal * mc, mc)?,
             mon_num: part(&mut self.mon_num, "mon_num", ordinal * mn, mn)?,
@@ -975,6 +1092,7 @@ impl RowArena {
                 candidates * self.picks,
             )?,
             pending: part(&mut self.pending, "pending", offset, candidates)?,
+            cand_num: part(&mut self.cand_num, "cand_num", offset * cn, candidates * cn)?,
         })
     }
 
@@ -1000,6 +1118,8 @@ impl RowArena {
         let mut cand_tok = carve(&mut self.cand_tok, "cand_tok", per(ct))?.into_iter();
         let mut team_tok = carve(&mut self.team_tok, "team_tok", per(picks))?.into_iter();
         let mut pending = carve(&mut self.pending, "pending", per(1))?.into_iter();
+        let mut cand_num =
+            carve(&mut self.cand_num, "cand_num", per(SLOTS * l.cand_num))?.into_iter();
         let mut out = Vec::with_capacity(candidates.len());
         while let (
             Some(mon_cat),
@@ -1010,6 +1130,7 @@ impl RowArena {
             Some(cand_tok),
             Some(team_tok),
             Some(pending),
+            Some(cand_num),
         ) = (
             mon_cat.next(),
             mon_num.next(),
@@ -1019,6 +1140,7 @@ impl RowArena {
             cand_tok.next(),
             team_tok.next(),
             pending.next(),
+            cand_num.next(),
         ) {
             out.push(RowOut {
                 mon_cat,
@@ -1029,6 +1151,7 @@ impl RowArena {
                 cand_tok,
                 team_tok,
                 pending,
+                cand_num,
             });
         }
         Ok(out)
@@ -1070,6 +1193,12 @@ impl RowArena {
                 rows * l.mon_num,
             )?,
             pending: held(&self.pending, "pending", offset, n)?,
+            cand_num: held(
+                &self.cand_num,
+                "cand_num",
+                offset * SLOTS * l.cand_num,
+                n * SLOTS * l.cand_num,
+            )?,
             team_tok: held(
                 &self.team_tok,
                 "team_tok",
@@ -1091,6 +1220,7 @@ struct RowTensors<'a> {
     mon_num: &'a [f32],
     pending: &'a [f32],
     team_tok: &'a [i64],
+    cand_num: &'a [f32],
 }
 
 /// The whole-query digest of `row` over its own tensors.
@@ -1109,7 +1239,8 @@ fn digest_row(
     let mon_num = [rows, l.mon_num];
     let pending = [n];
     let team_tok = [n, picks];
-    let tensors = [
+    let cand_num = [n, SLOTS, l.cand_num];
+    let mut tensors = vec![
         Tensor {
             name: "cand_cat",
             shape: &cand_cat,
@@ -1151,6 +1282,13 @@ fn digest_row(
             data: Data::I64(held_row.team_tok),
         },
     ];
+    if l.cand_num > 0 {
+        tensors.push(Tensor {
+            name: "cand_num",
+            shape: &cand_num,
+            data: Data::F32(held_row.cand_num),
+        });
+    }
     query_digest(&tensors).map_err(|error: DigestError| EncodeError::Digest(error.to_string()))
 }
 
@@ -1219,6 +1357,56 @@ pub struct SeatRows {
     /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
     /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
     shown: Vec<String>,
+    /// What the lines say of the opposing Pokemon's sets, for the belief (`setFactsSide` of the reference).
+    held: Box<HeldFacts<'static>>,
+    /// The seat's feature rows, for an encoder with a feature set.
+    features: Option<SeatFeatures>,
+    /// What the shared reader is given ([`shared_state`]).
+    public: &'static PublicData<'static>,
+}
+
+/// The state of the bridge's shared reader over a seat's own channel, made by its native port. The trapping check decides from this reader's state which
+/// requests and which own Pokemon it judges, so what that reader keeps longer than the battle does (a terrain another one replaced, a
+/// volatile that ends under another name than it started) decides here as well.
+///
+/// The reader is large (its capacities are fixed), so no seat keeps one: it is made for a question that needs it and reads the whole
+/// channel, as the TypeScript check's caller does.
+fn shared_state(
+    player: &str,
+    data: &'static PublicData<'static>,
+    lines: &[String],
+) -> Result<Value, BlockError> {
+    // a large value before it is boxed, and a worker of the loop has a small stack
+    let mut reader =
+        on_big_stack(|| PublicReader::new(usize::from(player == "p2"), data).map(Box::new))
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(BlockError::Unserved("the shared reader could not be built"))?;
+    for line in lines {
+        // A team sheet is the sheet layer's, not the reader's: the bridge gives its reader an inert line in its place.
+        if line.starts_with(SHOWTEAM) {
+            continue;
+        }
+        let fed = match line.strip_prefix(REQUEST) {
+            Some(body) => with_request(player, body, |input| reader.feed(line, Some(&input)))
+                .map_err(|_| BlockError::Unserved("a request the shared reader cannot take"))?,
+            None => reader.feed(line, None),
+        };
+        fed.map_err(|_| BlockError::Unserved("a capacity of the shared reader was exceeded"))?;
+    }
+    state_json(&reader)
+        .map_err(|_| BlockError::Unserved("the shared reader's state could not be written"))
+}
+
+fn is_empty(list: &Value) -> bool {
+    list.as_array().is_some_and(Vec::is_empty)
+}
+
+fn feature_error(error: &FeatureError) -> EncodeError {
+    match error {
+        FeatureError::Refused(code) => EncodeError::FeatureRefused(code),
+        FeatureError::Failed(_) => EncodeError::FeatureRows(error.to_string()),
+    }
 }
 
 /// Why the block of a request was not given.
@@ -1306,7 +1494,63 @@ impl SeatRows {
             last: None,
             last_at: None,
             shown: Vec::new(),
+            // The belief knows the ability of each Mega form itself, so the tracker is given none: it tells what a line showed.
+            held: HeldFacts::new(player, &[])
+                .map(Box::new)
+                .map_err(|fail| reader_error(&fail_record(0, &fail, None)))?,
+            features: encoder
+                .features
+                .as_ref()
+                .map(|serving| SeatFeatures::open(serving, player))
+                .transpose()
+                .map_err(|e| feature_error(&e))?,
+            public: encoder.public,
         })
+    }
+
+    /// The turn the seat's channel has come to, 0 before the first.
+    #[must_use]
+    pub fn turn(&self) -> u32 {
+        self.channel
+            .lines()
+            .iter()
+            .rev()
+            .find_map(|line| line.strip_prefix("|turn|")?.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Add the seat's state counts of the rows it was given so far to `total`, for a feature set that counts them.
+    pub fn add_state_rows(&self, encoder: &RowEncoder, total: &mut Option<StateRows>) {
+        if let (Some(serving), Some(seat)) = (&encoder.features, &self.features)
+            && serving.counts_state()
+        {
+            let (rows, unpriced) = seat.state_rows();
+            total.get_or_insert_default().add(rows, unpriced);
+        }
+    }
+
+    /// The `candidate_features` object of the request the channel ends in, `None` for an encoder without a feature set.
+    /// `candidates` are the request's choices in the engine's order, the pending ones too.
+    ///
+    /// # Errors
+    /// [`EncodeError::FeatureRefused`] when the seat forfeits, [`EncodeError::FeatureRows`] when the rows cannot be built.
+    pub fn features(
+        &mut self,
+        encoder: &RowEncoder,
+        candidates: &[EncCandidate<'_>],
+    ) -> Result<Option<Value>, EncodeError> {
+        if !encoder.reads_features() {
+            return Ok(None);
+        }
+        let (Some(serving), Some(seat)) = (&encoder.features, &mut self.features) else {
+            return Err(EncodeError::FeatureRows(
+                "the encoder has a feature set and no serving".to_owned(),
+            ));
+        };
+        let choices = candidates.iter().map(|c| c.choice.to_owned()).collect();
+        seat.next(serving, self.channel.lines(), &self.team, choices)
+            .map(Some)
+            .map_err(|e| feature_error(&e))
     }
 
     /// Keep the opponent's preview formes: a `|poke|` line of the other seat adds one, `|clearpoke` clears them.
@@ -1372,6 +1616,9 @@ impl SeatRows {
             feed_line(&mut self.reducer, &self.player, at, line)
                 .map_err(|record| reader_error(&record))?;
             self.note_preview(line);
+            self.held
+                .feed(line)
+                .map_err(|fail| reader_error(&fail_record(at, &fail, Some(line))))?;
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
                 self.last_at = Some(at);
@@ -1490,6 +1737,15 @@ impl SeatRows {
         Ok(block)
     }
 
+    /// What the lines say of an opposing Pokemon's set; an added entry (Illusion) has facts only on the field.
+    fn facts_of(&self, mon: &Mon) -> Option<HeldFact<'_>> {
+        if mon.phantom {
+            let shown = mon.active_slot.and_then(|at| self.held.at(at));
+            return shown.filter(|one| one.phantom);
+        }
+        self.held.named(mon.name.as_ref()?.as_str())
+    }
+
     /// The belief over the opponent half of the channel, with the engine-sent sheet as evidence when it has one, and the
     /// preview entries it was given.
     fn believe(
@@ -1498,22 +1754,12 @@ impl SeatRows {
         probe: Option<&dyn TrapProbe>,
         opponent: &areneon_observe_core::reducer::state::Side,
     ) -> Result<Believed, BlockError> {
-        let input = self.trap_input();
-        let check = match (&input, probe) {
-            (None, _) => None,
-            (Some(input), Some(probe)) => Some(ProbedCheck::new(input, probe)),
-            (Some(_), None) => {
-                return Err(BlockError::Unserved(
-                    "the own trapping flags of a move request are read through the engine",
-                ));
-            }
-        };
         let foes: Vec<TrapMon> = opponent
             .roster
             .as_slice()
             .iter()
             .map(|mon| {
-                let own_ability = !mon.ability_received
+                let own_ability = !self.facts_of(mon).is_some_and(|one| one.ability_borrowed)
                     && !mon.ability_suppressed
                     && !mon
                         .volatiles
@@ -1546,6 +1792,9 @@ impl SeatRows {
                 let text = |id: &Option<areneon_observe_core::reducer::text::Id>| {
                     id.as_ref().map(|i| i.as_str().to_owned())
                 };
+                let facts = self.facts_of(mon);
+                // The moves of its set: what a Transform copied is not among them. No set holds Struggle.
+                let moves = mon.moves_base.as_ref().unwrap_or(&mon.moves_revealed);
                 OpponentMon {
                     // The shown `|poke|` forme; an entry the preview did not list (an Illusion twin) is the forme it shows.
                     base_species: self
@@ -1560,25 +1809,22 @@ impl SeatRows {
                         settled: mon.brought == Some(true)
                             || mon.fainted
                             || mon.active_slot.is_some(),
-                        item: if mon.item_known && !mon.item_received {
-                            text(&mon.item)
-                        } else {
-                            None
-                        },
-                        ability: if mon.ability_received {
-                            None
-                        } else {
-                            text(&mon.ability)
-                        },
-                        moves: if transformed {
-                            Vec::new()
-                        } else {
-                            mon.moves_revealed
-                                .as_slice()
-                                .iter()
-                                .map(|m| m.as_str().to_owned())
-                                .collect()
-                        },
+                        item: facts.and_then(|one| one.own_item).map(str::to_owned),
+                        // Of a Mega Evolved Pokemon its form's, once shown.
+                        ability: facts
+                            .and_then(|one| match (mon.mega, one.ability_borrowed) {
+                                (false, _) => one.own_ability,
+                                (true, false) => one.ability,
+                                (true, true) => None,
+                            })
+                            .map(str::to_owned),
+                        moves: moves
+                            .as_slice()
+                            .iter()
+                            .map(|id| id.as_str())
+                            .filter(|id| *id != "struggle")
+                            .map(str::to_owned)
+                            .collect(),
                         transformed,
                         mega: mon.mega,
                         mega_stone: if mon.mega {
@@ -1606,11 +1852,35 @@ impl SeatRows {
                 }
             })
             .collect();
-        let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
-        let found = solver.values(&mons, trapping);
+        let ask = |input: Option<&TrapInput>| {
+            let check = input
+                .zip(probe)
+                .map(|(input, probe)| ProbedCheck::new(input, probe));
+            let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
+            let found = solver.values(&mons, trapping);
+            let (declined, told) = check
+                .as_ref()
+                .map_or((false, false), |check| (check.declined(), check.told()));
+            (found, declined, told)
+        };
+        // Almost never can a foe trap, and then the check excludes nothing, whichever own actives it judges. So it is asked first
+        // about all it could judge, and the shared reader's state is made only when an answer said more than nothing.
+        if probe.is_some() {
+            let (found, declined, told) = ask(self.trap_input_of(None).as_ref());
+            if !declined && !told {
+                return Ok((mons, found));
+            }
+        }
+        let input = self.trap_input()?;
+        if input.is_some() && probe.is_none() {
+            return Err(BlockError::Unserved(
+                "the own trapping flags of a move request are read through the engine",
+            ));
+        }
+        let (found, declined, _) = ask(input.as_ref());
         // A candidate the engine would not judge showed what was observed: that can differ from the TypeScript block, so the
         // block is not served (the game's routing keeps such a request out of a native game).
-        if check.as_ref().is_some_and(ProbedCheck::declined) {
+        if declined {
             return Err(BlockError::Unserved(
                 "the engine cannot model the own side of the trapping check",
             ));
@@ -1624,18 +1894,29 @@ impl SeatRows {
     /// `None` exactly where the TypeScript check declines (no information): a request that is not a move request, a field
     /// condition in play (Gravity, Magic Room and the like change who is grounded), an own team that cannot be matched to the
     /// request, or no informative own active. An own active is informative only when the request says no `trapped: true` (a lock
-    /// or a trap of its own raises it) and the reader shows it with no volatile and not fainted.
-    #[must_use]
-    pub fn trap_input(&self) -> Option<TrapInput> {
+    /// or a trap of its own raises it) and the reader shows it with no volatile and not fainted. The reader is the native port of
+    /// the one the TypeScript check is given, not this seat's reducer: the two keep some conditions differently.
+    ///
+    /// # Errors
+    /// [`BlockError::Unserved`]: that reader cannot take the channel.
+    pub fn trap_input(&self) -> Result<Option<TrapInput>, BlockError> {
+        if self.trap_input_of(None).is_none() {
+            return Ok(None);
+        }
+        let shown = shared_state(&self.player, self.public, self.channel.lines())?;
+        Ok(self.trap_input_of(Some(&shown)))
+    }
+
+    /// [`SeatRows::trap_input`] from the state of the shared reader; without one, as if that state held nothing that keeps the check
+    /// from judging: every own active then counts that counts with any state, and maybe more.
+    fn trap_input_of(&self, shown: Option<&Value>) -> Option<TrapInput> {
         if !self.is_move_request() {
             return None;
         }
         let request: Value =
             serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
-        let (state, sides) = self.reducer.view();
-        // The bridge's check reads a terrain as a field condition (its reader is not given the terrain ids), so it declines under
-        // either: the reducer keeps a terrain apart from the field conditions.
-        if !state.field_conditions.is_empty() || state.terrain.is_some() {
+        // A terrain is a field condition here (the reader is not given the terrain ids).
+        if shown.is_some_and(|state| !is_empty(&state["field_conditions"])) {
             return None;
         }
         let side = request.get("side")?;
@@ -1696,7 +1977,6 @@ impl SeatRows {
             return None;
         }
         let truthy = |value: &Value, key: &str| value.get(key) == Some(&Value::Bool(true));
-        let own_side = sides.first()?;
         let (mut indices, mut observed) = (Vec::new(), Vec::new());
         for (index, slot) in request.get("active")?.as_array()?.iter().enumerate() {
             let (Some(entry), Some(mon)) = (pokemon.get(index), own.get(index)) else {
@@ -1706,15 +1986,12 @@ impl SeatRows {
                 continue;
             }
             let name = shown_name(entry)?;
-            let Some(shown) = own_side
-                .roster
-                .as_slice()
-                .iter()
-                .find(|m| m.name.as_ref().is_some_and(|n| n.as_str() == name))
-            else {
-                continue;
-            };
-            if !shown.volatiles.is_empty() || shown.fainted {
+            if shown.is_some_and(|state| {
+                let own = state["own"]["roster"]
+                    .as_array()
+                    .and_then(|roster| roster.iter().find(|mon| mon["name"] == name.as_str()));
+                !own.is_some_and(|mon| mon["fainted"] == false && is_empty(&mon["volatiles"]))
+            }) {
                 continue;
             }
             indices.push(index);
@@ -1816,16 +2093,36 @@ impl SeatRows {
         self.encode_into(encoder, kind, candidates, out, ordinal, offset)
     }
 
-    /// [`SeatRows::encode`] into the slices of one row ([`RowArena::slices`] or [`RowArena::split`]), which is
-    /// cleared first. Reads the seat, writes only `out`: rows of different seats may be encoded from several threads.
+    /// [`SeatRows::encode_with`] of a query that carries no feature rows.
     ///
     /// # Errors
-    /// The request is unreadable, the encoder refuses or the digest does not exist.
+    /// As [`SeatRows::encode_with`].
     pub fn encode_into(
         &self,
         encoder: &RowEncoder,
         kind: &str,
         candidates: &[EncCandidate<'_>],
+        out: RowOut<'_>,
+        ordinal: usize,
+        offset: usize,
+    ) -> Result<Encoded, EncodeError> {
+        self.encode_with(encoder, kind, candidates, None, out, ordinal, offset)
+    }
+
+    /// [`SeatRows::encode`] into the slices of one row ([`RowArena::slices`] or [`RowArena::split`]), which is
+    /// cleared first. Reads the seat, writes only `out`: rows of different seats may be encoded from several threads.
+    /// `features` is the query's `candidate_features` object ([`crate::features`]), which a move request of an encoder with a
+    /// feature set needs and any other query must not carry: the encoder refuses either.
+    ///
+    /// # Errors
+    /// The request is unreadable, the encoder refuses or the digest does not exist.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_with(
+        &self,
+        encoder: &RowEncoder,
+        kind: &str,
+        candidates: &[EncCandidate<'_>],
+        features: Option<&Value>,
         mut out: RowOut<'_>,
         ordinal: usize,
         offset: usize,
@@ -1871,6 +2168,15 @@ impl SeatRows {
                 ..sheet
             }
         });
+        let rows = features
+            .map(areneon_observe::feature_rows::parse)
+            .transpose()
+            .map_err(|_| {
+                EncodeError::Request("the feature rows are not of the contract's closed shape")
+            })?;
+        let rows = rows
+            .as_ref()
+            .map(areneon_observe::feature_rows::Parsed::features);
         let (state, sides) = self.reducer.view();
         let input = Input {
             state,
@@ -1878,8 +2184,8 @@ impl SeatRows {
             request: Some(&request),
             kind,
             candidates,
-            features_sent: false,
-            features: None,
+            features_sent: features.is_some(),
+            features: rows.as_ref(),
             sheet_sent: sheet.is_some(),
             sheet: sheet.as_ref(),
             value_only: false,
@@ -1896,7 +2202,7 @@ impl SeatRows {
                 cand_tok: &mut *out.cand_tok,
                 team_tok: &mut *out.team_tok,
                 pending: &mut *out.pending,
-                cand_num: &mut [],
+                cand_num: &mut *out.cand_num,
                 thr_idx: &mut [],
                 thr_cat: &mut [],
                 thr_num: &mut [],
@@ -1904,10 +2210,14 @@ impl SeatRows {
                 foe_cat: &mut [],
                 foe_num: &mut [],
             };
-            encoder
-                .encoder
-                .encode(&input, &mut sink)
-                .map_err(|fail| EncodeError::Encoder(format!("{fail:?}")))?
+            encoder.encoder.encode(&input, &mut sink).map_err(|fail| {
+                let why = format!("{fail:?}");
+                if encoder.encoder.holds(sides) {
+                    EncodeError::Encoder(why)
+                } else {
+                    EncodeError::ReaderCapacity(why)
+                }
+            })?
         };
         let row = RowRef {
             ordinal,
@@ -1934,6 +2244,7 @@ impl SeatRows {
                 0,
                 n * encoder.config().max_picks,
             )?,
+            cand_num: held(&*out.cand_num, "cand_num", 0, n * SLOTS * l.cand_num)?,
         };
         Ok(Encoded {
             digest: digest_row(l, encoder.config().max_picks, &row, &tensors)?,

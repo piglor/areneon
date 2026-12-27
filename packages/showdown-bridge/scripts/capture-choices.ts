@@ -6,6 +6,7 @@
 // player gets a request of the case's kind. The found log is committed;
 // CI replays it, never the search. Review the diff: a changed case is a
 // behaviour change of the engine or the enumerator.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CloneJudge, legalChoiceSet } from "../src/choice-judge.ts";
@@ -305,8 +306,10 @@ function search(s: Search, battles = 200, maxTurns = 60): ChoiceCaseSpec {
         if (player === s.player && CASE_KINDS[s.kind](request)) return spec;
         let choice = request.phase === "preview" ? s.preview?.[player] : undefined;
         if (choice === undefined) {
+          // The search asks for one request at a time and looks at no turn before it. Should it pick a Pokémon that an own waiting
+          // switch takes, the engine refuses the choice and the capture stops below.
           const { choices } = legalChoiceSet({
-            request: { ...request, request_seq: 0 },
+            request: withoutTurnChoice({ ...request, request_seq: 0 }),
             showdown_commit: engine.commit,
             judge: new CloneJudge(engine, battle, player),
           });

@@ -3,7 +3,7 @@
 // `fixtures/native-loop/native-profile-cases.json`. A file a run has used is never edited: other settings are a new file.
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, homedir, userInfo } from "node:os";
 import { resolve } from "node:path";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 
@@ -86,7 +86,7 @@ export function profileDifferences(profile: NativeProfile, asked: AskedSettings)
 
 const SERVICE_MODULE = "areneon_ml.native_play.service";
 /** What a service command may give beside a profile: files, and the slots the profile itself names. */
-const PROFILED_FLAGS = new Set(["--worker-bin", "--dex", "--open-dex", "--root", "--engine-data", "--damage-aware-config", "--sheet-config", "--rinv-cache", "--slots"]);
+const PROFILED_FLAGS = new Set(["--worker-bin", "--dex", "--open-dex", "--root", "--engine-data", "--damage-aware-config", "--sheet-config", "--features-config", "--rinv-cache", "--slots"]);
 
 /**
  * The flags of a service command; one that holds anything but files beside a profile is refused. Every other flag can change the speed without a word, so only the known ones are let
@@ -150,20 +150,50 @@ export function machineDifferences(profile: NativeProfile, machine: ReadMachine)
 }
 
 /** Variables of the environment that change how fast a run plays: recorded, not refused (the training loop's `SPEED_VARIABLES`). */
-export const SPEED_VARIABLES = ["ARENEON_RINV_CACHE", "CUBLAS_WORKSPACE_CONFIG", "CUDA_VISIBLE_DEVICES", "MALLOC_ARENA_MAX", "MKL_NUM_THREADS", "NODE_OPTIONS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "RAYON_NUM_THREADS", "UV_THREADPOOL_SIZE"] as const;
+export const SPEED_VARIABLES = ["ARENEON_NATIVE_REGIMES", "ARENEON_RINV_CACHE", "CUBLAS_WORKSPACE_CONFIG", "CUDA_VISIBLE_DEVICES", "MALLOC_ARENA_MAX", "MKL_NUM_THREADS", "NODE_OPTIONS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "RAYON_NUM_THREADS", "UV_THREADPOOL_SIZE"] as const;
 export const speedEnvironment = (env: Readonly<Record<string, string | undefined>>, root: string): Record<string, string> =>
   Object.fromEntries(SPEED_VARIABLES.flatMap((name) => (env[name] === undefined ? [] : [[name, keptText(env[name], root)]])));
 
 /** A home directory of anybody, with whatever stands before it (a drive, a mount). */
-const HOME = /(?:\/[^/:\s"'=,]+)*(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\](?:[^/\\:"'=,\s]+(?: [^/\\:"'=,\s-][^/\\:"'=,\s]*(?=[/\\]))*)/g;
+const HOME = /(?:\/[^/:\s"'=,]+)*(?:(?<![A-Za-z0-9])[A-Za-z]:)?[/\\](?:home|Users)[/\\](?:[^/\\:"'=,\s]+(?: [^/\\:"'=,\s-][^/\\:"'=,\s]*(?=[/\\]))*)/g;
+
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A user's home directory and name, each empty where the machine has none. */
+export interface MachineUser {
+  home: string;
+  name: string;
+}
+
+export function machineUser(read: () => { username: string } = userInfo): MachineUser {
+  let name = "";
+  try {
+    name = read().username;
+  } catch {
+    // the machine knows no user of this id
+  }
+  return { home: homedir(), name };
+}
+
+/** An absolute path, or one below the `~` that took a home directory's place. */
+const ABSOLUTE = /(?<![A-Za-z0-9_.~/\\-])(?:[A-Za-z]:|~)?[/\\][^\s:"'=,]*/g;
+/** The system's own directories: what stands in them is named by the system, not after a user. */
+const SYSTEM = /^(?:[A-Za-z]:)?\/(?:usr|bin|sbin|lib|lib64|opt|etc)(?:\/|$)/;
 
 /**
- * Text for the record, without a user's name in its paths: one in the repository is relative to it, one in a home directory begins with `~`
+ * Text for the record, without a user's name: a path in the repository is relative to it, one in a home directory begins with `~`, and a directory or file
+ * named as `user` (by default this machine's) is `<user>` in any other absolute path outside the system's directories
  * (`fixtures/native-loop/kept-text-cases.json`; the training loop's twin is `kept_text` of `native_profile.py`).
  */
-export function keptText(text: string, root: string): string {
-  const here = `(?<![\\w.~/-])${root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
-  return text.replace(new RegExp(`${here}/(?=[^\\s:/])`, "g"), "").replace(new RegExp(`${here}/?(?=$|[\\s:])`, "g"), ".").replace(HOME, "~");
+export function keptText(text: string, root: string, user: MachineUser = machineUser()): string {
+  const here = `(?<![\\w.~/-])${escaped(root)}`;
+  let kept = text.replace(new RegExp(`${here}/(?=[^\\s:/])`, "g"), "").replace(new RegExp(`${here}/?(?=$|[\\s:])`, "g"), ".");
+  const home = user.home.replace(/\/+$/, "");
+  if (home !== "" && SYSTEM.exec(home)?.[0] !== home) kept = kept.replace(new RegExp(`(?<![A-Za-z0-9_.~/-])${escaped(home)}(?=$|[/\\\\:\\s"'=,])`, "g"), "~");
+  kept = kept.replace(HOME, "~");
+  if (user.name === "" || user.name === "root") return kept; // no person's name
+  const segment = new RegExp(`(?<=[/\\\\])${escaped(user.name)}(?=$|[/\\\\])`, "g");
+  return kept.replace(ABSOLUTE, (path) => (SYSTEM.test(path) ? path : path.replace(segment, "<user>")));
 }
 
 /** What the service command names beside files it reads as they are: a directory, a cache that grows, a number. */

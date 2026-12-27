@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { legalChoiceSet, loadEngine, type LegalChoiceSet } from "@areneon/showdown-bridge";
@@ -33,5 +34,5 @@ const commit = loadEngine().commit;
 
 /** The A2 legal choice set of a request (judge: null, ADR-006 rule 6). */
 export function legalFor(request: SequencedRequest): LegalChoiceSet {
-  return legalChoiceSet({ request, showdown_commit: commit, judge: null });
+  return legalChoiceSet({ request: withoutTurnChoice(request), showdown_commit: commit, judge: null });
 }

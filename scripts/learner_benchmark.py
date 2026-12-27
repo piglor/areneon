@@ -54,10 +54,11 @@ from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
 from areneon_ml.model.options import sheet_set
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark_requirements as requirements
 from tests.ml.learner.support import POLICY, episode_lines, make_stream, stream_of
-from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
+from tests.ml.model.support import RANDOM, SAMPLES
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEMENTS = ("host", "resident")
@@ -67,30 +68,23 @@ RESULT_FORMAT = 1
 MAX_UTILISATION_READINGS = 200
 
 
-#: The ``opponent_sheet`` encoder option of the benchmark: the sheet set of the production M-D
-#: plan, under a placeholder feature-set hash (the hash names the set; no file is read by it).
-SHEET_OPTIONS: dict[str, Any] = {
-    "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "c0ba6961" + "0" * 56}
-}
-#: The model a benchmark run measures, by name: (sizes, encoder options added to them). ``public``
-#: is the committed training sizes as they are; ``production-md`` is the network the production
-#: M-D plan trains: the same sizes with the lineage encoder options and the opponent sheet (open
-#: and closed sheets both feed it); ``tiny`` and ``tiny-sheet`` are the tiny sample, for a quick
-#: check. A model with the sheet reads synthetic sheet blocks (``with_sheets``).
-MODELS: dict[str, tuple[str, dict[str, Any]]] = {
-    "public": ("public", {}),
-    "production-md": (
-        "public",
-        {
-            "candidate_matchup": True,
-            "candidate_target": True,
-            "recent_history": True,
-            "history_facts": True,
-            **SHEET_OPTIONS,
-        },
-    ),
-    "tiny": ("tiny", {}),
-    "tiny-sheet": ("tiny", SHEET_OPTIONS),
+#: The one run config that says what M-D training is: its sizes, its settings and what the network
+#: reads (``model.encoder.options``). The speed test trains with the same file, so a changed input
+#: is changed there and nowhere else. Its sheet option names a placeholder feature set; the
+#: benchmark feeds synthetic sheet blocks (``with_sheets``) and reads no file by that hash.
+#: ``candidate_target`` is left out on purpose: in a trained comparison its gain did not repeat
+#: (63.0% on the first pair of runs; 53.0%, 95% interval 47.5 to 58.5, on the second), the runs
+#: with it switched far less than the control, and the best earlier lineage trained without it.
+MD_CONFIG = "config/training/colab-speed-test-inputs.json"
+#: The model a benchmark run measures, by name: (sizes, whether it reads the inputs of
+#: ``MD_CONFIG``). ``public`` is the committed training sizes as they are; ``production-md`` is the
+#: network the M-D plan trains; ``tiny`` and ``tiny-sheet`` are the tiny sample without and with
+#: the same inputs, for a quick check.
+MODELS: dict[str, tuple[str, bool]] = {
+    "public": ("public", False),
+    "production-md": ("public", True),
+    "tiny": ("tiny", False),
+    "tiny-sheet": ("tiny", True),
 }
 
 
@@ -103,6 +97,15 @@ class BenchmarkError(ValueError):
 PUBLIC_CONFIG = "config/training/public-gpu16.json"
 
 
+def training_inputs(root: Path = ROOT) -> dict[str, Any]:
+    """The encoder options M-D training runs with (``MD_CONFIG``)."""
+    config = json.loads((root / MD_CONFIG).read_text(encoding="utf-8"))
+    options = config["model"]["encoder"].get("options")
+    if not options:
+        raise BenchmarkError("the training config names no encoder options")
+    return dict(options)
+
+
 def model_block(
     model: str, tiny: dict[str, Any], root: Path = ROOT, source: str = PUBLIC_CONFIG
 ) -> dict[str, Any]:
@@ -110,16 +113,15 @@ def model_block(
     sample config's record, ``source`` the committed config the ``public`` sizes come from."""
     if model not in MODELS:
         raise BenchmarkError(f"the model is one of {sorted(MODELS)}, not {model!r}")
-    sizes, options = MODELS[model]
+    sizes, reads_inputs = MODELS[model]
     if sizes == "public":
         block = json.loads((root / source).read_text(encoding="utf-8"))["model"]
     else:
         block = copy.deepcopy(tiny)
-    if options:
-        encoder = dict(block["encoder"])
-        encoder["options"] = {**encoder.get("options", {}), **options}
-        block = {**block, "encoder": encoder}
-    return dict(block)
+    encoder = {key: value for key, value in block["encoder"].items() if key != "options"}
+    if reads_inputs:
+        encoder["options"] = training_inputs(root)
+    return {**block, "encoder": encoder}
 
 
 def _predicted_slot(game: GameData, species: str, key: str) -> dict[str, Any]:
@@ -169,6 +171,8 @@ def with_sheets(game: GameData, examples: Sequence[dict[str, Any]]) -> list[dict
     gives a refusal code keep it. No real team or sheet is read."""
     from scripts.native_encoder_sheet import synthesize  # noqa: PLC0415 (sheet models only)
 
+    # the feature set the training config names: the encoder takes no other
+    feature_set = training_inputs()["opponent_sheet"]["feature_set_hash"]
     out = []
     for example in examples:
         key = (example["episode_hash"], example["observation"]["identity"]["request_seq"])
@@ -178,7 +182,7 @@ def with_sheets(game: GameData, examples: Sequence[dict[str, Any]]) -> list[dict
             continue
         # The closed regime's source (a belief's marginals): the open one needs every field at
         # source sheet, which a predicted slot is not; the tensor shapes are the same either way.
-        block["source"]["kind"] = "belief"
+        block["source"] |= {"kind": "belief", "hash": feature_set}
         if "refusal" not in block["source"]:
             block["slots"] = [
                 _predicted_slot(game, slot["species"], f"{key}:{i}")
@@ -616,7 +620,7 @@ def run_sweep(  # noqa: PLR0913
     """
     base = benchmark_config(model, minibatches[0], epochs, device_name)
     device = configure_learner(base)
-    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    game = GameData.from_table(json.loads(engine_data_path(ACTIVE_FORMAT).read_text()))
     steps, per_role = synthetic_set(base, game, decisions)
     torch.manual_seed(0)
     started = clock()

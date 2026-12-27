@@ -10,7 +10,7 @@ import pytest
 from areneon_ml.reducer import MalformedLineError, Vocabulary, VocabularyError, reduce_channel
 from areneon_ml.reducer.vocab import PROTOCOL_VOLATILES
 
-from .support import FORMAT_DIR, HEADER, TEAM, VOCAB, opp
+from .support import FORMAT_DIR, HEADER, TEAM, VOCAB_1, opp
 
 TABLE_2: dict[str, Any] = json.loads((FORMAT_DIR / "engine-data-2.json").read_text())
 VOCAB_2 = Vocabulary.from_engine_data(TABLE_2)
@@ -24,10 +24,10 @@ def run(*lines: str, vocab: Vocabulary = VOCAB_2) -> Any:
 
 
 def test_a_version_1_table_has_no_condition_list_and_a_version_2_table_does() -> None:
-    assert VOCAB.conditions is None
+    assert VOCAB_1.conditions is None
     assert VOCAB_2.conditions == frozenset(c["id"] for c in TABLE_2["conditions"])
-    assert VOCAB_2.types == VOCAB.types
-    assert VOCAB_2.moves == VOCAB.moves
+    assert VOCAB_2.types == VOCAB_1.types
+    assert VOCAB_2.moves == VOCAB_1.moves
 
 
 def test_every_volatile_the_random_corpus_shows_resolves_in_version_2() -> None:
@@ -47,7 +47,7 @@ def test_every_volatile_the_random_corpus_shows_resolves_in_version_2() -> None:
 
 def test_version_2_refuses_a_volatile_the_engine_does_not_define() -> None:
     line = f"{START}Zzz Not A Condition"
-    assert run(line, vocab=VOCAB).opponent.roster  # version 1: opaque, kept
+    assert run(line, vocab=VOCAB_1).opponent.roster  # version 1: opaque, kept
     with pytest.raises(VocabularyError, match="unknown volatile"):
         run(line)
 
@@ -69,7 +69,7 @@ def test_typechange_keeps_the_types_it_names() -> None:
     assert opp(state, "Venusaur").to_dict()["types"] == ["fire", "flying"]
     assert "typechange" in opp(state, "Venusaur").volatiles
     # The same under a version 1 table (the types vocabulary is in both).
-    assert opp(run(f"{START}typechange|Water", vocab=VOCAB), "Venusaur").types == ["water"]
+    assert opp(run(f"{START}typechange|Water", vocab=VOCAB_1), "Venusaur").types == ["water"]
 
 
 def test_typechange_to_the_typeless_marker_and_a_copy() -> None:

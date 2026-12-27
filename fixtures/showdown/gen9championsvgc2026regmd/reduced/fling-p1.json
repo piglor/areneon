@@ -13,7 +13,7 @@
     "gametype": "doubles",
     "history": {
       "field_last_move": "curse",
-      "history_facts_format": "history-facts/4",
+      "history_facts_format": "history-facts/7",
       "opponent": {
         "active": {
           "a": {
@@ -100,7 +100,7 @@
       "player": "p2",
       "roster": [
         {
-          "ability": null,
+          "ability": "seedsower",
           "ability_suppressed": false,
           "active_slot": "b",
           "base_species": "arboliva",

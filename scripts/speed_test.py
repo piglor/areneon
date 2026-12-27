@@ -6,7 +6,8 @@ project is installed. It builds on `scripts/native_profile.py` (installing a run
 * the pins: the native module's public Release, the damage-aware seat's admission record, the run config and the plan;
 * early refusals: too few vCPUs, too little memory or disk, a wrong pin, games routed to Showdown;
 * the runs as pairs (one native, one Showdown run of the same games beside each other in time on one machine, the order
-  alternating, every pair on games of its own), each finished run written at once to a results directory, so a later
+  alternating, every pair on games of its own; beside each pair one more native run of its games that plays both sheet
+  regimes at the same time, before the pair or after it), each finished run written at once to a results directory, so a later
   session goes on where an earlier one stopped;
 * the figures: decisions per host-core-hour of each arm, the ratio per pair with an interval over the pairs, the
   amortised ratio, games per hour, CPU by process role, the learner's seconds per generation.
@@ -27,10 +28,13 @@ import shutil
 import signal
 import statistics
 import subprocess
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
+from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -42,21 +46,29 @@ Refused = base.Refused
 FORMAT = "speed-test/1"
 LABEL = "a measurement on this rented machine, not a window verdict, and not comparable with any other machine"
 #: The one run config of both arms, the smoke and the training loop. What the network reads is its encoder options.
-CONFIG = "config/training/colab-speed-test-inputs.json"
-PLAN = "config/throughput/colab-speed-test-inputs.json"
+CONFIG = "config/training/colab-speed-test-inputs-2.json"
+PLAN = "config/throughput/colab-speed-test-inputs-2.json"
 
 #: What the native module is built from: a checkout may use the module of another commit exactly when these are equal.
 MODULE_SOURCES = ("crates", "vendor/ninjask")
 #: The damage-aware seat's admission record: a public Release asset held to its SHA-256.
-SEAT_TAG = "native-seat-admission-f125d1307fba"
-SEAT_SHA256 = "a5c211570a35f64481c6f829ae55e20244b214483752fb3a73c47af010bc1674"
+SEAT_TAG = "native-seat-admission-2644900082e5"
+SEAT_SHA256 = "fae8503d27cf8ad9555bf11ea51b9eae6323b1eb576a41cfb96d06c76e558001"
 
 NATIVE, SHOWDOWN = "native-wave", "showdown"
 ARMS = (NATIVE, SHOWDOWN)
+#: The native arm once more, with the closed and the open games of a worker played at the same time and not one regime
+#: after the other.
+TOGETHER = "native-wave-together"
+#: What the runs of a pair's games are called.
+RUN_NAMES = {NATIVE: "native", TOGETHER: "native-together", SHOWDOWN: "showdown"}
+REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
+#: A worker process as the kernel names it: the first 15 letters of its program.
+WORKER_COMM = "areneon-wave-worker"[:15]
 #: The settings of the native arm and of the training loop: one named file, which both read themselves.
-NATIVE_PROFILE = "config/native-play/colab-l4-v3.json"
-#: The settings of the extra native run: the same with more engine threads.
-MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v3.json"
+NATIVE_PROFILE = "config/native-play/colab-l4-v4.json"
+#: The settings of the extra native run: the same with more engine threads for each worker.
+MORE_THREADS_PROFILE = "config/native-play/colab-l4-6-threads-v4.json"
 #: The Showdown arm's setting in the pairs: the one that makes more decisions per core-hour.
 SHOWDOWN_PROCESSES = 4
 #: The setting of the extra Showdown run: more games per hour, for more processor time per decision.
@@ -64,6 +76,17 @@ MORE_PROCESSES = 6
 #: What the time limit reserves before anything was timed here: the training loop's generations and one pair.
 TRAINING_SECONDS = 35 * 60
 PAIR_SECONDS = 30 * 60
+#: The learner takes a minibatch in parts of this many decisions, so that its memory stays far below the card's beside
+#: the inference service. It changes the rounding of the weights, so runs that are compared need the same number.
+LEARNER_MICRO_BATCH = 64
+MEMORY_CHECK = "scripts/learner_memory_check.py"
+#: The most the inference service was seen to hold on an L4 at the real size (three workers of 512 slots, no learner). The
+#: smoke's service has the same slots, but fewer games may leave it with less.
+SERVICE_MIB = 10_288
+#: What has to be left on the card. The largest minibatch, a full store and the service are all counted, so this is for
+#: what the check cannot see: memory in pieces too small to use, what else a longer run keeps, and the learner's own CUDA
+#: context where the service's figure is the larger one.
+LEAST_LEFT_MIB = 2048
 #: From this many vCPUs on, the Showdown arm's busy processes each have a physical core of their own.
 COMFORTABLE_VCPUS = 12
 #: More games routed to Showdown than this stops the test: the native arm would not be what is measured.
@@ -198,6 +221,12 @@ def cpu_ticks(stat: str) -> tuple[int, int]:
     return values[7], sum(values)
 
 
+def idle_ticks(stat: str) -> tuple[int, int]:
+    """(idle or waiting for a disk, total) ticks of the machine from the first line of /proc/stat."""
+    values = [int(v) for v in stat.splitlines()[0].split()[1:9]]
+    return values[3] + values[4], sum(values)
+
+
 # ---- the results directory ----
 
 
@@ -242,6 +271,179 @@ def identity(root: Path, commit: str) -> str:
     for path in (CONFIG, PLAN):
         digest.update((root / path).read_bytes())
     return f"{commit[:12]}-{digest.hexdigest()[:8]}"
+
+
+# ---- a command's output, kept for the case that it fails ----
+
+#: How much of a failed command's last output its reason holds, and of each file what is kept beside the results.
+REASON_CHARS = 1500
+#: How long a command that is told to end may take before it is killed.
+END_SECONDS = 120.0
+EVIDENCE_BYTES = 4 * 1024 * 1024
+#: What the loop's metrics of a generation say about the GPU: what PyTorch had allocated and reserved at most, and what
+#: every process on the card held when the training ended.
+MEMORY_METRICS = (
+    "peak_accelerator_memory_bytes",
+    "peak_accelerator_reserved_bytes",
+    "device_memory_at_end",
+)
+INSTALL_LOG = "speed-test-install.log"
+TRAINING_LOG = "training.log"
+SERVICE_LOG = "service-memory.log"
+#: What shows why a step failed, below the checkout's `.tmp`: logs, times and counts. No weights and no games.
+EVIDENCE = (
+    INSTALL_LOG,
+    f"speed-test-*/{TRAINING_LOG}",
+    "speed-test-*/memory.json",
+    "speed-test-*/training-phases.jsonl",
+    "speed-test-*/training-gpu.csv",
+    "speed-test-*/run/metrics/*.json",
+    "speed-test-*/out/*/launcher.log",
+    "speed-test-*/out/*/generation-void.json",
+    "speed-test-*/out/*/phases.jsonl",
+    "speed-test-*/out/*/gpu.csv",
+    "speed-test-*/gpu-memory.csv",
+    f"speed-test-*/{SERVICE_LOG}",
+)
+
+
+class CommandFailed(RuntimeError):
+    """A command ended with another exit status than 0. The message begins with the last line it wrote, which says why."""
+
+    def __init__(self, name: str, status: int, seconds: float, last: str) -> None:
+        self.name, self.status, self.seconds, self.last = name, status, seconds, last
+        reason = last.rsplit("\n", 1)[-1] or "it wrote nothing"
+        super().__init__(f"{shortened(reason)} (exit status {status} of: {name})")
+
+
+def show(text: str) -> None:
+    print(text, end="", flush=True)
+
+
+def shortened(text: str) -> str:
+    """A long text without its middle: a reason's first words name the step, its last ones say why."""
+    if len(text) <= REASON_CHARS:
+        return text
+    return f"{text[:200]} ... {text[-REASON_CHARS:]}"
+
+
+def last_words(text: str) -> str:
+    """The end of a command's output. Node writes an error's stack frames and its own version below the error: left out."""
+    lines = [line for line in text.splitlines() if not re.match(r"\s+at |Node\.js v\d", line)]
+    return "\n".join(lines).strip()[-REASON_CHARS:]
+
+
+def logged(log: Path, tick: Callable[[], None] | None = None) -> Callable[[base.Step], str]:
+    """Runs a step with its output shown as it comes and added to `log`; a failure raises with the last of it.
+    `tick` is called again and again while it runs; when it raises, the command is ended.
+
+    The command writes to the file itself, so its output is complete whatever becomes of this process, and a process it
+    leaves behind keeps nothing waiting.
+    """
+
+    def run(step: base.Step) -> str:
+        print(f"== {step.name}", flush=True)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("ab") as out, log.open("rb") as back:
+            begin, started = back.seek(0, os.SEEK_END), time.monotonic()
+            done = subprocess.Popen(
+                list(step.argv),
+                cwd=step.cwd,
+                # a Python program would keep its output back and write it after the reason it failed for
+                env={**os.environ, "PYTHONUNBUFFERED": "1", **step.env},
+                stdout=out,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                ended = False
+                while not ended:
+                    with suppress(subprocess.TimeoutExpired):
+                        done.wait(POLL_SECONDS)
+                        ended = True
+                    if new := back.read():
+                        show(new.decode(errors="replace"))
+                    if tick is not None and not ended:
+                        tick()
+            finally:
+                if done.poll() is None:
+                    done.terminate()
+                    with suppress(subprocess.TimeoutExpired):
+                        done.wait(END_SECONDS)
+                    done.kill()  # nothing when it has ended
+                    done.wait()
+            back.seek(max(begin, back.tell() - 20 * REASON_CHARS))
+            last = last_words(back.read().decode(errors="replace"))
+        if done.returncode != 0:
+            raise CommandFailed(step.name, done.returncode, time.monotonic() - started, last)
+        return ""
+
+    return run
+
+
+def gpu_memory(csv: Path) -> dict[str, int]:
+    """The GPU memory (MiB) in use at the end of a `utilisation, memory` file and the most in it; empty without a sample."""
+    try:
+        rows = [line.split(",") for line in csv.read_text().splitlines() if line.count(",") == 1]
+    except OSError:
+        return {}
+    used = [int(memory) for _, memory in rows if memory.strip().isdigit()]
+    return {"last_used_mib": used[-1], "most_used_mib": max(used)} if used else {}
+
+
+def loop_reached(log: Path) -> dict[str, Any]:
+    """How far a training loop came, from its phase log: the generation it was in and the last step it wrote. A step
+    that fails is written too, so after a failure in a phase this is the one."""
+    try:
+        text = log.read_text()
+    except OSError:
+        text = ""
+    phases = []
+    for line in text.splitlines():
+        with suppress(ValueError, KeyError, TypeError):
+            row = json.loads(line)
+            step = row["process"] == "loop" and row["phase"] in LOOP_STEPS
+            phases += [row["phase"]] if step else []
+    whole = phases.count("seal")
+    return {
+        "generation": whole + (phases[-1:] != ["seal"]),
+        "last_phase": phases[-1] if phases else None,
+    }
+
+
+def failure_facts(root: Path, stage: str, gpu_csv: Path, error: Exception) -> dict[str, Any]:
+    """What a reader needs to find out why a step failed, for the printed result; `stage` names the folder it ran in."""
+    directory = root / f".tmp/speed-test-{stage}"
+    facts: dict[str, Any] = {"error": type(error).__name__, "reason": shortened(str(error))}
+    if isinstance(error, CommandFailed):
+        facts |= {"exit_status": error.status, "minutes": round(error.seconds / 60, 1)}
+        facts["last_output"] = error.last
+    log = directory / "training-phases.jsonl"
+    if log.is_file():
+        facts["training_loop"] = loop_reached(log)
+    facts["gpu_memory"] = gpu_memory(gpu_csv)
+    with suppress(OSError, ValueError, IndexError):
+        newest = read_json(sorted((directory / "run/metrics").glob("g*.json"))[-1])
+        facts["last_whole_generation"] = {
+            key: newest[key] for key in ("generation", *MEMORY_METRICS) if key in newest
+        }
+    now = read_machine(root)
+    facts |= {key: now[key] for key in ("disk_free_gib", "ram_available_gib")}
+    return dict(json.loads(json.dumps(facts).replace(str(root), ".")))
+
+
+def keep_evidence(root: Path, to: Path, also: Sequence[Path] = ()) -> list[str]:
+    """Copies what shows why a step failed to `to`, of each file at most its last part; gives the names copied."""
+    tmp = root / ".tmp"
+    found = {str(p.relative_to(tmp)): p for glob in EVIDENCE for p in tmp.glob(glob)}
+    found |= {path.name: path for path in also}
+    names = sorted(name for name, path in found.items() if path.is_file())
+    for name in names:
+        with found[name].open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - EVIDENCE_BYTES))
+            (to / name).parent.mkdir(parents=True, exist_ok=True)
+            (to / name).write_bytes(handle.read())
+    return names
 
 
 # ---- the pins and the installation ----
@@ -399,13 +601,14 @@ def install(
     repo: str,
     index: str,
     pins: Mapping[str, str],
-    run_step: Callable[[base.Step], str] = base.run_step,
+    run_step: Callable[[base.Step], str] | None = None,
 ) -> Installed:
     """Everything the arms need, in order; a second call on the same runtime reuses what the first one finished.
 
     An installation that stopped half way is taken away and made again. Only what this function itself began is ever
     deleted: it leaves a note before its first step, and refuses a checkout that already holds such files without one.
     """
+    run_step = run_step or logged(root / ".tmp" / INSTALL_LOG)
     marker = root / ".tmp/speed-test-installed.json"
     begun = root / ".tmp/speed-test-installing"
     if marker.is_file():
@@ -499,7 +702,217 @@ def smoke_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---- where a generation's time goes ----
+
+#: A line of the phase log is seen at most this many seconds after its phase ended.
+POLL_SECONDS = 0.5
+#: Writes the GPU's use twice a second, each line with its time.
+GPU_SAMPLER = (
+    *("nvidia-smi", "--query-gpu=timestamp,utilization.gpu"),
+    *("--format=csv,noheader,nounits", "-lms", "500"),
+)
+PHASE_LOG_ENV = "ARENEON_PHASE_LOG"
+#: The processes whose phases are read, and the last line each writes for a generation: the whole of it. The line before,
+#: `generation_unnamed`, is the part of it in which none of its phases ran.
+PLAY_PHASES = ("play", "generation")
+LOOP_PHASES = ("loop", "generation")
+#: The phases of the training loop a run's metrics have too; its other lines are parts of these or stand between them.
+LOOP_STEPS = ("play", "load", "train", "learn", "write", "seal")
+#: The parts of the training loop's load phase: seconds added up over its worker processes, not time on the clock.
+LOAD_PARTS = ("load", "encode")
+
+
+@dataclass(frozen=True)
+class Span:
+    process: str
+    phase: str
+    start: float
+    end: float
+
+
+class PhaseWatch:
+    """Reads a phase log while a run writes it, and beside it the use of the GPU and of the machine's processors, and the
+    workers' highest memory.
+
+    The log's lines hold durations only. The time a line appears is the end of its phase, to `POLL_SECONDS`, so its start
+    is that less its duration. Nothing of this reaches a record of the run.
+    """
+
+    def __init__(
+        self,
+        log: Path,
+        gpu_log: Path,
+        sampler: Sequence[str] = GPU_SAMPLER,
+        proc: Path = Path("/proc"),
+    ) -> None:
+        self._proc, self._peaks = proc, dict[str, int]()
+        self._log, self._gpu_log, self._sampler = log, gpu_log, sampler
+        self._read = 0
+        self._ended = threading.Event()
+        self._thread = threading.Thread(target=self._poll, daemon=True)
+        self._gpu: subprocess.Popen[bytes] | None = None
+        self.spans: list[Span] = []
+        #: Lines of the log that could not be read. They are left out: a lost line ends no measurement.
+        self.bad_lines = 0
+        self.gpu: list[tuple[float, int]] = []
+        #: The time and the use in percent of all processors together since the sample before.
+        self.cpu: list[tuple[float, int]] = []
+        self._ticks: tuple[int, int] | None = None
+
+    def __enter__(self) -> PhaseWatch:
+        self._log.unlink(missing_ok=True)
+        self._gpu_log.unlink(missing_ok=True)
+        if shutil.which(self._sampler[0]) is not None:
+            with self._gpu_log.open("w") as handle:
+                self._gpu = subprocess.Popen(list(self._sampler), stdout=handle)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._ended.set()
+        self._thread.join()
+        self._take()
+        if self._gpu is not None:
+            self._gpu.terminate()
+            self._gpu.wait()
+            self.gpu = gpu_samples(self._gpu_log.read_text())
+
+    def _poll(self) -> None:
+        while not self._ended.wait(POLL_SECONDS):
+            self._take()
+            self._peaks |= worker_peaks(self._proc)
+            self._take_processors()
+
+    def _take_processors(self) -> None:
+        try:
+            idle, total = idle_ticks((self._proc / "stat").read_text())
+        except (OSError, IndexError, ValueError):
+            return
+        before, self._ticks = self._ticks, (idle, total)
+        if before is not None and total > before[1]:
+            waited = (idle - before[0]) / (total - before[1])
+            self.cpu.append((time.time(), round(100 * (1 - waited))))
+
+    @property
+    def workers_peak_mib(self) -> int | None:
+        """The highest memory of each worker process, added up; None when none was seen."""
+        return round(sum(self._peaks.values()) / 1024) if self._peaks else None
+
+    def _take(self) -> None:
+        try:
+            with self._log.open("rb") as handle:
+                handle.seek(self._read)
+                new = handle.read()
+        except FileNotFoundError:
+            return
+        whole = new[: new.rfind(b"\n") + 1]
+        self._read += len(whole)
+        now = time.time()
+        for line in whole.splitlines():
+            try:
+                row = json.loads(line)
+                span = Span(
+                    str(row["process"]), str(row["phase"]), now - row["wall_ms"] / 1000, now
+                )
+            except (ValueError, KeyError, TypeError):
+                self.bad_lines += 1
+                continue
+            self.spans.append(span)
+
+    def generations(self, of: tuple[str, str]) -> list[dict[str, dict[str, Any]]]:
+        return phases_by_generation(self.spans, self.gpu, of, self.cpu)
+
+
+def worker_peaks(proc: Path) -> dict[str, int]:
+    """The highest resident memory (KiB) so far of every worker process that runs now, by its id."""
+    found = {}
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if (entry / "comm").read_text().strip() != WORKER_COMM:
+                continue
+            peak = re.search(r"^VmHWM:\s+(\d+) kB", (entry / "status").read_text(), re.MULTILINE)
+        except OSError:
+            continue  # it ended meanwhile
+        if peak is not None:
+            found[entry.name] = int(peak[1])
+    return found
+
+
+def gpu_samples(text: str) -> list[tuple[float, int]]:
+    """The time and the use in percent of each `timestamp, utilisation` line; any other line is left out."""
+    out = []
+    for line in text.splitlines():
+        stamp, _, used = line.partition(",")
+        try:
+            out.append(
+                (datetime.strptime(stamp.strip(), "%Y/%m/%d %H:%M:%S.%f").timestamp(), int(used))
+            )
+        except ValueError:
+            continue
+    return out
+
+
+def phases_by_generation(
+    spans: Sequence[Span],
+    gpu: Sequence[tuple[float, int]],
+    of: tuple[str, str],
+    cpu: Sequence[tuple[float, int]] = (),
+) -> list[dict[str, dict[str, Any]]]:
+    """Per generation of one process: the seconds of each phase and the GPU's mean use while it lasted (None without a
+    sample), and that of the machine's processors when they were watched. Phases may overlap. `waiting_for_slowest_worker` is the part of the wave after the first worker was done."""
+    process, last = of
+    out: list[dict[str, dict[str, Any]]] = []
+    found: dict[str, list[Span]] = {}
+    first_done: float | None = None
+    for span in spans:
+        if span.process != process:
+            continue
+        if span.phase == "wave_first_worker":
+            first_done = span.end
+            continue
+        found.setdefault(span.phase, []).append(span)
+        if span.phase == "wave" and first_done is not None:
+            waited = Span(process, "waiting_for_slowest_worker", first_done, span.end)
+            found.setdefault(waited.phase, []).append(waited)
+            first_done = None
+        if span.phase == last:
+            out.append({name: _cost(parts, gpu, cpu) for name, parts in found.items()})
+            found = {}
+    return out
+
+
+def _cost(
+    parts: Sequence[Span], gpu: Sequence[tuple[float, int]], cpu: Sequence[tuple[float, int]]
+) -> dict[str, Any]:
+    def mean(samples: Sequence[tuple[float, int]]) -> int | None:
+        used = [use for at, use in samples if any(p.start <= at <= p.end for p in parts)]
+        return round(statistics.fmean(used)) if used else None
+
+    return {
+        "seconds": round(sum(part.end - part.start for part in parts), 1),
+        "gpu_percent": mean(gpu),
+        **({"cpu_percent": mean(cpu)} if cpu else {}),
+    }
+
+
 # ---- a stage: one config and plan, its checkpoints and its runs ----
+
+
+def threads_per_worker(profile: Mapping[str, Any]) -> int:
+    """The engine threads each worker gets: they are shared out in whole numbers, at least one each."""
+    return max(1, int(profile["native_threads"]) // int(profile["native_workers"]))
+
+
+def check_threads(fewer: Mapping[str, Any], more: Mapping[str, Any]) -> None:
+    """Refuses a comparison of two thread settings that give every worker the same number of threads."""
+    each = threads_per_worker(fewer)
+    if threads_per_worker(more) <= each:
+        raise Refused(
+            f"{more['native_threads']} engine threads do not give a worker more than {fewer['native_threads']} do "
+            f"({each} each), so the run with more threads would measure the same setting again"
+        )
 
 
 @dataclass(frozen=True)
@@ -509,6 +922,11 @@ class Stage:
     #: Held to the settings file by the launcher and the loop. A smoke with no GPU is not: its service command has flags
     #: they refuse, so it plays with the same workers and threads, unchecked, and with the play's own number of writers.
     held: bool = True
+    #: The training loop runs a generation's check against Showdown and its re-score at the same time (`checks` in
+    #: `play_phases`), not one after the other. The arms of the pairs are played by the launcher and do not know it.
+    parallel_checks: bool = False
+    #: How many parts each of the two checks is divided into in the training loop.
+    check_processes: int = 1
 
 
 def make_stage(
@@ -519,6 +937,8 @@ def make_stage(
     installed: Installed,
     *,
     cpu: bool = False,
+    parallel_checks: bool = False,
+    check_processes: int = 1,
     run: Callable[..., str] = base.shell,
 ) -> Stage:
     """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
@@ -526,6 +946,7 @@ def make_stage(
     The open format's export and the sheet configuration are in the service command, as in a training run's, because
     the config plays and reads open sheets.
     """
+    check_threads(read_json(root / NATIVE_PROFILE), read_json(root / MORE_THREADS_PROFILE))
     directory = root / ".tmp" / f"speed-test-{name}"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "config.json").write_text(json.dumps(config, indent=1))
@@ -555,10 +976,16 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan, held=not cpu)
+    return Stage(
+        ctx,
+        plan,
+        held=not cpu,
+        parallel_checks=parallel_checks,
+        check_processes=check_processes,
+    )
 
 
-def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
+def checkpoint_step(stage: Stage) -> base.Step:
     """Two generations of the stage's config, played and trained as a training run does it: one inference service and its
     workers stay for both, and the learner trains between them (a rerun goes on after the last finished one)."""
     ctx = stage.ctx
@@ -568,13 +995,92 @@ def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
         profile = read_json(ctx.root / NATIVE_PROFILE)
         extra = ["--native-wave", "--native-workers", str(profile["native_workers"])]
         extra += ["--native-threads", str(profile["native_threads"])]
-    extra += ["--load-processes", str(max(1, min(4, vcpus // 2)))]
+    extra += ["--load-processes", "auto"]  # half the cores, fewer when the memory is short
+    extra += ["--learner-micro-batch", str(LEARNER_MICRO_BATCH)]
     if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
+    extra += ["--parallel-checks"] if stage.parallel_checks else []
+    if stage.check_processes > 1:
+        extra += ["--check-processes", str(stage.check_processes)]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
     # both flags together.
     argv = [argument for argument in step.argv if argument != "--unaudited-experiment"]
     return replace(step, argv=(*argv, *extra), env=ctx.env)
+
+
+def checked_step(step: base.Step, out: Path) -> base.Step:
+    """The loop's step with a check that measures the learner's largest minibatch for each size of its parts."""
+    at = step.argv.index("-m")
+    return replace(step, argv=(*step.argv[:at], MEMORY_CHECK, str(out), *step.argv[at + 2 :]))
+
+
+def memory_verdict(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """One size's facts with the memory left on the card at the learner's largest minibatch, and whether that is enough.
+    Without a GPU nothing was measured, and nothing is left out for it."""
+    if "total_mib" not in facts:
+        return {**facts, "left_mib": None, "enough": bool(facts["fits"])}
+    if not facts["fits"]:
+        return {**facts, "left_mib": 0, "enough": False}
+    left = facts["total_mib"] - max(facts["others_mib"], SERVICE_MIB) - facts["allocated_mib"]
+    return {**facts, "left_mib": left, "enough": left >= LEAST_LEFT_MIB}
+
+
+def memory_line(found: Mapping[str, Any]) -> str:
+    said = f"The learner's largest minibatch in parts of {found['micro_batch']}: "
+    if not found["fits"]:
+        return f"{said}the GPU's memory did not suffice"
+    if found["left_mib"] is None:
+        return f"{said}taken, on a machine without a GPU, so its memory was not measured"
+    return (
+        f"{said}{found['allocated_mib']} MiB in use, {found['reserved_mib']} MiB reserved, {found['left_mib']} MiB of the "
+        f"card's {found['total_mib']} left (at least {LEAST_LEFT_MIB} are asked for)"
+    )
+
+
+def require_memory(
+    verdicts: Sequence[Mapping[str, Any]], micro_batch: int = LEARNER_MICRO_BATCH
+) -> None:
+    """Says what each size needs, and refuses the test when the size it trains with leaves too little."""
+    for found in verdicts:
+        print(memory_line(found))
+    [own] = [found for found in verdicts if found["micro_batch"] == micro_batch]
+    if not own["enough"]:
+        raise Refused(f"the test does not start. {memory_line(own)}")
+
+
+def train(
+    stage: Stage, run: Callable[[base.Step], str] | None = None, *, check_memory: bool = False
+) -> dict[str, Any]:
+    """Runs the checkpoint step and gives what its generations cost, with the time and the GPU's use of each phase of
+    the training loop (`phases`) and of the play inside it (`play_phases`), and the seconds each part of the load took,
+    added up over its workers (`load_seconds`). With `check_memory` the first generation also measures the learner's
+    largest minibatch (`memory_check`), and the weights are only good for a smoke."""
+    step, directory = checkpoint_step(stage), stage.ctx.run_dir.parent
+    measured = directory / "memory.json"
+    if check_memory:
+        step = checked_step(step, measured)
+    run = run or logged(directory / TRAINING_LOG)
+    log = directory / "training-phases.jsonl"
+    with PhaseWatch(log, directory / "training-gpu.csv") as watch:
+        run(replace(step, env={**step.env, PHASE_LOG_ENV: str(log)}))
+    checked: dict[str, Any] = {}
+    if check_memory:
+        checked["memory_check"] = [memory_verdict(f) for f in json.loads(measured.read_text())]
+    return (
+        learner_facts(stage.ctx.run_dir)
+        | checked
+        | {
+            "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
+            "play_phases": watch.generations(PLAY_PHASES),
+            "parallel_checks": stage.parallel_checks,
+            "check_processes": stage.check_processes,
+            "load_seconds": [
+                {part: cost["seconds"] for part, cost in parts.items()}
+                for parts in watch.generations(LOAD_PARTS)
+            ],
+            "bad_phase_lines": watch.bad_lines,
+        }
+    )
 
 
 def learner_facts(run_dir: Path) -> dict[str, Any]:
@@ -604,6 +1110,12 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 | {key: round(seconds, 1) for key, seconds in wall.items()},
                 "audit": metrics.get("tensor_audit"),
                 "sheet_blocks": metrics.get("sheet_blocks"),
+                "rescore": rescore_figures(run_dir / "native" / path.name),
+                "passes": metrics.get("learner_passes"),
+                "early_load": metrics.get("early_load"),
+                "shared_parts": metrics.get("learner_shared_parts", False),
+                "micro_batch": metrics.get("learner_micro_batch"),
+                "memory": {key: metrics[key] for key in MEMORY_METRICS if key in metrics},
             }
         )
     return {"generations": out}
@@ -687,7 +1199,59 @@ def stop_leftovers(
 
 def games_by_sheet(work: Path) -> list[dict[str, int]]:
     """How many games of each generation were played with open and with closed team sheets, from its own record."""
-    return [read_json(path)["regimes"] for path in sorted(work.glob("play/g*/league-run.json"))]
+    records = work.glob("play/g*/league-run.json")
+    played = sorted(records, key=lambda path: int(path.parent.name.removeprefix("g")))
+    return [read_json(path)["regimes"] for path in played]
+
+
+def native_summaries(work: Path) -> list[Path]:
+    """The summary file of each native generation a launcher call left, in the order they were played."""
+    return sorted(
+        work.glob("play/summary-g*.json"), key=lambda path: int(path.stem.removeprefix("summary-g"))
+    )
+
+
+def rescore_figures(summary: Path) -> dict[str, int] | None:
+    """What the re-score of a native generation saw, from its summary: how many decisions there were and were scored
+    again (`sampled`), how many took another action (`differing`), the largest difference of a probability and its
+    bound in parts per million, and the milliseconds. Whole numbers only; None when it was not re-scored."""
+    seen = (read_json(summary).get("rescore") if summary.is_file() else None) or {}
+    return {key: value for key, value in seen.items() if type(value) is int} or None
+
+
+def attempts_seen(summary: Path) -> dict[str, Any]:
+    """Why a native generation was not committed at its first attempt, from its summary: the attempts that failed and by
+    which check, and why the run left native play (`left_native`). Names of rules and counts only: what the host said of
+    a failure and which games differed are left out."""
+    try:
+        read = read_json(summary)
+        shadow = {seen["attempt"]: len(seen["differences"]) for seen in read.get("shadow") or []}
+        return {
+            "generation": summary.stem.removeprefix("summary-"),
+            "aborted": read.get("aborted") is True,
+            "attempts": [
+                {
+                    "attempt": one["attempt"],
+                    "then": one["decision"]["kind"],
+                    "canary_failed": one["canary_failed"],
+                    "host_failed": one.get("host_failed", False),
+                    "shadow_differences": shadow.get(one["attempt"], 0),
+                }
+                for one in read.get("attempts") or []
+            ],
+            "left_native": [e["cause"] for e in read.get("events") or [] if e["kind"] == "mode"],
+        }
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+        return {
+            "generation": summary.stem.removeprefix("summary-"),
+            "unreadable": type(error).__name__,
+        }
+
+
+def policy_requests(work: Path) -> list[int]:
+    """How many batches of rows the workers sent to the inference service in each native generation."""
+    waves = [read_json(path).get("wave", {}) for path in native_summaries(work)]
+    return [wave["host_stats"]["replays"] for wave in waves if "host_stats" in wave]
 
 
 def run_arm(
@@ -699,18 +1263,23 @@ def run_arm(
     processes: int = SHOWDOWN_PROCESSES,
     name: str | None = None,
 ) -> dict[str, Any]:
-    """One launcher call: its record and the machine's stolen time, or why it is void."""
+    """One launcher call: its record and the machine's stolen time, or why it is void. `TOGETHER` is the native arm with
+    one more setting, which the environment carries."""
     ctx, run_id = stage.ctx, name or run_name(pair, arm)
     threads = read_json(ctx.root / profile)["native_threads"]
-    setting = threads if arm == NATIVE else processes
+    launched = SHOWDOWN if arm == SHOWDOWN else NATIVE
+    setting = threads if launched == NATIVE else processes
+    regimes = {REGIMES_ENV: "together" if arm == TOGETHER else "apart"}
     held = ["--native-profile", str(ctx.root / profile)] if stage.held else []
-    spec = base.RunSpec(run_id, arm, setting, "A", 1, False)
+    spec = base.RunSpec(run_id, launched, setting, "A", 1, False)
     stop_leftovers(ctx.root)
     out = ctx.out / run_id
     out.mkdir(parents=True, exist_ok=True)
     stolen0, total0 = cpu_ticks(Path("/proc/stat").read_text())
     log = out / "launcher.log"
-    with log.open("w") as handle:
+    work = ctx.out / "work" / run_id
+    watch = PhaseWatch(work / "phases.jsonl", out / "gpu.csv")
+    with log.open("w") as handle, watch:
         done = subprocess.run(
             [
                 *base.launcher_argv(ctx, spec),
@@ -719,18 +1288,26 @@ def run_arm(
                 str(skipped_generations(stage.plan, pair)),
             ],
             cwd=ctx.root,
-            env={**os.environ, **ctx.env},
+            env={**os.environ, **ctx.env, **regimes},
             stdout=handle,
             stderr=subprocess.STDOUT,
             check=False,
         )
     stolen1, total1 = cpu_ticks(Path("/proc/stat").read_text())
-    work = ctx.out / "work" / run_id
-    sheets = games_by_sheet(work)
+    sheets, requests = games_by_sheet(work), policy_requests(work)
+    rescored = [rescore_figures(path) for path in native_summaries(work)]
+    attempts = [attempts_seen(path) for path in native_summaries(work)]
+    with suppress(OSError):  # only a run that left none has nothing to keep
+        shutil.copyfile(work / "phases.jsonl", out / "phases.jsonl")
     shutil.rmtree(work, ignore_errors=True)
     result: dict[str, Any] = {
         "arm": arm,
         "sheets": sheets,
+        "phases": watch.generations(PLAY_PHASES),
+        "bad_phase_lines": watch.bad_lines,
+        "policy_requests": requests,
+        "rescore": rescored,
+        "workers_peak_mib": watch.workers_peak_mib,
         "steal_permille": round((stolen1 - stolen0) * 1000 / max(1, total1 - total0)),
     }
     if (out / "native-profile.json").is_file():
@@ -745,6 +1322,8 @@ def run_arm(
         reason = read_json(void)["reason"] if void.is_file() else "the launcher left no record"
         result["void"] = str(reason)[:600]
         result["tail"] = log.read_text(errors="replace")[-1500:]
+    if "void" in result:
+        result["attempts"] = attempts
     return result
 
 
@@ -757,7 +1336,7 @@ def pair_order(pair: int) -> tuple[str, str]:
 
 
 def run_name(pair: int, arm: str) -> str:
-    return f"pair{pair}-{'native' if arm == NATIVE else 'showdown'}"
+    return f"pair{pair}-{RUN_NAMES[arm]}"
 
 
 def skipped_generations(plan: Mapping[str, Any], pair: int) -> int:
@@ -821,6 +1400,50 @@ def play_run(
     raise Refused(f"{name} was void {ATTEMPTS} times, so the test stops")
 
 
+def together_run(store: Store, pair: int) -> dict[str, Any] | None:
+    """The run of a finished pair's games with both sheet regimes at the same time, when it was played on its machine."""
+    run, first = store.load(run_name(pair, TOGETHER)), finished_pair(store, pair)
+    same = run is not None and first is not None and run["host"] == first[NATIVE]["host"]
+    return run if same else None
+
+
+def play_together(
+    stage: Stage,
+    store: Store,
+    pair: int,
+    host: str,
+    run: Run,
+    deadline: float,
+    clock: Callable[[], float],
+) -> bool:
+    """Plays a pair's games once more on the native arm, with both sheet regimes at the same time; whether it did.
+
+    It never stops the test: after its pair it is left out when it may pass the deadline (the pair's native run is the
+    estimate) or the pair is another machine's, and a void one is only reported. Before its pair the caller has looked at
+    the time.
+    """
+    name, first = run_name(pair, TOGETHER), finished_pair(store, pair)
+    needed, pairs_host = 0.0, host
+    if first is not None:
+        needed = sum(g["wall_ms"] for g in first[NATIVE]["record"]["generations"]) / 1000
+        pairs_host = first[NATIVE]["host"]
+    if (store.load(name) or {}).get("host") == pairs_host:
+        return False
+    if pairs_host != host or clock() + needed > deadline:
+        print(f"{name} is left out")
+        return False
+    done = {**run(stage, pair, TOGETHER), "host": host, "pair": pair, "first": first is None}
+    if "void" not in done and routed_share(done["record"]) > MAX_ROUTED_SHARE:
+        done["void"] = "too many of its games were routed to Showdown"
+    if "void" in done:
+        store.save(f"void-{name}-{host}", done)
+        print(f"{name}: void, {done['void']}\n{done.get('tail', '')}", flush=True)
+        return False
+    store.save(name, done)
+    print(f"{name}: finished", flush=True)
+    return True
+
+
 def play_pairs(
     stage: Stage,
     store: Store,
@@ -830,8 +1453,12 @@ def play_pairs(
     clock: Callable[[], float] = time.monotonic,
     run: Run = run_arm,
     pairs: Sequence[int] | None = None,
+    after: Callable[[int], None] = lambda _pair: None,
 ) -> None:
-    """Plays the plan's pairs (or only `pairs`) until they are done or the next one would not finish by the deadline.
+    """Plays the plan's pairs (or only `pairs`) until they are done or the next one would not finish by the deadline, and
+    with each the native run with both sheet regimes together. That one comes after the pair, so that a session that ends
+    early has whole pairs; only in even pairs it comes first when there is time for both, so that a slow drift of the
+    machine does not always count against the same way. `after` is called when one of a pair's runs was played.
 
     The longest pair played here is the estimate for the ones after it; before there is one, `PAIR_SECONDS` is.
     """
@@ -840,16 +1467,23 @@ def play_pairs(
         arms = arms_to_run(store, pair, host)
         if not arms:
             print(f"pair {pair}: already finished")
+            if play_together(stage, store, pair, host, run, deadline, clock):
+                after(pair)
             continue
-        started = clock()
-        if started + (longest or PAIR_SECONDS) > deadline:
+        needed = longest or PAIR_SECONDS
+        if clock() + needed > deadline:
             print(f"pair {pair} is left out: it would pass the time limit. Run all again to add it")
             return
+        if pair % 2 == 0 and clock() + 2 * needed <= deadline:
+            play_together(stage, store, pair, host, run, deadline, clock)
+        started = clock()
         for arm in arms:
             play_run(stage, store, pair, arm, host, run, deadline, clock)
         longest = max(longest, clock() - started)
         ratio = next(p["warm"] for p in pairs_of(store, stage.plan) if p["pair"] == pair)
         print(f"pair {pair}: warm ratio {ratio:.2f}, {longest / 60:.0f} minutes", flush=True)
+        play_together(stage, store, pair, host, run, deadline, clock)
+        after(pair)
 
 
 #: The extra runs: the arm, how its launcher call differs from the pairs', and what they are called.
@@ -999,6 +1633,67 @@ def thread_figures(store: Store) -> dict[str, Any] | None:
     return {str(found["setting"]): {key: found[key] for key in keys} for found in figures}
 
 
+def regimes_used(run: Mapping[str, Any]) -> str | None:
+    """How a native run played the two sheet regimes, as the launcher wrote it down from the environment it ran in. None
+    when it wrote nothing: a run that is not held to a settings file, or a Showdown run."""
+    found = run.get("profile", {}).get("environment", {}).get(REGIMES_ENV)
+    return None if found is None else str(found)
+
+
+def together_problem(apart: Mapping[str, Any], together: Mapping[str, Any]) -> str | None:
+    """Why the two native runs of a pair do not show what the setting does, or None. The names must be as asked, and in
+    every generation the workers must have sent fewer batches together: that is what the setting is for, and without it
+    the second run would be the first one again."""
+    named = [regimes_used(run) for run in (apart, together)]
+    if named != ["apart", "together"]:
+        return f"the runs were recorded as {named[0]} and {named[1]}, not as apart and together"
+    sent = [list(run.get("policy_requests", [])) for run in (apart, together)]
+    whole = len(sent[0]) == len(sent[1]) == len(apart["record"]["generations"])
+    if not whole or any(b >= a for a, b in zip(*sent, strict=True)):
+        return f"the workers sent {sent[1]} batches together and {sent[0]} apart, not fewer in every generation"
+    return None
+
+
+def together_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Both sheet regimes at the same time against one after the other, on the native arm: per pair, the same games on the
+    same machine. `games_per_hour` and `decisions_per_core_hour` are ratios of the warm generations, above 1 when together
+    is better, over the pairs and in `pairs` one by one. `policy_requests` are the batches the workers sent in a warm
+    generation. The memory is that of all workers added up, the highest of any run. Only `refused`, with the reason, when a pair does not show the setting at work. None
+    before there is such a run."""
+    apart, together = list[dict[str, Any]](), list[dict[str, Any]]()
+    for number in range(1, plan["repeats"] + 1):
+        pair, run = finished_pair(store, number), together_run(store, number)
+        if pair is None or run is None:
+            continue
+        problem = together_problem(pair[NATIVE], run)
+        if problem is not None:
+            return {"refused": f"pair {number}: {problem}"}
+        apart.append(pair[NATIVE])
+        together.append(run)
+    if not together:
+        return None
+    keys = ("games_per_hour", "decisions_per_core_hour")
+    each = [
+        {"pair": b["pair"], "together_first": b["first"]}
+        | {key: round(arm_figures([b])[key] / arm_figures([a])[key], 4) for key in keys}
+        for a, b in zip(apart, together, strict=True)
+    ]
+    sides = {"apart": apart, "together": together}
+    peaks = {
+        side: [run.get("workers_peak_mib") or 0 for run in runs] for side, runs in sides.items()
+    }
+    return {
+        **{key: interval([row[key] for row in each]) for key in keys},
+        "pairs": each,
+        "policy_requests": {
+            side: round(statistics.fmean(n for run in runs for n in run["policy_requests"][1:]))
+            for side, runs in sides.items()
+        },
+        "workers_peak_mib": {side: max(found) or None for side, found in peaks.items()},
+        "phases": native_phases(together),
+    }
+
+
 def clock_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | None:
     """Games per hour on the clock of every setting that was timed, and the faster native setting against the faster
     Showdown one; None before a pair is finished. A setting of an extra run was timed once, on the first pair's games."""
@@ -1026,6 +1721,15 @@ def clock_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | Non
     }
 
 
+def micro_batch_note() -> str:
+    return (
+        f"The learner takes each minibatch in parts of {LEARNER_MICRO_BATCH} decisions, to stay within the GPU's memory. "
+        "The training seconds here are therefore no figure for a real run, which may take larger parts and be faster. "
+        "An earlier result without `micro_batch` was made with whole minibatches: its training seconds, and the weights "
+        "its runs played with, are not directly comparable with these."
+    )
+
+
 def audit_note(learner: Mapping[str, Any]) -> str | None:
     """What the full tensor audit of a run's first generations costs, from the training loop's own generations."""
     audits = [
@@ -1040,7 +1744,7 @@ def audit_note(learner: Mapping[str, Any]) -> str | None:
     each = sum(a["ms"] for a in audits) / checked
     return (
         "The native arm was measured with the sampled audit, as a long run plays. A run's first five generations audit every "
-        f"decision: the digests took {each:.1f} ms for each decision here, added up over the writers, which work at the same "
+        f"decision: the digests took {each:.1f} ms for each decision checked, added up over the writers, which work at the same "
         "time. Building a sheet block once more for an audited decision is timed with the other blocks."
     )
 
@@ -1058,6 +1762,38 @@ def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
         "note": "Both add up over the writers, which work at the same time, so they are not time on the clock. "
         "The rebuild is a part of what the opponent's sheet costs. The blocks built during play and the larger "
         "network input are not in it: the full sheet cost is not measured here, a session of its own measures it.",
+    }
+
+
+def native_phases(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The mean seconds, GPU use and (where it was noted) processor load of each phase of a warm native generation, and
+    what no phase of the play covers."""
+    seconds: dict[str, list[float]] = {}
+    used: dict[str, list[float]] = {}
+    busy: dict[str, list[float]] = {}
+    count = 0
+    for run in runs:
+        generations, found = run["record"]["generations"], run.get("phases", [])
+        if len(found) != len(generations):
+            continue  # a phase log that lost a line is not read
+        for generation, phases in list(zip(generations, found, strict=True))[1:]:
+            count += 1
+            outside = generation["wall_ms"] / 1000 - phases[PLAY_PHASES[1]]["seconds"]
+            for name, cost in {**phases, "outside": {"seconds": outside}}.items():
+                seconds.setdefault(name, []).append(cost["seconds"])
+                if cost.get("gpu_percent") is not None:
+                    used.setdefault(name, []).append(cost["gpu_percent"])
+                if cost.get("cpu_percent") is not None:
+                    busy.setdefault(name, []).append(cost["cpu_percent"])
+    if not count:
+        return None
+    return {
+        name: {
+            "seconds": round(sum(values) / count, 1),
+            "gpu_percent": round(statistics.fmean(used[name])) if name in used else None,
+            **({"cpu_percent": round(statistics.fmean(busy[name]))} if name in busy else {}),
+        }
+        for name, values in seconds.items()
     }
 
 
@@ -1102,7 +1838,9 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
     pairs = pairs_of(store, plan)
     finished = [finished_pair(store, p["pair"]) or {} for p in pairs]
     by_arm = {arm: [pair[arm] for pair in finished] for arm in ARMS}
-    routed = [round(routed_share(run["record"]) * 1_000_000) for run in by_arm[NATIVE]]
+    by_arm[TOGETHER] = [run for p in pairs if (run := together_run(store, p["pair"])) is not None]
+    native = [*by_arm[NATIVE], *by_arm[TOGETHER]]
+    routed = [round(routed_share(run["record"]) * 1_000_000) for run in native]
     saved = {kind: store.names(f"{kind}-") for kind in ("machine", "learner", "void")}
     return {
         "format": FORMAT,
@@ -1116,8 +1854,12 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "arms": {arm: arm_figures(runs) for arm, runs in by_arm.items() if runs},
         "clock": clock_figures(store, plan),
         "native_threads": thread_figures(store),
+        "more_threads_rescore": (extra_run(store, THREADS_RUN) or {}).get("rescore", []),
+        "both_regimes_together": together_figures(store, plan),
         "native_timers": native_timers(by_arm[NATIVE]),
-        "native_profile": profile_facts(by_arm[NATIVE]),
+        "native_phases": native_phases(by_arm[NATIVE]),
+        "bad_phase_lines": sum(run.get("bad_phase_lines", 0) for run in native),
+        "native_profile": profile_facts(native),
         "generation_fields": list(GENERATION_FIELDS),
         "runs": [
             {
@@ -1125,6 +1867,9 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
                 "arm": arm,
                 "steal_permille": run["steal_permille"],
                 "sheets": run["sheets"],
+                "regimes": regimes_used(run),
+                "policy_requests": run.get("policy_requests", []),
+                "rescore": run.get("rescore", []),
                 "generations": [
                     [g.get(field) for field in GENERATION_FIELDS]
                     for g in run["record"]["generations"]
@@ -1136,6 +1881,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "machines": {n.removeprefix("machine-"): store.load(n) for n in saved["machine"]},
         "learner": {n.removeprefix("learner-"): store.load(n) for n in saved["learner"]},
         "void": {n: (store.load(n) or {}).get("void") for n in saved["void"]},
+        "void_attempts": {n: (store.load(n) or {}).get("attempts", []) for n in saved["void"]},
     }
 
 
@@ -1181,6 +1927,29 @@ def clock_lines(clock: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def together_line(found: Mapping[str, Any]) -> str:
+    """How the native arm does with both sheet regimes at the same time, against one after the other."""
+    if "refused" in found:
+        return f"3. BOTH SHEET REGIMES AT ONCE: not compared. {found['refused']}."
+    clock, cpu, peak = (
+        found[key] for key in ("games_per_hour", "decisions_per_core_hour", "workers_peak_mib")
+    )
+    pairs = ", ".join(
+        f"{row['games_per_hour']:.2f} (together {'first' if row['together_first'] else 'last'})"
+        for row in found["pairs"]
+    )
+    span = f" (95% interval {clock['low']} to {clock['high']})" if "low" in clock else ""
+    memory = (
+        f"; its workers took {peak['together']} MiB, not {peak['apart']}"
+        if all(peak.values())
+        else ""
+    )
+    return (
+        f"3. BOTH SHEET REGIMES AT ONCE, native arm: {clock['ratio']} times the games per hour{span} and {cpu['ratio']} times "
+        f"the decisions per core-hour of one regime after the other{memory}.\n   Games per hour, pair by pair: {pairs}."
+    )
+
+
 def headline(result: Mapping[str, Any]) -> str:
     """The result in plain lines: the processor time first, then the time on the clock, then what goes beyond them."""
     warm, cold, amortised = (result["ratio"][key] for key in ("warm", "cold", "amortised"))
@@ -1197,6 +1966,7 @@ def headline(result: Mapping[str, Any]) -> str:
             if "low" in warm
             else "   One pair says nothing about how much this varies.",
             *clock_lines(result["clock"]),
+            *([together_line(together)] if (together := result["both_regimes_together"]) else []),
             f"Apart from that, in processor time: {cold['ratio']} times in the cold first generation, {amortised['ratio']} "
             f"times over a run of {result['amortised_generations']} generations.",
             f"This is {LABEL}.",

@@ -137,6 +137,13 @@ describe("assertOwnTeamStats", () => {
       set.ability = "Drought";
     }, at);
     expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(written), channelOf("p1"))).not.toThrow();
+    // the base ability the request shows is the validator's: a request that shows another one is refused
+    const shown = channelOf("p1");
+    const wrong = playerChannel({
+      ...shown,
+      lines: shown.lines.map((line) => (line.startsWith("|request|") && line.includes("teamPreview") ? line.replaceAll(/"baseAbility":"[a-z]+"/g, '"baseAbility":"nosuchability"') : line)),
+    });
+    expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(written), wrong)).toThrow("base ability");
     const holdingOther = structuredClone(written);
     (holdingOther[at] as PokemonSet).item = "Leftovers";
     expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(holdingOther), channelOf("p1"))).toThrow(OwnTeamStatsError);

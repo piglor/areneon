@@ -12,7 +12,7 @@
 // A refused belief is a block with `source.refusal` (a fixed code) and every field `unknown`, counted per code: no
 // silent zero and no rule fallback. A defect of the run (`BELIEF_DEFECTS`) is thrown by the port and propagates.
 
-import { createInterpreter, type PublicFlag, type PublicInterpreter, type PublicSide, type PublicState } from "@areneon/public-state";
+import { createInterpreter, createSetFacts, type SetFactsReader, type PublicFlag, type PublicInterpreter, type PublicSide, type PublicState } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
@@ -102,6 +102,8 @@ export interface SheetInput {
   readonly team: readonly Readonly<PokemonSet>[];
   /** The shared reader's state at the request. */
   readonly state: PublicState;
+  /** The opponent's half as the belief reads it (`setFactsSide`); `state` keeps the reader's. */
+  readonly believed: PublicSide;
   readonly flags: readonly PublicFlag[];
 }
 
@@ -136,13 +138,13 @@ export function createSheetBuilder(context: BeliefFeaturesContext, regime: Sheet
   // A builder is one game's: the trapping scenarios of the game that are the same scenario are played once.
   const scenarios: ScenarioMemo = new Map();
   return {
-    build({ request, team, state, flags }) {
+    build({ request, team, state, believed, flags }) {
       if (regime === "closed" && state.opponent.sheet !== undefined) throw new BeliefFeaturesError("a closed-format game has no engine-sent sheet");
       // The open regime's block needs the sheet (and an unflagged channel) before the belief is worth computing.
       const sheet = regime === "open" ? engineSheetOf(state.opponent, flags) : undefined;
       const trapping = createTrappingCheck({ engine, vocabulary, scenario_id, scenarios }, { request, team, state });
       // A refusal caused by the engine-sent sheet (`refusal_detail`, not part of the closed block) is counted under its own key.
-      const { refusal_detail: detail, ...block } = port.sheet({ opponent: state.opponent, flags, trapping });
+      const { refusal_detail: detail, ...block } = port.sheet({ opponent: believed, flags, trapping });
       requests += 1;
       const code = block.source.refusal;
       if (code !== undefined) {
@@ -203,14 +205,16 @@ export class SheetInputError extends Error {
 export function sheetForChannel(builder: SheetBuilder, input: { readonly player: string; readonly lines: readonly string[]; readonly team: readonly Readonly<PokemonSet>[] }): OpponentSheet {
   const read = readTo(builder, input.player, input.lines);
   if (read.kind !== "request") throw new SheetInputError("the channel does not end in a request");
+  const state = read.reader.snapshot();
   const request = read.reader.requests()[read.reader.requestCount() - 1] as EngineRequest;
-  return builder.build({ request, team: input.team, state: read.reader.snapshot(), flags: read.flags });
+  return builder.build({ request, team: input.team, state, believed: read.sets.side(state.opponent), flags: read.flags });
 }
 
 /** A channel read so far: the lines taken, the flags they raised and the kind of the last one. */
 interface ChannelRead {
   readonly player: string;
   readonly reader: PublicInterpreter;
+  readonly sets: SetFactsReader;
   readonly lines: string[];
   readonly flags: PublicFlag[];
   kind: string;
@@ -223,12 +227,13 @@ const reads = new WeakMap<SheetBuilder, ChannelRead>();
 function readTo(builder: SheetBuilder, player: string, lines: readonly string[]): ChannelRead {
   let read = reads.get(builder);
   if (read === undefined || read.player !== player || read.lines.length > lines.length || read.lines.some((line, i) => line !== lines[i])) {
-    read = { player, reader: createInterpreter({ player }), lines: [], flags: [], kind: "" };
+    read = { player, reader: createInterpreter({ player }), sets: createSetFacts(player), lines: [], flags: [], kind: "" };
     reads.set(builder, read);
   }
   for (let index = read.lines.length; index < lines.length; index++) {
     const line = lines[index] as string;
     const { kind, flagged } = read.reader.feed(line);
+    read.sets.feed(line);
     if (flagged !== null) read.flags.push({ index, line, reason: flagged });
     read.lines.push(line);
     read.kind = kind;

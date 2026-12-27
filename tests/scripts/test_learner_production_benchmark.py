@@ -697,7 +697,8 @@ def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_a
     full = lp.run_matrix(
         cases=[], equivalences=[("64", "256")], work_dir=tmp_path, **MATRIX_ARGS
     )  # fmt: skip
-    assert full["equivalence"] == [{"pair": "64,256", "status": "out_of_memory"}]
+    (pair,) = full["equivalence"]  # in a clean checkout it is also stamped with its settings
+    assert (pair["pair"], pair["status"]) == ("64,256", "out_of_memory")
 
 
 @pytest.mark.usefixtures("shared_inputs")

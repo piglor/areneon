@@ -38,13 +38,14 @@ from typing import Any
 import torch
 
 from areneon_ml.checkpoint.files import CheckpointFileError, load_checkpoint
-from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.population_model import run_is_population
 from areneon_ml.loop import layout
 from areneon_ml.model.batch import collate
 from areneon_ml.model.encoder import EncodedQuery, Encoder, EncodingError
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
+from areneon_ml.reducer.errors import ReducerError
+from areneon_ml.regulation import engine_data_path
 from areneon_ml.worker.view import encoder_input
 
 ROLES = ("battle", "preview")
@@ -56,6 +57,8 @@ DEFAULT_SEED = 0
 BATCH_SIZE = 32
 #: The least a sample can hold: a standard deviation and a spread need two decisions.
 MIN_DECISIONS = 2
+#: The check is not made when more than one in this many swapped rows is refused.
+MOST_REFUSED = 100
 
 EXIT_OK = 0
 EXIT_ALARM = 1
@@ -243,19 +246,35 @@ def foe_details(decision: dict[str, Any]) -> list[str]:
     return found
 
 
+def _shown_sheet(decision: dict[str, Any]) -> tuple[int, str] | None:
+    """The log's ``|showteam|`` line of the opponent (its index and what follows the side): a game
+    with open team sheets has one, any other game has none."""
+    prefix = f"|showteam|{_foe_side(decision)}|"
+    for i, line in enumerate(decision["observation"]["log"]):
+        if line.startswith(prefix):
+            return i, line[len(prefix) :]
+    return None
+
+
 def with_foes_of(decision: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
     """``decision`` with ``other``'s opponent half: its six lines and, with them, its sheet.
 
-    The ``opponent_sheet`` block names the opponent's six slot by slot, so it moves with them: the
-    row stays what a real game could have stored (open or closed regime as ``other`` had it, and
-    no sheet where ``other`` had none). Nothing else of ``decision`` changes.
+    The ``opponent_sheet`` block and, in a game with open team sheets, the log's ``|showteam|`` line
+    name the opponent's six slot by slot, so both move with them: the row stays what a real game
+    could have stored. Two games of which only one shows its sheets have no such row and are
+    refused. Nothing else of ``decision`` changes.
     """
+    mine, theirs = _shown_sheet(decision), _shown_sheet(other)
+    if (mine is None) != (theirs is None):
+        raise HealthError("only one of the two games shows its team sheets")
     swapped = copy.deepcopy(decision)
     prefix = f"|poke|{_foe_side(decision)}|"
     log = swapped["observation"]["log"]
     at = [i for i, line in enumerate(log) if line.startswith(prefix)]
     for i, text in zip(at, foe_details(other), strict=True):
         log[i] = prefix + text
+    if mine is not None and theirs is not None:
+        log[mine[0]] = f"|showteam|{_foe_side(decision)}|{theirs[1]}"
     if "opponent_sheet" in other:
         swapped["opponent_sheet"] = copy.deepcopy(other["opponent_sheet"])
     else:
@@ -271,12 +290,13 @@ def pick_donors(decisions: Sequence[dict[str, Any]]) -> list[int | None]:
     """For each decision, the next one (cyclically) to swap opponent halves with, else None.
 
     A donor differs in the own team and in the opposing six, and agrees on whether the decision
-    carries an ``opponent_sheet``, so that no swapped row has a sheet where the encoder reads none
-    or none where it needs one. A decision with no donor is left out of the swap measure.
+    carries an ``opponent_sheet`` and whether its game shows the team sheets, so that no swapped row
+    has a sheet where the encoder reads none or none where it needs one. A decision with no donor is
+    left out of the swap measure.
     """
     own = [_own_signature(d) for d in decisions]
     foes = [frozenset(foe_details(d)) for d in decisions]
-    sheets = ["opponent_sheet" in d for d in decisions]
+    sheets = [("opponent_sheet" in d, _shown_sheet(d) is not None) for d in decisions]
     donors: list[int | None] = []
     for i in range(len(decisions)):
         donor = None
@@ -420,7 +440,7 @@ def _format_id(run_dir: Path, generation: int) -> str:
 def _encode(encoder: Encoder, decisions: Sequence[dict[str, Any]]) -> list[EncodedQuery]:
     try:
         return [encoder.encode(encoder_input(d)) for d in decisions]
-    except (EncodingError, KeyError, TypeError, ValueError) as exc:
+    except (EncodingError, ReducerError, KeyError, TypeError, ValueError) as exc:
         raise HealthError(f"a stored decision cannot be encoded ({type(exc).__name__})") from exc
 
 
@@ -454,12 +474,25 @@ def _swapped(
                 encoder.encode(encoder_input(with_foes_of(decisions[i], decisions[j]))),
                 encoder.encode(encoder_input(with_foes_of(decisions[j], decisions[i]))),
             )
-        except (EncodingError, KeyError, TypeError, ValueError):
+        except (EncodingError, ReducerError, KeyError, TypeError, ValueError):
             continue
         kept.append(i)
         theirs.append(both[0])
         ours.append(both[1])
     return kept, theirs, ours
+
+
+def _require_swaps(decisions: Sequence[dict[str, Any]], kept: Sequence[int]) -> None:
+    """Refuse a check whose swapped rows are refused by more than the odd one: then the swap or the
+    stored decisions are wrong, and no verdict may hide it. Decisions without a donor are no fault,
+    unless no open game at all got a pair."""
+    paired = sum(j is not None for j in pick_donors(decisions))
+    refused = paired - len(kept)
+    if refused * MOST_REFUSED > paired:
+        raise HealthError(f"{refused} of {paired} swapped Preview decisions were refused")
+    opened = {i for i, d in enumerate(decisions) if _shown_sheet(d) is not None}
+    if len(opened) >= MIN_DECISIONS and not opened & set(kept):
+        raise HealthError(f"none of {len(opened)} Preview decisions with open sheets has a swap")
 
 
 def check_role(  # noqa: PLR0913, PLR0917
@@ -492,6 +525,7 @@ def check_role(  # noqa: PLR0913, PLR0917
     left_out = 0
     if role == "preview":
         kept, theirs, ours = _swapped(encoder, decisions)
+        _require_swaps(decisions, kept)
         left_out = len(decisions) - len(kept)
         if kept:
             base = Scored(
@@ -540,7 +574,7 @@ def check_run(  # noqa: PLR0913
     # Generation 0 has no stream of its own: its networks score generation 1's decisions.
     stream = layout.generation_dir(run_dir, max(generation, 1)) / "stream.jsonl"
     format_id = _format_id(run_dir, generation)
-    table = engine_data or REPO / "fixtures" / "showdown" / format_id / "engine-data.json"
+    table = engine_data or engine_data_path(format_id)
     try:
         game = GameData.from_table(json.loads(table.read_text(encoding="utf-8")))
     except (OSError, ValueError, KeyError, TypeError) as exc:

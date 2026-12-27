@@ -1,0 +1,48 @@
+{
+ "id": "waiting-switch-dragged-out",
+ "format": "gen9championsvgc2026regmd",
+ "provenance": "synthetic: teams and choices written by hand (CC0)",
+ "seed": "sodium,00000000000000000000000000001000",
+ "teams": {
+  "p1": "Golisopod|||EmergencyExit|Protect,LeechLife,IronHead,Uturn|Serious|32,,,,,||||50|]Vaporeon|||WaterAbsorb|Protect,Scald,HelpingHand|Serious|,,,,,32||||50|]Jolteon|||VoltAbsorb|Protect,Thunderbolt,HelpingHand|Serious|,,,,,32||||50|]Umbreon|||Synchronize|Protect,FoulPlay,HelpingHand|Serious|,,,,,32||||50|]Sylveon|||CuteCharm|Protect,HyperVoice|Serious|,,,,,32||||50|]Leafeon|||LeafGuard|Protect,LeafBlade|Serious|,,,,,32||||50|",
+  "p2": "Garchomp|||SandVeil|StealthRock,DragonTail,Protect|Serious|,32,,32,,||||50|]Arcanine|||Intimidate|Roar,Flamethrower,Protect|Serious|,32,,32,,||||50|]Umbreon|||Synchronize|Protect,FoulPlay|Serious|,32,,32,,||||50|]Espeon|||Synchronize|Protect,Psychic|Serious|,32,,32,,||||50|]Glaceon|||SnowCloak|Protect,IceBeam|Serious|,32,,32,,||||50|]Flareon|||FlashFire|Protect,Flamethrower|Serious|,32,,32,,||||50|"
+ },
+ "choices": [
+  {
+   "player": "p1",
+   "choice": "team 1234"
+  },
+  {
+   "player": "p1",
+   "choice": "move 3 1, move 3 -1"
+  },
+  {
+   "player": "p1",
+   "choice": "switch 3, move 1"
+  },
+  {
+   "player": "p1",
+   "choice": "switch 3, switch 4"
+  },
+  {
+   "player": "p1",
+   "choice": "switch 3, pass"
+  },
+  {
+   "player": "p2",
+   "choice": "team 1234"
+  },
+  {
+   "player": "p2",
+   "choice": "move 1, move 2 1"
+  },
+  {
+   "player": "p2",
+   "choice": "move 3, move 3"
+  },
+  {
+   "player": "p2",
+   "choice": "move 2 2, move 3"
+  }
+ ]
+}

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 RULE_FILE = (
-    Path(__file__).resolve().parents[3] / "config" / "differential" / "native-check-rule.v1.json"
+    Path(__file__).resolve().parents[3] / "config" / "differential" / "native-check-rule.v2.json"
 )
+VERSION = 2
 _PPM = 1_000_000
 _KEYS: dict[str, frozenset[str]] = {
     "check_1": frozenset(
@@ -51,7 +53,7 @@ _KEYS: dict[str, frozenset[str]] = {
 
 
 class NativeCheckRuleError(ValueError):
-    """The record is not a version 1 rule of exactly its known keys and ranges."""
+    """The record is not a version 2 rule of exactly its known keys and ranges."""
 
 
 def _numbers(raw: Any, name: str, keys: frozenset[str]) -> None:
@@ -63,18 +65,8 @@ def _numbers(raw: Any, name: str, keys: frozenset[str]) -> None:
             raise NativeCheckRuleError(f"{name}.{key} is not a whole number in its range")
 
 
-def read_native_check_rule(raw: Any) -> dict[str, Any]:
-    """The record as it is, after its checks."""
-    if not isinstance(raw, dict) or raw.get("schema_version") != 1:
-        raise NativeCheckRuleError("the native check rule is not a version 1 record")
-    named = {"schema_version", "battle_ranges", *_KEYS}
-    own = {k: v for k, v in raw.items() if k not in named}
-    _numbers(own, "the native check rule", frozenset({"max_refused_block_ppm"}))
-    for part, keys in _KEYS.items():
-        _numbers(raw.get(part), part, keys)
-    if raw["check_2"]["min_generation"] >= raw["check_2"]["deadline_generation"]:
-        raise NativeCheckRuleError("check_2.min_generation is not before its deadline_generation")
-    ranges = raw.get("battle_ranges")
+def _ranges(ranges: Any) -> None:
+    """Three ranges of battles that do not overlap."""
     if not isinstance(ranges, dict) or ranges.keys() != {"check_1", "check_2", "pair_tests"}:
         raise NativeCheckRuleError("battle_ranges does not have exactly its known keys")
     for name, found in ranges.items():
@@ -84,6 +76,23 @@ def read_native_check_rule(raw: Any) -> dict[str, Any]:
         after[0] <= before[1] for before, after in itertools.pairwise(ordered)
     ):
         raise NativeCheckRuleError("battle_ranges are not disjoint ranges")
+
+
+def read_native_check_rule(raw: Any) -> dict[str, Any]:
+    """The record as it is, after its checks."""
+    if not isinstance(raw, dict) or raw.get("schema_version") != VERSION:
+        raise NativeCheckRuleError("the native check rule is not a version 2 record")
+    named = {"schema_version", "scripted_draws", "battle_ranges", *_KEYS}
+    draws = raw.get("scripted_draws")
+    if not isinstance(draws, str) or re.fullmatch(r"[a-z]+(-[a-z]+)*", draws) is None:
+        raise NativeCheckRuleError("scripted_draws is not a word")
+    own = {k: v for k, v in raw.items() if k not in named}
+    _numbers(own, "the native check rule", frozenset({"max_refused_block_ppm"}))
+    for part, keys in _KEYS.items():
+        _numbers(raw.get(part), part, keys)
+    if raw["check_2"]["min_generation"] >= raw["check_2"]["deadline_generation"]:
+        raise NativeCheckRuleError("check_2.min_generation is not before its deadline_generation")
+    _ranges(raw.get("battle_ranges"))
     return raw
 
 

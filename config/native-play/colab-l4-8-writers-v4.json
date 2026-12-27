@@ -1,0 +1,14 @@
+{
+  "format": "native-play-profile/2",
+  "name": "colab-l4-8-writers-v4",
+  "status": "provisional",
+  "basis": "The settings of colab-l4-v4 with eight writers instead of three, for comparison with six at 2304 games. Not chosen by a measurement: with six writers and a full tensor audit the play waited 107.6 s for them after the last of 2304 games. The machine is that of colab-l4-v4.",
+  "machine": { "logical_cpus": 12, "gpu_name": "L4", "gpu_memory_mib": 22528 },
+  "native_workers": 3,
+  "native_threads": 2,
+  "service_slots": 512,
+  "policy_workers": 1,
+  "writers": 8,
+  "seat_shadow": { "rate_ppm": 100000, "seed": 1 },
+  "audit": "full:5,sampled:13"
+}

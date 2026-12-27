@@ -1,10 +1,10 @@
-// The limits a native campaign with a learned pair is held to: a reviewed, versioned record (config/differential/native-check-rule.v1.json),
+// The limits a native campaign with a learned pair is held to: a reviewed, versioned record (config/differential/native-check-rule.v2.json),
 // never constants here. A campaign that has used a version is never judged by an edited one: a change is a new file.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** The committed record. */
-export const NATIVE_CHECK_RULE_FILE = fileURLToPath(new URL("../../../config/differential/native-check-rule.v1.json", import.meta.url));
+export const NATIVE_CHECK_RULE_FILE = fileURLToPath(new URL("../../../config/differential/native-check-rule.v2.json", import.meta.url));
 
 /** The floors of the campaign a run's native engine is admitted on before the run starts. */
 export interface CheckOneRule {
@@ -60,7 +60,12 @@ export interface BattleRanges {
 }
 
 export interface NativeCheckRule {
-  readonly schema_version: 1;
+  readonly schema_version: 2;
+  /**
+   * The word that sets the draws of a pair campaign's scripted battles apart from those of a scripted corpus of the same engine commit. Without
+   * it a third of them were that corpus's very battles, which the engine had already been seen to play right.
+   */
+  readonly scripted_draws: string;
   /** The share of a sheet-reading pair's blocks the belief may refuse, in parts per million: above it the pair played too often without its sheet. */
   readonly max_refused_block_ppm: number;
   readonly check_1: CheckOneRule;
@@ -92,9 +97,10 @@ function numbers(raw: unknown, name: string, keys: readonly string[]): void {
 /** Read the record: exactly its known keys, the version, and whole numbers. */
 export function readNativeCheckRule(raw: unknown): NativeCheckRule {
   const r = raw as Partial<NativeCheckRule> | null;
-  if (typeof r !== "object" || r === null || r.schema_version !== 1) throw new NativeCheckRuleError("the native check rule is not a version 1 record");
-  const { schema_version: _version, check_1, check_2, pair_tests, battle_ranges, ...own } = r;
+  if (typeof r !== "object" || r === null || r.schema_version !== 2) throw new NativeCheckRuleError("the native check rule is not a version 2 record");
+  const { schema_version: _version, scripted_draws, check_1, check_2, pair_tests, battle_ranges, ...own } = r;
   numbers(own, "the native check rule", ["max_refused_block_ppm"]);
+  if (typeof scripted_draws !== "string" || !/^[a-z]+(-[a-z]+)*$/.test(scripted_draws)) throw new NativeCheckRuleError("scripted_draws is not a word");
   numbers(check_1, "check_1", KEYS.check_1);
   numbers(check_2, "check_2", KEYS.check_2);
   if ((check_2 as CheckTwoRule).min_generation >= (check_2 as CheckTwoRule).deadline_generation) throw new NativeCheckRuleError("check_2.min_generation is not before its deadline_generation");

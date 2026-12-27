@@ -30,6 +30,7 @@ from areneon_ml.inspector.replay_page import (
     replay_page,
 )
 from areneon_ml.loop import layout
+from areneon_ml.regulation import engine_data_path
 
 REPLAYS = "replays"
 
@@ -102,7 +103,7 @@ def replay_games(  # noqa: PLR0913
             raise InspectError("--member applies to a population run only")
         config, replays = read_games(run_dir, selection.generation, selection.games)
     table = read_engine_data(
-        engine_data or repo / "fixtures" / "showdown" / config.format_id / "engine-data.json",
+        engine_data or engine_data_path(config.format_id, repo),
         config.format_id,
     )
     pages: dict[str, str] = {}

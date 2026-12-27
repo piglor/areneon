@@ -47,6 +47,43 @@ class VersionManifest(BaseModel):
     """
 
 
+class OwnModelCheck(BaseModel):
+    """
+    The passed check of this engine with the run's own model (ADR-031 erratum E31.2, Check 2), in every checkpoint made after it was recorded. Absent: no pass is recorded. It names what was checked again, and a reader refuses one whose engine commit, Showdown commit or ledger is not this simulator's and this record's. Added within v1 (ADR-008 section 3).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    result_hash: Sha256
+    """
+    SHA-256 of the NativeCheckResult's JCS bytes.
+    """
+    backend_commit: Annotated[StrictStr, Field(pattern="^[0-9a-f]{40}$")]
+    showdown_commit: Annotated[StrictStr, Field(pattern="^[0-9a-f]{40}$")]
+    admission_hash: Sha256
+    generation: Annotated[StrictInt, Field(ge=0, le=2147483647)]
+    """
+    The generation of the model that played.
+    """
+    preview: Sha256
+    """
+    The checkpoint id of its Preview network.
+    """
+    battle: Sha256
+    """
+    The checkpoint id of its Battle network.
+    """
+    battles: Annotated[StrictInt, Field(ge=1, le=2147483647)]
+    """
+    Compared battles.
+    """
+    steps: Annotated[StrictInt, Field(ge=1, le=9007199254740991)]
+    """
+    Compared steps.
+    """
+
+
 class Simulator(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -62,6 +99,10 @@ class Simulator(BaseModel):
     tier: Literal["provisional", "full"] | MISSING = MISSING
     """
     The tier of the root ledger the run played from (ADR-031 section 2). Adoption evidence refuses a native simulator whose tier is not full (E31.1 item 4); absent is not full.
+    """
+    own_model_check: OwnModelCheck | MISSING = MISSING
+    """
+    The passed check of this engine with the run's own model (ADR-031 erratum E31.2, Check 2), in every checkpoint made after it was recorded. Absent: no pass is recorded. It names what was checked again, and a reader refuses one whose engine commit, Showdown commit or ledger is not this simulator's and this record's. Added within v1 (ADR-008 section 3).
     """
 
 

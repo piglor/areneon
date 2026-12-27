@@ -9,14 +9,18 @@
 
 use std::sync::Arc;
 
+use areneon_loop::engine::{Channel, Engine, EngineError, Outcome, Picked, Request, Slot, Start};
 use areneon_loop::fake::{FakeEngine, FakePolicy};
 use areneon_loop::host::{EXPORTS, Host, HostError, run_with_policy};
 use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
 use areneon_loop::policy::{
     DEFAULT_BUCKETS, NullObserver, NullPolicy, Policy, PolicyError, Replay,
 };
-use areneon_loop::record::NativeGameRecord;
-use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, run_split};
+use areneon_loop::record::{NativeGameRecord, OfferedList};
+use areneon_loop::sampler::Player;
+use areneon_loop::wave::{
+    AttemptError, Config, RecordMode, SamplingMode, Skip, SkipCause, run_split,
+};
 
 fn entry(index: u32, seats: [SeatKind; 2]) -> Arc<PlanEntry> {
     Arc::new(PlanEntry {
@@ -314,4 +318,235 @@ fn a_host_cannot_be_built_to_record_unvalidated_channels() {
     // the other two modes are accepted: validated channels, or none at all
     let null = config(SamplingMode::Argmax);
     assert!(Host::new(pool(1), &null, plan(2), 2, FakeEngine::new).is_ok());
+}
+
+// ---- a game whose engine refuses a candidate it listed as legal ----
+
+/// The fake engine, which calls the picks of the plan games `targets` invalid from their second request on.
+struct Refusing {
+    inner: FakeEngine,
+    targets: Vec<u32>,
+    in_slot: Vec<Option<u32>>,
+    asked: Vec<u32>,
+}
+
+impl Refusing {
+    fn new(slots: usize, targets: &[u32]) -> Self {
+        Self {
+            inner: FakeEngine::new(slots),
+            targets: targets.to_vec(),
+            in_slot: vec![None; slots],
+            asked: vec![0; slots],
+        }
+    }
+}
+
+impl Engine for Refusing {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        for start in starts {
+            self.in_slot[start.slot] = Some(start.entry.index);
+            self.asked[start.slot] = 0;
+        }
+        self.inner.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.inner.pending()
+    }
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        let requests = self.inner.requests(which)?;
+        for ((slot, _), request) in which.iter().zip(&requests) {
+            self.asked[*slot] = request.request_seq;
+        }
+        Ok(requests)
+    }
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        let mut out = Vec::new();
+        for pick in picks {
+            let target = self.in_slot[pick.0].is_some_and(|game| self.targets.contains(&game));
+            if target && self.asked[pick.0] > 1 {
+                out.push(Picked {
+                    refused: None,
+                    invalid: true,
+                });
+            } else {
+                out.extend(self.inner.choose(&[*pick])?);
+            }
+        }
+        Ok(out)
+    }
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.inner.outcome(slot)
+    }
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        self.inner.channel(slot, seat)
+    }
+}
+
+fn refusing_host(plan: &[Arc<PlanEntry>], slots: usize, targets: &[u32]) -> Host<Refusing> {
+    let cfg = config(SamplingMode::Argmax);
+    let targets = targets.to_vec();
+    Host::new(pool(3), &cfg, plan.to_vec(), slots, move |n| {
+        Refusing::new(n, &targets)
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_refused_choice_ends_its_game_alone_and_the_others_play_as_without_it() {
+    let plan = plan(9);
+    // a game of two policy seats, one with a scripted seat on either side: each way a choice is submitted
+    for target in [0, 1, 3, 8] {
+        for slots in [1, 2, 5, 9] {
+            let mut h = refusing_host(&plan, slots, &[target]).skipping();
+            let records = run_with_policy(&mut h, &mut FakePolicy).unwrap();
+            assert_eq!(
+                h.skipped(),
+                vec![Skip {
+                    plan_index: target,
+                    cause: SkipCause::RefusedChoice
+                }],
+                "game {target} slots {slots}"
+            );
+            let others: Vec<_> = plan.iter().filter(|e| e.index != target).cloned().collect();
+            let mut without = host(&others, slots, &config(SamplingMode::Argmax));
+            let wanted = run_with_policy(&mut without, &mut FakePolicy).unwrap();
+            assert_eq!(
+                bytes(&records),
+                bytes(&wanted),
+                "game {target} slots {slots}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_refused_choice_leaves_the_way_to_it_and_the_list_it_was_on() {
+    let plan = plan(9);
+    // a scripted seat answers while the policy's row waits, so it alone is refused; two policy seats answer together
+    let seats = [
+        (0, vec![Player::P1, Player::P2]),
+        (1, vec![Player::P2]),
+        (3, vec![Player::P1]),
+    ];
+    for (target, refused) in seats {
+        for slots in [1, 9] {
+            let mut h = refusing_host(&plan, slots, &[target]).skipping();
+            run_with_policy(&mut h, &mut FakePolicy).unwrap();
+            let games = h.refused_games();
+            assert_eq!(games.len(), 1);
+            let game = &games[0];
+            assert_eq!((game.plan_index, game.turn), (target, 1));
+            // both seats' answers to Team Preview, and not the refused choice
+            assert_eq!(game.choices.len(), 2);
+            assert!(game.choices.iter().all(|c| c.request_seq == 1));
+            let found: Vec<Player> = game.refusals.iter().map(|r| r.list.player).collect();
+            assert_eq!(found, refused, "game {target} slots {slots}");
+            for refusal in &game.refusals {
+                assert_eq!(refusal.list.request_seq, 2);
+                assert!(refusal.list.offered.contains(&refusal.choice));
+            }
+            assert!(game.forced_lists.is_empty());
+        }
+    }
+    assert!(
+        host(&plan, 9, &config(SamplingMode::Argmax))
+            .refused_games()
+            .is_empty()
+    );
+}
+
+/// The fake engine, whose second battle request of a seat reads as a forced switch.
+struct Switching(FakeEngine);
+
+impl Engine for Switching {
+    fn start(&mut self, starts: &[Start<'_>]) -> Result<(), EngineError> {
+        self.0.start(starts)
+    }
+    fn pending(&self) -> Vec<(Slot, Player)> {
+        self.0.pending()
+    }
+    fn requests(&mut self, which: &[(Slot, Player)]) -> Result<Vec<Request>, EngineError> {
+        let mut requests = self.0.requests(which)?;
+        for request in requests.iter_mut().filter(|r| r.request_seq == 3) {
+            for candidate in &mut request.candidates {
+                candidate.choice = candidate.choice.replace("move", "pass, switch");
+            }
+        }
+        Ok(requests)
+    }
+    fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError> {
+        self.0.choose(picks)
+    }
+    fn outcome(&self, slot: Slot) -> Option<Outcome> {
+        self.0.outcome(slot)
+    }
+    fn channel(&mut self, slot: Slot, seat: Player) -> Result<Channel, EngineError> {
+        self.0.channel(slot, seat)
+    }
+}
+
+#[test]
+fn a_finished_game_hands_over_the_list_of_each_forced_switch_and_nothing_else_changes() {
+    // a policy that does not look at the words of a choice, which the two waves differ in
+    let plan = plan(9);
+    let cfg = config(SamplingMode::Argmax);
+    let mut h = Host::new(pool(3), &cfg, plan.clone(), 5, |n| {
+        Switching(FakeEngine::new(n))
+    })
+    .unwrap();
+    let mut records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+    assert!(records.iter().any(|r| !r.forced_lists.is_empty()));
+    for record in &mut records {
+        let asked: Vec<_> = record
+            .choices
+            .iter()
+            .filter(|c| c.request_seq == 3)
+            .collect();
+        assert_eq!(record.forced_lists.len(), asked.len());
+        for choice in asked {
+            let of = |l: &&OfferedList| l.player == choice.player;
+            let list = record.forced_lists.iter().find(of).unwrap();
+            assert_eq!(list.request_seq, 3);
+            assert!(list.offered.contains(&choice.choice));
+        }
+        record.forced_lists.clear();
+        for choice in &mut record.choices {
+            choice.choice = choice.choice.replace("pass, switch", "move");
+        }
+    }
+    let mut ordinary = host(&plan, 5, &cfg);
+    let wanted = run_with_policy(&mut ordinary, &mut NullPolicy).unwrap();
+    assert_eq!(bytes(&records), bytes(&wanted));
+}
+
+#[test]
+fn a_host_that_may_skip_names_every_refused_choice_and_one_without_the_opt_in_voids_the_attempt() {
+    let plan = plan(9);
+    let mut h = refusing_host(&plan, 9, &[0, 1]).skipping();
+    let records = run_with_policy(&mut h, &mut FakePolicy).unwrap();
+    assert_eq!((records.len(), h.skipped().len()), (7, 2));
+    let mut h = refusing_host(&plan, 9, &[0]);
+    let error = run_with_policy(&mut h, &mut FakePolicy).unwrap_err();
+    assert!(
+        matches!(&error, HostError::Attempt(AttemptError::Engine(e)) if e.to_string().contains("refused a candidate as invalid")),
+        "{error:?}"
+    );
+    assert!(h.skipped().is_empty());
+}
+
+#[test]
+fn each_skip_cause_has_its_own_word_and_counter() {
+    assert_eq!(
+        [
+            SkipCause::ReaderCapacity,
+            SkipCause::RefusedChoice,
+            SkipCause::FeatureRows("a rule".to_owned()),
+        ]
+        .map(|cause| (cause.word(), cause.counter())),
+        [
+            ("reader_capacity", Some("reader_capacity_skips")),
+            ("refused_choice", Some("refused_choice_skips")),
+            ("feature_rows", None),
+        ]
+    );
 }

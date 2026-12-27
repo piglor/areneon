@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NOTEBOOK = ROOT / "notebooks/preview-practice.ipynb"
 DOC = ROOT / "docs/colab-preview-practice.md"
 PLAN = ROOT / "docs/preview-practice-plan.md"
+SCHEDULE_PLAN = ROOT / "docs/preview-practice-schedule-plan.md"
 PIN = re.compile(r'COMMIT = "([0-9a-f]{40})"')
 MODULES = {"pp": "scripts/preview_practice.py", "pa": "scripts/preview_practice_analysis.py"}
 
@@ -54,6 +55,7 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
     assert re.fullmatch(r"[0-9a-f]{40}", values.pop("COMMIT"))
     assert values == {
         "REPO": "piglor/areneon",
+        "DESIGN": "preview-practice",
         "SMOKE_ONLY": False,
         "MAX_HOURS": 10.0,
         "UNITS_PER_HOUR": 5.0,
@@ -61,6 +63,10 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
         "DISCONNECT_AT_END": True,
     }
     assert values["MAX_HOURS"] * values["UNITS_PER_HOUR"] == pp.UNIT_LIMIT
+    assert f"config/experiments/{values['DESIGN']}.json" == pp.DESIGN
+    assert "config/experiments/{DESIGN}.json" in _code()[1]
+    # Another design in the same runtime has another results folder, and never goes on from this one's games.
+    assert 'HERE / "preview-practice" / results.folder.name / "lines.jsonl"' in _code()[1]
 
 
 def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> None:
@@ -77,7 +83,7 @@ def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> N
         "pp.place_driver(",
         "pp.play_session(stage, minutes",
         "result = pa.analyse(",
-        "=== RESULT JSON BEGIN ===",
+        "pp.print_result(result)",
         "output.eval_js(ASK",
         "pp.forget(folder / pp.PACK_NAME)",
         "ending.cancel()\n        if not copied",
@@ -137,8 +143,71 @@ class _Timer:
         self.cancelled = True
 
 
-@pytest.mark.parametrize("broken", ["install", "play", "result", "copy", "unmount", None])
-def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
+#: Stands in for Node: the driver fails as the real one does, with its error above the stack and the version.
+FAILING_NODE = f"""#!{sys.executable}
+import sys
+print("100 of 900 done")
+sys.stdout.flush()
+sys.exit("PracticeError: a game process ended (null)\\n    at x (file:///x.ts:1:1)\\n\\nNode.js v24.11.0")
+"""
+
+
+def _failing_node(folder: Path) -> Path:
+    folder.mkdir()
+    (folder / "node").write_text(FAILING_NODE)
+    (folder / "node").chmod(0o755)
+    return folder
+
+
+def _block(said: str) -> dict[str, Any]:
+    [text] = re.findall(r"=== RESULT JSON BEGIN ===\n(.*)\n=== RESULT JSON END ===", said)
+    block: dict[str, Any] = json.loads(text)
+    return block
+
+
+def test_a_commit_that_cannot_be_fetched_is_told_with_gits_own_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    git = tmp_path / "bin/git"
+    git.parent.mkdir()
+    git.write_text(f"#!/bin/sh\necho 'fatal: no such commit in {tmp_path}/x' >&2\nexit 128\n")
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{git.parent}:/usr/bin:/bin")
+    monkeypatch.chdir(tmp_path)
+    names: dict[str, Any] = {"HERE": tmp_path}
+    exec(_code()[0], names)
+    with pytest.raises(RuntimeError, match="the reason is above"):
+        exec(_code()[1], names)
+    said = capfd.readouterr().out
+    failure = _block(said)["failure"]
+    assert list(failure) == ["last_output", "exit_status", "minutes", "step"]
+    assert (
+        failure["last_output"] == "fatal: no such commit in ./x" and failure["exit_status"] == 128
+    )
+    assert str(tmp_path) not in said
+
+
+def _check_what_is_said(broken: str | None, said: str) -> None:
+    if broken in {None, "unmount"}:
+        assert "STOPPED" not in said and "RESULT JSON" not in said
+        assert "Not every game is played yet" in said
+    elif broken == "driver":
+        block = _block(said)
+        assert list(block) == ["failure", "finished_units_kept"]
+        assert block["failure"].pop("log").endswith("/session.log")
+        assert block["failure"] == {
+            "last_output": "100 of 900 done\nPracticeError: a game process ended (null)",
+            "exit_status": 1,
+            "minutes": 0.0,
+            "step": "games: practice",
+        }
+        assert block["finished_units_kept"] == {"lines.jsonl": 1}
+    elif broken != "copy":
+        assert f"broken {broken}" in _block(said)["failure"]["error"] and "STOPPED" in said
+
+
+@pytest.mark.parametrize("broken", ["install", "play", "driver", "result", "copy", "unmount", None])
+def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(  # noqa: PLR0915  (one story from the first cell to the last)
     broken: str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -151,10 +220,22 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     def fail(*_args: Any, **_kw: Any) -> Any:
         raise RuntimeError(f"broken {broken}")
 
-    monkeypatch.setattr(pp, "fetch_code", lambda *_a: tmp_path)
-    monkeypatch.setattr(pp, "install", fail if broken == "install" else lambda _code: tmp_path)
+    node_bin = _failing_node(tmp_path / "bin")
+    forget = pp.forget
+
+    def forget_after_the_log(path: Path) -> None:
+        if broken == "driver":
+            [log] = (tmp_path / "drive").glob("failed-*/session.log")
+            assert "Node.js v24.11.0" in log.read_text()
+        forget(path)
+
+    monkeypatch.setattr(pp, "forget", forget_after_the_log)
+    monkeypatch.setattr(pp, "fetch_code", lambda *_a: tmp_path / "areneon-frozen")
+    (tmp_path / "areneon-frozen").mkdir()
+    monkeypatch.setattr(pp, "install", fail if broken == "install" else lambda *_a: node_bin)
     monkeypatch.setattr(pp, "place_driver", lambda *_a: None)
-    monkeypatch.setattr(pp, "play", fail if broken == "play" else lambda *_a: False)
+    if broken != "driver":
+        monkeypatch.setattr(pp, "play", fail if broken == "play" else lambda *_a: False)
     monkeypatch.setattr(pa, "missing", fail if broken == "result" else lambda *_a: ["a game"])
     monkeypatch.setattr(time, "sleep", waited.append)
     monkeypatch.setattr(threading, "Timer", _Timer)
@@ -167,7 +248,7 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
         monkeypatch.setattr(pp.Results, "keep", no_copy)
     (tmp_path / "files").mkdir()
     lines = tmp_path / "lines.jsonl"
-    lines.write_text('{"id":"a"}\n')
+    lines.write_text('{"id":"design"}\n{"id":"a"}\n')
     names: dict[str, Any] = {"pp": pp, "pa": pa, "time": time, "to_play": True, "lines": lines}
     names |= {"root": ROOT, "HERE": tmp_path, "STARTED": time.monotonic(), "minutes": 60.0}
     names |= {
@@ -176,16 +257,15 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
         "drive": colab.modules["drive"],
     }
     names |= {"machine": {"vcpus": 2, "ram_gib": 12, "cpu": "x"}, "session": "s" * 20}
-    names |= {"results": pp.Results(tmp_path / "drive"), "folder": tmp_path / "drive"}
+    results = pp.Results(tmp_path / "drive")
+    names |= {"results": results, "folder": tmp_path / "drive"}
+    names["steps"] = pp.Steps(tmp_path / "log/session.log", {".": tmp_path}, results)
     exec(_code()[0], names)
     for source in _code()[2:]:
         exec(source, names)
     said = capsys.readouterr().out
     assert not (tmp_path / "files").exists()  # the weights on this machine
-    if broken is None:
-        assert "What went wrong" not in said and "Not every game is played yet" in said
-    elif broken in {"install", "play", "result"}:
-        assert f"broken {broken}" in said and "What went wrong" in said
+    _check_what_is_said(broken, said)
     # The cell never sleeps for long, and whatever hangs in it, a timer ends the runtime after 45 minutes.
     assert (
         max(waited, default=0) <= 30
@@ -231,7 +311,7 @@ def test_every_name_it_uses_exists_here_and_in_the_pinned_commit() -> None:
     assert found is not None
     if _git("cat-file", "-e", f"{found[1]}^{{commit}}").returncode != 0:
         pytest.skip("the pinned commit is not fetched in this checkout")
-    for path in (pp.DESIGN, pp.SCRIPT, pp.SOURCES):
+    for path in (pp.DESIGN, *pp.driver_files(ROOT).own):
         assert _git("cat-file", "-e", f"{found[1]}:{path}").returncode == 0, path
     for alias, name in uses:
         source = _git("show", f"{found[1]}:{MODULES[alias]}").stdout
@@ -239,7 +319,12 @@ def test_every_name_it_uses_exists_here_and_in_the_pinned_commit() -> None:
 
 
 def test_the_pages_are_usage_only_and_say_what_the_code_enforces() -> None:
-    for text in (NOTEBOOK.read_text(), DOC.read_text(), PLAN.read_text()):
+    for text in (
+        NOTEBOOK.read_text(),
+        DOC.read_text(),
+        PLAN.read_text(),
+        SCHEDULE_PLAN.read_text(),
+    ):
         assert not re.search(r"ADR-?\d|#\d{3,}|redmine|private-data/|ticket", text, re.IGNORECASE)
         assert "Synthetic data only" in text
     page = DOC.read_text()

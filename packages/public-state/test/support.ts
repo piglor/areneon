@@ -10,6 +10,9 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..",
 const ACTIVE = JSON.parse(readFileSync(join(ROOT, "config", "regulation", "active.json"), "utf8")) as { format_id: string; open_format_id: string };
 export const FORMAT = ACTIVE.format_id;
 export const FORMAT_DIR = join(ROOT, "fixtures", "showdown", FORMAT);
+/** The format's engine-data table, in the version it plays with (`config/regulation/engine-data.json`). */
+const { versions } = JSON.parse(readFileSync(join(ROOT, "config", "regulation", "engine-data.json"), "utf8")) as { versions: Record<string, number> };
+export const ENGINE_DATA = join(FORMAT_DIR, versions[FORMAT] === 1 ? "engine-data.json" : "engine-data-2.json");
 export const INTERPRETER = join(ROOT, "packages", "public-state", "src", "interpreter.cjs");
 
 export interface Frame {
@@ -57,7 +60,7 @@ export function fullDex(): {
   terrains: string[];
   volatile_copy: { not_copied: string[]; shed_tail_copies: string[] };
 } {
-  const data = readJson(join(FORMAT_DIR, "engine-data.json"));
+  const data = readJson(ENGINE_DATA);
   const species: Record<string, { name: string; base: string; types: string[] }> = {};
   for (const row of data.species) {
     species[row.id] = { name: row.name, base: row.base_species, types: row.types };

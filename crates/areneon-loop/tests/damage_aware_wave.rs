@@ -246,7 +246,7 @@ impl Engine for ReplayEngine {
                 live.next += 1;
             }
         }
-        Ok(picks.iter().map(|_| Picked { refused: None }).collect())
+        Ok(picks.iter().map(|_| Picked::default()).collect())
     }
 
     fn outcome(&self, slot: Slot) -> Option<Outcome> {
@@ -834,7 +834,12 @@ fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmis
         &commit,
         &engine,
     )
-    .expect("the committed ledger for the vendored fork");
+    .expect("the committed ledger for the vendored fork")
+    .with_form_table(
+        &root().join(format!("fixtures/showdown/{format_id}/form-table.json")),
+        &engine,
+    )
+    .expect("the engine's form table");
     Some((spec, blockers, ledger))
 }
 
@@ -861,8 +866,8 @@ fn with_the_real_native_probe_the_wave_seat_still_equals_the_typescript_actor() 
         eprintln!(
             "wave seat, committed ledger: {native} native, {unadmitted} not admitted, {abstained} abstained of {runs} probe runs"
         );
-        // every probe run is routed somewhere and counted; a ledger that admits only part of the content leaves some to the pin
+        // every probe run is routed somewhere and counted; how many the ledger leaves to the pin depends on its size
         assert_eq!(native + unadmitted + abstained, runs);
-        assert!(unadmitted > 0, "the committed ledger admitted everything");
+        assert!(native > 0, "the committed ledger admitted nothing");
     });
 }

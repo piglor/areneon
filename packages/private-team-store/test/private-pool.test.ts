@@ -147,7 +147,7 @@ describe("withPrivatePool", () => {
     const pool = source(engine, { format_id: FORMAT_ID, generation: { excluded_abilities: [] } });
     expect(pool.teams).toHaveLength(synthetic.teams.length + 3);
     expect(pool.teams.slice(0, synthetic.teams.length)).toEqual(synthetic.teams);
-    expect(pool.private).toEqual({ count: 3, share_permille: 300, holdout: priv.holdout });
+    expect(pool.private).toEqual([{ source: "owner", snapshot_hash: copy.hash, count: 3, share_permille: 300, holdout: priv.holdout }]);
     expect(pool.known_synthetic).toBe(synthetic.known_synthetic);
     for (const sets of priv.teams) {
       expect(pool.known_synthetic.has(teamHash(sets))).toBe(false);
@@ -157,7 +157,7 @@ describe("withPrivatePool", () => {
     }
     // The synthetic teams stay synthetic.
     expect(stampTeam(synthetic.teams[0] as never, pool.known_synthetic).data_class).toBe("synthetic");
-    expect(poolShape(pool)).toEqual({ size: pool.teams.length, private: { count: 3, share_permille: 300 } });
+    expect(poolShape(pool)).toEqual({ size: pool.teams.length, private: [{ count: 3, share_permille: 300 }] });
   });
 
   it("plans from both pools: a public pool plans as before, a mixed pool is a pure function of config, generation and both pools", async () => {
@@ -187,7 +187,7 @@ describe("withPrivatePool", () => {
     const copy = await localCopy(world.teams.slice(0, 2).map((team, k) => recordOfPaste(team.paste, k + 1)));
     const priv = await loadPrivatePool({ engine, format_id: FORMAT_ID, snapshotsDir: copy.dir, snapshot_hash: copy.hash, holdout: "include" });
     const pool = withPrivatePool(interimPoolSource, priv, 200)(engine, { format_id: FORMAT_ID, generation: { excluded_abilities: [] } });
-    expect(pool.private?.count).toBe(2);
+    expect(pool.private?.[0]?.count).toBe(2);
   });
 });
 

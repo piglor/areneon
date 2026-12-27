@@ -8,6 +8,7 @@
 // `enumerateCandidates` on the request, as `policyActor` makes them) and a stored progress game (the omniscient
 // record is never read for a channel: the battle is replayed through the runner from its seed, teams and
 // choices, and each seat's own channel is the replay's).
+import { withoutTurnChoice } from "./waiting-switches.ts";
 import { type CandidateFeatures, type FeatureRow } from "./candidate-features.ts";
 import { type Candidate, enumerateCandidates } from "./choices.ts";
 import { parseJointChoice } from "./damage-aware-choice.ts";
@@ -54,7 +55,8 @@ function seatDecisions(game: string, seat: string, player: Player, channel: read
       skipped.not_move++;
       continue;
     }
-    const candidates: Pick<Candidate, "choice" | "pending">[] = enumerateCandidates(decoded).candidates.map(({ choice: c, pending }) => ({ choice: c, pending }));
+    // Only move requests come this far: no switch waits.
+    const candidates: Pick<Candidate, "choice" | "pending">[] = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice: c, pending }) => ({ choice: c, pending }));
     out.push({ task: { game, player, lines, team, candidates }, chosen: choice, seat });
   }
   const last = out[out.length - 1];

@@ -13,8 +13,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { type AuditSheet, decisionObservations, episodeSheets, type SheetSetup, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, PolicyReplyError, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, readSpool, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
-import { auditQuery } from "./native-audit-port.ts";
+import { type AuditSheet, decisionObservations, episodeSheets, episodeWaiting, type SheetSetup, type EvaluateQueryInput, type EvaluationClient, jcs, type Json, type NativeAttemptResult, type PolicyClient, PolicyReplyError, type PolicyQueryInput, readEpisodeObserved, readFeatureRows, readSpool, sampleTarget, sampleU, type FeatureConfigs, type TrainingPool, type Engine } from "@areneon/showdown-bridge";
+import { type AuditQuery, auditQuery } from "./native-audit-port.ts";
 import { priorsKey } from "./native-rescore-priors.ts";
 
 /** The batch-1 control worker: started when there is something to score, closed afterwards. */
@@ -113,6 +113,8 @@ export interface RescoreInput {
   /** The seed of each played game, by plan index. */
   seeds: ReadonlyMap<number, string>;
   worker: () => RescoreWorker;
+  /** The batch-1 workers that score the sample beside each other (default 1): each takes every n-th decision of it. What is scored and what is compared do not depend on it. */
+  processes?: number;
   /** The writers' spool (`<hash>.jsonl`): the training examples made from each trained Episode's one verification. A sampled decision's query is taken from its example there, so the Episode file is not read again. An Episode with no spool file is read and verified here. */
   spool?: string;
   /** A clock in ms (a test seam). */
@@ -165,16 +167,21 @@ export interface ScoredDecision {
  * The request numbers, observations and choices of an Episode's decisions, in decision order, from its one verification: the example lines the writers
  * spooled when they verified its persisted bytes. An Episode with no spool file (a result built by hand) is read from its file and verified here.
  */
-async function decisionsOf(input: RescoreInput, hash: string, seen: Map<string, Verified>): Promise<{ seqs: number[]; observations: Awaited<ReturnType<typeof decisionObservations>>; choices: string[]; sheets?: readonly (AuditSheet | undefined)[] }> {
+async function decisionsOf(input: RescoreInput, hash: string, seen: Map<string, Verified>): Promise<{ seqs: number[]; observations: Awaited<ReturnType<typeof decisionObservations>>; choices: string[]; candidates: AuditQuery["candidates"][]; sheets?: readonly (AuditSheet | undefined)[] }> {
   const spooled = input.spool === undefined || seen.has(hash) ? undefined : readSpool(join(input.spool, `${hash}.jsonl`), hash);
   if (spooled !== undefined) {
-    const examples = spooled.map((line) => JSON.parse(line) as { observation: Awaited<ReturnType<typeof decisionObservations>>[number]; choice: string; opponent_sheet?: AuditSheet });
-    return { seqs: examples.map((e) => e.observation.identity.request_seq), observations: examples.map((e) => e.observation), choices: examples.map((e) => e.choice), sheets: examples.map((e) => e.opponent_sheet) };
+    const examples = spooled.map((line) => JSON.parse(line) as { observation: Awaited<ReturnType<typeof decisionObservations>>[number]; choice: string; candidates: AuditQuery["candidates"]; opponent_sheet?: AuditSheet });
+    return { seqs: examples.map((e) => e.observation.identity.request_seq), observations: examples.map((e) => e.observation), choices: examples.map((e) => e.choice), candidates: examples.map((e) => e.candidates), sheets: examples.map((e) => e.opponent_sheet) };
   }
   // The check of the Episode builds its observations; they are used as built (undefined only when the engine is not the one the Episode names).
   const checked = await verifiedFile(input, hash, seen);
   const observations = checked.observations ?? (await decisionObservations(checked.episode));
-  return { seqs: checked.episode.decisions.map((d) => d.identity.request_seq), observations, choices: checked.episode.decisions.map((d) => d.choice), ...(input.sheet === undefined ? {} : { sheets: episodeSheets(checked.episode, hash, input.sheet.setup, input.sheet.formats, observations).blocks }) };
+  const waiting = episodeWaiting(checked.episode);
+  const candidates = observations.map((observation) => {
+    const waiting_switches = waiting.get(observation.identity.request_seq);
+    return auditQuery(observation, waiting_switches === undefined ? {} : { waiting_switches }).candidates;
+  });
+  return { seqs: checked.episode.decisions.map((d) => d.identity.request_seq), observations, choices: checked.episode.decisions.map((d) => d.choice), candidates, ...(input.sheet === undefined ? {} : { sheets: episodeSheets(checked.episode, hash, input.sheet.setup, input.sheet.formats, observations).blocks }) };
 }
 
 /** The queries of the sampled decisions, as the play's seat asked them, with the action the play chose. */
@@ -184,7 +191,7 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[], se
   const rowsOf = input.features === undefined ? undefined : readFeatureRows(input.engine, input.features, join(input.dir, "features"));
   const found = new Map<DecisionRef, ScoredDecision>();
   for (const [hash, refs] of byEpisode) {
-    const { seqs, observations, choices, sheets } = await decisionsOf(input, hash, seen);
+    const { seqs, observations, choices, candidates, sheets } = await decisionsOf(input, hash, seen);
     const rows = rowsOf?.(hash, seqs);
     if (rowsOf !== undefined && rows === undefined) throw new NativeRescoreError("the rows a sampled decision was played with are missing");
     for (const ref of refs) {
@@ -201,7 +208,7 @@ async function queriesOf(input: RescoreInput, sample: readonly DecisionRef[], se
           schema_version: 1,
           identity: observation.identity,
           observation,
-          candidates: auditQuery(observation).candidates,
+          candidates: candidates[at],
           ...(row === undefined ? {} : { candidate_features: row }),
           ...(block === undefined ? {} : { opponent_sheet: block }),
           sampling: { kind: "sample", u: sampleU({ seed: ref.seed, game: ref.game, player: ref.player, policy_id: ref.policy_id, request_seq: ref.request_seq }), ...(input.temperature_ppm === undefined ? {} : { temperature_ppm: input.temperature_ppm }), ...(input.truncation_min_ppm === undefined ? {} : { truncation: { kind: "threshold", min_ppm: input.truncation_min_ppm } }) },
@@ -230,6 +237,41 @@ export function temperedPpm(prior_ppm: readonly number[], temperature_ppm: numbe
   return p.map((x) => Math.round((x / total) * 1_000_000));
 }
 
+interface PartScore {
+  scored: number;
+  differing: number;
+  largest: number;
+  unmatched: boolean;
+}
+
+/** Scores one part of the sample on a worker of its own. A part that fails asks the others to stop: the attempt is void. */
+async function scorePart(input: RescoreInput, queries: readonly ScoredDecision[], played: ReadonlyMap<string, readonly number[]>, halt: { asked: boolean }): Promise<PartScore> {
+  const worker = input.worker();
+  const score: PartScore = { scored: 0, differing: 0, largest: 0, unmatched: false };
+  try {
+    await worker.start();
+    for (const { key, query, choice } of queries) {
+      if (halt.asked) break;
+      // One forward answers both: the T=1 prior the gate compares and the action the play's own draw (`u`, temperature, truncation) takes from the same pass.
+      const prior = await worker.evaluate("rescore", { ...query, sampling: { kind: "evaluate", pick: pickOf(query) } } as EvaluateQueryInput);
+      if (prior.choice === undefined) throw new PolicyReplyError("a combined query was answered with no choice");
+      if (prior.choice !== choice) score.differing += 1;
+      const mine = temperedPpm(prior.prior_ppm, input.temperature_ppm);
+      const theirs = played.get(key);
+      if (theirs === undefined || theirs.length !== mine.length) score.unmatched = true;
+      else for (const [i, ppm] of theirs.entries()) score.largest = Math.max(score.largest, Math.abs(ppm - (mine[i] as number)));
+      score.scored += 1;
+    }
+  } catch (error) {
+    halt.asked = true;
+    throw workerFailure(error);
+  } finally {
+    // A worker that cannot close does not hide why the sample was not scored.
+    await worker.close().catch(() => undefined);
+  }
+  return score;
+}
+
 /**
  * Score the attempt's sample again at batch 1. Nothing is started when the attempt has no policy decision. The worker's probabilities (at the play's
  * temperature) are held to the played ones: a difference above `bound_ppm`, a sampled decision with no played priors or a list of another length fails
@@ -245,28 +287,17 @@ export async function rescoreAttempt(input: RescoreInput): Promise<RescoreSeen> 
   if (sample.length === 0) return seen(0, 0);
   const queries = await queriesOf(input, sample, verified);
   const played = input.played(queries);
-  const worker = input.worker();
-  let differing = 0;
-  let largest = 0;
-  let unmatched = false;
-  try {
-    await worker.start();
-    for (const { key, query, choice } of queries) {
-      // One forward answers both: the T=1 prior the gate compares and the action the play's own draw (`u`, temperature, truncation) takes from the same pass.
-      const prior = await worker.evaluate("rescore", { ...query, sampling: { kind: "evaluate", pick: pickOf(query) } } as EvaluateQueryInput);
-      if (prior.choice === undefined) throw new PolicyReplyError("a combined query was answered with no choice");
-      if (prior.choice !== choice) differing += 1;
-      const mine = temperedPpm(prior.prior_ppm, input.temperature_ppm);
-      const theirs = played.get(key);
-      if (theirs === undefined || theirs.length !== mine.length) unmatched = true;
-      else for (const [i, ppm] of theirs.entries()) largest = Math.max(largest, Math.abs(ppm - (mine[i] as number)));
-    }
-  } catch (error) {
-    throw workerFailure(error);
-  } finally {
-    // A worker that cannot close does not hide why the sample was not scored.
-    await worker.close().catch(() => undefined);
-  }
+  const count = Math.min(input.processes ?? 1, queries.length);
+  const parts = Array.from({ length: count }, (_, part) => queries.filter((_query, at) => at % count === part));
+  const halt = { asked: false };
+  const ended = await Promise.allSettled(parts.map((part) => scorePart(input, part, played, halt)));
+  for (const part of ended) if (part.status === "rejected") throw part.reason;
+  const scores = ended.flatMap((part) => (part.status === "fulfilled" ? [part.value] : []));
+  // Every part scored all it was given, or threw above: counted all the same, so that no part can be missing without a word.
+  if (scores.reduce((sum, { scored }) => sum + scored, 0) !== queries.length) throw new NativeRescoreError("the re-score did not score every sampled decision");
+  const differing = scores.reduce((sum, part) => sum + part.differing, 0);
+  const largest = Math.max(...scores.map((part) => part.largest));
+  const unmatched = scores.some((part) => part.unmatched);
   const result = seen(differing, largest);
   if (unmatched) throw new NativeRescoreError("a sampled decision has no played priors of its candidates' count: the host left none, or another list", result);
   if (largest > input.bound_ppm) throw new NativeRescoreError(`the batch-1 re-score's probabilities differ from the native play's by more than the reviewed bound (${largest} ppm over ${input.bound_ppm}): the generation's checkpoint answers differently at batch 1`, result);

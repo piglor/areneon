@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use crate::features_config::feature_serving;
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
 use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
 use areneon_loop::belief::vocab::BeliefVocabulary;
@@ -396,7 +397,7 @@ fn scale(value: &Value, key: &str) -> Result<f64, SetupError> {
         .ok_or_else(|| SetupError::Encoder(format!("config {key} is a number")))
 }
 
-const CONFIG_KEYS: [&str; 9] = [
+const CONFIG_KEYS: [&str; 10] = [
     "volatile_buckets",
     "condition_buckets",
     "max_moves",
@@ -406,6 +407,7 @@ const CONFIG_KEYS: [&str; 9] = [
     "turn_scale",
     "options",
     "sheet",
+    "features",
 ];
 
 /// The members of the encoder configuration's `sheet`: the files, relative to the engine-data root, that the `opponent_sheet`
@@ -627,12 +629,37 @@ pub fn row_encoder_on(
         return Err(refuse("team sets are one team per team of the pool"));
     }
     let root = Path::new(&setup.root);
-    let sheet = serde_json::from_str::<Value>(&setup.config)
-        .ok()
-        .and_then(|v| v.get("sheet").cloned());
+    let member = serde_json::from_str::<Value>(&setup.config).unwrap_or_default();
+    let sheet = member.get("sheet").cloned();
+    let named = config.options.candidate_features.as_ref().map(|set| {
+        (
+            set.id.name(),
+            String::from_utf8_lossy(set.hash.as_slice()).into_owned(),
+        )
+    });
     let wants = config.options.opponent_sheet.is_some();
-    let encoder = RowEncoder::load(root, config, teams, regime, setup.candidate_budget)
+    let mut encoder = RowEncoder::load(root, config, teams, regime, setup.candidate_budget)
         .map_err(|e| encoder_error(&e))?;
+    match (named, member.get("features")) {
+        (None, None) => {}
+        (Some((set, hash)), Some(features)) => {
+            let serving =
+                feature_serving(root, features, set, &hash).map_err(SetupError::Encoder)?;
+            encoder = encoder
+                .with_features(serving)
+                .map_err(|e| encoder_error(&e))?;
+        }
+        (None, Some(_)) => {
+            return Err(refuse(
+                "config features needs the candidate_features option",
+            ));
+        }
+        (Some(_), None) => {
+            return Err(refuse(
+                "the candidate_features option needs the config's features",
+            ));
+        }
+    }
     match (wants, sheet, dex_path) {
         (false, None, _) => Ok(encoder),
         (false, Some(_), _) => Err(refuse("config sheet needs the opponent_sheet option")),
@@ -697,7 +724,7 @@ fn config_service(value: &Value, key: &str) -> Result<(String, Vec<String>), Set
 /// settings `shadow_seed` and `shadow_rate_ppm`, default every decision): the repository root, the backend version (the ninjask
 /// fork's commit, the pinned engine's, this repository's), the probe process and the format export it reads, the mechanics
 /// config, the ledger in force and the admission record, the pinned probe and legality services (programs and arguments), and the
-/// pool's teams as sets.
+/// pool's teams as sets. `form_table` (the engine's forme table) is required too, and refused by a rule of its own when absent.
 ///
 /// **Fails closed**: a configuration without the admission record, or with one that does not exist, is
 /// `DamageAwareError::MissingAdmission`; a record that does not admit is `AdmissionRefused`. Nothing else is read first.
@@ -719,10 +746,10 @@ pub fn damage_maker(
     let Value::Object(map) = &value else {
         return Err(config_error("config is an object"));
     };
-    let optional = ["shadow_seed", "shadow_rate_ppm", "form_table"];
+    let known = ["shadow_seed", "shadow_rate_ppm", "form_table"];
     if map
         .keys()
-        .any(|k| !DAMAGE_AWARE_KEYS.contains(&k.as_str()) && !optional.contains(&k.as_str()))
+        .any(|k| !DAMAGE_AWARE_KEYS.contains(&k.as_str()) && !known.contains(&k.as_str()))
     {
         return Err(config_error("config holds an unknown key"));
     }
@@ -734,6 +761,15 @@ pub fn damage_maker(
     if !std::path::Path::new(admission).exists() {
         return Err(SetupError::DamageAware(DamageAwareError::MissingAdmission));
     }
+    // without the engine's forme table the seat would play on, with every Mega query sent to the pinned probe: refused, not slow
+    let Some(forms) = map.get("form_table") else {
+        return Err(config_error(
+            "form_table is required: without the engine's forme table every query that declares a Mega Evolution would go to Showdown",
+        ));
+    };
+    let forms = forms
+        .as_str()
+        .ok_or_else(|| config_error("form_table is a string"))?;
     let seed = map.get("shadow_seed").map_or(Some("00"), Value::as_str);
     let rate = map
         .get("shadow_rate_ppm")
@@ -765,15 +801,10 @@ pub fn damage_maker(
     .map_err(|_| {
         config_error("the ledger does not verify for the fork's commit and the pinned engine")
     })?;
-    // the engine's forme table, when configured: a declared Mega Evolution is then named by its Mega forme and answered natively
-    // where the ledger admits it; without one every Mega query goes to the pinned probe
-    let ledger = match map.get("form_table").map(Value::as_str) {
-        None => ledger,
-        Some(Some(path)) => ledger
-            .with_form_table(std::path::Path::new(path), engine)
-            .map_err(|_| config_error("the form table does not read for the pinned engine"))?,
-        Some(None) => return Err(config_error("form_table is a string")),
-    };
+    // the engine's forme table: a declared Mega Evolution is named by its Mega forme and answered natively where the ledger admits it
+    let ledger = ledger
+        .with_form_table(std::path::Path::new(forms), engine)
+        .map_err(|_| config_error("the form table does not read for the pinned engine"))?;
     let record = SeatAdmission::read(
         std::path::Path::new(admission),
         &AdmissionExpect {
@@ -805,7 +836,7 @@ pub fn damage_maker(
         start: START_TIMEOUT,
     };
     let (program, args) = config_service(&value, "pinned")?;
-    let pinned = SharedTransport::new(Box::new(LazyLine::new(program, args)));
+    let pinned = SharedTransport::new(Box::new(LazyLine::new(program, args, SERVICE_TIMEOUT)));
     let (program, args) = config_service(&value, "legality")?;
     let source = SharedSource::new(Box::new(LazyService::new(
         program,
@@ -851,7 +882,7 @@ impl Setup {
     /// As [`Setup::build`], and [`SetupError::DamageAware`] / [`SetupError::DamageAwareConfig`] for the seat: the admission
     /// record is the first thing checked.
     pub fn build_with(self, damage_aware: Option<&str>) -> Result<Host<PortEngine>, SetupError> {
-        self.build_wrapped(damage_aware, |engine| engine)
+        self.build_on(damage_aware, None, |engine| engine)
     }
 
     /// [`Setup::build_with`] over an engine of the caller's making from each port engine (a timing or counting wrapper
@@ -862,6 +893,20 @@ impl Setup {
     pub fn build_wrapped<E: Engine>(
         self,
         damage_aware: Option<&str>,
+        wrap: impl Fn(PortEngine) -> E,
+    ) -> Result<Host<E>, SetupError> {
+        self.build_on(damage_aware, None, wrap)
+    }
+
+    /// [`Setup::build_wrapped`] on `pool`, so that hosts played at the same time share its threads; `None` starts a pool of
+    /// the setup's `threads`.
+    ///
+    /// # Errors
+    /// As [`Setup::build_with`].
+    pub fn build_on<E: Engine>(
+        self,
+        damage_aware: Option<&str>,
+        pool: Option<Arc<rayon::ThreadPool>>,
         wrap: impl Fn(PortEngine) -> E,
     ) -> Result<Host<E>, SetupError> {
         if self.teams.is_empty() {
@@ -916,7 +961,10 @@ impl Setup {
             let text = std::fs::read_to_string(&self.dex_path)
                 .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
             let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
-            let pool = Arc::new(worker_pool(self.threads).map_err(|_| SetupError::Threads)?);
+            let pool = match pool {
+                Some(pool) => pool,
+                None => Arc::new(worker_pool(self.threads).map_err(|_| SetupError::Threads)?),
+            };
             let sampling = if self.argmax {
                 SamplingMode::Argmax
             } else {
@@ -1526,6 +1574,7 @@ mod tests {
             "probe_dex": "no/such/format.json",
             "mechanics": "no/such/mechanics.json",
             "ledger": "no/such/ledger.jsonl",
+            "form_table": "no/such/form-table.json",
             "admission": format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR")),
             "pinned": {"program": "no/such/pinned", "args": []},
             "legality": {"program": "no/such/legality", "args": []},
@@ -1609,6 +1658,15 @@ mod tests {
             c.as_object_mut().unwrap().remove("root");
         });
         assert!(rule(&no_root, "closed").contains("root is a string"));
+        // a run without the forme table would send every Mega query to Showdown and say nothing: it is refused, and says why
+        let no_forms = damage_config(|c| {
+            c.as_object_mut().unwrap().remove("form_table");
+        });
+        let said = rule(&no_forms, "closed");
+        assert!(said.contains("form_table is required"), "{said}");
+        assert!(said.contains("Mega Evolution"), "{said}");
+        let not_text = damage_config(|c| c["form_table"] = 7.into());
+        assert!(rule(&not_text, "closed").contains("form_table is a string"));
         let off = damage_config(|c| c["shadow_rate_ppm"] = 0.into());
         assert!(rule(&off, "closed").contains("at least one decision"));
         let rate = damage_config(|c| c["shadow_rate_ppm"] = "all".into());

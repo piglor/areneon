@@ -611,7 +611,13 @@ def test_the_checkpoint_cli_derives_from_the_run_and_binds_the_export(
     assert checkpoint_main([*bound, *tail]) == 0
     exported = json.loads(capsys.readouterr().out)
     assert exported["basis"] == "exported-binding"
-    assert {**exported, "basis": "run-dir"} == derived
+    # This export carries no answer about adoption, so it says that it is no evidence for one.
+    assert exported == {
+        **derived,
+        "basis": "exported-binding",
+        "adoption": None,
+        "adoption_evidence": False,
+    }
     # a registry that differs from the derived one is refused, whoever supplies it
     registry = json.loads((out / "sources.json").read_text())
     key = next(iter(registry))

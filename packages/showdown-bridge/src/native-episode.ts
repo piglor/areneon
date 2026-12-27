@@ -9,11 +9,13 @@ import type { Json } from "./canonical-json.ts";
 import type { PokemonSet } from "./engine.ts";
 import type { Episode } from "./episode.ts";
 import { episodeFromRecord, type EpisodeSource } from "./episode-io.ts";
-import type { TrainingPool } from "./league-generation.ts";
+import type { StateRowCounts, TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
 import { decodeRequestShared } from "./request-shared.ts";
+import { CANDIDATE_RULE } from "./waiting-switches.ts";
 import type { ForfeitCause, Player } from "./runner.ts";
+import { classFloor } from "./private-component.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
@@ -44,6 +46,8 @@ export interface NativeGameRecord {
   decisions: NativeDecisionRecord[];
   winner: Player | null;
   turns: number;
+  /** The state counts of the pair's feature rows in this game (`GameRow.feature_state`), when its feature set counts them. */
+  feature_state?: StateRowCounts;
 }
 
 /** A native game whose seat forfeited (evaluation protocol D2): no record and no Episode, a scored loss with its cause, as `playOne` records it. */
@@ -55,21 +59,27 @@ export interface NativeForfeit {
   request_seq: number;
   detail: string;
   turns: number;
+  /** As in a played game's record. */
+  feature_state?: StateRowCounts;
 }
 
-/** Why a native game was skipped: the player-view reader's capacity refused a line (the reader refusal class `CapacityOverflow`). The only cause there is. */
+/** Why a game was skipped: the player-view reader or the encoder had no place for what a Pokemon had shown (on Showdown: the worker's `encoder_capacity`). */
 export const SKIP_READER_CAPACITY = "reader_capacity";
+/** Why a native game was skipped: the native engine refused a candidate its own list offered as legal, so the game could not go on. */
+export const SKIP_REFUSED_CHOICE = "refused_choice";
+export const SKIP_CAUSES = [SKIP_READER_CAPACITY, SKIP_REFUSED_CHOICE] as const;
+export type SkipCause = (typeof SKIP_CAUSES)[number];
 
 /**
- * A native game the host skipped (a reader capacity refusal, within the attempt's cap): no record, no Episode, no scored result and no training row.
- * It is neither played nor forfeited; the generation lists it as a `skipped` game and counts it in `native.reader_capacity_skips`.
+ * A native game the host skipped (`SKIP_CAUSES`, within the attempt's cap): no record, no Episode, no scored result and no training row.
+ * It is neither played nor forfeited; the generation lists it as a `skipped` game and counts it by cause (`reader_capacity_skips`, `refused_choice_skips`).
  */
 export interface NativeSkip {
   plan_index: number;
-  skipped: typeof SKIP_READER_CAPACITY;
+  skipped: SkipCause;
 }
 
-/** The most games an attempt of `planned` games may skip for a reader capacity refusal: one in a hundred, rounded up, at least one. A reader that refuses more has a defect, not an unusual game, and the attempt fails. */
+/** The most games an attempt of `planned` games may skip, whatever the causes: one in a hundred, rounded up, at least one. More than that is a defect, not an unusual game, and the attempt fails. */
 export const skipCap = (planned: number): number => Math.max(1, Math.ceil(planned / 100));
 
 /** The verified pool the plan drew from, and the run's version manifest. */
@@ -85,7 +95,8 @@ export type NativeRecordCode =
   | "request_hash_mismatch"
   | "missing_request"
   | "bad_decision"
-  | "bad_shape";
+  | "bad_shape"
+  | "older_candidate_list";
 
 /** Fixed messages only: nothing of a team, a line or a hash is quoted. */
 const MESSAGES: Record<NativeRecordCode, string> = {
@@ -96,7 +107,14 @@ const MESSAGES: Record<NativeRecordCode, string> = {
   missing_request: "a choice or decision names a request the channel does not hold",
   bad_decision: "a decision does not match a submitted choice of its seat",
   bad_shape: "the record is not shaped like a NativeGameRecord",
+  older_candidate_list: "a forced switch was offered a Pokemon the seat's own waiting switch takes: the native engine's list does not apply the candidate rule",
 };
+
+/**
+ * The candidate rule the pinned native engine's own lists apply, or `null` for none. A game in which the rule matters, played by an engine
+ * without it, was chosen from a longer list than its Episode would name, so it is refused. It changes with the pin (the pin's test says so).
+ */
+export const NATIVE_CANDIDATE_RULE: typeof CANDIDATE_RULE | null = CANDIDATE_RULE;
 
 export class NativeRecordError extends Error {
   override name = "NativeRecordError";
@@ -182,6 +200,7 @@ export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool):
  * One Episode per seat of a natively played game: `seatEpisodes`' definition (a league collection record with `run_id`, the
  * battle seed and the other seat's policy id, each seat classified by BOTH teams, which are stamped from the pool the plan
  * drew from) applied to the `EpisodeSource` of the record, so there is one Episode definition (ADR-032 section 6).
+ * A game whose lists need a candidate rule the engine that played it does not apply (`candidate_rule`; null: it applies none) is refused.
  * `sides` names each seat's behaviour policy. A team outside `pool.known_synthetic` is stamped private.
  */
 export async function nativeSeatEpisodes(
@@ -190,21 +209,28 @@ export async function nativeSeatEpisodes(
   run_id: string,
   sides: Record<Player, string>,
   manifest: VersionManifest,
-  { verify = true }: { verify?: boolean } = {},
+  { verify = true, candidate_rule = NATIVE_CANDIDATE_RULE }: { verify?: boolean; candidate_rule?: typeof CANDIDATE_RULE | null } = {},
 ): Promise<Episode[]> {
   const source = nativeEpisodeSource(record, { teams: pool.teams, manifest });
   const episodes: Episode[] = [];
   for (const player of PLAYERS) {
     const rival = player === "p1" ? "p2" : "p1";
-    episodes.push(
-      await episodeFromRecord(source, player, {
+    const episode = await episodeFromRecord(
+      source,
+      player,
+      {
         team: stampTeam(pool.teams[record.team_indices[player]] as StampSets, pool.known_synthetic),
         opponent_team: stampTeam(pool.teams[record.team_indices[rival]] as StampSets, pool.known_synthetic),
         known_synthetic: pool.known_synthetic,
         behaviour_policy_id: sides[player],
         collection: { kind: "league", run_id, seed: record.seed, opponent_policy_id: sides[rival] },
-      }, { verify }),
+        ...classFloor(pool),
+      },
+      { verify },
     );
+    const needed = episode.provenance.candidate_rule;
+    if (needed !== undefined && needed !== candidate_rule) throw new NativeRecordError("older_candidate_list");
+    episodes.push(episode);
   }
   return episodes;
 }

@@ -3,6 +3,7 @@
 // but whose opponents hold different unrevealed sets give byte-identical features (rows, arrays, belief threats and hash); a port
 // handed the real opponent team gives different ones (negative control); a real unrevealed move the belief does not propose appears in
 // no belief threat of the real port and does in the leaking one (canary).
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import {
   BELIEF_THREATS_PER_FOE,
   type BeliefThreatsPort,
@@ -17,7 +18,7 @@ import {
   resolveFormat,
 } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { interpretChannel, readerSha256, toId } from "../../public-state/src/index.ts";
+import { interpretChannel, readerSha256, setFactsSide, toId } from "../../public-state/src/index.ts";
 import { actorRule } from "../../showdown-bridge/src/actor-rule.ts";
 import { jcs } from "../../showdown-bridge/src/canonical-json.ts";
 import { loadDamageAwareConfig } from "../../showdown-bridge/src/damage-aware-config.ts";
@@ -54,7 +55,8 @@ describe("the port's moveInclusions", () => {
   it("answers a real request like the model does, and the memo gives the same answer twice", async () => {
     const record = await play(battles[0] as RandomBattleFile, (battles[0] as RandomBattleFile).teams.p2, "keep");
     const prefix = cuts(record)[2] as string[];
-    const state = (interpretChannel("p1", prefix).frames.at(-1) as { state: ReturnType<typeof interpretChannel>["frames"][number]["state"] }).state;
+    const read = (interpretChannel("p1", prefix).frames.at(-1) as { state: ReturnType<typeof interpretChannel>["frames"][number]["state"] }).state;
+    const state = { ...read, opponent: setFactsSide("p1", prefix, read.opponent) };
     const first = port.moveInclusions({ opponent: state.opponent, flags: [] });
     expect(first).not.toHaveProperty("refused");
     expect(JSON.stringify(port.moveInclusions({ opponent: state.opponent, flags: [] }))).toBe(JSON.stringify(first));
@@ -142,7 +144,7 @@ function equalPrefixes(a: BattleRecord, b: BattleRecord): [string[], string[]][]
 function featuresAt(lines: string[], team: PokemonSet[], threats: BeliefThreatsPort = port): ReturnType<typeof candidateFeatures3> | null {
   const decoded = decodeRequest((lines.at(-1) as string).slice("|request|".length));
   if (decoded.phase !== "move" && decoded.phase !== "forceSwitch") return null;
-  const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+  const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
   return candidateFeatures3(engine, configs(threats), playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines }), team as never, candidates);
 }
 

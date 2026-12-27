@@ -23,6 +23,7 @@
 // Limits: the attacker is its declared set (a temporary forme a world shows is not stated to the probe), its volatiles are not
 // stated (the world builder refuses them), and the reply is one choice (the uniform draws and the weights are slice R).
 
+import { withoutTurnChoice } from "./waiting-switches.ts";
 import { actorRule } from "./actor-rule.ts";
 import { type Candidate, enumerateCandidates } from "./choices.ts";
 import { CloneJudge, legalChoiceSet } from "./choice-judge.ts";
@@ -146,7 +147,8 @@ function foeRequest(engine: Engine, world: ScenarioWorld) {
   if (request === null) throw new ReplyModelError("the world's opponent has no request");
   const decoded = decodeRequest(JSON.stringify(request));
   if (decoded.phase !== "move") throw new ReplyModelError("the world's opponent request is not a move request");
-  const numbered = { ...decoded, request_seq: 1 };
+  // A move request, as checked above: no switch waits.
+  const numbered = withoutTurnChoice({ ...decoded, request_seq: 1 });
   const legal = legalChoiceSet({
     request: numbered,
     showdown_commit: engine.commit,

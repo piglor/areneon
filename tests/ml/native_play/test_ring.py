@@ -15,12 +15,13 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
-from areneon_ml.model.encoder import EncodedQuery, Encoder
+from areneon_ml.model.encoder import EncodedQuery, Encoder, Layout
 from areneon_ml.native_play import ring as ring_module
 from areneon_ml.native_play import ring_layout as rl
 from areneon_ml.native_play.buckets import bucket_index, make_buckets
@@ -41,8 +42,8 @@ ROWS = 4
 MAX_ROWS = 12
 
 
-def make_params(halves: int = 2) -> rl.RingParams:
-    layout = Encoder(game(), TINY_ENCODER).layout
+def make_params(halves: int = 2, layout: Layout | None = None) -> rl.RingParams:
+    layout = layout or Encoder(game(), TINY_ENCODER).layout
     return rl.RingParams.for_layout(
         layout, "enc1:" + "cd" * 32, halves, tuple((w, ROWS) for w in WIDTHS), MAX_ROWS, 4
     )
@@ -51,11 +52,16 @@ def make_params(halves: int = 2) -> rl.RingParams:
 class Pair:
     """A service ring and its worker, in one process (the eventfds are shared by number)."""
 
-    def __init__(self, timeout: float = 5.0, service_pid: int | None = None) -> None:
-        self.params = make_params()
+    def __init__(
+        self,
+        timeout: float = 5.0,
+        service_pid: int | None = None,
+        layout: Layout | None = None,
+    ) -> None:
+        self.layout = layout or Encoder(game(), TINY_ENCODER).layout
+        self.params = make_params(layout=self.layout)
         self.name = ring_name(uuid.uuid4().hex, 0)
         self.service = ServiceRing(self.name, self.params, timeout)
-        self.layout = Encoder(game(), TINY_ENCODER).layout
         self.worker = WorkerRing(
             self.service.fd,
             self.params,
@@ -130,6 +136,35 @@ def test_round_trip_is_bit_equal(pair: Pair, role: str) -> None:
         assert a.shape == (n,)
         assert torch.allclose(a, torch.full((n,), 1.0 / n))
     assert serve_once(pair.service, pair.layout, score) == 0  # nothing pending
+
+
+def test_the_numbers_of_a_feature_set_make_the_round_trip() -> None:
+    layout = replace(Encoder(game(), TINY_ENCODER).layout, cand_num=("mean", "max"))
+    p = Pair(layout=layout)
+    try:
+        p.service.set_ready()
+        bucket, plain = pick("battle", 2)
+        queries = [
+            replace(q, cand_num=torch.rand(int(q.pending.shape[0]), 2, 2) + i)
+            for i, q in enumerate(plain)
+        ]
+        section = p.worker.submit(0, "battle", bucket, queries)
+        seen: list[EncodedQuery] = []
+
+        def score(r: str, b: int, qs: list[EncodedQuery]) -> torch.Tensor:
+            seen.extend(qs)
+            for q, want in zip(qs, queries, strict=True):
+                assert q.cand_num is not None
+                assert want.cand_num is not None
+                assert torch.equal(q.cand_num, want.cand_num)
+            return uniform(qs, WIDTHS[b])
+
+        assert serve_once(p.service, p.layout, score) == 1
+        assert len(p.worker.wait(section)) == len(seen) == 2
+        with pytest.raises(RingProtocolError, match="lacks a buffer"):
+            p.worker.submit(1, "battle", bucket, plain)
+    finally:
+        p.close()
 
 
 def test_two_halves_and_two_roles_are_independent(pair: Pair) -> None:

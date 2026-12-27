@@ -9,7 +9,7 @@
 // recorded steps align with a Showdown replay's.
 import type { Action, BattleBackend, BattleStartInput, BattleStepOutput, MaskEntry, Seat, StepRequest } from "@areneon/differential/battle";
 import { SEATS } from "@areneon/differential/battle";
-import { type Actor, decodeRequest, type Engine, enumerateCandidates, ForfeitSignal, judgeSubmission, type NativeForfeit, type NativeGameRecord, type PokemonSet, type RequestRecord, teamHash } from "@areneon/showdown-bridge";
+import { type Actor, decodeRequest, type Engine, enumerateCandidates, ForfeitSignal, judgeSubmission, type NativeForfeit, type NativeGameRecord, type PokemonSet, type RequestRecord, teamHash, withWaitingSwitches } from "@areneon/showdown-bridge";
 
 export class NativePlayError extends Error {
   override name = "NativePlayError";
@@ -104,7 +104,8 @@ export async function playBackendGame(input: BackendGameInput): Promise<BackendG
         if (open === undefined) continue;
         const body = [...lines[seat]].reverse().find((l) => l.startsWith(REQUEST));
         if (body === undefined) throw new NativePlayError("a step holds an open request but no request line");
-        const decoded = decodeRequest(body.slice(REQUEST.length));
+        // The seat's own choices only: its own waiting switch takes a Pokémon off a forced switch's list.
+        const decoded = withWaitingSwitches(decodeRequest(body.slice(REQUEST.length)), channels[seat], choices.filter((c) => c.player === seat));
         if (decoded.request_hash !== open.request_hash) throw new NativePlayError("the engine's request is not the one its channel carries");
         const request: RequestRecord = { ...decoded, request_seq: open.request_seq };
         const mask = open.mask as MaskEntry[];

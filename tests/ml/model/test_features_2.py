@@ -117,7 +117,7 @@ def candidate(q: dict[str, Any], choice: str) -> int:
 def test_the_option_reads_the_second_set() -> None:
     assert read_options("encoder", {CANDIDATE_FEATURES: SET})
     with pytest.raises(OptionError):
-        read_options("encoder", {CANDIDATE_FEATURES: {**SET, "feature_set": "probe-damage/4"}})
+        read_options("encoder", {CANDIDATE_FEATURES: {**SET, "feature_set": "probe-damage/9"}})
 
 
 def test_the_second_set_has_its_own_layout_and_version() -> None:
@@ -691,16 +691,16 @@ def test_the_first_set_keeps_its_version_and_checkpoint_ids() -> None:
     )
     assert (
         encoder_version(game(), one)
-        == "enc1:bfc05bf44406715b32f37dfd12b7c65fac763502437ecb7a49f1e4695fc04ea5"
+        == "enc5:52ab1a2619e87af32b17c8aae43ddc29c8b4aa55a20ebdf5593ad79fdf249f03"
     )
     model = replace(TINY_MODEL, encoder=one)
     assert (
         checkpoint_id(checkpoint_bytes(init_network("battle", game(), model, 1), game()))
-        == "ec0eb65f2b3b563b54152745c494de0b5c2d263c749124b78e837ccebc39ca9c"
+        == "e88c619f37ec41a1cdc6535b1fb7fdf8fee1ae4ad412751e1ee54ac74a8d6d08"
     )
     assert (
         checkpoint_id(checkpoint_bytes(init_network("preview", game(), model, 1), game()))
-        == "9c164372c02080bf9e3475fa12ada846360fe848f61f7f99035bc14dd1bb41fe"
+        == "e21eae98dfba7da4a49707bd4ab3a48fdc5dbfee4312ac90948923c5c63655ce"
     )
 
 

@@ -13,6 +13,7 @@
 import { enumerateCandidates } from "./choices.ts";
 import type { Engine, SimBattle } from "./engine.ts";
 import { decodeRequest } from "./request.ts";
+import { withTurnChoice } from "./waiting-switches.ts";
 
 /** The engine's own split regex (`sim/battle.ts` `extractChannelMessages`): a `|split|pN` line takes the next two lines, secret then shared. */
 const SPLIT = /^\|split\|p([1234])\n(.*)\n(.*)|.+/gm;
@@ -130,8 +131,9 @@ export type { TurnBattle };
  * The opponent's choice at a forced switch of the clone: the first non-pending legal choice in canonical order (the `actor-rule`
  * choice). The options of a forced switch are switches, which the max-damage reply never plays; it is the engine's own request for
  * the opponent, so the choice is legal. Called only while the seat is waiting, so the opponent holds a forced-switch request.
+ * `turn` is the simulated turn so far: its lines and the choice this simulation gave the opponent, whose own switch may still wait.
  */
-export function foeSwitchChoice(clone: TurnBattle, seat: "p1" | "p2"): string {
-  const decoded = decodeRequest(JSON.stringify(activeRequest(clone, seat === "p1" ? "p2" : "p1")));
+export function foeSwitchChoice(clone: TurnBattle, seat: "p1" | "p2", turn: { lines: readonly string[]; foe: string }): string {
+  const decoded = withTurnChoice(decodeRequest(JSON.stringify(activeRequest(clone, seat === "p1" ? "p2" : "p1"))), turn.lines, turn.foe);
   return (enumerateCandidates(decoded).candidates.find((candidate) => !candidate.pending) as { choice: string }).choice;
 }

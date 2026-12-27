@@ -133,5 +133,53 @@
  ],
  "shed_tail_copies": [
   "substitute"
+ ],
+ "smart_target_moves": [
+  "dragondarts"
+ ],
+ "multiaccuracy_moves": [
+  {
+   "move": "populationbomb",
+   "hits": 10
+  },
+  {
+   "move": "tripleaxel",
+   "hits": 3
+  }
+ ],
+ "field_activations": [
+  {
+   "id": "fairylock",
+   "duration": 2
+  }
+ ],
+ "protocol_starts": [
+  "fallen",
+  "typeadd",
+  "typechange"
+ ],
+ "volatile_overwrites": [
+  {
+   "move": "psychup",
+   "volatiles": [
+    "dragoncheer",
+    "focusenergy",
+    "gmaxchistrike",
+    "laserfocus"
+   ]
+  }
+ ],
+ "field_removals": [
+  {
+   "id": "gravity",
+   "volatiles": [
+    "bounce",
+    "fly",
+    "magnetrise",
+    "skydrop",
+    "telekinesis",
+    "twoturnmove"
+   ]
+  }
  ]
 }

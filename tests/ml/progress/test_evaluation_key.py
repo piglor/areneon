@@ -23,8 +23,8 @@ from areneon_ml.progress.records import (
 )
 from areneon_ml.progress.run import ProgressError, verify_progress_dir
 from areneon_ml.progress.seeds import progress_game_seed
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
-from tests.ml.model.support import FORMAT_DIR
 from tests.ml.progress.support import (
     FakeProgressPlayer,
     committed_manifest,
@@ -245,7 +245,7 @@ def test_the_command_passes_the_key_on_and_logs_it(
 ) -> None:
     built = FakeProgressPlayer(dataset_config(), committed_manifest(run, 0))
     monkeypatch.setattr(module, "NodeProgressPlayer", lambda **_: built)
-    data = FORMAT_DIR / "engine-data.json"
+    data = engine_data_path(ACTIVE_FORMAT)
     common = ["progress", "--run-dir", str(run), "--engine-data", str(data)]
     common += ["--generation", "1", "--games", "2", "--record-games", "0"]
     root = tmp_path / "p"

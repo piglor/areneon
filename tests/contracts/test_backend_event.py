@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,22 @@ def test_uncleared_taints() -> None:
     assert uncleared_taints(sample_log()[:2]) == frozenset({1, 2})
 
 
+CHECK_LOGS = json.loads(
+    (
+        Path(__file__).resolve().parents[2] / "fixtures/native-loop/backend-check-log-cases.json"
+    ).read_text()
+)["cases"]
+
+
+@pytest.mark.parametrize("case", CHECK_LOGS, ids=lambda case: case["case"])
+def test_the_model_check_keeps_to_its_causes_and_ways_back(case: dict[str, Any]) -> None:
+    log = chain(*case["events"])
+    if case["refused"] == "":
+        assert read_backend_events(log) == log
+    else:
+        refuse(log, re.escape(case["refused"]))
+
+
 def with_change(index: int, **change: Any) -> list[dict[str, Any]]:
     """The sample log with one event changed and the chain re-linked after it."""
     events = copy.deepcopy(sample_log())
@@ -110,6 +127,8 @@ def with_change(index: int, **change: Any) -> list[dict[str, Any]]:
             lambda: with_change(2, cause="canary_failure", backend_mode="native"),
             "switches to showdown",
         ),
+        (lambda: with_change(2, cause="host_failure"), "ok"),
+        (lambda: with_change(0, cause="host_failure"), "does not take that cause"),
         (lambda: with_change(0, cause="canary_failure"), "does not take that cause"),
         (lambda: with_change(1, cause="canary_failure"), "does not take that cause"),
         (lambda: with_change(1, generations=[2, 1]), "sorted and unique"),
@@ -192,14 +211,21 @@ SAMPLES = Path(__file__).resolve().parents[2] / "fixtures/contracts"
 HASHES: dict[str, str] = json.loads((SAMPLES / "hashes.json").read_text(encoding="utf-8"))
 DIR = "v1/backend-event"
 READER_INVALID = {
-    "cause-for-another-kind": "does not take that cause",
-    "clear-of-untainted": "tainted",
     "arm-single-difference-native": "switches to showdown",
     "arm-single-difference-on-ledger": "does not take that cause",
     "canary-failure-native": "switches to showdown",
     "canary-failure-on-ledger": "does not take that cause",
+    "cause-for-another-kind": "does not take that cause",
+    "check-of-a-mode-cause": "does not take that cause",
+    "check-overdue-native": "switches to showdown",
+    "check-overdue-on-ledger": "does not take that cause",
+    "check-without-its-state": "carries state_hash",
+    "clear-of-untainted": "tainted",
+    "journal-without-owner-decision": "only an owner_decision names a journal",
     "ledger-without-hash": "carries admission_hash",
     "mode-native-on-showdown-cause": "switches to showdown",
+    "mode-with-a-state": "no other kind's field",
+    "recorded-on-mode": "does not take that cause",
     "taint-of-later-generation": "earlier generations only",
     "taint-unsorted": "sorted and unique",
 }

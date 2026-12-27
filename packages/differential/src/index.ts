@@ -47,5 +47,6 @@ export { differentialReport, HARNESS_FORMAT, LISTED_DIFFERENCES, renderReport } 
 export type { CorpusSummary, DifferentialReport, EntitySummary } from "./report.ts";
 
 export { type BackendEvent, BackendEventError, backendEventLogText, checkClearHeads, GENESIS as BACKEND_EVENT_GENESIS, lineHash as backendEventHash, logHead as backendEventHead, readBackendEventLog, readBackendEvents, unclearedTaints } from "./backend-event.ts";
+export { MAX_LISTED_DIFFERENCES, type NativeCheckResult, NativeCheckResultError, nativeCheckResultText, readNativeCheckResult, readNativeCheckResultText } from "./native-check-result.ts";
 export { checkRoutingForm, readRoutingForm, routingForm, routingFormLines, routingView } from "./routing-form.ts";
 export type { RoutingCorpus, RoutingEntity, RoutingForm, RoutingView } from "./routing-form.ts";

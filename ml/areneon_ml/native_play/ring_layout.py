@@ -1,14 +1,18 @@
-"""The byte layout of the ``ring/1`` shared-memory object (ADR-034 §2, #1682).
+"""The byte layout of the ``ring/1`` and ``ring/2`` shared-memory objects (ADR-034 §2, #1682).
 
 One ring per Rust game worker carries encoder rows to the inference service and float32
 probabilities back. The spec is ``docs/architecture/native-inference-ring.md``; this module is its
 executable twin: ``RingParams.image()`` builds the bytes, ``parse_ring`` reads them back and fails
-closed. The Rust worker codes against the document and the golden image
-``fixtures/native-loop/ring-v1-tiny.hex`` (checked by both languages).
+closed. The Rust worker codes against the document and the golden images
+``fixtures/native-loop/ring-v1-tiny.hex`` and ``ring-v2-tiny.hex`` (checked by both languages).
 
 The row buffers are those of ``RowArena::tensors`` (``arena.TENSORS``: names, dtypes, order and
 strides); nothing else is in the ring but the per-row index, the control words and the
 probabilities. Integers are little-endian, every block starts on a 64-byte boundary.
+
+``ring/2`` is ``ring/1`` with one more buffer at the end, ``cand_num``, for an encoder with a
+feature set. An encoder without one has a ``ring/1``, byte for byte as before; the number of strides
+says which.
 """
 
 from __future__ import annotations
@@ -17,13 +21,20 @@ import hashlib
 import json
 import struct
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from areneon_ml.model.candidates import SLOTS
 from areneon_ml.model.encoder import Layout
-from areneon_ml.native_play.arena import TENSORS, ArenaError, expected_strides
+from areneon_ml.native_play.arena import (
+    FEATURE_TENSOR,
+    TENSORS,
+    ArenaError,
+    expected_strides,
+    tensors_for,
+)
 
 RING_FORMAT = 1
+RING_FORMAT_FEATURES = 2  # with cand_num
 MAGIC = b"ARNRING\x00"
 ALIGN = 64
 HEADER_SIZE = 256
@@ -37,6 +48,8 @@ MAX_HALVES = 64
 DTYPE_BYTES = {"int64": 8, "float32": 4}
 ROLE_ORDER = ("battle", "preview")  # a section's role index; the order of network.ROLES
 N_TENSORS = len(TENSORS)
+ALL_TENSORS = (*TENSORS, FEATURE_TENSOR)
+STRIDES_OF_FORMAT = {RING_FORMAT: N_TENSORS, RING_FORMAT_FEATURES: len(ALL_TENSORS)}
 
 # header fields (offsets)
 H_FORMAT, H_STATIC_END, H_ENCODER_FORMAT = 8, 12, 16
@@ -48,7 +61,7 @@ H_MAX_PICKS, H_MAX_ROWS, H_SLOTS = 104, 108, 112
 ROSTER = 12
 MAX_ROWS = 2 * ROSTER
 H_FILE_SIZE, H_CONTROL_OFFSET, H_SECTIONS_OFFSET = 120, 128, 136
-H_STRIDES, H_DTYPES = 144, 176
+H_STRIDES, H_DTYPES = 144, 176  # H_DTYPES of a ring/1; see dtypes_offset
 # global control (offset ``control_offset``) and per-section control (``+ 64 * (1 + section)``)
 G_SERVICE_STATE, G_WORKER_STATE = 0, 4
 C_REQ_SEQ, C_DONE_SEQ, C_LIVE_ROWS, C_STATUS = 0, 8, 16, 20
@@ -79,20 +92,20 @@ PROBABILITIES_FIELD = "probabilities"
 
 
 def ring_fields() -> list[str]:
-    """Every named field this build lays out in a ring."""
+    """Every named field this build lays out in a ring (``cand_num`` in a ``ring/2`` only)."""
     return [
         *HEADER_FIELDS,
         *SECTION_FIELDS,
         *CONTROL_FIELDS,
         *ROW_META_FIELDS,
-        *(name for name, _, _ in TENSORS),
+        *(name for name, _, _ in ALL_TENSORS),
         PROBABILITIES_FIELD,
     ]
 
 
 def allowed_fields() -> frozenset[str]:
-    """The structural names plus the names of ``arena.TENSORS`` and the probabilities."""
-    return STRUCTURE_FIELDS | {name for name, _, _ in TENSORS} | {PROBABILITIES_FIELD}
+    """The structural names plus the names of the arena's buffers and the probabilities."""
+    return STRUCTURE_FIELDS | {name for name, _, _ in ALL_TENSORS} | {PROBABILITIES_FIELD}
 
 
 def check_allowlist(names: Sequence[str]) -> None:
@@ -103,6 +116,16 @@ def check_allowlist(names: Sequence[str]) -> None:
 
 def align(n: int) -> int:
     return -(-n // ALIGN) * ALIGN
+
+
+def dtypes_offset(tensors: int) -> int:
+    """Where the dtype codes stand: after the strides, on the next multiple of eight."""
+    return H_STRIDES + -(-4 * tensors // 8) * 8
+
+
+def table_of(strides: Sequence[int]) -> tuple[tuple[str, str, str], ...]:
+    """The buffers of a ring with these strides."""
+    return ALL_TENSORS[: len(strides)]
 
 
 @dataclass(frozen=True)
@@ -123,7 +146,7 @@ class Section:
         """``(offset, values)`` of each tensor, in ``TENSORS`` order."""
         out: list[tuple[int, int]] = []
         cursor = self.tensors_offset
-        for (_, dtype, per), stride in zip(TENSORS, strides, strict=True):
+        for (_, dtype, per), stride in zip(table_of(strides), strides, strict=True):
             values = self.rows * stride * (self.max_candidates if per == "candidate" else 1)
             out.append((cursor, values))
             cursor = align(cursor + values * DTYPE_BYTES[dtype])
@@ -170,16 +193,22 @@ class RingParams:
             max_rows,
             SLOTS,
             max_picks,
-            tuple(strides[name] for name, _, _ in TENSORS),
+            tuple(strides[name] for name, _, _ in tensors_for(layout)),
         )
 
     def __post_init__(self) -> None:
-        if len(self.encoder_digest) != DIGEST_BYTES or len(self.strides) != N_TENSORS:
+        if len(self.encoder_digest) != DIGEST_BYTES or (
+            len(self.strides) not in STRIDES_OF_FORMAT.values()
+        ):
             raise RingFormatError("the ring parameters have the wrong shape")
         if self.halves < 1 or not self.buckets or min(self.strides) < 1:
             raise RingFormatError("a ring needs a half-wave, a bucket and positive strides")
         if any(c < 1 or r < 1 for c, r in self.buckets) or self.max_rows < 1:
             raise RingFormatError("bucket widths, rows and token rows must be positive")
+
+    @property
+    def format(self) -> int:
+        return RING_FORMAT if len(self.strides) == N_TENSORS else RING_FORMAT_FEATURES
 
     @property
     def n_sections(self) -> int:
@@ -223,16 +252,17 @@ class RingParams:
         buf = bytearray(self.file_size())
         buf[0:8] = MAGIC
         static_end = HEADER_SIZE + SECTION_ENTRY_SIZE * self.n_sections
-        struct.pack_into("<III", buf, H_FORMAT, RING_FORMAT, static_end, self.encoder_format)
+        struct.pack_into("<III", buf, H_FORMAT, self.format, static_end, self.encoder_format)
         buf[H_ENCODER_DIGEST : H_ENCODER_DIGEST + 32] = self.encoder_digest
         struct.pack_into(
             "<IIII", buf, H_HALVES, self.halves, len(ROLE_ORDER), len(self.buckets), self.n_sections
         )
         struct.pack_into("<III", buf, H_MAX_PICKS, self.max_picks, self.max_rows, self.slots)
         struct.pack_into("<QQQ", buf, H_FILE_SIZE, len(buf), self.control_offset(), HEADER_SIZE)
-        struct.pack_into(f"<{N_TENSORS}I", buf, H_STRIDES, *self.strides)
-        for i, (_, dtype, _) in enumerate(TENSORS):
-            buf[H_DTYPES + i] = DTYPE_CODES[dtype]
+        count = len(self.strides)
+        struct.pack_into(f"<{count}I", buf, H_STRIDES, *self.strides)
+        for i, (_, dtype, _) in enumerate(table_of(self.strides)):
+            buf[dtypes_offset(count) + i] = DTYPE_CODES[dtype]
         for i, s in enumerate(sections):
             struct.pack_into(
                 "<IIQQQQ",
@@ -265,12 +295,13 @@ def parse_ring(buf: bytes | bytearray | memoryview, expect: RingParams | None = 
     if len(buf) < HEADER_SIZE or bytes(buf[0:8]) != MAGIC:
         raise RingFormatError("the object is not a ring")
     (fmt, static_end, enc_format) = struct.unpack_from("<III", buf, H_FORMAT)
-    if fmt != RING_FORMAT:
+    count = STRIDES_OF_FORMAT.get(fmt)
+    if count is None:
         raise RingFormatError("the ring format is not the one this build reads")
     halves, roles, n_buckets, n_sections = struct.unpack_from("<IIII", buf, H_HALVES)
     max_picks, max_rows, slots = struct.unpack_from("<III", buf, H_MAX_PICKS)
     size, control, sections_at = struct.unpack_from("<QQQ", buf, H_FILE_SIZE)
-    strides = struct.unpack_from(f"<{N_TENSORS}I", buf, H_STRIDES)
+    strides = struct.unpack_from(f"<{count}I", buf, H_STRIDES)
     if roles != len(ROLE_ORDER) or n_sections != halves * roles * n_buckets or halves < 1:
         raise RingFormatError("the ring's section counts are inconsistent")
     if not 0 < n_buckets <= MAX_BUCKETS or halves > MAX_HALVES:
@@ -281,8 +312,8 @@ def parse_ring(buf: bytes | bytearray | memoryview, expect: RingParams | None = 
         raise RingFormatError("the ring's static region does not fit")
     if bytes(buf[H_LAYOUT_HASH : H_LAYOUT_HASH + 32]) != layout_hash(buf, static_end):
         raise RingFormatError("the ring's layout hash does not match its static region")
-    codes = [buf[H_DTYPES + i] for i in range(N_TENSORS)]
-    if codes != [DTYPE_CODES[d] for _, d, _ in TENSORS]:
+    codes = [buf[dtypes_offset(count) + i] for i in range(count)]
+    if codes != [DTYPE_CODES[d] for _, d, _ in table_of(strides)]:
         raise RingFormatError("the ring's buffer dtypes are not those of the row arena")
     buckets = tuple(
         struct.unpack_from("<II", buf, HEADER_SIZE + SECTION_ENTRY_SIZE * b)[::-1]
@@ -320,18 +351,26 @@ GOLDEN_PARAMS = RingParams(
 )
 
 
-def golden_image() -> bytearray:
-    """The golden ring: ``GOLDEN_PARAMS`` with one answered request in half 0, (battle, bucket 0).
+#: The golden ring of an encoder with a feature set: a ``ring/2``.
+GOLDEN_FEATURE_PARAMS = replace(GOLDEN_PARAMS, strides=(*GOLDEN_PARAMS.strides, 10))
+
+
+def golden_image(params: RingParams = GOLDEN_PARAMS) -> bytearray:
+    """The golden ring of ``params``, with one answered request in half 0, (battle, bucket 0).
 
     Row 0 has 2 candidates, 2 token rows, 1 own; tensor ``t`` holds ``(t + 1) * 100 + p`` at value
     ``p`` of the row's used extent; the probabilities are 0.25 and 0.75; the service is ready.
     """
-    buf = GOLDEN_PARAMS.image()
-    params = GOLDEN_PARAMS
+    buf = params.image()
     section = params.sections()[params.section_index(0, 0, 0)]
     struct.pack_into("<IIII", buf, section.meta_offset, 2, 2, 1, 0)
     for t, ((offset, _), (_, dtype, per), stride) in enumerate(
-        zip(section.tensor_blocks(params.strides), TENSORS, params.strides, strict=True)
+        zip(
+            section.tensor_blocks(params.strides),
+            ALL_TENSORS[: len(params.strides)],
+            params.strides,
+            strict=True,
+        )
     ):
         used = stride * (2 if per == "candidate" else 1)
         code = "<q" if dtype == "int64" else "<f"
@@ -344,18 +383,17 @@ def golden_image() -> bytearray:
     return buf
 
 
-def golden_hex() -> str:
+def golden_hex(params: RingParams = GOLDEN_PARAMS) -> str:
     """The golden image as lowercase hex, 64 bytes per line (binary files are not committed)."""
-    raw = bytes(golden_image())
+    raw = bytes(golden_image(params))
     return "".join(raw[i : i + 64].hex() + "\n" for i in range(0, len(raw), 64))
 
 
-def golden_description() -> dict[str, object]:
+def golden_description(params: RingParams = GOLDEN_PARAMS) -> dict[str, object]:
     """The numbers a reader of ``golden_image`` must find (the Rust test asserts the same)."""
-    params = GOLDEN_PARAMS
-    image = golden_image()
+    image = golden_image(params)
     return {
-        "ring_format": RING_FORMAT,
+        "ring_format": params.format,
         "file_size": len(image),
         "sha256": hashlib.sha256(image).hexdigest(),
         "layout_hash": bytes(image[H_LAYOUT_HASH : H_LAYOUT_HASH + 32]).hex(),
@@ -400,13 +438,15 @@ def golden_description() -> dict[str, object]:
 
 
 def main(argv: list[str]) -> int:
-    """``python -m areneon_ml.native_play.ring_layout <stem>`` writes the ``.hex`` and ``.json``."""
+    """``ring_layout [--features] <stem>`` writes the golden ring as ``.hex`` and ``.json``."""
+    params = GOLDEN_FEATURE_PARAMS if argv[:1] == ["--features"] else GOLDEN_PARAMS
+    argv = argv[1:] if params is GOLDEN_FEATURE_PARAMS else argv
     if len(argv) != 1:
-        raise SystemExit("usage: ring_layout <path stem>")
+        raise SystemExit("usage: ring_layout [--features] <path stem>")
     with open(argv[0] + ".hex", "w", encoding="utf-8") as out:
-        out.write(golden_hex())
+        out.write(golden_hex(params))
     with open(argv[0] + ".json", "w", encoding="utf-8") as out:
-        out.write(json.dumps(golden_description(), indent=1, sort_keys=True) + "\n")
+        out.write(json.dumps(golden_description(params), indent=1, sort_keys=True) + "\n")
     return 0
 
 

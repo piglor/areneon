@@ -118,7 +118,7 @@ class Inference(BaseModel):
 
 class SearchLabels(BaseModel):
     """
-    Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
+    Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1, probe-damage/4 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
     """
 
     model_config = ConfigDict(
@@ -243,6 +243,74 @@ class TeamDataset(BaseModel):
     dataset_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
     """
     SHA-256 of the JCS of {manifest_hash, splits: {dev, validation, training}}: the dataset manifest's own hash and, per split, the sorted record_hash list of the records the reader verified (empty training list for the committed layout). A swapped, added or removed record changes it.
+    """
+
+
+class PrivatePool(BaseModel):
+    """
+    Optional (a minor change within v1; ADR-015 erratum E1): the owner's own teams, drawn beside the generated ones by a private run. The readers refuse it without team_dataset, with a population and with generation.search_labels, and ask for a lineage_id that starts with private-. Only teams that are not held out are drawn. A config that has it is never committed. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    data_class: Literal["private"]
+    """
+    Always private: the guard of committed files refuses a config by it.
+    """
+    snapshot_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The private snapshot the teams are read from.
+    """
+    pool_commitment: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of the JCS of {salt, sorted canonical team hashes}; the salt stays with the private data.
+    """
+    share_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    The share of seats that play one of the owner's teams, in thousandths, beside the share of public_teams; the two together are at most 1000.
+    """
+
+
+class SourceWeight(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    source_id: Annotated[StrictStr, Field(pattern="^[a-z0-9][a-z0-9-]{0,31}$")]
+    """
+    The source's id in the snapshot's manifest.
+    """
+    weight: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    A whole number of times.
+    """
+
+
+class PublicTeams(BaseModel):
+    """
+    Optional (a minor change within v1): whole teams other players published, drawn beside the generated ones of team_dataset. The snapshot is private, so every Episode, checkpoint and record of such a run is. Only the training side of the snapshot is drawn, never a held-out team. The readers refuse it without team_dataset, with a population and with generation.search_labels. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    path: Annotated[StrictStr, Field(max_length=1024, min_length=1)]
+    """
+    The directory that holds the snapshot's own directory (named by its hash), relative to the directory the generation process runs in or absolute.
+    """
+    snapshot_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of the JCS of the snapshot's manifest, which holds the hash of its teams.
+    """
+    share_permille: Annotated[StrictInt, Field(ge=1, le=1000)]
+    """
+    The share of seats that play a public team, in thousandths. Each seat is drawn on its own (league-team-source/1), so both, one or neither of a game's teams may be public.
+    """
+    source_weights: Annotated[
+        list[SourceWeight] | MISSING, Field(max_length=16, min_length=1)
+    ] = MISSING
+    """
+    Optional: how often a team of a source is drawn, against 1 for a team of a source not named here. Sorted by source_id, each at most once. Absent: every public team is drawn equally often.
     """
 
 
@@ -744,7 +812,7 @@ class Learner(BaseModel):
 
 class CandidateFeatures(BaseModel):
     """
-    ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
+    ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-damage/4 has the rows of probe-damage/1 alone, corrected for what a Pokemon on the field is now (its form, its types, its ability in force); probe-damage-sheet/1 has those rows with the opponent's sets read from the opponent's sheet in an open-sheet game and needs the opponent_sheet option. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
     """
 
     model_config = ConfigDict(
@@ -754,6 +822,8 @@ class CandidateFeatures(BaseModel):
         "probe-damage/1",
         "probe-damage/2",
         "probe-damage/3",
+        "probe-damage/4",
+        "probe-damage-sheet/1",
         "probe-damage-belief/1",
         "probe-outcome/1",
     ]
@@ -782,7 +852,7 @@ class Options1(BaseModel):
     )
     candidate_features: CandidateFeatures | MISSING = MISSING
     """
-    ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
+    ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-damage/4 has the rows of probe-damage/1 alone, corrected for what a Pokemon on the field is now (its form, its types, its ability in force); probe-damage-sheet/1 has those rows with the opponent's sets read from the opponent's sheet in an open-sheet game and needs the opponent_sheet option. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.
     """
     candidate_matchup: Literal[True] | MISSING = MISSING
     """
@@ -1076,7 +1146,7 @@ class Generation(BaseModel):
     """
     search_labels: SearchLabels | MISSING = MISSING
     """
-    Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
+    Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1, probe-damage/4 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
     """
     backends: Annotated[
         list[NativeBackend] | MISSING, Field(max_length=2, min_length=1)
@@ -1310,6 +1380,14 @@ class TrainingRunConfig(BaseModel):
     team_dataset: TeamDataset | MISSING = MISSING
     """
     Optional (a minor change within v1): the generated team dataset the generation loop draws its teams from. Absent means the interim pool of committed fixture teams. The directory is read by the dataset reader, which trusts nothing; the pool takes the dev and training splits, never validation. The dataset hash pins the manifest and every record: a directory that hashes differently is refused.
+    """
+    private_pool: PrivatePool | MISSING = MISSING
+    """
+    Optional (a minor change within v1; ADR-015 erratum E1): the owner's own teams, drawn beside the generated ones by a private run. The readers refuse it without team_dataset, with a population and with generation.search_labels, and ask for a lineage_id that starts with private-. Only teams that are not held out are drawn. A config that has it is never committed. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
+    """
+    public_teams: PublicTeams | MISSING = MISSING
+    """
+    Optional (a minor change within v1): whole teams other players published, drawn beside the generated ones of team_dataset. The snapshot is private, so every Episode, checkpoint and record of such a run is. Only the training side of the snapshot is drawn, never a held-out team. The readers refuse it without team_dataset, with a population and with generation.search_labels. Absent keeps every plan, byte and hash. An older reader refuses a config that has it.
     """
     warm_start: WarmStart | MISSING = MISSING
     """

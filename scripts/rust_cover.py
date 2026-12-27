@@ -184,7 +184,7 @@ def run_shard(shard: int, target: Path = Path("target")) -> int:
             file=sys.stderr,
         )
         return 1
-    subprocess.run([*base, "--no-report", *chosen], check=True)
+    subprocess.run([*base, "--no-report", "--no-fail-fast", *chosen], check=True)
     out = target / f"lcov-shard-{shard}.info"
     subprocess.run(["cargo", "llvm-cov", "report", "--lcov", "--output-path", str(out)], check=True)
     return 0

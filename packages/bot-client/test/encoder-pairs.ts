@@ -1,4 +1,5 @@
 // The A1 and A2 observations of the ADR-005 equality fixtures with real candidates, for the Python encoder test.
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { decodeRequest, type Engine, enumerateCandidates, type RulesSnapshot } from "@areneon/showdown-bridge";
 import { compareA1A2, fixtureFiles, type ObservationPair, readFixture } from "./a1-a2-equality.ts";
 
@@ -29,7 +30,7 @@ export async function encoderPairs(engine: Engine, snapshot: RulesSnapshot): Pro
     // The committed corpus holds each seat's first connection (a later one's decisions are equal in kind and add no new case).
     for (const pair of pairs) {
       const line = pair.a1.log.at(-1) as string;
-      const candidates = enumerateCandidates(decodeRequest(line.slice("|request|".length))).candidates;
+      const candidates = enumerateCandidates(withoutTurnChoice(decodeRequest(line.slice("|request|".length)))).candidates;
       let team = target.teams.findIndex((t) => JSON.stringify(t) === JSON.stringify(pair.team));
       if (team < 0) team = target.teams.push(pair.team) - 1;
       target.decisions.push({

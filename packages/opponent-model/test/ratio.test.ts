@@ -16,6 +16,20 @@ describe("exact ratios", () => {
     expect(greater(ratio(2n, 3n), ratio(3n, 5n))).toBe(true);
     expect(greater(ratio(3n, 5n), ratio(2n, 3n))).toBe(false);
   });
+  it("orders any two ratios as cross-multiplication does, with equal and with different denominators", () => {
+    const values = [-7n, -3n, -1n, 0n, 1n, 2n, 5n, 11n].flatMap((num) => [1n, 2n, 3n, 7n, 12n].map((den) => ratio(num, den)));
+    let equal = 0;
+    for (const a of values) {
+      for (const b of values) {
+        if (a.den === b.den) equal++;
+        expect(greater(a, b)).toBe(a.num * b.den > b.num * a.den);
+      }
+    }
+    expect(equal).toBeGreaterThan(values.length); // pairs beyond each value with itself
+    expect(greater(ratio(5n, 7n), ratio(2n, 7n))).toBe(true);
+    expect(greater(ratio(2n, 7n), ratio(5n, 7n))).toBe(false);
+    expect(greater(ratio(5n, 7n), ratio(5n, 7n))).toBe(false);
+  });
   it("gcd and lcm treat zero and negatives", () => {
     expect(gcd(-12n, 18n)).toBe(6n);
     expect(gcd(0n, 0n)).toBe(0n);

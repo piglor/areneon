@@ -2,12 +2,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { InMemoryObjectStore } from "@areneon/object-store";
-import { jcs, readRunArchiveIndex, type RunArchiveIndex } from "@areneon/showdown-bridge";
+import { jcs, readRunArchiveIndex, type RunArchiveIndex, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { indexKey, openRun, partKey, RunArchiveError, sha256Of, stopKey, watchKey } from "../src/run-archive.ts";
-import { type PullInput, pullRun, receiptFile } from "../src/run-archive-pull.ts";
+import { isBulkFile, oldestWhole, type PullInput, pullRun, receiptFile } from "../src/run-archive-pull.ts";
 import { pushCommitted, readPushState } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
+import { countRefused, isWithoutGames, leftOutFile, noteWithoutGames } from "../src/run-archive-without-games.ts";
 import { commit, CONFIG_HASH, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 const small = { segmentBytes: 1000 };
@@ -106,6 +107,23 @@ describe("pulling a run", () => {
     expect(added).toEqual([indexKey(RUN_KEY, 2), watchKey(RUN_KEY, 1)]);
   });
 
+  it("carries the accepted stops to the new machine, and a third one gets the same from there", async () => {
+    const { dir, store } = await pushed(2);
+    const record = JSON.parse(stopRecord()) as object;
+    put(`${dir}.watch`, "accepted-stop-1.json", JSON.stringify({ ...record, collapse_check: { spread: 0.25 } }));
+    put(`${dir}.watch`, "accepted-stop-2.json", stopRecord());
+    await push(store, dir);
+    const accepted = (at: string): string[] => [1, 2].map((n) => readFileSync(join(`${at}.watch`, `accepted-stop-${n}.json`), "utf8"));
+    await pull(store, { toGoOn: true });
+    expect(accepted(out)[0]).toBe(accepted(dir)[0]);
+    expect(JSON.parse(accepted(out)[1] as string)).toEqual(record);
+    put(`${out}.watch`, "watch.json", watchState({ judged_generation: 2, used_seconds: 90 }));
+    await push(store, out);
+    const third = join(root, "third", "run");
+    await pull(store, { out: third });
+    expect(accepted(third)).toEqual(accepted(out));
+  });
+
   it("carries a stop to the new machine, and refuses records of the watchdog that are missing or do not hold together", async () => {
     const { dir, store } = await pushed(2);
     put(`${dir}.watch`, "stop.json", stopRecord());
@@ -151,6 +169,90 @@ describe("pulling a run", () => {
     expect(readFileSync(join(`${out}.watch`, "watch.json"), "utf8")).toBe('{"read_only":true}');
     expect(existsSync(join(`${out}.push`, "state.json"))).toBe(false);
     await expect(push(newStore(), out)).rejects.toThrow(RunArchiveError); // and it is no source of an archive either
+  });
+
+  it("leaves only the bulk files of older generations out of a pull to go on, and is a run to go on with", async () => {
+    const { dir, store } = await pushed(3);
+    const receipt = await pull(store, { toGoOn: true, provenance: () => { throw new Error("it needs every generation whole"); } });
+    const files = (at: string): string[] => readdirSync(at, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name !== ".lock").map((entry) => join(entry.parentPath, entry.name).slice(at.length + 1)).sort();
+    const missing = files(dir).filter((path) => isBulkFile(path) && !path.startsWith("generations/g000002/"));
+    expect(missing.length).toBeGreaterThan(2);
+    expect(files(out)).toEqual(files(dir).filter((path) => !missing.includes(path)));
+    for (const path of files(out)) expect(readFileSync(join(out, path)).equals(readFileSync(join(dir, path))), path).toBe(true);
+    expect(receipt).toMatchObject({ slim: false, read_only: false, to_go_on: true, left_out: { files: missing.length } });
+    commit(out, 3); // it plays on, and the push goes on from what the pull confirmed
+    await push(store, out);
+    expect(store.keys()).toContain(indexKey(RUN_KEY, 3));
+  });
+
+  it("rebuilds a run that was stored without its games, with the list of what it lacks, and goes on so", async () => {
+    const refusals = { "game-3-aa.json": '{"cause":"candidate_list","game":3}', "game-3-bb.json": '{"cause":"candidate_list","game":3}', "game-5-cc.json": '{"cause":"refused_choice","game":5}', "game-6-dd.json": '{"cause":"other","game":6}' };
+    const { dir, store } = await pushed(2, (at) => {
+      noteWithoutGames(at);
+      const own = "generations/g000001";
+      const manifest = JSON.parse(readFileSync(join(at, own, "manifest.json"), "utf8")) as { files: Record<string, string> };
+      for (const [name, text] of Object.entries(refusals)) manifest.files[`refused-games/${name}`] = put(at, `${own}/refused-games/${name}`, text);
+      put(at, `${own}/manifest.json`, JSON.stringify(manifest));
+    });
+    expect(countRefused(join(dir, "generations/g000001"))).toEqual({ refused_choice: 1, wrong_list: 1 });
+    const provenance = (run: string): void => expect(existsSync(leftOutFile(run))).toBe(true);
+    const receipt = await pull(store, { provenance });
+    const isGame = (path: string): boolean => /\/(episodes|refused-games)\/|\/stream\.jsonl$/.test(path);
+    expect(tree(out)).toEqual(Object.fromEntries(Object.entries(tree(dir)).filter(([path]) => !isGame(path))));
+    expect(receipt.left_out?.files).toBe(8);
+    const { format, generations } = JSON.parse(readFileSync(leftOutFile(out), "utf8")) as { format: string; generations: Record<string, { files: Record<string, string>; refused_games: object }> };
+    expect(format).toBe("run-left-out/1");
+    expect(generations["0"]?.refused_games).toEqual({ refused_choice: 0, wrong_list: 0 });
+    expect(generations["1"]?.refused_games).toEqual({ refused_choice: 1, wrong_list: 1 });
+    const { files } = JSON.parse(readFileSync(join(out, "generations/g000001/manifest.json"), "utf8")) as { files: Record<string, string> };
+    expect(generations["1"]?.files).toEqual(Object.fromEntries(Object.entries(files).filter(([path]) => isGame(`/${path}`))));
+    expect(isWithoutGames(out)).toBe(true);
+    commit(out, 2);
+    await push(store, out);
+    const third = readRunArchiveIndex(JSON.parse(Buffer.from((await store.get(indexKey(RUN_KEY, 2))) as Uint8Array).toString()));
+    expect(third.left_out?.files.map(({ path }) => path)).toEqual(["generations/g000002/episodes/a.json", "generations/g000002/stream.jsonl"]);
+    removeDir(join(root, "home"));
+    expect((await pull(store, { toGoOn: true })).left_out?.files).toBeGreaterThan(8);
+  });
+
+  it.each([
+    ["only that generation is stored", 1, {}],
+    ["only that generation is pulled", 2, { toGeneration: 0, readOnly: true }],
+  ])("keeps the rule when a run's first generation, which has no games, is all there is: %s", async (_, generations, asked) => {
+    const { store } = await pushed(generations, (at) => {
+      noteWithoutGames(at);
+      removeDir(join(at, "generations/g000000"));
+      commit(at, 0, { games: false });
+    });
+    expect((await pull(store, asked)).left_out).toEqual({ files: 0, bytes: 0 });
+    expect(isWithoutGames(out)).toBe(true);
+    expect(JSON.parse(readFileSync(leftOutFile(out), "utf8"))).toMatchObject({ generations: { 0: { files: {} } } });
+    if (generations > 1) return;
+    commit(out, 1);
+    await push(store, out);
+    const index = readRunArchiveIndex(JSON.parse(Buffer.from((await store.get(indexKey(RUN_KEY, 1))) as Uint8Array).toString()));
+    expect(index.files.filter(({ path }) => /episodes|stream/.test(path))).toEqual([]);
+    expect(index.left_out?.files).toHaveLength(2);
+  });
+
+  it("does not store a file without the games when it is not known what it holds", async () => {
+    const strange = (at: string): void => {
+      noteWithoutGames(at);
+      const manifest = JSON.parse(readFileSync(join(at, "generations/g000000/manifest.json"), "utf8")) as { files: Record<string, string> };
+      manifest.files["replays.json"] = put(at, "generations/g000000/replays.json", "{}");
+      put(at, "generations/g000000/manifest.json", JSON.stringify(manifest));
+    };
+    await expect(pushed(1, strange)).rejects.toMatchObject({ code: "games_file_unknown" });
+  });
+
+  it.each([
+    ["without search distillation", undefined, 9],
+    ["with the labels of one generation", 1, 9],
+    ["with the labels of four generations", 4, 7], // generation 10 trains on the labels of 7 to 10
+    ["with more labels than there are generations", 20, -9],
+  ])("keeps every generation whole that the next one reads, %s", (_, aggregate_generations, oldest) => {
+    const ppo = aggregate_generations === undefined ? {} : { search_distill: { aggregate_generations } };
+    expect(oldestWhole(10, { ppo } as unknown as TrainingRunConfig)).toBe(oldest);
   });
 
   it("still finds a changed byte in what a slim pull keeps", async () => {
@@ -294,7 +396,7 @@ describe("pulling a run", () => {
     const { store } = await pushed(1);
     const text = Buffer.from((await store.get(indexKey(RUN_KEY, 0))) as Uint8Array).toString();
     const unsafe = await without(store, indexKey(RUN_KEY, 0));
-    unsafe.seed(indexKey(RUN_KEY, 0), Buffer.from(text.replace("generations/g000000/empty.txt", "generations/g000000/../../../empty.txt")));
+    unsafe.seed(indexKey(RUN_KEY, 0), Buffer.from(text.replace("generations/g000000/learner-path.json", "generations/g000000/../../../learner-path.json")));
     expect(await refusal(unsafe)).toBe("index_invalid");
   });
 

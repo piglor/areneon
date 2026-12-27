@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
-#: The candidate feature sets the native path serves (ADR-033 and the probes of N3 and N4).
-NATIVE_FEATURE_SETS = ("probe-damage/1", "probe-damage/2", "probe-outcome/1")
+#: The candidate feature sets the Rust worker builds (``FeatureServing::new``), in its order.
+NATIVE_FEATURE_SETS = ("probe-damage/1", "probe-damage/4", "probe-damage-sheet/1")
 _TAIL = " is refused for native-wave runs (ADR-032 section 7)"
 
 

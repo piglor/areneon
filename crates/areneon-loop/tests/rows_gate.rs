@@ -314,6 +314,72 @@ fn the_rows_equal_the_python_encoder_on_every_decision() {
     }
 }
 
+/// The decision queries under `probe-damage/1`, each with the rows the reference gives it: the numbers of the candidate slots go
+/// through the arena and into the digest as the Python encoder has them.
+#[test]
+fn the_rows_with_damage_features_equal_the_python_encoder() {
+    let Some(reference) = reference() else {
+        return;
+    };
+    let jobs = reference["features"].as_object().unwrap();
+    let hash = jobs
+        .values()
+        .flat_map(|list| list.as_array().unwrap())
+        .find_map(|pair| pair[0]["feature_set_hash"].as_str())
+        .unwrap();
+    let options = json!({"candidate_features": {
+        "feature_set": "probe-damage/1", "feature_set_hash": hash,
+    }});
+    let encoder = encoder(config_with(harness(), &options).unwrap());
+    let mut arena = RowArena::new(&encoder, 2, 2 * MAX_CANDIDATES);
+    let names: Vec<&str> = arena.tensors().iter().map(|t| t.name).collect();
+    assert_eq!(names.last(), Some(&"cand_num"));
+    let pairs_path = format!("{}/a2-pairs.json", FORMAT_DIR.as_str());
+    let pairs = read(&pairs_path);
+    let channels = read(&format!(
+        "{}/choice-channels/channels.json",
+        FORMAT_DIR.as_str()
+    ));
+    let (mut equal, mut numbers, mut refused) = (0, 0, 0);
+    for (key, list) in jobs {
+        let (path, side) = key.rsplit_once('|').unwrap();
+        let queries = if path == pairs_path {
+            pair_queries(&pairs, side).unwrap()
+        } else {
+            let name = path.rsplit_once('/').unwrap().1;
+            vec![choice_query(&read(path), &channels[name]["lines"]).unwrap()]
+        };
+        let list = list.as_array().unwrap();
+        assert_eq!(queries.len(), list.len(), "{key}");
+        for (query, pair) in queries.iter().zip(list) {
+            let features = (!pair[0].is_null()).then_some(&pair[0]);
+            let chosen = candidates(&query.candidates);
+            // the second row of an arena that holds another row's values: a row is written whole
+            let at = MAX_CANDIDATES;
+            let found = SeatRows::open(&encoder, &query.player, &query.team)
+                .and_then(|mut seat| seat.sync(&query.log).map(|()| seat))
+                .and_then(|seat| {
+                    let out = arena.slices(1, at, chosen.len())?;
+                    seat.encode_with(&encoder, &query.kind, &chosen, features, out, 1, at)
+                });
+            match (found, pair[1].as_str()) {
+                (Ok(done), Some(want)) => {
+                    assert_eq!(done.digest, want, "{key}");
+                    assert_eq!(arena.digest(&done.row).unwrap(), want, "{key}");
+                    equal += 1;
+                    numbers += usize::from(
+                        features.is_some_and(|f| !f["rows"].as_array().unwrap().is_empty()),
+                    );
+                }
+                (Err(_), None) => refused += 1,
+                (found, want) => panic!("{key}: {found:?}, the reference has {want:?}"),
+            }
+        }
+    }
+    println!("rows with damage features: {equal} equal ({numbers} with rows), {refused} refused");
+    assert!(numbers > 50, "{numbers} queries with rows");
+}
+
 #[test]
 fn the_option_less_rows_equal_the_committed_whole_query_digests() {
     let committed = digests_of(

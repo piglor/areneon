@@ -23,36 +23,44 @@ from __future__ import annotations
 import shutil
 import sys
 import time
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import torch
+from areneon_contracts.backend_event import uncleared_taints
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_contracts.native_check_result import NativeCheckResultError
 
-from areneon_ml import stopwatch
-from areneon_ml.checkpoint.binding import BINDING_NAME, binding_bytes
+from areneon_ml import phase_log, stopwatch
+from areneon_ml.checkpoint.binding import ADOPTION_NAME, BINDING_NAME, binding_bytes
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig, oldest_labels
 from areneon_ml.learner.data import LearnerDataError, trajectories
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB, EarlyLoad, SpoolDirectory
 from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
-from areneon_ml.loop import layout, teacher_prefetch
+from areneon_ml.loop import layout, refused_games, teacher_prefetch, training_teams
 from areneon_ml.loop.audit_schedule import Programs, audit_setting
 from areneon_ml.loop.backend_events import (
     append_committed,
     assert_run_lock_held,
+    cut_torn_line,
+    known_events,
+    on_showdown,
     read_run_log,
     reconcile_run,
     stage_events,
 )
+from areneon_ml.loop.environment_change import find_change
+from areneon_ml.loop.kept_records import keep_records
 from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
 from areneon_ml.loop.league import (
     LeagueRecordError,
@@ -68,20 +76,30 @@ from areneon_ml.loop.metrics import (
     profile_record,
     write_metrics,
 )
+from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_host import bind_host
 from areneon_ml.loop.native_profile import ProfileError, bind_profile
 from areneon_ml.loop.native_run import (
+    DEFAULT_WRITERS,
     HISTORY,
     LEDGER_DELTA,
     NativeRequest,
     NativeRun,
     NativeStandingError,
+    StandingEncoder,
     native_diagnostics,
     recover_aborted,
     standing_state,
     summary_dir,
 )
 from areneon_ml.loop.native_service import ServiceCommandError
+from areneon_ml.loop.own_model_check import (
+    OwnModelCheckError,
+    hold_to_check,
+    recorded_pass,
+    settle,
+    unrevoked_difference,
+)
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
 from areneon_ml.loop.population_provenance import (
     PopulationProvenanceError,
@@ -109,10 +127,33 @@ from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 
 StageHook = Callable[[int, str], None]
 Clock = Callable[[], float]
+#: The file of a generation that was trained with ``--learner-shared-parts``; others have none.
+LEARNER_PATH = "learner-path.json"
+#: What an audit of the native games compared, in words, by the name in the summary.
+COMPARISONS = {
+    "tensor_digest": "tensor digest",
+    "sheet_block_hash": "opponent sheet hash",
+    "offered_list": "native engine's list of choices",
+}
+#: What the run says when the check with its own model moves its play to Showdown.
+_CHECK_WORDS = {
+    "check_overdue": "WARNING: the check with this run's own model is overdue. The next "
+    "generations are played on Showdown until it has passed and the owner switches back.",
+    "check_difference": "WARNING: the check with this run's own model found a difference. This run "
+    "is played on Showdown from here on.",
+}
 
 
 class LoopError(ValueError):
     """The loop cannot continue: a file or hash disagrees, or the simulator side failed."""
+
+
+class ConfigRefusedError(LoopError):
+    """The run cannot be run as asked: another try with the same config changes nothing."""
+
+
+class LearnerMemoryError(LoopError):
+    """The learner did not fit on the GPU; the generation is not committed."""
 
 
 @dataclass(frozen=True)
@@ -220,15 +261,40 @@ class Timing:
         #: (``native_diagnostics``).
         self.tensor_audit: dict[str, Any] | None = None
         self.sheet_blocks: dict[str, Any] | None = None
+        #: What the learner's device held at the end of the training phase, every process counted.
+        self.device_memory_at_end: dict[str, int] | None = None
+        #: What the learner's minibatches held (``Learner.last_passes``).
+        self.passes: dict[str, Any] | None = None
+        #: What became of the Episodes encoded during play (``--early-load-workers``).
+        self.early_load: dict[str, Any] | None = None
 
     @contextmanager
     def phase(self, name: str) -> Iterator[None]:
         started = self._clock()
         try:
-            yield
+            with phase_log.phase("loop", name):
+                yield
         finally:
             elapsed = int((self._clock() - started) * 1000)
             self.phase_ms[name] = self.phase_ms.get(name, 0) + max(elapsed, 0)
+
+
+#: What the load phase's time is split into, in the order a decision passes them.
+LOAD_PARTS = ("validate", "reduce", "encode")
+
+
+def log_load_split(split: Mapping[str, Mapping[str, int]]) -> None:
+    """One phase line per part of the load phase, process ``load`` (nothing when the log is off):
+    the time of every load worker added up, so it can pass the phase's own wall time. A native
+    run has no ``profile`` record, so this is where its split is written."""
+    for part in LOAD_PARTS:
+        spent = split.get(part, {})
+        phase_log.record(
+            "load",
+            part,
+            stopwatch.ms(spent.get("cpu_ns", 0)),
+            stopwatch.ms(spent.get("wall_ns", 0)),
+        )
 
 
 def _learner_files(generation: int) -> tuple[str, str]:
@@ -249,7 +315,7 @@ class Loop:
         if config.population:
             # ADR-021: a population is run by ``PopulationLoop`` (loop/population.py); running it
             # as a single lineage would be a different run.
-            raise LoopError(
+            raise ConfigRefusedError(
                 "population: this driver runs a single lineage; "
                 "a population config is run by PopulationLoop"
             )
@@ -276,6 +342,13 @@ class Loop:
         #: as CUDA graphs, as the run config's ``learner.cuda_graphs`` does; bit-identical to the
         #: eager path, so it leaves every hash as it is.
         self.learner_cuda_graphs = False
+        #: ``--learner-shared-parts`` (operational): see ``Learner.shared_parts``. It changes the
+        #: rounding, so a run that goes on keeps its choice unless ``switch_learner_path`` is set.
+        self.learner_shared_parts = False
+        self.switch_learner_path = False
+        #: ``--keep-records`` (operational): keep a copy of the run's changing records beside the
+        #: run before each generation, for the results push (``loop.kept_records``).
+        self.keep_records = False
         self._on_stage = on_stage or (lambda _generation, _stage: None)
         #: Wall-clock source for the run-metrics record; a test replaces it.
         self.clock: Clock = time.monotonic
@@ -287,12 +360,26 @@ class Loop:
         self._learner: Learner | None = None
         self._frozen: Frozen | None = None
         self._teacher: TeacherSet | None = None
+        #: ``--early-load-workers`` and ``--early-load-mb`` (operational: every file is the same
+        #: bytes): workers that encode finished Episodes while the generation plays, and the
+        #: memory their results may take in all. 0 reads everything in the load phase.
+        self.early_load_workers = 0
+        self.early_load_mb = DEFAULT_LIMIT_MB
+        #: ``--load-beside-checks`` (operational): with early load workers, read the stream while
+        #: the checks after the games still run. Used only once they have passed.
+        self.load_beside_checks = False
         #: Fetch the teacher draw (``ppo.imitation``) while the generation plays instead of in the
         #: train phase (operational: every file is the same bytes; off keeps the fetch in train).
         self.prefetch_teacher = True
         #: The run's native battle backend (ADR-032, N7 S7f): its generations are played by the
         #: attempt machine and its events staged, committed and appended by this driver.
         self.native: NativeRun | None = None
+        #: ``--early-start-check`` (operational): the inference service loads and checks the next
+        #: pair while this generation is sealed; the games still wait for both.
+        self.early_start_check = False
+        #: The generation this call of ``run`` ends with.
+        self._last = 0
+        self._standing_encoder = StandingEncoder()
         #: The audit setting of the generation in play (``loop.audit_schedule``), and whether this
         #: process has played a native generation yet.
         self._audit: str | None = None
@@ -308,7 +395,7 @@ class Loop:
         if path.exists():
             stored = layout.read_json(path)
             if sha256_hex(jcs(stored)) != self.config.hash:
-                raise LoopError("this run directory belongs to another TrainingRunConfig")
+                raise ConfigRefusedError("this run directory belongs to another TrainingRunConfig")
         else:
             layout.write_atomic(path, jcs(self.config.raw) + b"\n")
 
@@ -337,6 +424,7 @@ class Loop:
             self.learner_micro_batch,
             resident,
             cuda_graphs=self._cuda_graphs,
+            shared_parts=self.learner_shared_parts,
         )
 
     @property
@@ -348,10 +436,15 @@ class Loop:
     def run(self, generations: int) -> RunResult:
         """Continue the run until ``generations`` are committed; returns what this call did."""
         if generations < 0:
-            raise LoopError("the number of generations cannot be negative")
+            raise ConfigRefusedError("the number of generations cannot be negative")
         if self._cuda_graphs and self.learner_micro_batch is None:
-            raise LoopError(
+            raise ConfigRefusedError(
                 "cuda_graphs needs --learner-micro-batch: the graphs capture micro-batch steps"
+            )
+        if self._cuda_graphs and self.learner_shared_parts:
+            raise ConfigRefusedError(
+                "cuda_graphs and --learner-shared-parts exclude each other: a graph is captured "
+                "for one shape, and those of shared parts follow the decisions"
             )
         with layout.run_lock(self.run_dir):
             try:
@@ -364,13 +457,18 @@ class Loop:
                     close()
 
     def _run_locked(self, generations: int) -> RunResult:
+        self._last = generations
         layout.ensure_run_dirs(self.run_dir)
         self._bind_config()
         discarded = layout.discard_partials(self.run_dir)
         layout.discard_stale_checkpoint_files(self.run_dir)
         newest = layout.latest_complete(self.run_dir)
         result = RunResult(None if newest is None else newest.generation, discarded)
+        if newest is not None and newest.generation > 0:
+            self._keep_learner_path(newest)
         if self.native is not None:
+            cut_torn_line(self.run_dir)
+            settle(self.run_dir)
             try:
                 last = newest.generation if newest else 0
                 bind_host(self.run_dir, self.native, last)
@@ -396,14 +494,33 @@ class Loop:
                     if layout.generation_dir(self.run_dir, g).is_dir()
                 ],
             )
+            self._revoke_difference(self.native, newest.generation if newest else 0)
         if newest is None:
-            self._frozen = self._initial()
+            with phase_log.whole("loop", "generation"):
+                self._frozen = self._initial()
         else:
             self._frozen = self._resume(newest)
         while self._frozen.generation < generations:
-            self._frozen = self._generation(self._frozen, result)
+            with phase_log.whole("loop", "generation"):
+                self._frozen = self._generation(self._frozen, result)
             result.generations.append(self._frozen)
         return result
+
+    def _keep_learner_path(self, newest: layout.Committed) -> None:
+        """Refuse to go on with another learner path than the newest generation was trained with,
+        unless the operator asked for the switch. The generation itself says which one it was, so
+        a run that was stopped right after its commit, before its metrics, knows it too."""
+        generation, before = newest.generation, (newest.path / LEARNER_PATH).exists()
+        if before == self.learner_shared_parts:
+            return
+        words = {True: "with --learner-shared-parts", False: "without --learner-shared-parts"}
+        told = (
+            f"generation {generation} was trained {words[before]}, and this start is "
+            f"{words[self.learner_shared_parts]}, which rounds the weights differently"
+        )
+        if not self.switch_learner_path:
+            raise ConfigRefusedError(f"{told}; --switch-learner-path allows the change")
+        print(f"{told}: changed from generation {generation + 1} on", file=sys.stderr)
 
     @property
     def frozen(self) -> Frozen:
@@ -536,6 +653,8 @@ class Loop:
     def _generation(self, previous: Frozen, result: RunResult) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
+        if self.keep_records:
+            keep_records(self.run_dir, previous.generation)
         teacher = self._teacher_set() if self.prefetch_teacher else None
         pending = None
         if teacher is not None:
@@ -556,23 +675,64 @@ class Loop:
                     )
                 ],
             )
+        early = None
         try:
-            return self._play_and_train(previous, result, pending)
+            with phase_log.phase("loop", "start_loaders"):
+                early = self._early_load(previous.generation + 1)
+            return self._play_and_train(previous, result, pending, early)
         finally:
-            teacher_prefetch.finish(teacher, pending)
+            with phase_log.phase("loop", "end_loaders"):
+                if early is not None:
+                    early.close()
+                teacher_prefetch.finish(teacher, pending)
+
+    def _label_options(self) -> dict[str, Any]:
+        """The class of set the run trains on, and what its config asks the loader to read."""
+        ppo = self.config.ppo
+        return {
+            "private_pool": self.config.data_class == "private",
+            "shaping": ppo.shaping is not None,
+            "aux_moves": ppo.aux_moves is not None,
+            "aux_opponent": ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
+        }
+
+    def _early_load(self, generation: int) -> EarlyLoad | None:
+        """The workers that encode this generation's Episodes while it plays, when asked for."""
+        if not self.early_load_workers:
+            return None
+        found = EarlyLoad.start(
+            SpoolDirectory(layout.partial_dir(self.run_dir, generation)),
+            self._encoders,
+            workers=self.early_load_workers,
+            limit_mb=self.early_load_mb,
+            **self._label_options(),
+        )
+        if found is None:
+            raise LoopError("early loading needs a platform with fork")
+        if self.load_beside_checks:
+            marker = self._played_marker(generation)
+            found.follow(marker, marker.with_name(f".stream-g{generation:06d}.jsonl"))
+        return found
+
+    def _played_marker(self, generation: int) -> Path:
+        """Where the play side leaves word that a stream is written: scratch of the run."""
+        return summary_dir(self.run_dir.resolve()) / f".played-g{generation:06d}.json"
 
     def _play_and_train(  # noqa: PLR0915
-        self, previous: Frozen, result: RunResult, pending: PendingFetch | None
+        self,
+        previous: Frozen,
+        result: RunResult,
+        pending: PendingFetch | None,
+        early: EarlyLoad | None = None,
     ) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
         generation = previous.generation + 1
-        work = layout.partial_dir(self.run_dir, generation)
-        work.mkdir(parents=True)
+        work = layout.begin_generation(self.run_dir, generation)
         pair = previous.policy_id
         timing = Timing(self.clock)
         with timing.phase("play"):
-            native_summary = self._play_generation(previous, pair, work)
+            native_summary = self._play_with_teams(previous, pair, work)
         timing.play_rss = dict(getattr(self.player, "resource_usage", None) or {})
         timing.divergence = dict(getattr(self.player, "last_divergence", None) or {}) or None
         timing.inference_device = (
@@ -580,7 +740,8 @@ class Loop:
         )
         timing.tensor_audit, timing.sheet_blocks = native_diagnostics(native_summary)
         self._on_stage(generation, "played")
-        if self.profile:
+        timed = self.profile or phase_log.enabled()
+        if timed:
             stopwatch.enable()
         try:
             with timing.phase("load"):
@@ -604,34 +765,46 @@ class Loop:
                     routed_behaviour_policy_id=(
                         None if self.native is None else routed_policy_id_of(pair)
                     ),
-                    shaping=self.config.ppo.shaping is not None,
-                    aux_moves=self.config.ppo.aux_moves is not None,
-                    aux_opponent=self.config.ppo.aux_opponent.heads
-                    if self.config.ppo.aux_opponent is not None
-                    else (),
+                    early=early,
+                    **self._label_options(),
                 )
+                if early is not None and early.report is not None:
+                    timing.early_load = early.report.record()
+                    print(f"generation {generation}: {early.report.words()}", file=sys.stderr)
                 labels, label_sets = self._load_labels(generation, work, summary, pair)
                 teacher, label_sets = self._load_teacher(label_sets)
                 if pending is not None:
                     pending.join()
+            split = stopwatch.take()
+            log_load_split(split)
             if self.profile:
                 timing.profile = profile_record(
-                    dict(getattr(self.player, "last_profile", None) or {}), stopwatch.take()
+                    dict(getattr(self.player, "last_profile", None) or {}), split
                 )
         finally:
-            if self.profile:
+            if timed:
                 stopwatch.disable()
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)
         with timing.phase("train"):
-            report = learner.train(found, labels, teacher)
+            try:
+                report = learner.train(found, labels, teacher)
+            except torch.cuda.OutOfMemoryError as error:
+                raise LearnerMemoryError(self._memory_words()) from error
         if self.device.type == "cuda":
             timing.peak_memory = int(torch.cuda.max_memory_allocated(self.device))
             timing.peak_reserved = int(torch.cuda.max_memory_reserved(self.device))
+            # Read while the learner still holds its cache: a resident inference service shares
+            # the device, and the two must fit together.
+            # A diagnostic: a driver that cannot answer leaves the field out and ends nothing.
+            with suppress(RuntimeError):
+                free, total = torch.cuda.mem_get_info(self.device)
+                timing.device_memory_at_end = {"in_use": int(total - free), "total": int(total)}
             # The tensors of a generation are on the CPU and only a minibatch is on the device:
             # give the allocator's cache back, so the next phase and any other process on the
             # device start from what is in use (#1069). It changes no value.
             torch.cuda.empty_cache()
+        timing.passes = learner.last_passes()
         roles = report.roles.values()
         timing.counts = Counts(
             league.games, sum(r.steps for r in roles), sum(r.optimiser_steps for r in roles)
@@ -639,6 +812,8 @@ class Loop:
         result.reports[generation] = report.as_dict()
         with timing.phase("write"):
             layout.write_json(work / "train-report.json", report.as_dict())
+            if self.learner_shared_parts:
+                layout.write_json(work / LEARNER_PATH, {"learner_shared_parts": True})
         self._on_stage(generation, "trained")
         teams = sorted(set(previous.team_hashes) | set(summary["team_hashes"]))
         sealing = Sealing(
@@ -648,29 +823,76 @@ class Loop:
             summary["manifest"],
             label_set_hashes=label_sets,
             game_manifests=game_manifests,
-            simulators=native_simulators(self.config, league.native),
+            simulators=self._simulators(league),
         )
         return self._finish_native(
             generation, native_summary, self._seal(generation, work, sealing, timing)
         )
 
+    def _simulators(self, league: LeagueRunRecord) -> tuple[dict[str, Any], ...] | None:
+        """The generation's native simulator, with the run's passed check of it once recorded."""
+        # Only the wave path audits the tensors of its native games.
+        audited = self.native is None or self.native.wave
+        found = native_simulators(self.config, league.native, audited=audited)
+        passed = None if found is None else recorded_pass(self.run_dir)
+        if found is None or passed is None:
+            return found
+        return tuple({**simulator, "own_model_check": passed} for simulator in found)
+
+    def _memory_words(self) -> str:
+        """What the operator can do about a learner that did not fit on the GPU."""
+        mib = 1 << 20
+        free, total = torch.cuda.mem_get_info(self.device)
+        most = torch.cuda.max_memory_allocated(self.device) // mib
+        reserved = torch.cuda.max_memory_reserved(self.device) // mib
+        words = (
+            f"the learner ran out of GPU memory: {torch.cuda.memory_allocated(self.device) // mib} "
+            f"MiB were its own, {free // mib} of {total // mib} MiB are free; at most it had "
+            f"{most} MiB in use and {reserved} MiB reserved. Nothing of the "
+            "generation is committed; a resume plays it again."
+        )
+        if self.native is not None and self.native.workers is not None:
+            words += (
+                " The run's inference service stays on the same GPU while the learner trains: "
+                "give it fewer game slots (--slots), or a new run's learner a smaller minibatch."
+            )
+        return words
+
     # -- native generations (N7 S7f) -----------------------------------------
+
+    def _play_with_teams(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
+        """Play the generation, and record the training teams file it was played with, if any."""
+        teams = self._training_teams(previous.generation)
+        summary = self._play_generation(previous, pair, work)
+        if self._training_teams(previous.generation) != teams:
+            raise LoopError("the training teams file changed while a generation was played")
+        training_teams.record(work, teams)
+        return summary
+
+    def _training_teams(self, last: int) -> str | None:
+        try:
+            directory = layout.generation_dir(self.run_dir, last)
+            return training_teams.same_file(self.config, self.run_dir, directory)
+        except training_teams.TrainingTeamsError as exc:
+            raise LoopError(str(exc)) from exc
 
     def _play_generation(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
         """Play the generation into ``work``; a native run's summary, staged, else None."""
         generation = previous.generation + 1
-        request = self._native_request(generation, pair, previous.generation)
+        with phase_log.phase("loop", "play_standing"):
+            request = self._native_request(generation, pair, previous.generation)
         try:
-            self.player.play(
-                PlayRequest(
-                    generation,
-                    pair,
-                    previous.checkpoints["preview"],
-                    previous.checkpoints["battle"],
-                    work,
-                    request,
+            with phase_log.phase("loop", "play_session"):
+                self.player.play(
+                    PlayRequest(
+                        generation,
+                        pair,
+                        previous.checkpoints["preview"],
+                        previous.checkpoints["battle"],
+                        work,
+                        request,
+                    )
                 )
-            )
         except Exception as play_error:
             # A generation that did not commit still leaves its events: a canary halt must survive.
             if request is not None:
@@ -681,7 +903,30 @@ class Loop:
                     # The play's own failure is what the operator must see.
                     raise play_error from recovery
             raise
-        return self._stage_native(work, request)
+        with phase_log.phase("loop", "play_stage"):
+            return self._stage_native(generation, work, request)
+
+    def _revoke_difference(self, native: NativeRun, last_committed: int) -> None:
+        """After a difference in the check with the run's own model: revoke what was active in it
+        and taint the generations that played it, once. The answer is kept like an aborted
+        generation's summary, so a crash at any point is repaired by the next start."""
+        try:
+            result = unrevoked_difference(self.run_dir)
+            if result is None:
+                return
+            standing = standing_state(native, self.run_dir, last_committed)
+        except (OwnModelCheckError, NativeCheckResultError, NativeStandingError) as error:
+            raise LoopError(str(error)) from error
+        revocation = getattr(self.player, "revocation", None)
+        if revocation is None:
+            raise LoopError("the play side cannot revoke what the check found")
+        directory = summary_dir(self.run_dir)
+        name = f"g{last_committed + 1:06d}.json"
+        state_path = directory / f".state-{name}"
+        layout.write_atomic(state_path, self._standing_encoder.encode(standing))
+        found = revocation(state_path, result, int(time.time()))
+        layout.write_atomic(directory / f".summary-{name}", jcs(found) + b"\n")
+        recover_aborted(self.run_dir)
 
     def _native_request(
         self, generation: int, pair: str, last_committed: int
@@ -689,6 +934,12 @@ class Loop:
         """The standing file for the play script, or None for a run with no native backend."""
         if self.native is None:
             return None
+        try:
+            cause = hold_to_check(self.run_dir, self.config, last_committed)
+        except (OwnModelCheckError, NativeCheckRuleError) as error:
+            raise LoopError(str(error)) from error
+        if cause is not None:
+            sys.stderr.write(f"areneon loop: {_CHECK_WORDS[cause]}\n")
         directory = summary_dir(self.run_dir)
         directory.mkdir(exist_ok=True)
         state_path = directory / f".state-g{generation:06d}.json"
@@ -700,6 +951,12 @@ class Loop:
             standing["threads"] = self.native.threads
         if self.native.profile is not None and self.native.profile.writers is not None:
             standing["writers"] = self.native.profile.writers
+        if self.native.parallel_checks:
+            standing["parallel_checks"] = True
+        if self.load_beside_checks:
+            standing["played"] = str(self._played_marker(generation))
+        if self.native.check_processes > 1:
+            standing["check_processes"] = self.native.check_processes
         if self.native.programs is not None:
             before = self._programs
             try:
@@ -714,7 +971,7 @@ class Loop:
             self._audit = standing["audit"] = audit_setting(
                 self.run_dir, last_committed, self._programs, first=not self._played_native
             )
-        layout.write_atomic(state_path, jcs(standing) + b"\n")
+        layout.write_atomic(state_path, self._standing_encoder.encode(standing))
         return NativeRequest(
             state_path,
             directory / f".summary-g{generation:06d}.json",
@@ -724,6 +981,10 @@ class Loop:
             self.native.workers,
             self.native.threads,
             None if self.native.profile is None else self.native.profile.service_slots,
+            standing.get("writers", DEFAULT_WRITERS),
+            "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
+            self.native.units,
+            self.native.check_processes,
         )
 
     def _say_checkout_changed(self, when: str) -> None:
@@ -736,7 +997,57 @@ class Loop:
         )
         sys.stderr.flush()
 
-    def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:
+    def _note_environment(self, generation: int, work: Path, request: NativeRequest) -> None:
+        """A run goes on in another inference environment, but says so and records it with the
+        generation. One whose generations are divided over several play units does not go on:
+        their shares have equal bytes only in one environment."""
+        found = find_change(self.run_dir, generation, work)
+        if found is None:
+            return
+        change, words = found
+        if request.units > 1:
+            raise LoopError(
+                f"generation {generation} was played in another environment than generation "
+                f"{change.after_generation}: {', '.join(change.fields)} differ, and a run with "
+                f"{request.units} play units keeps one environment. Nothing of the generation is "
+                "committed. Start the run again on machines like the ones before."
+            )
+        audited = self.native is not None and self.native.programs is not None
+        sys.stderr.write(
+            f"areneon loop: WARNING: generation {generation} was played in another environment "
+            f"than generation {change.after_generation}: {words}. The run goes on: the "
+            "row-invariance check passed in the new environment"
+            + (", and the tensor audit is full for five generations" if audited else "")
+            + ". Playing a generation again gives equal bytes only in the environment it was "
+            "played in.\n"
+        )
+        sys.stderr.flush()
+        change.write(work)
+
+    def _say_on_showdown(self, summary: dict[str, Any]) -> None:
+        """A generation that moved the run to Showdown says so, and the decision when an audited
+        one differed."""
+        moved = any(
+            event["kind"] == "mode" and event["backend_mode"] == "showdown"
+            for event in summary["events"]
+        )
+        found = on_showdown(read_run_log(self.run_dir)) if moved else None
+        if found is None:
+            return
+        words = ""
+        for seen in summary.get("audit_failures", []):
+            what = COMPARISONS.get(seen["comparison"], f"comparison {seen['comparison']}")
+            requests = ", ".join(str(seq) for seq in seen["request_seqs"][:10])
+            words += (
+                f"\ngeneration {found.generation}, attempt {seen['attempt']}: the {what} of game "
+                f"{seen['plan_index']}, {seen['player']}, differs at requests {requests}"
+            )
+        sys.stderr.write(f"areneon loop: WARNING: {found.text()}{words}\n")
+        sys.stderr.flush()
+
+    def _stage_native(
+        self, generation: int, work: Path, request: NativeRequest | None
+    ) -> dict[str, Any] | None:
         """Read what the play script says it did, and stage the generation's part of it: the
         whole event chain so far (the contract's reader needs a chain from seq 0) and the native
         entities a later revocation taints. Both are part of the generation, so hashed with it."""
@@ -751,6 +1062,7 @@ class Loop:
         )
         if self._changed_during_play:
             self._say_checkout_changed("while a generation played")
+        self._note_environment(generation, work, request)
         summary = layout.read_json(request.summary_path)
         assert_run_lock_held(self.run_dir)
         chain = [*read_run_log(self.run_dir), *summary["events"]]
@@ -770,7 +1082,9 @@ class Loop:
         (audit cost and attempts: outside every hash) and drop the scratch files."""
         if summary is None:
             return frozen
-        append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
+        with phase_log.phase("loop", "record_native"):
+            append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
+        self._say_on_showdown(summary)
         directory = summary_dir(self.run_dir)
         if self._programs is not None:
             audit: dict[str, Any] = {"setting": self._audit, **asdict(self._programs)}
@@ -951,6 +1265,11 @@ class Loop:
                 )
                 for role in ROLES
             }
+            if self.early_start_check and generation < self._last:
+                # Its answer is read by the next generation, after this one is committed.
+                reload = getattr(self.player, "reload", None)
+                if reload is not None:
+                    reload(generation + 1, checkpoints["preview"], checkpoints["battle"])
             packed = pack_state(learner)
             tensors_name, sidecar_name = _learner_files(generation)
             layout.write_file(work / tensors_name, packed.tensors)
@@ -1001,26 +1320,34 @@ class Loop:
                 },
             )
         self._on_stage(generation, "committed")
-        write_metrics(
-            self.run_dir,
-            build_metrics(
-                self.config,
-                generation,
-                timing.phase_ms,
-                timing.counts,
-                Peaks(
-                    timing.peak_memory,
-                    timing.peak_reserved,
-                    {**timing.play_rss, "driver": self.rss_source()},
-                    timing.profile,
-                    timing.divergence,
-                    self.learner_micro_batch,
-                    timing.inference_device,
-                    timing.tensor_audit,
-                    timing.sheet_blocks,
+        with phase_log.phase("loop", "metrics"):
+            write_metrics(
+                self.run_dir,
+                build_metrics(
+                    self.config,
+                    generation,
+                    timing.phase_ms,
+                    timing.counts,
+                    Peaks(
+                        timing.peak_memory,
+                        timing.peak_reserved,
+                        {**timing.play_rss, "driver": self.rss_source()},
+                        timing.profile,
+                        timing.divergence,
+                        self.learner_micro_batch,
+                        timing.inference_device,
+                        timing.tensor_audit,
+                        timing.sheet_blocks,
+                        timing.device_memory_at_end,
+                        timing.passes,
+                        timing.early_load,
+                        self.learner_shared_parts,
+                    ),
                 ),
-            ),
-        )
+            )
+        folder = layout.generation_dir(self.run_dir, generation)
+        for line in refused_games.alerts(folder, generation):
+            print(line, file=sys.stderr, flush=True)
         return Frozen(
             generation,
             checkpoints,
@@ -1057,8 +1384,8 @@ def sources_registry(run_dir: Path, *, allow_pruned: bool = False) -> dict[str, 
     previous: dict[str, str] | None = None
     for generation in range(newest.generation + 1):
         path = layout.generation_dir(run_dir, generation)
-        facts = layout.verify_generation(
-            path, generation, allow_pruned=allow_pruned and generation < newest.generation
+        facts = layout.verify_without_games(
+            run_dir, generation, allow_pruned=allow_pruned and generation < newest.generation
         )
         if generation == 0:
             # A warm start's generation 0 holds the clone records: their training sets are
@@ -1097,6 +1424,20 @@ def _population_inputs(
         raise LoopError(f"population: {exc}") from exc
 
 
+def _lineage_paths(run_dir: Path, newest: int) -> list[Path]:
+    """The record files of a single lineage's committed generations."""
+    return [
+        layout.generation_dir(run_dir, g) / "records" / f"{role}.json"
+        for g in range(newest + 1)
+        for role in ROLES
+    ]
+
+
+def _lineage_records(run_dir: Path, newest: int) -> list[CheckpointRecord]:
+    """The records of a single lineage's committed generations."""
+    return [read_record(layout.read_json(path)) for path in _lineage_paths(run_dir, newest)]
+
+
 def provenance_inputs(
     run_dir: Path, *, allow_pruned: bool = False
 ) -> tuple[list[CheckpointRecord], dict[str, list[str]]]:
@@ -1112,13 +1453,7 @@ def provenance_inputs(
     if "members" in newest.manifest:
         found, registry = _population_inputs(run_dir, newest, allow_pruned=allow_pruned)
         return [record for record, _ in found], registry
-    records = [
-        read_record(
-            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
-        )
-        for g in range(newest.generation + 1)
-        for role in ROLES
-    ]
+    records = _lineage_records(run_dir, newest.generation)
     return records, sources_registry(run_dir, allow_pruned=allow_pruned)
 
 
@@ -1129,19 +1464,53 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
         raise LoopError("the run directory holds no committed generation")
     if "members" in newest.manifest:
         found, registry = _population_inputs(run_dir, newest)
-        return ProvenanceGraph([record for record, _ in found], registry)
-    records = [
-        read_record(
-            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
+        return ProvenanceGraph(
+            [record for record, _ in found], registry, _tainted_checkpoints(run_dir, found)
         )
-        for g in range(newest.generation + 1)
-        for role in ROLES
+    held = [
+        (read_record(layout.read_json(path)), path)
+        for path in _lineage_paths(run_dir, newest.generation)
     ]
-    return ProvenanceGraph(records, sources_registry(run_dir))
+    return ProvenanceGraph(
+        [record for record, _ in held],
+        sources_registry(run_dir),
+        _tainted_checkpoints(run_dir, held),
+    )
 
 
-def export_provenance(run_dir: Path, out_dir: Path) -> str:
+def _tainted_checkpoints(
+    run_dir: Path, held: Iterable[tuple[CheckpointRecord, Path]]
+) -> frozenset[str]:
+    """The checkpoints trained on the games of a tainted, uncleared generation of the run: those
+    whose record is in that generation's directory."""
+    folders = [
+        layout.generation_dir(run_dir, g) for g in uncleared_taints(known_events(run_dir).events)
+    ]
+    return frozenset(
+        record.checkpoint_id
+        for record, path in held
+        if any(path.is_relative_to(folder) for folder in folders)
+    )
+
+
+def native_generations(run_dir: Path, newest: int) -> dict[int, bool]:
+    """The committed generations of a single lineage with natively played games, and whether both
+    records say so: a run from before the loop wrote ``simulators`` has records that do not."""
+    found = {}
+    for generation in range(1, newest + 1):
+        directory = layout.generation_dir(run_dir, generation)
+        counts = layout.read_json(directory / "league-run.json").get("native")
+        if counts is not None and counts["native_games"] > 0:
+            records = (directory / "records" / f"{role}.json" for role in ROLES)
+            found[generation] = all("simulators" in layout.read_json(path) for path in records)
+    return found
+
+
+def export_provenance(run_dir: Path, out_dir: Path, adoption: bytes | None = None) -> str:
     """Write ``records/`` and ``sources.json`` into ``out_dir`` for the checkpoint CLI.
+
+    ``adoption``: the answer that goes with a run with natively played games
+    (``loop.adoption.export_run`` is the way to export one).
 
     Returns the registry's hash. The registry is derived from the run's own manifests here, so
     it is no longer a hand-supplied input.
@@ -1162,6 +1531,8 @@ def export_provenance(run_dir: Path, out_dir: Path) -> str:
         _write_binding(out_dir, registry)
         return str(sha256_hex(registry))
     provenance_graph(run_dir)  # refuse a run whose records do not form a graph
+    if adoption is None and native_generations(run_dir, newest.generation):
+        raise LoopError("a run with natively played games is exported with its adoption answer")
     shutil.rmtree(out_dir, ignore_errors=True)
     (out_dir / "records").mkdir(parents=True)
     for generation in range(newest.generation + 1):
@@ -1171,15 +1542,17 @@ def export_provenance(run_dir: Path, out_dir: Path) -> str:
             (out_dir / "records" / f"{record.checkpoint_id}.json").write_bytes(source.read_bytes())
     registry = jcs(sources_registry(run_dir))
     (out_dir / "sources.json").write_bytes(registry)
-    _write_binding(out_dir, registry)
+    if adoption is not None:
+        (out_dir / ADOPTION_NAME).write_bytes(adoption)
+    _write_binding(out_dir, registry, adoption)
     digest: str = sha256_hex(registry)
     return digest
 
 
-def _write_binding(out_dir: Path, registry: bytes) -> None:
+def _write_binding(out_dir: Path, registry: bytes, adoption: bytes | None = None) -> None:
     """``provenance.json``: the registry's hash and each exported record's (#853)."""
     files = {path.stem: path.read_bytes() for path in sorted((out_dir / "records").glob("*.json"))}
-    (out_dir / BINDING_NAME).write_bytes(binding_bytes(files, registry))
+    (out_dir / BINDING_NAME).write_bytes(binding_bytes(files, registry, adoption))
 
 
 def population_learner_steps(run_dir: Path) -> dict[str, int]:

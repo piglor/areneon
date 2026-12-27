@@ -45,10 +45,22 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     expect(sampleBytes(reordered)).not.toBe(text);
   });
 
+  // A record that is always private and holds whole games: no committed file may say so, and its tests make it from its public twin.
+  const PRIVATE_TWINS: Record<string, string> = { "progress-evaluation-record-3": "progress-evaluation-record-2", "progress-game-record-2": "progress-game-record" };
+
+  it("gives a private twin the public schema, but for its name, version and class", () => {
+    const schema = (name: string) => JSON.parse(readFileSync(new URL(`${name}.schema.json`, SCHEMAS), "utf8")) as { properties: Record<string, object> };
+    for (const [twin, open] of Object.entries(PRIVATE_TWINS)) {
+      const own = (name: string) => ({ ...schema(name), $id: "", title: "", properties: { ...schema(name).properties, schema_version: {}, data_class: {} } });
+      expect(own(twin)).toEqual(own(open));
+      expect(schema(twin).properties.data_class).toMatchObject({ const: "private" });
+    }
+  });
+
   it("covers every contract, with a valid and an invalid case each", () => {
     const contracts = readdirSync(SCHEMAS).map((f) => f.replace(".schema.json", ""));
     for (const contract of contracts) {
-      for (const kind of ["valid", "invalid"]) {
+      for (const kind of contract in PRIVATE_TWINS ? ["invalid"] : ["valid", "invalid"]) {
         expect(Object.keys(fresh).some((f) => f.startsWith(`v1/${contract}/${kind}/`)), `${contract} ${kind}`).toBe(true);
       }
     }
@@ -77,6 +89,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/episode/reader-invalid/class-below-stored-floor.json",
       "the Episode is labelled synthetic, but its collection record's class floor is private",
     ],
+    ["v1/episode/reader-invalid/candidate-rule-unneeded.json", "the Episode names a candidate rule that changes none of its lists"],
     ["v1/episode/reader-invalid/sparring-synthetic.json", "a sparring Episode is private: it records a battle against a human"],
     [
       "v1/episode/reader-invalid/class-below-opponent.json",
@@ -88,6 +101,12 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     const known_synthetic = sampleSyntheticFixtureHashes(engine);
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(EpisodeError);
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(message);
+  });
+
+  it("readEpisode accepts the sample whose list the own waiting switch changes", async () => {
+    const engine = loadSampleEngine();
+    const read = await readEpisode(committed("v1/episode/valid/own-waiting-switch.json"), { known_synthetic: sampleSyntheticFixtureHashes(engine), engine });
+    expect(read.provenance.candidate_rule).toBe("own-waiting-switches/1");
   });
 
   it("holds every reader-invalid sample under its contract's directory, and each is refused above", () => {
@@ -127,9 +146,16 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/backend-event/reader-invalid/canary-failure-native.json",
       "v1/backend-event/reader-invalid/canary-failure-on-ledger.json",
       "v1/backend-event/reader-invalid/cause-for-another-kind.json",
+      "v1/backend-event/reader-invalid/check-of-a-mode-cause.json",
+      "v1/backend-event/reader-invalid/check-overdue-native.json",
+      "v1/backend-event/reader-invalid/check-overdue-on-ledger.json",
+      "v1/backend-event/reader-invalid/check-without-its-state.json",
       "v1/backend-event/reader-invalid/clear-of-untainted.json",
+      "v1/backend-event/reader-invalid/journal-without-owner-decision.json",
       "v1/backend-event/reader-invalid/ledger-without-hash.json",
       "v1/backend-event/reader-invalid/mode-native-on-showdown-cause.json",
+      "v1/backend-event/reader-invalid/mode-with-a-state.json",
+      "v1/backend-event/reader-invalid/recorded-on-mode.json",
       "v1/backend-event/reader-invalid/taint-of-later-generation.json",
       "v1/backend-event/reader-invalid/taint-unsorted.json",
       "v1/battle-state-spec/reader-invalid/encoder-reads-hidden.json",
@@ -193,6 +219,9 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/checkpoint-record/reader-invalid/game-manifests-lack-manifest.json",
       "v1/checkpoint-record/reader-invalid/game-manifests-unsorted.json",
       "v1/checkpoint-record/reader-invalid/opponent-is-self.json",
+      "v1/checkpoint-record/reader-invalid/own-model-check-another-engine.json",
+      "v1/checkpoint-record/reader-invalid/own-model-check-another-ledger.json",
+      "v1/checkpoint-record/reader-invalid/own-model-check-another-pin.json",
       "v1/checkpoint-record/reader-invalid/parent-is-self.json",
       "v1/checkpoint-record/reader-invalid/simulators-duplicate.json",
       "v1/checkpoint-record/reader-invalid/simulators-routed-unsorted.json",
@@ -217,6 +246,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/engine-data/reader-invalid/duplicate-species.json",
       "v1/engine-data/reader-invalid/short-damage-row.json",
       "v1/engine-data/reader-invalid/unsorted-species.json",
+      "v1/episode/reader-invalid/candidate-rule-unneeded.json",
       "v1/episode/reader-invalid/class-below-floor.json",
       "v1/episode/reader-invalid/class-below-opponent.json",
       "v1/episode/reader-invalid/class-below-stored-floor.json",
@@ -337,14 +367,16 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/league-run-record/reader-invalid/native-sum-without-games.json",
       "v1/league-run-record/reader-invalid/native-unadmitted-exceeds-native.json",
       "v1/league-run-record/reader-invalid/opponents-do-not-sum.json",
+      "v1/league-run-record/reader-invalid/refused-skips-do-not-sum.json",
+      "v1/league-run-record/reader-invalid/refused-skips-exceed-native.json",
       "v1/league-run-record/reader-invalid/regimes-do-not-sum.json",
       "v1/league-run-record/reader-invalid/regimes-without-manifests.json",
       "v1/league-run-record/reader-invalid/skips-do-not-sum.json",
-      "v1/league-run-record/reader-invalid/skips-exceed-native.json",
       "v1/league-run-record/reader-invalid/unsorted-causes.json",
       "v1/league-run-record/reader-invalid/unsorted-opponents.json",
       "v1/mechanics-config/reader-invalid/unsorted-ko-non-blockers.json",
       "v1/mechanics-config/reader-invalid/unsorted-removed-rule-ids.json",
+      "v1/mechanics-query/reader-invalid/ability-on-a-speed-order.json",
       "v1/mechanics-query/reader-invalid/history-attacker-undeclared.json",
       "v1/mechanics-query/reader-invalid/history-volatile-without-turn.json",
       "v1/mechanics-query/reader-invalid/move-outcome-asked-a-switch.json",
@@ -355,6 +387,27 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/move-class-table/reader-invalid/stale-engine-data-hash.json",
       "v1/move-class-table/reader-invalid/status-incomplete.json",
       "v1/move-class-table/reader-invalid/unsorted-class.json",
+      "v1/native-check-result/reader-invalid/battles-without-steps.json",
+      "v1/native-check-result/reader-invalid/blocks-without-a-sheet.json",
+      "v1/native-check-result/reader-invalid/class-above-all-steps.json",
+      "v1/native-check-result/reader-invalid/classes-unsorted.json",
+      "v1/native-check-result/reader-invalid/difference-of-an-unplayable-battle.json",
+      "v1/native-check-result/reader-invalid/difference-outside-the-range.json",
+      "v1/native-check-result/reader-invalid/differences-not-listed.json",
+      "v1/native-check-result/reader-invalid/differences-unsorted.json",
+      "v1/native-check-result/reader-invalid/differing-without-entities.json",
+      "v1/native-check-result/reader-invalid/entities-unsorted.json",
+      "v1/native-check-result/reader-invalid/entities-without-a-difference.json",
+      "v1/native-check-result/reader-invalid/entity-in-more-battles-than-are-left.json",
+      "v1/native-check-result/reader-invalid/entity-in-more-battles-than-differ.json",
+      "v1/native-check-result/reader-invalid/entity-of-a-battle-that-does-not-differ.json",
+      "v1/native-check-result/reader-invalid/extra-steps-in-the-declared-range.json",
+      "v1/native-check-result/reader-invalid/first-difference-without-an-entity.json",
+      "v1/native-check-result/reader-invalid/more-blocks-refused-than-read.json",
+      "v1/native-check-result/reader-invalid/open-battles-without-a-format.json",
+      "v1/native-check-result/reader-invalid/range-descends.json",
+      "v1/native-check-result/reader-invalid/range-not-filled.json",
+      "v1/native-check-result/reader-invalid/two-differences-of-one-battle.json",
       "v1/opponent-sheet/reader-invalid/belief-sheet-source.json",
       "v1/opponent-sheet/reader-invalid/brought-unknown-nonzero.json",
       "v1/opponent-sheet/reader-invalid/duplicate-entry.json",
@@ -584,6 +637,11 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/run-archive-index/reader-invalid/files-unsorted.json",
       "v1/run-archive-index/reader-invalid/first-with-previous.json",
       "v1/run-archive-index/reader-invalid/later-without-previous.json",
+      "v1/run-archive-index/reader-invalid/left-out-and-archived.json",
+      "v1/run-archive-index/reader-invalid/left-out-learner-state.json",
+      "v1/run-archive-index/reader-invalid/left-out-other-generation.json",
+      "v1/run-archive-index/reader-invalid/left-out-unsafe-path.json",
+      "v1/run-archive-index/reader-invalid/left-out-unsorted.json",
       "v1/run-archive-index/reader-invalid/long-last-segment.json",
       "v1/run-archive-index/reader-invalid/no-manifest.json",
       "v1/run-archive-index/reader-invalid/no-run-config.json",
@@ -627,6 +685,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/run-input-manifest/reader-invalid/path-space.json",
       "v1/run-input-manifest/reader-invalid/path-trailing-slash.json",
       "v1/run-input-manifest/reader-invalid/paths-differ-by-case.json",
+      "v1/run-watch-record/reader-invalid/file-of-no-accepted-stop.json",
       "v1/run-watch-record/reader-invalid/first-with-previous.json",
       "v1/run-watch-record/reader-invalid/later-without-previous.json",
       "v1/run-watch-record/reader-invalid/result-after-the-last-match.json",
@@ -665,6 +724,30 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/search-config/reader-invalid/no-uniform-without-full-weight.json",
       "v1/search-config/reader-invalid/slot-cover-top-k-differs.json",
       "v1/search-config/reader-invalid/slot-cover-without-k-max.json",
+      "v1/share-manifest/reader-invalid/audit-finds-more-than-it-compares.json",
+      "v1/share-manifest/reader-invalid/audits-compare-more-than-there-is.json",
+      "v1/share-manifest/reader-invalid/extra-audit-finds-more-than-it-compares.json",
+      "v1/share-manifest/reader-invalid/file-is-directory.json",
+      "v1/share-manifest/reader-invalid/game-both-played-and-skipped.json",
+      "v1/share-manifest/reader-invalid/game-listed-twice.json",
+      "v1/share-manifest/reader-invalid/games-unsorted.json",
+      "v1/share-manifest/reader-invalid/instruction-sets-unsorted.json",
+      "v1/share-manifest/reader-invalid/native-without-r-inv.json",
+      "v1/share-manifest/reader-invalid/no-games-part.json",
+      "v1/share-manifest/reader-invalid/pair-of-the-same-generation.json",
+      "v1/share-manifest/reader-invalid/parts-unsorted.json",
+      "v1/share-manifest/reader-invalid/path-parent-segment.json",
+      "v1/share-manifest/reader-invalid/paths-differ-by-case.json",
+      "v1/share-manifest/reader-invalid/shadow-difference-in-a-game-not-replayed.json",
+      "v1/share-manifest/reader-invalid/shadow-game-both-replayed-and-not.json",
+      "v1/share-manifest/reader-invalid/shadow-games-unsorted.json",
+      "v1/share-manifest/reader-invalid/shadow-of-a-forfeited-game.json",
+      "v1/share-manifest/reader-invalid/showdown-with-a-graph.json",
+      "v1/share-order/reader-invalid/more-shares-than-games.json",
+      "v1/share-order/reader-invalid/pair-of-the-same-generation.json",
+      "v1/share-order/reader-invalid/shadow-game-outside-the-plan.json",
+      "v1/share-order/reader-invalid/shadow-game-twice.json",
+      "v1/share-order/reader-invalid/shadow-games-unsorted.json",
       "v1/team-dataset-manifest/reader-invalid/evaluation-only-near-over-draws.json",
       "v1/team-dataset-manifest/reader-invalid/merged-stratum-missing.json",
       "v1/team-dataset-manifest/reader-invalid/split-cell-is-a-member.json",
@@ -754,6 +837,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/training-run-config/reader-invalid/aux-opponent-empty.json",
       "v1/training-run-config/reader-invalid/aux-opponent-heads-no-term.json",
       "v1/training-run-config/reader-invalid/aux-opponent-no-heads.json",
+      "v1/training-run-config/reader-invalid/candidate-features-sheet-alone.json",
       "v1/training-run-config/reader-invalid/duplicate-baseline.json",
       "v1/training-run-config/reader-invalid/heads-do-not-divide-width.json",
       "v1/training-run-config/reader-invalid/imitation-no-warm-start.json",
@@ -781,6 +865,11 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/training-run-config/reader-invalid/population-target-kl-bound-unset.json",
       "v1/training-run-config/reader-invalid/population-warm-start-both.json",
       "v1/training-run-config/reader-invalid/potential-search-distill.json",
+      "v1/training-run-config/reader-invalid/public-teams-no-dataset.json",
+      "v1/training-run-config/reader-invalid/public-teams-population.json",
+      "v1/training-run-config/reader-invalid/public-teams-search-labels.json",
+      "v1/training-run-config/reader-invalid/public-teams-weights-repeated.json",
+      "v1/training-run-config/reader-invalid/public-teams-weights-unsorted.json",
       "v1/training-run-config/reader-invalid/search-distill-config-only.json",
       "v1/training-run-config/reader-invalid/search-distill-features-2.json",
       "v1/training-run-config/reader-invalid/search-distill-labels-only.json",
@@ -961,10 +1050,16 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     ["v1/training-run-config/reader-invalid/learner-cuda-graphs-population.json", "learner.cuda_graphs cannot be combined with a population"],
     ["v1/training-run-config/reader-invalid/shared-trunk-warm-start.json", "shared_trunk cannot be combined"],
     ["v1/training-run-config/reader-invalid/native-backend-provisional-format-2.json", "needs experiment_arm"],
+    ["v1/training-run-config/reader-invalid/candidate-features-sheet-alone.json", "needs the opponent_sheet encoder option"],
     ["v1/training-run-config/reader-invalid/native-backend-probe-without-features.json", "needs the candidate_features encoder option"],
     ["v1/training-run-config/reader-invalid/native-backend-probe-alone.json", "battle-native entry comes first"],
     ["v1/training-run-config/reader-invalid/native-backend-probe-first.json", "battle-native entry comes first"],
     ["v1/training-run-config/reader-invalid/native-backend-two-battles.json", "one probe-native entry may follow it"],
+    ["v1/training-run-config/reader-invalid/public-teams-no-dataset.json", "public_teams: needs a team_dataset"],
+    ["v1/training-run-config/reader-invalid/public-teams-population.json", "public_teams: cannot be combined with a population"],
+    ["v1/training-run-config/reader-invalid/public-teams-search-labels.json", "public_teams: cannot be combined with generation.search_labels"],
+    ["v1/training-run-config/reader-invalid/public-teams-weights-repeated.json", "sorted by source_id and unique"],
+    ["v1/training-run-config/reader-invalid/public-teams-weights-unsorted.json", "sorted by source_id and unique"],
     ["v1/training-run-config/reader-invalid/sheet-regimes-same-format.json", "open_format must be another format than format_id"],
     ["v1/training-run-config/reader-invalid/sheet-regimes-belief-source.json", "closed_sheet_source belief is accepted once"],
     ["v1/training-run-config/reader-invalid/sheet-regimes-population.json", "cannot be combined with a population"],

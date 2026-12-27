@@ -59,7 +59,9 @@ export async function previewQuery(chooser: Pick<Chooser, "engine" | "format_id"
     },
   });
   await client.beginGame();
-  await actor({ ...decodeRequest(line.slice(REQUEST.length)), request_seq: 1 }, { player: view.seat, channel: view.channel });
+  // Team Preview has no turn choice before it. Said by the type alone: the older checkout this driver runs in has no function for it.
+  const request = { ...decodeRequest(line.slice(REQUEST.length)), request_seq: 1 } as Parameters<typeof actor>[0];
+  await actor(request, { player: view.seat, channel: view.channel });
   return asked as PolicyQueryInput;
 }
 

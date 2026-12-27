@@ -1,0 +1,419 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: battle 219777 of a native campaign on synthetic generator teams, cut after turn 8",
+  "id": "terrain-pulse-seed-sower-played",
+  "what": "The same as terrain-pulse-seed-sower, as a campaign's random-legal players came to it on turn 8.",
+  "seed": "sodium,27437a0cdb823507e28f0797715424b0",
+  "max_turns": 8,
+  "teams": {
+    "p1": [
+      {
+        "name": "Kangaskhan",
+        "species": "Kangaskhan",
+        "item": "Kangaskhanite",
+        "ability": "Early Bird",
+        "gender": "F",
+        "nature": "Careful",
+        "evs": {
+          "hp": 0,
+          "atk": 20,
+          "def": 1,
+          "spa": 13,
+          "spd": 32,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Fling",
+          "Rest",
+          "Terrain Pulse",
+          "Sandstorm"
+        ]
+      },
+      {
+        "name": "Raichu",
+        "species": "Raichu",
+        "item": "Colbur Berry",
+        "ability": "Lightning Rod",
+        "gender": "",
+        "nature": "Gentle",
+        "evs": {
+          "hp": 28,
+          "atk": 1,
+          "def": 0,
+          "spa": 9,
+          "spd": 28,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Iron Tail",
+          "Tickle",
+          "Round",
+          "Zap Cannon"
+        ]
+      },
+      {
+        "name": "Rillaboom",
+        "species": "Rillaboom",
+        "item": "Magnet",
+        "ability": "Overgrow",
+        "gender": "",
+        "nature": "Bashful",
+        "evs": {
+          "hp": 25,
+          "atk": 8,
+          "def": 0,
+          "spa": 32,
+          "spd": 1,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Fake Out",
+          "Energy Ball",
+          "Taunt",
+          "Hyper Beam"
+        ]
+      },
+      {
+        "name": "Sandaconda",
+        "species": "Sandaconda",
+        "item": "Coba Berry",
+        "ability": "Sand Veil",
+        "gender": "",
+        "nature": "Hardy",
+        "evs": {
+          "hp": 3,
+          "atk": 13,
+          "def": 5,
+          "spa": 32,
+          "spd": 8,
+          "spe": 5
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Belch",
+          "Mud Shot",
+          "Body Slam",
+          "Endure"
+        ]
+      },
+      {
+        "name": "Scrafty",
+        "species": "Scrafty",
+        "item": "Mystic Water",
+        "ability": "Moxie",
+        "gender": "",
+        "nature": "Naive",
+        "evs": {
+          "hp": 0,
+          "atk": 0,
+          "def": 1,
+          "spa": 30,
+          "spd": 28,
+          "spe": 7
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Thunder Punch",
+          "Detect",
+          "Giga Impact",
+          "Dragon Claw"
+        ]
+      },
+      {
+        "name": "Sinistcha",
+        "species": "Sinistcha-Masterpiece",
+        "item": "Life Orb",
+        "ability": "Hospitality",
+        "gender": "N",
+        "nature": "Relaxed",
+        "evs": {
+          "hp": 7,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 2,
+          "spe": 25
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Shadow Ball",
+          "Grassy Terrain",
+          "Strength Sap",
+          "Matcha Gotcha"
+        ]
+      }
+    ],
+    "p2": [
+      {
+        "name": "Arboliva",
+        "species": "Arboliva",
+        "item": "Smooth Rock",
+        "ability": "Seed Sower",
+        "gender": "",
+        "nature": "Relaxed",
+        "evs": {
+          "hp": 2,
+          "atk": 2,
+          "def": 0,
+          "spa": 30,
+          "spd": 9,
+          "spe": 23
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Protect",
+          "Energy Ball",
+          "Hyper Voice",
+          "Strength Sap"
+        ]
+      },
+      {
+        "name": "Garbodor",
+        "species": "Garbodor",
+        "item": "Oran Berry",
+        "ability": "Aftermath",
+        "gender": "",
+        "nature": "Adamant",
+        "evs": {
+          "hp": 0,
+          "atk": 32,
+          "def": 14,
+          "spa": 0,
+          "spd": 20,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Gunk Shot",
+          "Haze",
+          "Toxic Spikes",
+          "Stomping Tantrum"
+        ]
+      },
+      {
+        "name": "Grapploct",
+        "species": "Grapploct",
+        "item": "Weakness Policy",
+        "ability": "Technician",
+        "gender": "",
+        "nature": "Timid",
+        "evs": {
+          "hp": 19,
+          "atk": 2,
+          "def": 14,
+          "spa": 28,
+          "spd": 3,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Mach Punch",
+          "Protect",
+          "Payback",
+          "Storm Throw"
+        ]
+      },
+      {
+        "name": "Perrserker",
+        "species": "Perrserker",
+        "item": "Twisted Spoon",
+        "ability": "Tough Claws",
+        "gender": "",
+        "nature": "Mild",
+        "evs": {
+          "hp": 32,
+          "atk": 32,
+          "def": 2,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Fake Out",
+          "Protect",
+          "U-turn",
+          "Knock Off"
+        ]
+      },
+      {
+        "name": "Simisear",
+        "species": "Simisear",
+        "item": "Leek",
+        "ability": "Blaze",
+        "gender": "",
+        "nature": "Rash",
+        "evs": {
+          "hp": 5,
+          "atk": 26,
+          "def": 1,
+          "spa": 13,
+          "spd": 0,
+          "spe": 21
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Heat Wave",
+          "Nasty Plot",
+          "Grass Knot",
+          "Protect"
+        ]
+      },
+      {
+        "name": "Toucannon",
+        "species": "Toucannon",
+        "item": "Tanga Berry",
+        "ability": "Skill Link",
+        "gender": "",
+        "nature": "Lonely",
+        "evs": {
+          "hp": 0,
+          "atk": 11,
+          "def": 0,
+          "spa": 17,
+          "spd": 31,
+          "spe": 7
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Bullet Seed",
+          "Beak Blast",
+          "Protect",
+          "Knock Off"
+        ]
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1623",
+      "move 1 1 mega, switch 4",
+      "move 1 2, switch 4",
+      "move 1 2, switch 3",
+      "switch 4, move 3 1",
+      "switch 4, move 4 1",
+      "move 3 1, switch 4",
+      "move 1 2, move 3 -1",
+      "move 3 2, move 2 -1"
+    ],
+    "p2": [
+      "team 3215",
+      "move 2, move 4 1",
+      "move 1 2, move 4 -1",
+      "move 1 2, switch 3",
+      "switch 3, move 3",
+      "move 2, move 4 2",
+      "switch 3, move 3",
+      "move 4 2, move 2 -1",
+      "switch 4, pass",
+      "move 2, move 4 2"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Kangaskhan|Terrain Pulse|p2b: Arboliva",
+    "|-damage|p2b: Arboliva|86/100",
+    "|-fieldstart|move: Grassy Terrain|[from] ability: Seed Sower|[of] p2b: Arboliva",
+    "|-damage|p2b: Arboliva|83/100",
+    "|-hitcount|p2b: Arboliva|2"
+  ]
+}

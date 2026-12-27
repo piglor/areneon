@@ -87,5 +87,53 @@
     "feint",
     "phantomforce"
   ],
-  "history_facts_data_hash": "4ccdacbd8a6cc0261c22543afbf81608ea470f210a2541b6d31ba94cb4752e95"
+  "smart_target_moves": [
+    "dragondarts"
+  ],
+  "multiaccuracy_moves": [
+    {
+      "move": "populationbomb",
+      "hits": 10
+    },
+    {
+      "move": "tripleaxel",
+      "hits": 3
+    }
+  ],
+  "protocol_starts": [
+    "fallen",
+    "typeadd",
+    "typechange"
+  ],
+  "volatile_overwrites": [
+    {
+      "move": "psychup",
+      "volatiles": [
+        "dragoncheer",
+        "focusenergy",
+        "gmaxchistrike",
+        "laserfocus"
+      ]
+    }
+  ],
+  "field_removals": [
+    {
+      "id": "gravity",
+      "volatiles": [
+        "bounce",
+        "fly",
+        "magnetrise",
+        "skydrop",
+        "telekinesis",
+        "twoturnmove"
+      ]
+    }
+  ],
+  "field_activations": [
+    {
+      "id": "fairylock",
+      "duration": 2
+    }
+  ],
+  "history_facts_data_hash": "842ca268e25ecc1a64e87b6660bb50de1f1932af4fef1baa26bb004612dbdcd6"
 }

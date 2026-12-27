@@ -61,6 +61,11 @@ then, and more hours would be wasted.
 **After an interruption** give the same command again. Whole battles are kept, and the rest is played. This holds for a used-up
 limit (with a higher one), for Ctrl-C, and for a machine that restarted.
 
+**A process that dies** while it plays battles (killed by a signal, as when Node itself crashes) is started again by the command,
+up to three starts for each process. Its whole battles are kept and the others are played with the same seeds. The command ends as
+`stopped` when a process dies a third time, when it ends with an error of its own, or when the half-written line of its last battle
+does not show that the engines agreed in it.
+
 | Exit status | Meaning |
 | --- | --- |
 | 0 | done, or the estimate was printed |
@@ -88,8 +93,10 @@ Everything in `<run-dir>.campaign/` is to be saved except `logs/` and `.lock`. N
 300 MB.
 
 The ledger step takes these files together with the scripted battles. It needs `files.json` for that, takes only a campaign that
-passed, and refuses a file the list does not name. Keep `campaign.json` beside `files.json`: it must say the same. The scripted battles must be played with the same `pair-identity.json`
-and `pair-tests.json`:
+passed, and refuses a file the list does not name. Keep `campaign.json` beside `files.json`: it must say the same.
+These checks are against mistakes. The files are not signed, so they do not stop somebody who changes them on purpose.
+
+The scripted battles must be played with the same `pair-identity.json` and `pair-tests.json`:
 
 ```bash
 node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-campaign files.json \

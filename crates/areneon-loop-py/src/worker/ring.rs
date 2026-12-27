@@ -37,8 +37,8 @@ use areneon_loop::json::Json;
 use super::policy::{Batch, PolicyPort, PortError};
 use super::ring_layout::{
     C_DONE_SEQ, C_LIVE_ROWS, C_REQ_SEQ, C_STATUS, G_SERVICE_STATE, G_WORKER_STATE, Layout,
-    MON_TENSORS, N_TENSORS, ROW_META_SIZE, RingParams, SERVICE_READY, SERVICE_STOPPED, STATUS_OK,
-    Section, TENSOR_DTYPE, TENSOR_NAMES, TENSOR_PER_CANDIDATE, dtype_bytes,
+    MAX_TENSORS, MON_TENSORS, N_TENSORS, ROW_META_SIZE, RingParams, SERVICE_READY, SERVICE_STOPPED,
+    STATUS_OK, Section, TENSOR_DTYPE, TENSOR_NAMES, TENSOR_PER_CANDIDATE, dtype_bytes,
 };
 use super::ring_sys::{ArenaView, views};
 
@@ -137,7 +137,8 @@ pub struct RingPolicy<B: Backing, W: Wakeups> {
 /// One section's request of a round: the rows it holds.
 struct Request<'a> {
     section: usize,
-    rows: &'a [&'a RowInfo],
+    /// Each row with the place of its batch.
+    rows: &'a [(usize, &'a RowInfo)],
 }
 
 impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
@@ -256,8 +257,8 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
     fn pack(
         &self,
         section: &Section,
-        rows: &[&RowInfo],
-        views: &[ArenaView<'_>],
+        rows: &[(usize, &RowInfo)],
+        views: &[Vec<ArenaView<'_>>],
     ) -> Result<Vec<u8>, PortError> {
         let max_rows = self.params.max_rows as usize;
         let size = usize::try_from(section.probs_offset - section.meta_offset)
@@ -265,7 +266,10 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         let mut buf = vec![0_u8; size];
         let meta_size = usize::try_from(ROW_META_SIZE)
             .map_err(|_| PortError("a row table entry is too large".to_owned()))?;
-        for (r, row) in rows.iter().enumerate() {
+        for (r, (batch, row)) in rows.iter().enumerate() {
+            let arena = views
+                .get(*batch)
+                .ok_or_else(|| PortError("a row belongs to no batch".to_owned()))?;
             let place = row
                 .row
                 .ok_or_else(|| PortError("a policy row has no encoder place".to_owned()))?;
@@ -285,7 +289,7 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
             for (i, w) in words.iter().enumerate() {
                 put(&mut buf, meta + 4 * i, &w.to_le_bytes())?;
             }
-            for (t, view) in views.iter().enumerate() {
+            for (t, view) in arena.iter().enumerate() {
                 let es = usize::try_from(dtype_bytes(t))
                     .map_err(|_| PortError("a tensor element is too large".to_owned()))?;
                 let stride = view.stride;
@@ -315,7 +319,11 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         Ok(buf)
     }
 
-    fn publish(&mut self, request: &Request<'_>, views: &[ArenaView<'_>]) -> Result<(), PortError> {
+    fn publish(
+        &mut self,
+        request: &Request<'_>,
+        views: &[Vec<ArenaView<'_>>],
+    ) -> Result<(), PortError> {
         let section = self
             .layout()?
             .sections
@@ -409,8 +417,8 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         }
     }
 
-    /// Read one answered section's probabilities into `answers`, checking them.
-    fn collect(&self, request: &Request<'_>, answers: &mut [f32]) -> Result<(), PortError> {
+    /// Read one answered section's probabilities into the answers of each row's batch, checking them.
+    fn collect(&self, request: &Request<'_>, batches: &mut [Batch<'_>]) -> Result<(), PortError> {
         let section = self
             .layout()?
             .sections
@@ -430,7 +438,7 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
         self.backing
             .read_bytes(section.probs_offset, &mut bytes)
             .map_err(io_error)?;
-        for (r, row) in request.rows.iter().enumerate() {
+        for (r, (batch, row)) in request.rows.iter().enumerate() {
             let probs: Vec<f32> = bytes
                 .get(r * width * 4..(r + 1) * width * 4)
                 .unwrap_or(&[])
@@ -446,8 +454,9 @@ impl<B: Backing, W: Wakeups> RingPolicy<B, W> {
             if probs.iter().skip(row.candidates).any(|p| *p != 0.0) {
                 return refuse("a row has a probability past its candidates");
             }
-            answers
-                .get_mut(row.offset..row.offset + row.candidates)
+            batches
+                .get_mut(*batch)
+                .and_then(|b| b.answers.get_mut(row.offset..row.offset + row.candidates))
                 .ok_or_else(|| PortError("a row lies outside the answer buffer".to_owned()))?
                 .copy_from_slice(probs.get(..row.candidates).unwrap_or(&[]));
         }
@@ -463,10 +472,10 @@ fn put(buf: &mut [u8], at: usize, bytes: &[u8]) -> Result<(), PortError> {
 }
 
 /// The arena's strides in tensor order, checked against the ring's tensor table.
-fn strides_of(tensors: &[RowTensor]) -> Result<[u32; N_TENSORS], PortError> {
-    let mut strides = [0_u32; N_TENSORS];
-    if tensors.len() != N_TENSORS {
-        return refuse("the arena does not hold the eight ring tensors");
+fn strides_of(tensors: &[RowTensor]) -> Result<Vec<u32>, PortError> {
+    let mut strides = vec![0_u32; tensors.len()];
+    if tensors.len() != N_TENSORS && tensors.len() != MAX_TENSORS {
+        return refuse("the arena does not hold the ring's tensors");
     }
     for (t, tensor) in tensors.iter().enumerate() {
         let per_candidate = matches!(tensor.per, areneon_loop::encode::Per::Candidate);
@@ -507,19 +516,37 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
     }
 
     fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
-        check_temperature(batch.temperature_ppm)?;
-        let views = views(batch).map_err(|e| PortError(e.to_string()))?;
-        if views.len() != N_TENSORS {
-            return refuse("the arena does not hold the eight ring tensors");
+        self.infer_together(std::slice::from_mut(batch))
+    }
+
+    /// The rows of every batch that belong to one section are published together, so the batches share its forward pass.
+    fn infer_together(&mut self, batches: &mut [Batch<'_>]) -> Result<(), PortError> {
+        let mut arenas = Vec::with_capacity(batches.len());
+        for batch in batches.iter() {
+            check_temperature(batch.temperature_ppm)?;
+            let arena = views(batch).map_err(|e| PortError(e.to_string()))?;
+            if arena.len() != self.params.strides.len() {
+                return refuse("the arena does not hold the ring's tensors");
+            }
+            arenas.push(arena);
         }
         let layout = self.layout()?.clone();
-        if batch.half >= self.params.halves as usize {
+        if batches
+            .iter()
+            .any(|batch| batch.half >= self.params.halves as usize)
+        {
             return refuse("a half-wave beyond the ring's");
         }
-        let mut by_section: BTreeMap<usize, Vec<&RowInfo>> = BTreeMap::new();
-        let rows = batch.rows;
-        let answers = &mut *batch.answers;
-        for row in rows {
+        let mut by_section: BTreeMap<usize, Vec<(usize, &RowInfo)>> = BTreeMap::new();
+        let every: Vec<(usize, usize, &RowInfo)> = batches
+            .iter()
+            .enumerate()
+            .flat_map(|(place, batch)| {
+                let (rows, half) = (batch.rows, batch.half);
+                rows.iter().map(move |row| (place, half, row))
+            })
+            .collect();
+        for (place, half, row) in every {
             let role = match row.role {
                 Role::Battle => 0,
                 Role::Preview => 1,
@@ -533,9 +560,9 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
                     PortError("a row names a bucket the ring does not hold".to_owned())
                 })?;
             by_section
-                .entry(self.params.section_index(batch.half, role, bucket))
+                .entry(self.params.section_index(half, role, bucket))
                 .or_default()
-                .push(row);
+                .push((place, row));
         }
         let mut round = 0;
         loop {
@@ -556,13 +583,13 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
                 return Ok(());
             }
             for request in &requests {
-                self.publish(request, &views)?;
+                self.publish(request, &arenas)?;
             }
             self.wakes.wake_req().map_err(io_error)?;
             let pending: Vec<usize> = requests.iter().map(|r| r.section).collect();
             self.wait_done(&pending)?;
             for request in &requests {
-                self.collect(request, answers)?;
+                self.collect(request, batches)?;
             }
             self.replays += requests.len() as u64;
             round += 1;
@@ -1017,6 +1044,31 @@ mod tests {
     }
 
     #[test]
+    fn batches_answered_together_share_the_sections_and_get_their_own_answers() {
+        let (_arena, tensors) = arena();
+        let mut rig = quick(Mode::Normal, golden());
+        rig.policy.ready(&tensors).unwrap();
+        // one width-2 row each, in one section; the second batch has a width-4 row besides
+        let (first, second) = (
+            [row(0, 5, 0, 2, 2)],
+            [row(0, 5, 0, 1, 2), row(1, 7, 1, 4, 4)],
+        );
+        let (mut a, mut b) = ([0.0_f32; 2], [0.0_f32; 5]);
+        rig.policy
+            .infer_together(&mut [
+                Batch::new(0, 1_000_000, &first, &tensors, &mut a),
+                Batch::new(0, 1_000_000, &second, &tensors, &mut b),
+            ])
+            .unwrap();
+        assert_eq!(a.map(f32::to_bits), [0.5_f32; 2].map(f32::to_bits));
+        assert_eq!(
+            b.map(f32::to_bits),
+            [1.0_f32, 0.25, 0.25, 0.25, 0.25].map(f32::to_bits)
+        );
+        assert_eq!((rig.policy.replays(), rig.wakes.get()), (2, 1));
+    }
+
+    #[test]
     fn a_wake_that_is_already_answered_is_not_waited_for() {
         let (_arena, tensors) = arena();
         let mut rig = quick(Mode::Normal, golden());
@@ -1079,7 +1131,8 @@ mod tests {
                 .contains("not the ring's tensor")
         );
         assert!(
-            message(quick(Mode::Normal, golden()).policy.ready(&tensors[..7])).contains("eight")
+            message(quick(Mode::Normal, golden()).policy.ready(&tensors[..7]))
+                .contains("the ring's tensors")
         );
         // an infer before the ring was opened
         let mut unopened = quick(Mode::Normal, golden());

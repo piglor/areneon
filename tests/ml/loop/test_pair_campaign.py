@@ -39,6 +39,7 @@ GOOD: dict[str, dict[str, Any]] = {
 NODE = """#!{python}
 import json, os, sys, time
 from pathlib import Path
+assert sys.argv.pop(1) == "--no-wasm-code-gc"
 o = dict(zip(sys.argv[3::2], sys.argv[4::2]))
 here = Path(__file__).parent
 if sys.argv[2] == "host":
@@ -52,6 +53,8 @@ with (here / "calls").open("a") as calls:
 fake = json.loads((here / "fake.json").read_text())
 k, s = map(int, o["--shard"].split("/"))
 out = Path(o["--out"])
+if out.exists():  # a line cut short is dropped, as `readShard` does
+    out.write_text("".join(l for l in out.read_text().splitlines(True) if l.endswith("\\n")))
 held = [json.loads(l)["index"] for l in out.read_text().splitlines()] if out.exists() else []
 first, end = int(o["--from"]), int(o["--battles"])
 assert all(first <= i < end for i in held), "an earlier start's battles are out of the range"
@@ -63,6 +66,15 @@ for i in range(first, end):
         continue
     if i == fake.get("fail_at"):
         sys.exit(1)
+    if i == fake.get("dies_at"):
+        while "opens_at" in fake and not (here / "opened").exists():
+            time.sleep(0.01)
+        died = here / "died"
+        died.write_text(died.read_text() + "x" if died.exists() else "x")
+        if len(died.read_text()) <= fake["deaths"]:
+            with out.open("a") as handle:
+                handle.write(fake.get("torn", ""))
+            os.kill(os.getpid(), 5)
     if i == fake.get("hang_at"):
         time.sleep(60)
     mix = mixes[i % 4]
@@ -82,6 +94,9 @@ for i in range(first, end):
     if fake.get("says"):
         line["note"] = fake["says"]
     with out.open("a") as handle:
+        if i == fake.get("opens_at"):
+            (here / "opened").touch()
+            time.sleep(60)
         handle.write(json.dumps(line) + "\\n")
 """
 PYTHON = """#!{python}
@@ -141,7 +156,8 @@ class Machine:
         for entry in record["files"]:
             data = (self.out / entry["path"]).read_bytes()
             assert hashlib.sha256(data).hexdigest() == entry["sha256"], entry["path"]
-            assert data.endswith(b"\n") or "shard-" not in entry["path"]
+            # A shard whose process was ended before its first whole line is empty.
+            assert data == b"" or data.endswith(b"\n") or "shard-" not in entry["path"]
         return state["state"], state["cause"], state["battle"]
 
     def indices(self, folder: str) -> list[int]:
@@ -437,6 +453,67 @@ def test_after_a_failed_process_the_same_command_goes_on(
     assert len([c for c in machine.calls() if "progress" in c]) == 1, "T2 is not played again"
 
 
+def test_a_battle_process_that_dies_is_started_again(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine.fake(dies_at=35, deaths=2, torn='{"index": 35, "difference": null, "ha')
+    assert machine() == module.DONE
+    said = capsys.readouterr().out
+    assert "shards-003 died (exit code 133): started again, try 2 of 3" in said
+    assert "try 3 of 3" in said
+    assert machine.end() == ("passed", None, None)
+    played = machine.indices("shards")
+    assert len(played) == len(set(played)), "whole battles are kept and not played again"
+    same = [c for c in machine.calls() if "3/8" in c and any("shards/" in word for word in c)]
+    assert len(same) == 3
+    assert same[0] == same[1] == same[2], "the same battles, and so the same seeds"
+
+
+def test_a_battle_process_that_dies_each_time_ends_the_start(machine: Machine) -> None:
+    machine.fake(dies_at=35, deaths=99)
+    assert machine() == module.UNFINISHED
+    assert machine.end() == ("stopped", "process_failed", None)
+    assert (machine.root / "died").read_text() == "x" * module.SHARD_STARTS
+    machine.fake()
+    assert machine() == module.DONE, "the same command still goes on"
+
+
+def test_a_process_that_says_why_it_ends_is_not_started_again(machine: Machine) -> None:
+    machine.fake(fail_at=35)
+    assert machine() == module.UNFINISHED
+    calls = [c for c in machine.calls() if "3/8" in c and any("shards/" in word for word in c)]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("torn", "end"),
+    [
+        ('{"index": 35, "exercised": [], "difference": {"step": 0}, "ms": {}}\n', "difference"),
+        ('{"index": 35, "exercised": [], "difference": {"st', "stopped"),
+        ('{"index": 35, "exer', "stopped"),
+    ],
+)
+def test_a_battle_that_may_have_ended_in_a_difference_is_not_played_again(
+    machine: Machine, torn: str, end: str
+) -> None:
+    machine.fake(dies_at=35, deaths=1, torn=torn)
+    assert machine() != module.DONE
+    assert machine.end()[0] == end
+    assert (machine.root / "died").read_text() == "x"
+
+
+def test_a_process_ended_before_its_first_line_leaves_an_empty_shard_and_the_next_start_plays_it(
+    machine: Machine,
+) -> None:
+    machine.fake(opens_at=7, dies_at=35, deaths=1, torn='{"index": 35, "exer')
+    assert machine() == module.UNFINISHED
+    assert machine.end()[0] == "stopped"
+    assert (machine.out / "shards" / "shard-007.jsonl").read_bytes() == b""
+    machine.fake()
+    assert machine() == module.DONE
+    assert machine.indices("shards") == list(range(3, 64, 4))
+
+
 def test_a_line_half_written_is_left_for_later(tmp_path: Path) -> None:
     file = tmp_path / "s.jsonl"
     battle = {"index": 3, "exercised": [[]], "difference": None, "ms": {"record": 2}}
@@ -630,6 +707,11 @@ def test_a_start_waits_for_what_an_earlier_one_left(
     env = {**os.environ, tether.MARK: module.mark_of(machine.out)}
     left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=env)
     try:
+        # Popen returns before the kernel has set up the environment: wait until the mark shows
+        deadline = time.monotonic() + 10
+        while left.pid not in tether.marked(env[tether.MARK]):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
         monkeypatch.setattr(module, "LEFT_SECONDS", 0.5)
         monkeypatch.setattr(module.wait_for_left, "__kwdefaults__", {"end": False, "seconds": 0.5})
         assert machine() == module.WRONG

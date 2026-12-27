@@ -38,7 +38,7 @@ import { type PolicyClient } from "./policy-worker.ts";
 import { type ActorFeatures, policyGame, type PolicySeat } from "./policy-actor.ts";
 import { type ExtraPlay, matchSuffix } from "./progress-modes.ts";
 import { PROGRESS_PAIRING, PROGRESS_SEED_DERIVATION, progressGameStreams, progressPairs } from "./progress-seed.ts";
-import { OPEN_PREFIX, ORACLE_NOTICE, ORACLE_PREFIX, type BaselineCounts, omniscientLogHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressGameRecord } from "./progress-records.ts";
+import { OPEN_PREFIX, ORACLE_NOTICE, ORACLE_PREFIX, type BaselineCounts, omniscientLogHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressEvaluationRecordV3, readProgressGameRecord, readProgressGameRecordV2, type PairedEvaluationRecord, type StoredGameRecord } from "./progress-records.ts";
 import { randomLegalActor } from "./random-legal.ts";
 import type { Actor, Player } from "./runner.ts";
 import { searchPolicy, type SearchActor, type SearchSetup } from "./search-actor.ts";
@@ -89,6 +89,9 @@ export interface BaselineReport {
 
 export const PROGRESS_MODES = ["argmax", "sample"] as const;
 export type ProgressMode = (typeof PROGRESS_MODES)[number];
+
+/** The ordinary matches one of which `only_match` may name: a scripted opponent in one play mode, as `actor-rule-argmax`. */
+export const PROGRESS_MATCHES: readonly string[] = PROGRESS_BASELINES.flatMap((baseline) => PROGRESS_MODES.map((mode) => `${baseline.actor}-${mode}`));
 
 /**
  * An extra play mode (ADR-023 section 1, #1044): a sample at a declared temperature and/or probability threshold, played beside
@@ -266,6 +269,11 @@ export interface ProgressOptions {
     mode: ProgressMode;
     play?: PlaySettings;
   };
+  /**
+   * Play this one of `PROGRESS_MATCHES` and nothing else (absent: all of them, as always). Its games are the ones the whole evaluation
+   * plays in that match: the plan does not depend on which matches are played.
+   */
+  only_match?: string;
   pool: ProgressPool;
   /** Games per baseline and previous match: even, two per pair; refused above twice the number of disjoint pairs. */
   games: number;
@@ -277,10 +285,14 @@ export interface ProgressOptions {
   league_seeds: ReadonlySet<string>;
 }
 
+/** The class of what a run makes: `private` as a whole once it trains on teams that are not generated. */
+const runDataClass = (config: Pick<TrainingRunConfig, "private_pool" | "public_teams">): "synthetic" | "private" =>
+  config.private_pool === undefined && config.public_teams === undefined ? "synthetic" : "private";
+
 export interface ProgressResult {
-  record: ProgressEvaluationRecordV2;
+  record: PairedEvaluationRecord;
   /** The stored games, by file name (`<match_id>-<k>.json`). */
-  game_records: Map<string, ProgressGameRecord>;
+  game_records: Map<string, StoredGameRecord>;
   /** Wall-clock milliseconds per match: a measurement for the operator, never stored in a record. */
   wall_ms: Record<string, number>;
   /** Wall-clock milliseconds per game of each match (mean and slowest): a measurement for the operator, never stored. */
@@ -347,6 +359,8 @@ export function damageAwareBaseline(args: { engine: Engine; setup: DamageAwareSe
 
 /** What a stored game is built from. */
 export interface GameFacts {
+  /** The class of the evaluated run; absent: synthetic. */
+  data_class?: StoredGameRecord["data_class"];
   run_id: string;
   /** The evaluation key that keyed the game's seed in place of `run_id` (#1177); absent: `run_id` did. */
   evaluation_key?: string;
@@ -370,7 +384,7 @@ export interface GameFacts {
 }
 
 /** Build the ProgressGameRecord of a played or forfeited game, and read it back so a bad one cannot leave. */
-export function buildProgressGameRecord(facts: GameFacts): ProgressGameRecord {
+export function buildProgressGameRecord(facts: GameFacts): StoredGameRecord {
   const { played } = facts;
   const { record, outcome } = played;
   if (record === null || outcome.kind === "incident") throw new ProgressError("an incident game cannot be stored");
@@ -394,9 +408,10 @@ export function buildProgressGameRecord(facts: GameFacts): ProgressGameRecord {
       : { kind: "played", winner: ({ p1: "p1", p2: "p2", null: "tie" } as const)[String(outcome.winner) as "p1" | "p2" | "null"], turns: outcome.turns };
   const lines = [...record.omniscient_log];
   const team = (seat: Player) => ({ team: facts.teams[seat] as unknown as ProgressGameRecord["teams"]["p1"]["team"], team_hash: record.team_hashes[seat] });
-  return readProgressGameRecord({
-    schema_version: 1,
-    data_class: "synthetic",
+  const hidden = facts.data_class === "private";
+  return (hidden ? readProgressGameRecordV2 : readProgressGameRecord)({
+    schema_version: hidden ? 2 : 1,
+    data_class: hidden ? "private" : "synthetic",
     run_id: facts.run_id,
     ...(facts.evaluation_key === undefined ? {} : { evaluation_key: facts.evaluation_key }),
     generation: facts.generation,
@@ -474,6 +489,12 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     if (anchors.length > 0 || options.previous !== undefined || versus !== undefined) throw new ProgressError("the Preview ablation is played alone: no anchors, no previous-generation matches and no other run");
     if (!Number.isSafeInteger(ablation.generation.generation) || ablation.generation.generation < 0 || ablation.generation.generation >= generation) throw new ProgressError("the ablation's Preview must come from an earlier generation");
   }
+  const only = options.only_match;
+  if (only !== undefined) {
+    if (!PROGRESS_MATCHES.includes(only)) throw new ProgressError(`--only-match must be one of ${PROGRESS_MATCHES.join(", ")}`);
+    const more = [ablation, versus, options.previous, options.search, options.preview_solve, options.damage_aware, options.open_format, options.oracle_sheet];
+    if (more.some((asked) => asked !== undefined) || anchors.length > 0 || (options.extra_modes ?? []).length > 0) throw new ProgressError("--only-match plays that match alone: no option that adds or changes matches");
+  }
   // The eval-dataset option (ADR-020 E-17.1): a pool of another dataset than the run's own is named in the record; the
   // run's own dataset (when its config names one) stays `dataset_hash`, and the option never names the run's own.
   const ownDataset = config.team_dataset?.dataset_hash;
@@ -510,7 +531,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   const matches: ProgressEvaluationRecordV2["matches"] = [];
   const rows: Row[] = [];
   const rowsByMatch = new Map<string, Row[]>();
-  const stored = new Map<string, ProgressGameRecord>();
+  const stored = new Map<string, StoredGameRecord>();
   const wall_ms: Record<string, number> = {};
   const game_ms: Record<string, { mean: number; max: number }> = {};
   const clock = options.damage_aware?.clock ?? (() => performance.now());
@@ -701,6 +722,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     for (const { mode, extra, open, oracle } of runs) {
       const formatId = open ? (openFormat as string) : config.format_id;
       const match_id = `${open ? OPEN_PREFIX : ""}${oracle ? ORACLE_PREFIX : ""}${candidateKind.prefix}${baseline.id}-${mode}${extra === undefined ? "" : matchSuffix(extra.play)}`;
+      if (only !== undefined && match_id !== only) continue;
       const policy_id = extra?.policy_id ?? candidateKind.policy_ids[mode];
       const opponent_policy = baseline.policies(mode, extra);
       const matchRows: Row[] = [];
@@ -778,6 +800,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
         if (game < recorded) {
           const policies = { [candidate]: policy_id, [rival(candidate)]: opponent_policy } as Record<Player, string>;
           const stored_game = buildProgressGameRecord({
+            data_class: runDataClass(config),
             run_id: config.seeds.run_key,
             ...(evaluationKey === undefined ? {} : { evaluation_key: evaluationKey }),
             generation,
@@ -809,9 +832,10 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   // Matches and their rows go in match_id order, which the reader requires (`actor-rule`, `anchor-g*`, `previous`, `random-legal`).
   matches.sort((a, b) => (a.match_id < b.match_id ? -1 : 1));
   for (const match of matches) rows.push(...(rowsByMatch.get(match.match_id) as Row[]));
-  const record = readProgressEvaluationRecordV2({
-    schema_version: 2,
-    data_class: "synthetic",
+  const hidden = runDataClass(config) === "private";
+  const record = (hidden ? readProgressEvaluationRecordV3 : readProgressEvaluationRecordV2)({
+    schema_version: hidden ? 3 : 2,
+    data_class: runDataClass(config),
     run_id: config.seeds.run_key,
     run_config_hash: await runConfigHash(config),
     generation,

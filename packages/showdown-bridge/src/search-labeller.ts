@@ -11,6 +11,7 @@
 // into `labels.jsonl` and `label-set.json` in Episode-hash then decision order. A missing or stale file is recomputed by the
 // writer's process; more than 5% missing fails the generation as a harness incident. A file is a pure function of the Episode
 // and the reviewed records, so the stream's bytes do not depend on which process labelled what.
+import { withoutTurnChoice } from "./waiting-switches.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +57,7 @@ export type LabelRefusal = (typeof LABEL_REFUSALS)[number];
 
 /** The reviewed records and values of a run's labelling (`generation.search_labels` and `ppo.search_distill`). */
 export interface LabelSetup {
-  /** The search setup under the label config (`config/search/rerank-1-label.v2.a2eddd7d.json`). */
+  /** The search setup under the label config (`config/search/rerank-1-label.v3.a2eddd7d.json`). */
   setup: SearchSetup;
   /** The hash `generation.search_labels.search_config_hash` names (checked by the caller against the setup's config). */
   search_config_hash: string;
@@ -162,7 +163,7 @@ export async function labelEpisode(context: LabelContext, episode: Episode, hash
     const request = decodeRequest(line.slice("|request|".length));
     if (request.phase !== "move") continue;
     const request_seq = observation.identity.request_seq;
-    const candidates = enumerateCandidates(request).candidates;
+    const candidates = enumerateCandidates(withoutTurnChoice(request)).candidates; // a move request: no switch waits
     if (candidates.filter((candidate) => !candidate.pending).length < 2) continue;
     if (!labelSelected({ run_key, generation, game, player, request_seq }, labels.share_ppm)) continue;
     const world = worldRequestOf(setup.facts_data, player, { channel: observation.log, team: episode.team.team });

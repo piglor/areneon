@@ -10,11 +10,11 @@ import { afterAll, beforeAll, describe } from "vitest";
 import { verifiedDatasetHash } from "../../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../../src/fixtures.ts";
 import { engine, FORMAT } from "../support.ts";
-import { activeFormatSample } from "@areneon/showdown-bridge";
+import { activeFormatSample, engineDataPath } from "@areneon/showdown-bridge";
 
 export const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 export const PYTHON = join(ROOT, ".venv/bin/python");
-export const DATA = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+export const DATA = engineDataPath(FORMAT);
 export const DATA2 = join(ROOT, "fixtures/showdown", FORMAT, "engine-data-2.json");
 export const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 export const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };

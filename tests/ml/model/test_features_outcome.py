@@ -147,7 +147,11 @@ def test_the_second_set_keeps_its_layout_version_and_kinds() -> None:
             assert rows_of.category(row, True) == rows_of.category(row)
         assert rows_of.probe_category(row, True) == rows_of.probe_category(row)
         assert rows_of.speed_category(row, True) == rows_of.speed_category(row)
-    assert VALUE_FREE_FEATURE_SETS == ("probe-damage/1", "probe-damage-belief/1")
+    assert VALUE_FREE_FEATURE_SETS == (
+        "probe-damage/1",
+        "probe-damage/4",
+        "probe-damage-belief/1",
+    )
 
 
 def test_the_outcome_words_are_part_of_the_version(monkeypatch: pytest.MonkeyPatch) -> None:

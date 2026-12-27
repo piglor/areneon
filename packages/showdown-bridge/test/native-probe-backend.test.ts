@@ -8,6 +8,7 @@ import type { Engine, PokemonSet } from "../src/engine.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
 import { loadEngine } from "../src/index.ts";
+import { queryFacts } from "../src/differential-probe.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { loadMechanicsConfig, type MechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
@@ -173,6 +174,17 @@ describe("the backend behind the probe's interface", () => {
     expect(b.counts.unsupported).toBe(1);
   });
 
+  it("asks the native probe for the steps before the damage, and a ledger counts such a query as a kind of its own", () => {
+    const plain = query("damage");
+    const steps = { ...plain, query: { ...plain.query, hit_steps: true } } as ParsedMechanicsQuery;
+    const out = stand("plain").run([steps])[0] as { error: NativeAbstain };
+    expect(out.error.entity).toBe("move:fake");
+    expect(nativeCase({ engine, config }, steps)?.query).toEqual({ ...nativeCase({ engine, config }, plain)?.query, hit_steps: true });
+    const facts = queryFacts(engine);
+    expect(facts.describe(plain)).not.toHaveProperty("hit_steps");
+    expect(facts.describe(steps)).toEqual({ ...facts.describe(plain), hit_steps: true });
+  });
+
   it("abstains on a history block and on a set the native dex does not know", () => {
     const q = structuredClone(query("damage")) as ParsedMechanicsQuery;
     (q.query as { history?: unknown }).history = { turn: 1 };
@@ -256,6 +268,9 @@ describe("the backend behind the probe's interface", () => {
     const withHistory = structuredClone(query("damage")) as ParsedMechanicsQuery;
     (withHistory.query as { history?: unknown }).history = { turn: 1 };
     expect(nativeCase(context, withHistory)).toBeNull();
+    const withAbility = structuredClone(query("damage")) as ParsedMechanicsQuery;
+    (withAbility.query as { defender: { ability?: string } }).defender.ability = "levitate";
+    expect(nativeCase(context, withAbility)?.query).toMatchObject({ defender: { ability: "levitate" } });
   });
 });
 

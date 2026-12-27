@@ -8,6 +8,7 @@
 // V4: field and side conditions equal the reader's, and their remaining turns are consistent with the log (a
 // condition the log still shows has not run out; the engine's base length comes from the source's sampled item).
 
+import { withoutTurnChoice } from "./waiting-switches.ts";
 import { enumerateCandidates } from "./choices.ts";
 import { decodeRequest } from "./request.ts";
 import type { StateClass, StateItemId } from "./world-writers.ts";
@@ -75,9 +76,9 @@ export function v2Request(world: unknown, real: unknown): CheckFailure | null {
   return { code: "v2_request", detail: `the world's own request differs from the real one in ${words}`, ...requestField(path) };
 }
 
-/** V2, second half: the same candidate list with the same pending flags. */
+/** V2, second half: the same candidate list with the same pending flags. A world stands at the start of a turn, so no switch waits. */
 export function v2Candidates(world: unknown, real: unknown): CheckFailure | null {
-  const list = (request: unknown) => enumerateCandidates(decodeRequest(JSON.stringify(request))).candidates.map((c) => `${c.choice}${c.pending ? "?" : ""}`);
+  const list = (request: unknown) => enumerateCandidates(withoutTurnChoice(decodeRequest(JSON.stringify(request)))).candidates.map((c) => `${c.choice}${c.pending ? "?" : ""}`);
   const a = list(world);
   const b = list(real);
   if (a.length === b.length && a.every((choice, index) => choice === b[index])) return null;

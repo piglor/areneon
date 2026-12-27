@@ -19,12 +19,12 @@ from typing import Any
 import pytest
 from areneon_ml.inspector import page, replay, replay_page
 from areneon_ml.inspector.readers import InspectError
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.inspector.support import FIXTURE, ROOT
 from tests.ml.inspector.test_pages import LS, PS, audit
 
-ENGINE_DATA = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT / "engine-data.json"
+ENGINE_DATA = engine_data_path(ACTIVE_FORMAT)
 NICK = "</script><img src=x onerror=alert(1)>"
 LOG = "a </script> b <!-- c " + LS + " d " + PS + " e \"q\" 's' & <b>"
 POLICY = "policy</script><svg onload=alert(3)>"

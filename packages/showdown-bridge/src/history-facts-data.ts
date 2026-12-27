@@ -87,7 +87,7 @@ export function slotConditions(dir: string, table: FactsTable): HistoryFactsData
     out.push({ id: "futuremove", moves: future.sort(), residual_turns: Number(span) + 1 });
   }
   if (wish.length > 0) out.push({ id: "wish", moves: wish.sort(), residual_turns: 2 });
-  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+  return out.sort((a, b) => compareCode(a.id, b.id));
 }
 
 /**
@@ -130,6 +130,11 @@ export function gemTags(dir: string): string[] {
   const source = readFileSync(join(dir, "sim", "pokemon.ts"), "utf8");
   const out = new Set([...source.matchAll(/'-enditem', this, item, '\[from\] (\w+)', `\[move\]/g)].map((m) => m[1] as string));
   return found([...out].sort(), "gem tag");
+}
+
+/** Code-unit order of two ids: the order of the hashed output never depends on the machine's locale or its ICU version. */
+export function compareCode(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** The items whose `-enditem` line is printed where the engine clears the item itself, without `useItem` or `eatItem` (so no `lastItem`). */
@@ -194,10 +199,142 @@ export function protectBreakers(dir: string, table: FactsTable): string[] {
   return found(out.sort(), "Protect breaker", ids.size > 0);
 }
 
+/**
+ * The moves the engine marks `smartTarget` (Dragon Darts: its two hits go to two different targets) and the moves that check their accuracy on
+ * each hit (`multiaccuracy`, Population Bomb) with the most hits they make, restricted to the format's moves. Read from the pinned moves: a source
+ * that has such a move and none of them is in the format is no change, one whose `multiaccuracy` move has no fixed `multihit` count is refused.
+ */
+export function hitLoopMoves(dir: string, table: FactsTable): { smart: string[]; multiaccuracy: { move: string; hits: number }[] } {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const smart: string[] = [];
+  const multiaccuracy: { move: string; hits: number }[] = [];
+  let anySmart = false;
+  let anyMultiaccuracy = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    if (id === undefined) continue;
+    const isSmart = /\n\t\tsmartTarget: true,/.test(block);
+    const isMulti = /\n\t\tmultiaccuracy: true,/.test(block);
+    anySmart ||= isSmart;
+    anyMultiaccuracy ||= isMulti;
+    if (!ids.has(id)) continue;
+    if (isSmart) smart.push(id);
+    if (isMulti) {
+      const hits = /\n\t\tmultihit: (\d+),/.exec(block)?.[1];
+      if (hits === undefined) throw new HistoryFactsDataError(`the multiaccuracy move ${id} has no fixed hit count in the engine source`);
+      multiaccuracy.push({ move: id, hits: Number(hits) });
+    }
+  }
+  if (!anySmart || !anyMultiaccuracy) throw new HistoryFactsDataError("no smartTarget or multiaccuracy move found in the engine source");
+  // An item that removes `multiaccuracy` (Loaded Dice) shortens such a move without a failed check, which the reader's rule cannot tell from a
+  // sequence that ran to its last hit: a format that holds one is refused, not read wrongly.
+  const items = new Set((table.items ?? []).map((i) => i.id));
+  for (const block of readFileSync(join(dir, "data", "items.ts"), "utf8").split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    if (id !== undefined && items.has(id) && /delete move\.multiaccuracy/.test(block)) throw new HistoryFactsDataError(`the format has the item ${id}, which shortens a multiaccuracy move with no failed check: the history facts cannot read it`);
+  }
+  return { smart: smart.sort(), multiaccuracy: multiaccuracy.sort((a, b) => compareCode(a.move, b.move)) };
+}
+
+/**
+ * The field conditions a move starts and the engine announces only as `-fieldactivate` (Fairy Lock: no `-fieldstart` or `-fieldend` line), with
+ * the turns the condition lasts (its `duration`), restricted to the format's moves. Read from the pinned moves: a `pseudoWeather` move whose
+ * condition has a fixed duration and whose `onFieldStart` adds `-fieldactivate`. A source with no such move is refused.
+ */
+export function fieldActivations(dir: string, table: FactsTable): { id: string; duration: number }[] {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const out: { id: string; duration: number }[] = [];
+  let any = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    const condition = /\n\t\tpseudoWeather: '([a-z0-9]+)',/.exec(block)?.[1];
+    if (id === undefined || condition === undefined) continue;
+    const body = block.slice(block.indexOf("\n\t\tcondition: {"));
+    if (!body.includes("\n\t\t\tonFieldStart(") || !/this\.add\('-fieldactivate'/.test(body)) continue;
+    any = true;
+    const duration = /\n\t\t\tduration: (\d+),/.exec(body)?.[1];
+    if (duration === undefined) throw new HistoryFactsDataError(`the field condition ${condition} has no fixed duration in the engine source`);
+    if (ids.has(id)) out.push({ id: condition, duration: Number(duration) });
+  }
+  if (!any) throw new HistoryFactsDataError("no -fieldactivate field condition found in the engine source");
+  return out.sort((a, b) => compareCode(a.id, b.id));
+}
+
+/**
+ * The ids a `-start` line prints that name no volatile of the engine: the two type messages (`typechange`, `typeadd`: `this.add('-start', X, 'typechange', TYPE)`
+ * with no `addVolatile`, the Pokemon's `types` and `addedType` hold the state) and Supreme Overlord's count (`-start|X|fallenN`, the ability's own state). The
+ * reducers keep the same words as protocol text; each is found in the pinned source, and a source that has lost one is refused.
+ */
+export function protocolStarts(dir: string): string[] {
+  const read = (...path: string[]): string => readFileSync(join(dir, ...path), "utf8");
+  const moves = read("data", "moves.ts");
+  const abilities = read("data", "abilities.ts");
+  const out: string[] = [];
+  for (const id of ["typechange", "typeadd"]) {
+    if (!new RegExp(`this\\.add\\('-start', [a-z]+, '${id}'`).test(moves)) throw new HistoryFactsDataError(`no '-start' of ${id} found in the engine source`);
+    out.push(id);
+  }
+  if (!/this\.add\('-start', pokemon, `fallen\$\{fallen\}`/.test(abilities)) throw new HistoryFactsDataError("no '-start' of fallenN found in the engine source");
+  out.push("fallen");
+  return out.sort();
+}
+
+/**
+ * The moves that take some volatiles off their user and copy the target's (`const volatilesToCopy = [...]` followed by `source.removeVolatile`: Psych Up and
+ * the crit-stage volatiles), restricted to the format's moves. The removal prints no line. A source with no such move is refused.
+ */
+export function volatileOverwrites(dir: string, table: FactsTable): { move: string; volatiles: string[] }[] {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const out: { move: string; volatiles: string[] }[] = [];
+  let any = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    const list = /const volatilesToCopy = \[([^\]]*)\];/.exec(block)?.[1];
+    if (id === undefined || list === undefined || !/source\.removeVolatile\(volatile\)/.test(block)) continue;
+    any = true;
+    if (ids.has(id)) out.push({ move: id, volatiles: [...list.matchAll(/'([a-z0-9]+)'/g)].map((m) => m[1] as string).sort() });
+  }
+  if (!any) throw new HistoryFactsDataError("no move that removes and copies volatiles found in the engine source");
+  return out.sort((a, b) => compareCode(a.move, b.move));
+}
+
+/**
+ * The field conditions whose start takes volatiles off the Pokemon on the field, with no line for the removal of most of them (Gravity grounds a Pokemon that
+ * Magnet Rise or Telekinesis lifted): a `pseudoWeather` move whose condition's `onFieldStart` deletes `pokemon.volatiles[...]` or calls
+ * `pokemon.removeVolatile(...)`, restricted to the format's moves. Read from the pinned moves; a source with no such condition is refused.
+ */
+export function fieldStartRemovals(dir: string, table: FactsTable): { id: string; volatiles: string[] }[] {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const out: { id: string; volatiles: string[] }[] = [];
+  let any = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    const condition = /\n\t\tpseudoWeather: '([a-z0-9]+)',/.exec(block)?.[1];
+    if (id === undefined || condition === undefined) continue;
+    const body = block.slice(block.indexOf("\n\t\tcondition: {"));
+    const start = body.indexOf("\n\t\t\tonFieldStart(");
+    if (start < 0) continue;
+    const end = body.indexOf("\n\t\t\t},", start);
+    const handler = body.slice(start, end < 0 ? undefined : end);
+    const removed = new Set<string>();
+    for (const m of handler.matchAll(/(?:delete pokemon\.volatiles\['([a-z0-9]+)'\]|pokemon\.removeVolatile\('([a-z0-9]+)'\))/g)) removed.add((m[1] ?? m[2]) as string);
+    if (removed.size === 0) continue;
+    any = true;
+    if (ids.has(id)) out.push({ id: condition, volatiles: [...removed].sort() });
+  }
+  if (!any) throw new HistoryFactsDataError("no field condition that removes volatiles found in the engine source");
+  return out.sort((a, b) => compareCode(a.id, b.id));
+}
+
 /** The history facts' data for an engine checkout, an engine-data table and a format. */
 export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDEN_FORMAT, engineDir: string = process.env.SHOWDOWN_DIR || DEFAULT_SHOWDOWN_DIR): HistoryFactsData {
   const stall = stallMoves(engineDir, table);
   const copy = readVolatileCopy(JSON.parse(readFileSync(join(VOLATILE_COPY_DIR, volatileCopyFile(formatId)), "utf8")));
+  const loop = hitLoopMoves(engineDir, table);
   return {
     stall_moves: stall,
     ally_side_moves: allySideStallMoves(table, stall),
@@ -217,6 +354,12 @@ export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDE
     protect_breaker_moves: protectBreakers(engineDir, table),
     volatile_not_copied: copy.not_copied,
     shed_tail_copies: copy.shed_tail_copies,
+    smart_target_moves: loop.smart,
+    multiaccuracy_moves: loop.multiaccuracy,
+    field_activations: fieldActivations(engineDir, table),
+    protocol_starts: protocolStarts(engineDir),
+    volatile_overwrites: volatileOverwrites(engineDir, table),
+    field_removals: fieldStartRemovals(engineDir, table),
   };
 }
 
@@ -249,6 +392,13 @@ export interface HistoryFactsDataFile {
   slot_conditions: { id: string; moves: string[]; residual_turns: number }[];
   null_cant_reasons: string[];
   protect_breaker_moves: string[];
+  /** Present only when the format has such moves (a file of a format without them keeps its bytes). */
+  smart_target_moves?: string[];
+  multiaccuracy_moves?: { move: string; hits: number }[];
+  field_activations?: { id: string; duration: number }[];
+  protocol_starts?: string[];
+  volatile_overwrites?: { move: string; volatiles: string[] }[];
+  field_removals?: { id: string; volatiles: string[] }[];
   /** SHA-256 of the JCS bytes of the other fields. */
   history_facts_data_hash: string;
 }
@@ -276,6 +426,12 @@ export function exportHistoryFactsData(commit: string, formatId: string, data: H
     slot_conditions: data.slot_conditions.map((c) => ({ id: c.id, moves: [...c.moves], residual_turns: c.residual_turns })),
     null_cant_reasons: [...data.null_cant_reasons],
     protect_breaker_moves: [...data.protect_breaker_moves],
+    ...((data.smart_target_moves ?? []).length > 0 ? { smart_target_moves: [...(data.smart_target_moves ?? [])] } : {}),
+    ...((data.multiaccuracy_moves ?? []).length > 0 ? { multiaccuracy_moves: (data.multiaccuracy_moves ?? []).map((m) => ({ move: m.move, hits: m.hits })) } : {}),
+    ...((data.protocol_starts ?? []).length > 0 ? { protocol_starts: [...(data.protocol_starts ?? [])] } : {}),
+    ...((data.volatile_overwrites ?? []).length > 0 ? { volatile_overwrites: (data.volatile_overwrites ?? []).map((o) => ({ move: o.move, volatiles: [...o.volatiles] })) } : {}),
+    ...((data.field_removals ?? []).length > 0 ? { field_removals: (data.field_removals ?? []).map((r) => ({ id: r.id, volatiles: [...r.volatiles] })) } : {}),
+  ...((data.field_activations ?? []).length > 0 ? { field_activations: (data.field_activations ?? []).map((a) => ({ id: a.id, duration: a.duration })) } : {}),
   };
   return { ...body, history_facts_data_hash: historyFactsDataHash(body) };
 }

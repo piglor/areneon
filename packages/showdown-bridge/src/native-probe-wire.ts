@@ -39,7 +39,7 @@ type WithSet<T> = Omit<T, "set"> & { set: number };
 /** A query as the native layer reads it: the contract's own shape with each `set` an index. */
 export type WireQuery =
   | { kind: "stats"; set: number }
-  | { kind: "damage"; attacker: WithSet<Extract<Kind, { kind: "damage" }>["attacker"]>; defender: WithSet<Extract<Kind, { kind: "damage" }>["defender"]>; move: string; state: Extract<Kind, { kind: "damage" }>["state"] }
+  | { kind: "damage"; attacker: WithSet<Extract<Kind, { kind: "damage" }>["attacker"]>; defender: WithSet<Extract<Kind, { kind: "damage" }>["defender"]>; move: string; state: Extract<Kind, { kind: "damage" }>["state"]; hit_steps?: true }
   | { kind: "speed_order"; sides: WithSet<Extract<Kind, { kind: "speed_order" }>["sides"][number][number]>[][]; actions: Extract<Kind, { kind: "speed_order" }>["actions"]; state: Extract<Kind, { kind: "speed_order" }>["state"] }
   | {
       kind: "move_outcome";
@@ -59,7 +59,7 @@ export function wireQuery(query: Kind, ids: readonly number[], history: Resolved
   if (query.kind === "damage") {
     const { set: _a, history: _ah, ...attacker } = query.attacker;
     const { set: _d, history: _dh, ...defender } = query.defender;
-    return { kind: "damage", attacker: { ...attacker, set: ids[0] as number }, defender: { ...defender, set: ids[1] as number }, move: query.move, state: query.state };
+    return { kind: "damage", attacker: { ...attacker, set: ids[0] as number }, defender: { ...defender, set: ids[1] as number }, move: query.move, state: query.state, ...(query.hit_steps === undefined ? {} : { hit_steps: query.hit_steps }) };
   }
   if (query.kind === "speed_order") {
     let next = 0;

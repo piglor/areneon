@@ -1,0 +1,11 @@
+{
+  "format": "native-helper-limits/1",
+  "limits": {
+    "audit_answer_ms": { "factor": 1000, "most_measured": 143 },
+    "audit_start_ms": { "factor": 150, "most_measured": 1734 },
+    "sheet_heap_mib": { "factor": 5, "most_measured": 511 },
+    "sheet_start_ms": { "factor": 100, "most_measured": 2728 },
+    "sheet_task_ms": { "factor": 200, "most_measured": 1116 }
+  },
+  "source": "The most that healthy helpers took in native training runs on one CI machine without a GPU (4 virtual CPUs, everything on it at once): 384 games a generation of at most 100 turns, two sheet threads, two audit processes, open and closed games, with and without the other encoder options. 4,620 Episodes' sheet blocks, the longest the first one of a generation (it also sets the belief up; the longest of the others took 299 ms, the median 82 ms); 96,595 audit digests (median 3.5 ms); 4 starts of a thread and 14 of an audit process. The heap is what the engine had reserved for a thread's objects at its largest (it used 431 MiB of it). The factors are wide, so that a machine many times slower stays far below a limit, and every time limit still ends a hung helper within 5 minutes. The heap's factor is smaller because the thread's kept work is bounded in number. A change is a new file with new measurements."
+}

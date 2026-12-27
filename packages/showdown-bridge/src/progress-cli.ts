@@ -22,7 +22,7 @@ import { PolicyWorkerClient } from "./policy-worker.ts";
 import type { PreviewSolveSetup } from "./preview-solve.ts";
 import type { SearchSetup } from "./search-actor.ts";
 import { EVAL_DATASET_FLAGS, readEvalDataset, withEvalDataset } from "./eval-dataset.ts";
-import { type ExtraMode, type ProgressMode, type ProgressPool, ProgressError, playProgress, writeProgress, PROGRESS_MODES, DAMAGE_AWARE_VERSIONS, type DamageAwareVersion } from "./progress-evaluation.ts";
+import { type ExtraMode, type ProgressMode, type ProgressPool, ProgressError, playProgress, writeProgress, PROGRESS_MATCHES, PROGRESS_MODES, DAMAGE_AWARE_VERSIONS, type DamageAwareVersion } from "./progress-evaluation.ts";
 import { ProgressModeError, parseExtraMode } from "./progress-modes.ts";
 import { progressRecordHash } from "./progress-records.ts";
 import type { RulesSnapshot } from "./rules.ts";
@@ -102,8 +102,10 @@ const FLAGS = {
   // the TRUE opponent sheet (hidden information: a labelled diagnostic, never a result and never training data). The candidate's
   // worker is started in its diagnostic-sheet mode; the pair must read `opponent_sheet`.
   "oracle-sheet": { type: "string" },
+  // One of the ordinary matches (`actor-rule-argmax`), played alone; its games are the whole evaluation's games of that match.
+  "only-match": { type: "string" },
 } as const;
-const OPTIONAL = new Set<string>(["oracle-sheet", "extra-mode", "previous-preview", "previous-battle", "previous-policy-id-sample", "previous-policy-id-argmax", "anchor", "anchor-games", "versus", "versus-dir", "versus-encoder-version", "versus-team-set", "versus-engine-data", "versus-member", "run-games", "ablation-preview", "ablation-random-policy-id", "damage-aware-budget-ms", "damage-aware-version", "eval-dataset-dir", "eval-dataset-hash", "evaluation-key", "search-mode", "preview-solve", "team-sheets"]);
+const OPTIONAL = new Set<string>(["only-match", "oracle-sheet", "extra-mode", "previous-preview", "previous-battle", "previous-policy-id-sample", "previous-policy-id-argmax", "anchor", "anchor-games", "versus", "versus-dir", "versus-encoder-version", "versus-team-set", "versus-engine-data", "versus-member", "run-games", "ablation-preview", "ablation-random-policy-id", "damage-aware-budget-ms", "damage-aware-version", "eval-dataset-dir", "eval-dataset-hash", "evaluation-key", "search-mode", "preview-solve", "team-sheets"]);
 const VERSUS = ["versus", "versus-dir", "versus-encoder-version", "versus-team-set", "run-games"] as const;
 const PREVIOUS = ["previous-preview", "previous-battle", "previous-policy-id-sample", "previous-policy-id-argmax"] as const;
 
@@ -296,6 +298,7 @@ export async function runProgressCli(argv: readonly string[], print: (line: stri
   }
   if (values["team-sheets"] !== undefined && values["team-sheets"] !== "open") throw new UsageError("--team-sheets must be open (closed is what an evaluation plays without it)");
   if (values["team-sheets"] !== undefined && (ablationParts !== undefined || searchMode !== undefined || solveMode !== undefined || anchorSpecs.length > 0 || given.length > 0)) throw new UsageError("open-sheet matches are played against the scripted baselines and another run's pair: no Preview ablation, search, solver, anchors or previous generation");
+  if (values["only-match"] !== undefined && !PROGRESS_MATCHES.includes(values["only-match"])) throw new UsageError(`--only-match must be one of ${PROGRESS_MATCHES.join(", ")}`);
   if (values["oracle-sheet"] !== undefined && values["oracle-sheet"] !== "diagnostic") throw new UsageError("--oracle-sheet must be diagnostic (the oracle block is hidden information: a diagnostic, never a result)");
   const oracleSheet = values["oracle-sheet"] !== undefined;
   if (oracleSheet && (ablationParts !== undefined || searchMode !== undefined || solveMode !== undefined)) throw new UsageError("--oracle-sheet is not played with the Preview ablation, search or solver candidate");
@@ -417,6 +420,7 @@ export async function runProgressCli(argv: readonly string[], print: (line: stri
       ...(values["evaluation-key"] === undefined ? {} : { evaluation_key: values["evaluation-key"] }),
       ...(extraModes.length === 0 ? {} : { extra_modes: extraModes }),
       ...(openFormat === undefined ? {} : { open_format: openFormat }),
+      ...(values["only-match"] === undefined ? {} : { only_match: values["only-match"] }),
       ...(searchMode === undefined || ports.search === undefined ? {} : { search: { setup: ports.search(engine, config.format_id), mode: searchMode } }),
       ...(solveMode === undefined || ports.preview_solve === undefined ? {} : { preview_solve: { setup: ports.preview_solve(engine, config.format_id), mode: solveMode } }),
       pool,

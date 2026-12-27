@@ -1,6 +1,6 @@
 import { enumerateCandidates } from "./choices.ts";
 import type { Engine, SimAction, SimBattle, SimSide } from "./engine.ts";
-import type { DecodedRequest, JsonObject } from "./request.ts";
+import type { JsonObject, ListedRequest } from "./request.ts";
 import { requestHash } from "./request-identity.ts";
 import type { LegalChoiceSet } from "@areneon/schema/types/v1/legal-choice-set.ts";
 
@@ -200,7 +200,7 @@ export class EnumeratorDefectError extends Error {
 }
 
 export interface LegalChoiceOptions {
-  request: DecodedRequest & { request_seq: number };
+  request: ListedRequest & { request_seq: number };
   showdown_commit: string;
   /**
    * `null` only where no engine state exists (A2); there the engine judges

@@ -40,9 +40,9 @@ from areneon_ml.learner.config import read_run_config
 from areneon_ml.learner.trainer import configure_learner
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_production_benchmark as lp
-from tests.ml.model.support import FORMAT_DIR
 
 #: The committed reference values of the golden run, per micro-batch.
 REFERENCE = lp.ROOT / "fixtures/learner/golden-updates.json"
@@ -56,12 +56,12 @@ ABSOLUTE = 1e-12
 #: The exact digest of the golden run per micro-batch, by CPU family.
 KNOWN_DIGESTS = {
     64: {
-        "3283a85b32a5270c2b3c6166300dc80366a08f08359a5ae3d8b0238b2d65a5b7": "Intel AVX2",
-        "55e6449d2add91764099fbac9d94063ef4a9ba3812477742656a77d3de03f46d": "AMD EPYC",
+        "b825ff6bad72448e679973196bd4b3e8572506f8f054f50477d8646475024f6e": "Intel AVX2",
+        "a70f94be4adafa691bc1d70476c6b9334f31daf5b1c0d6eeba0b408a41cd12be": "AMD EPYC",
     },
     256: {
-        "f790b60cd1c46facb3ddbf6f0ed956e47bbb436900804396fb632bac6b0af087": "Intel AVX2",
-        "5f26dcb2777154a26432e443297b8d1e360aa104b8a65e493630804360d3996c": "AMD EPYC",
+        "d1b0a7bbfc3e5bffc98f35c560a8b69b2117194ad39f99bdaacc631b3b0afd1c": "Intel AVX2",
+        "8f9150fe43ad008ac8effc6a1d64e0c29738510d777e62ae91184a691edd3230": "AMD EPYC",
     },
 }
 #: Updates the golden run takes; each is ``epochs`` passes over the decisions in minibatches.
@@ -367,7 +367,7 @@ def test_the_benchmarks_default_precision_is_fp32() -> None:
     assert inspect.signature(lp.measure).parameters["precision"].default == "fp32"
     networks = lp.build_learner(
         lp.production_config("tiny", 256, 2, "cpu", "0" * 64),
-        GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text())),
+        GameData.from_table(json.loads((engine_data_path(ACTIVE_FORMAT)).read_text())),
         torch.device("cpu"),
         64,
         None,

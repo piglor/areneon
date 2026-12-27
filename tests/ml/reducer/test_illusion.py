@@ -64,7 +64,9 @@ def test_what_was_seen_under_the_disguise_moves_to_the_real_pokemon() -> None:
     assert (gengar.hp_num, gengar.hp_den, gengar.status) == (60, 100, "par")
     assert gengar.boosts["atk"] == 2
     assert gengar.moves_revealed == ["protect"]
-    assert (gengar.item, gengar.item_lost, gengar.ability_suppressed) == (None, True, True)
+    # Its Mega Evolution, the last of these lines, shows the stone it holds.
+    assert (gengar.item, gengar.item_lost) == ("blastoisinite", False)
+    assert gengar.ability_suppressed
     assert gengar.ability == "illusion"
     assert gengar.mega
     assert gengar.brought

@@ -1,6 +1,7 @@
 // One training game played on a battle-step backend (N7 S7f). The pinned engine as the backend is the stand-in: a game it hosts
 // through `playBackendGame` must equal the game `runBattle` plays with the same seed, teams and actors, line for line, and its
 // spill must be a record the Episode source reads. The real native module is exercised by `native-host.test.ts`.
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { runShadow } from "../src/index.ts";
 import { teamEntities } from "@areneon/differential/battle";
 import { classes, ledgerOf } from "./shadow-support.ts";
@@ -44,6 +45,22 @@ describe("a game played on a battle backend", () => {
     const report = await runShadow({ generation: 1, attempt: 1, plan_hash: "8".repeat(64), games: [{ id: "game-1", entities: teamEntities(trace as never) }], ledger, classes, replay: async () => trace as never, recorded: () => played.steps, backend_commit: "c".repeat(40) });
     expect(report?.differences).toEqual([]);
     expect(report?.sample).toEqual(["game-1"]);
+  }, 120_000);
+
+  it("asks a seat whose own switch still waits only for what the engine accepts", async () => {
+    const r = JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/waiting-switch/targeted-17975.json", import.meta.url)), "utf8")) as { format: string; seed: string; teams: { p1: string; p2: string }; choices: { player: "p1" | "p2"; choice: string }[] };
+    const offered: (readonly string[])[] = [];
+    const scripted = (player: "p1" | "p2"): Actor => {
+      const left = r.choices.filter((c) => c.player === player);
+      return (request) => {
+        if (request.waiting_switches !== undefined) offered.push(request.legal?.choices ?? []);
+        return (left.shift() as { choice: string }).choice;
+      };
+    };
+    const unpack = (team: string): PokemonSet[] => engine.sim.Teams.unpack(team) as PokemonSet[];
+    const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-5", format_id: r.format, seed: r.seed, teams: { p1: unpack(r.teams.p1), p2: unpack(r.teams.p2) }, actors: { p1: scripted("p1"), p2: scripted("p2") }, plan_index: 5, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
+    expect(played.record?.winner).toBe("p2");
+    expect(offered).toEqual([["pass, switch 3"]]);
   }, 120_000);
 
   it("ends a game past the turn cap with a tie, as the runner does", async () => {
@@ -119,7 +136,7 @@ describe("a game played on a battle backend", () => {
     let out = started.result.output;
     for (const seat of ["p1", "p2"] as const) {
       const line = [...out.channels[seat]].reverse().find((l) => l.startsWith("|request|")) as string;
-      const choice = enumerateCandidates(decodeRequest(line.slice(9))).candidates[0]?.choice as string;
+      const choice = enumerateCandidates(withoutTurnChoice(decodeRequest(line.slice(9)))).candidates[0]?.choice as string;
       const settled = real.step([{ handle: started.result.handle, actions: [{ kind: "choice", seat, choice }], draws: [] }])[0];
       if (settled?.ok !== true) throw new Error("no step");
       out = { ...settled.result, channels: { p1: [...out.channels.p1, ...settled.result.channels.p1], p2: [...out.channels.p2, ...settled.result.channels.p2] } };
@@ -130,7 +147,7 @@ describe("a game played on a battle backend", () => {
       for (const a of body.active) a.maybeTrapped = true;
       const text = JSON.stringify(body);
       const decoded = decodeRequest(text);
-      const mask = enumerateCandidates(decoded).candidates.map((c) => ({ choice: c.choice, verdict: c.pending ? ("pending_legal" as const) : ("legal" as const) }));
+      const mask = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map((c) => ({ choice: c.choice, verdict: c.pending ? ("pending_legal" as const) : ("legal" as const) }));
       expect(mask.some((m) => m.verdict !== "legal")).toBe(true);
       return { line: `|request|${text}`, request: { request_seq: seq, request_hash: decoded.request_hash, mask } };
     };

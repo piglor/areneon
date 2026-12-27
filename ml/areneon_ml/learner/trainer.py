@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import statistics
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
@@ -226,6 +227,38 @@ class TrainReport:
         return {
             role: {k: v for k, v in dataclasses.asdict(report).items() if v is not None}
             for role, report in sorted(self.roles.items())
+        }
+
+
+@dataclass
+class _Passes:
+    """The passes of one role's minibatches through the network, in one update."""
+
+    store: str
+    #: The candidates of each of the role's decisions.
+    own: list[int]
+    widths: list[int] = field(default_factory=list)
+    means: list[int] = field(default_factory=list)
+    candidates: int = 0
+    padded: int = 0
+
+    def add(self, index: Sequence[int]) -> None:
+        found = [self.own[i] for i in index]
+        self.widths.append(max(found))
+        self.means.append(sum(found) // len(found))
+        self.candidates += sum(found)
+        self.padded += max(found) * len(found)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "store": self.store,
+            "passes": len(self.widths),
+            "candidates": self.candidates,
+            "padded_candidates": self.padded,
+            "width_median": statistics.median_low(self.widths),
+            "width_max": max(self.widths),
+            "mean_median": statistics.median_low(self.means),
+            "mean_max": max(self.means),
         }
 
 
@@ -457,6 +490,7 @@ class Learner:
         fused_adam: bool = False,
         cuda_graphs: bool = False,
         graph_scoring: bool = True,
+        shared_parts: bool = False,
     ) -> None:
         _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
         _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
@@ -467,6 +501,8 @@ class Learner:
         #: batches (and every gradient, checkpoint and report) are the bytes of the default path.
         #: ``None`` (or a role that does not fit) keeps ``collate`` and the host-to-device copy.
         self.resident_bytes = resident_bytes
+        #: What the last update's passes held, by role (``last_passes``).
+        self._passes: dict[str, _Passes] = {}
         self._resident_used = 0  # bytes of the stores of the update in progress
         #: Operational (``--learner-micro-batch``, not a config field): a minibatch is run through
         #: the network in chunks of at most this many decisions, each backpropagated at once and
@@ -494,6 +530,14 @@ class Learner:
         #: With ``cuda_graphs``: capture the scoring passes too (the default); off captures the
         #: micro-batch steps alone (a measurement of what the scoring capture adds).
         self.graph_scoring = graph_scoring
+        #: Operational (``--learner-shared-parts``, not a config field): the Battle networks score
+        #: real candidates alone and compute each slot action of a decision once
+        #: (``PolicyNetwork.shared_parts``), in every pass of the learner. The same function up to
+        #: float rounding, as a micro-batch is. Its shapes follow the decisions, so no graph can
+        #: be captured of it.
+        self.shared_parts = shared_parts
+        if shared_parts and cuda_graphs:
+            raise LearnerError("cuda_graphs cannot capture shared parts: their shapes vary")
         self._graphs: graphs.StepGraphs | None = None
         self._coefficients: dict[float, torch.Tensor] = {}
         if cuda_graphs:
@@ -529,6 +573,8 @@ class Learner:
                 anchor = anchors[role].to(device).eval()
                 anchor.requires_grad_(False)
                 self.anchors[role] = anchor
+        for network in (*self.networks.values(), *self.anchors.values()):
+            network.shared_parts = shared_parts
         ppo = config.ppo
 
         def adam(parameters: Sequence[torch.nn.Parameter]) -> torch.optim.Adam:
@@ -698,6 +744,7 @@ class Learner:
         if (teacher is None) != (self.config.ppo.imitation is None):
             raise LearnerError("teacher steps are given exactly when the config has ppo.imitation")
         roles = {}
+        self._passes = {}
         self._resident_used = 0
         schedule = self.config.ppo.schedule
         if schedule is not None:
@@ -774,6 +821,24 @@ class Learner:
             return None
         self._resident_used += store.nbytes
         return store
+
+    def _count_pass(self, role: str, table: _Table, index: Sequence[int]) -> None:
+        """Count one minibatch of a role, as the passes it goes through the network in."""
+        found = self._passes.get(role)
+        if found is None:
+            unused = "off" if self.resident_bytes is None else "too_big"
+            found = self._passes[role] = _Passes(
+                unused if table.resident is None else "held",
+                [step.query.pending.shape[0] for step in table.steps],
+            )
+        size = self.micro_batch or len(index)
+        for start in range(0, len(index), size):
+            found.add(index[start : start + size])
+
+    def last_passes(self) -> dict[str, dict[str, Any]]:
+        """What the minibatches of the last update held (the ``learner_passes`` run metric): the
+        padding they cost and whether the resident store was used. Read by nothing here."""
+        return {role: found.as_dict() for role, found in sorted(self._passes.items())}
 
     def _batch(
         self,
@@ -1749,6 +1814,7 @@ class Learner:
             teacher_chunks = self._teacher_chunks(table, parts)
             for k, start in enumerate(range(0, len(order), ppo.minibatch_size)):
                 index = order[start : start + ppo.minibatch_size]
+                self._count_pass(role, table, index)
                 optimiser.zero_grad(set_to_none=True)
                 if self.micro_batch is None:
                     backward, loss, kl = self._minibatch_loss(
@@ -1900,6 +1966,7 @@ class Learner:
                         index = chunks[role][k]
                         if not index:
                             continue
+                        self._count_pass(role, table, index)
                         label_index = label_chunks[k] if role == "battle" and label_chunks else None
                         teacher_index = (
                             teacher_chunks[k] if role == "battle" and teacher_chunks else None

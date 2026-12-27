@@ -1,6 +1,7 @@
 // The uninformative belief mode (#1309, ADR-025 erratum E4; EXP-B1's same-shape control arm) with the real model: the opponent sheet
 // block and the `probe-damage/3` move inclusions are built from the prior alone, so they are equal at every request of a game whatever
 // the channel reveals, they carry the mode's own hashes, and the informative port keeps its bytes.
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { EVIDENCE_NONE, SHEET_K, sheetFeatureSetHash, uninformativeIdentityHash, UNINFORMATIVE_FORMAT, uninformativeOpponent } from "@areneon/opponent-model";
 import {
   BELIEF_THREATS_PER_FOE,
@@ -90,8 +91,8 @@ describe("a game under the uninformative mode", () => {
     const builder = createSheetBuilder({ engine, vocabulary, port: blind, scenario_id });
     let revealed = 0;
     for (const game of longGames) {
-      const blocks = game.map((c) => builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, flags: c.input.flags }));
-      const inclusions = game.map((c) => JSON.stringify(blind.moveInclusions({ opponent: c.input.state.opponent, flags: c.input.flags })));
+      const blocks = game.map((c) => builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, believed: c.input.believed, flags: c.input.flags }));
+      const inclusions = game.map((c) => JSON.stringify(blind.moveInclusions({ opponent: c.input.believed, flags: c.input.flags })));
       blocks.forEach((b, i) => {
         expect(() => readOpponentSheet(b)).not.toThrow();
         expect(b.source).toEqual({ kind: "belief", hash: blind.features_hash });
@@ -115,7 +116,7 @@ describe("a game under the uninformative mode", () => {
     const builder = createSheetBuilder({ engine, vocabulary, port: informative, scenario_id });
     let differing = 0;
     for (const game of longGames) {
-      const blocks = game.map((c) => JSON.stringify(builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, flags: c.input.flags }).slots));
+      const blocks = game.map((c) => JSON.stringify(builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, believed: c.input.believed, flags: c.input.flags }).slots));
       if (new Set(blocks).size > 1) differing++;
     }
     expect(differing).toBeGreaterThan(0);
@@ -124,21 +125,21 @@ describe("a game under the uninformative mode", () => {
   it("refuses where the informative belief refuses for a reader reason (a flag, a phantom entry) and reads no other evidence, a trapping check included", () => {
     const c = firstCase();
     const builder = createSheetBuilder({ engine, vocabulary, port: blind, scenario_id });
-    const plain = JSON.stringify(blind.sheet({ opponent: c.input.state.opponent, flags: [] }));
+    const plain = JSON.stringify(blind.sheet({ opponent: c.input.believed, flags: [] }));
     const flag = [{ index: 1, line: "x", reason: "x" }] as never;
-    const flagged = builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, flags: flag });
+    const flagged = builder.build({ request: c.input.request, team: c.input.team, state: c.input.state, believed: c.input.believed, flags: flag });
     expect(flagged.source).toEqual({ kind: "belief", hash: blind.features_hash, refusal: "reader_flagged" });
     expect(flagged.slots.length).toBe(c.input.state.opponent.roster.length);
-    const informativeFlagged = createSheetBuilder({ engine, vocabulary, port: informative, scenario_id }).build({ request: c.input.request, team: c.input.team, state: c.input.state, flags: flag });
+    const informativeFlagged = createSheetBuilder({ engine, vocabulary, port: informative, scenario_id }).build({ request: c.input.request, team: c.input.team, state: c.input.state, believed: c.input.believed, flags: flag });
     expect(informativeFlagged.source).toMatchObject({ refusal: "reader_flagged" });
     const withPhantom = structuredClone(c.input.state);
     withPhantom.opponent.roster.push({ ...structuredClone(rosterMon(withPhantom)), phantom: true });
     expect(blind.sheet({ opponent: withPhantom.opponent, flags: [] }).source).toMatchObject({ refusal: "reader_flagged" });
-    expect(informative.sheet({ opponent: withPhantom.opponent, flags: [] }).source).toMatchObject({ refusal: "reader_flagged" });
+    expect(informative.sheet({ opponent: { ...withPhantom.opponent, set_facts: "held-facts/2" }, flags: [] }).source).toMatchObject({ refusal: "reader_flagged" });
     expect(blind.moveInclusions({ opponent: withPhantom.opponent, flags: [] })).toEqual({ refused: "reader_flagged" });
-    expect(blind.moveInclusions({ opponent: c.input.state.opponent, flags: flag })).toEqual({ refused: "reader_flagged" });
+    expect(blind.moveInclusions({ opponent: c.input.believed, flags: flag })).toEqual({ refused: "reader_flagged" });
     // no other evidence: a trapping check that observes something changes nothing
-    const trapped = JSON.stringify(blind.sheet({ opponent: c.input.state.opponent, flags: [], trapping: { observed: [1], shows: () => [0] } as never }));
+    const trapped = JSON.stringify(blind.sheet({ opponent: c.input.believed, flags: [], trapping: { observed: [1], shows: () => [0] } as never }));
     expect(trapped).toBe(plain);
   });
 });
@@ -167,7 +168,7 @@ function featuresOf(lines: readonly string[], team: PokemonSet[], threats: Belie
     if (!line.startsWith("|request|")) return;
     const decoded = decodeRequest(line.slice("|request|".length));
     if (decoded.phase !== "move" && decoded.phase !== "forceSwitch") return;
-    const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+    const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
     out.push(candidateFeatures3(engine, configsFor(threats), playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines: lines.slice(0, i + 1) as string[] }), team as never, candidates));
   });
   return out;
@@ -225,7 +226,7 @@ describe("probe-damage/3 under the uninformative belief is partly informative by
       const state = interpretChannel("p1", forged).frames.at(-1)?.state;
       if (state === undefined || !state.opponent.roster.some((m) => m.phantom === true)) continue;
       withPhantom += 1;
-      const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+      const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
       const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines: forged });
       const team = withGenders(battle.teams.p1);
       const viaBlind = candidateFeatures3(engine, configsFor(blind), channel, team as never, candidates);

@@ -8,7 +8,9 @@
 // rebuilt from such an archive would be stuck. (Events of the next generation do
 // no harm: its replay counts on from its last logged attempt.) So the push keeps
 // a copy beside the run, in `<run-dir>.push/records/`, for as long as a
-// generation is the newest; one that was missed has none, and its archive says so.
+// generation is the newest. For one it missed there is the loop's own copy in
+// `<run-dir>.records/`, taken before the next generation is played, when the loop
+// was started with --keep-records; without either, its archive says so.
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -84,6 +86,8 @@ export async function growingFiles(dir: string, read = readGrowing, pause: () =>
 }
 
 const recordsDir = (dir: string): string => join(`${dir}.push`, "records");
+/** Where the loop keeps its own copies (`areneon_ml.loop.kept_records`): whole ones by the generation's name. */
+export const loopRecordsDir = (dir: string): string => `${dir}.records`;
 
 /** The copies of one generation's records, oldest first: `g000012-000003`. More than one is there only after a kill. */
 function copies(dir: string, generation: number): string[] {
@@ -91,11 +95,11 @@ function copies(dir: string, generation: number): string[] {
   return existsSync(root) ? readdirSync(root).filter((name) => name.startsWith(`${generationName(generation)}-`)).sort() : [];
 }
 
-/** The copy kept of the records while a generation was the newest; null when there is none. */
+/** The copy kept of the records while a generation was the newest, the push's own or else the loop's; null when there is none. */
 export function keptRecords(dir: string, generation: number): RunRecords | null {
   const newest = copies(dir, generation).at(-1);
-  if (newest === undefined) return null;
-  const from = join(recordsDir(dir), newest);
+  const from = newest === undefined ? join(loopRecordsDir(dir), generationName(generation)) : join(recordsDir(dir), newest);
+  if (!existsSync(from)) return null;
   const files = readdirSync(from, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
   return new Map(files.map((entry) => join(entry.parentPath, entry.name)).map((path) => [path.slice(from.length + 1), readFileSync(path)]));
 }
@@ -132,10 +136,12 @@ export async function keepRecords(dir: string, read: () => Promise<RunRecords> =
   for (const name of old) rmSync(join(root, name), { recursive: true });
 }
 
-/** Drop the copies of the generations up to this one: they are in the bucket. */
+/** Drop the copies of the generations up to this one, the loop's too: they are in the bucket. */
 export function dropRecords(dir: string, confirmed: number): void {
-  const root = recordsDir(dir);
-  if (!existsSync(root)) return;
   const last = generationName(confirmed);
-  for (const name of readdirSync(root)) if (name.startsWith(".") || name.slice(0, last.length) <= last) rmSync(join(root, name), { recursive: true, force: true });
+  for (const root of [recordsDir(dir), loopRecordsDir(dir)]) {
+    if (!existsSync(root)) continue;
+    // What the push has not finished is left from a kill; what the loop has not may be in the making.
+    for (const name of readdirSync(root)) if (name.startsWith(".") ? root === recordsDir(dir) : name.slice(0, last.length) <= last) rmSync(join(root, name), { recursive: true, force: true });
+  }
 }

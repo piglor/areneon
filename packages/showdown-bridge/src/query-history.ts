@@ -13,3 +13,13 @@ export function hasHistory(query: Kind): boolean {
   // A kind the layer never answers (`move_outcome`) is no history block: the caller abstains on its kind.
   return false;
 }
+
+/** Whether a query declares an ability in force that its set does not give, which the native layer does not implement and no admission corpus holds. */
+export function declaresAbility(query: Kind): boolean {
+  if (query.kind === "stats") return false;
+  const declared = query.kind === "damage" ? [query.attacker, query.defender] : query.sides.flat();
+  return declared.some((combatant) => combatant.ability !== undefined);
+}
+
+/** Whether a query asks for the damage after the steps the hit loop runs before it. */
+export const asksHitSteps = (query: Kind): boolean => query.kind === "damage" && query.hit_steps === true;

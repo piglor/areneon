@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   actorRule,
+  engineDataPath,
   jcs,
   type Json,
-  type PolicyClient,
   playProgress,
-  type ProgressOptions,
+  type PolicyClient,
   progressGameStreams,
+  type ProgressOptions,
   progressPlan,
   progressRecordHash,
   readEvalDataset,
@@ -148,7 +149,7 @@ describe("the progress command's flags", () => {
       writeFileSync(teamSet, JSON.stringify({ teams: [] }));
       const h = "a".repeat(64);
       const versus = `other-run,${await runConfigHash(other)},1,${h},${h},policy:s,policy:a`;
-      return { flags: ["--engine-data", join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json"), "--versus", versus, "--versus-dir", dir, "--versus-encoder-version", "enc", "--versus-team-set", teamSet, "--run-games", "2", "--eval-dataset-dir", SECOND, "--eval-dataset-hash", secondHash], config: other };
+      return { flags: ["--engine-data", engineDataPath(FORMAT), "--versus", versus, "--versus-dir", dir, "--versus-encoder-version", "enc", "--versus-team-set", teamSet, "--run-games", "2", "--eval-dataset-dir", SECOND, "--eval-dataset-hash", secondHash], config: other };
     };
 
     it("asks for the other run's teams too, and refuses an evaluation dataset that is its training dataset", async () => {

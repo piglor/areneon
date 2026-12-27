@@ -20,6 +20,7 @@ import { type MechanicsQuery, mechanicsQueryHash, type ParsedMechanicsQuery, rea
 import type { MechanicsConfig } from "./mechanics-config.ts";
 import { type MechanicsResult, type PlainReason, plainReason } from "./mechanics-result.ts";
 import type { RulesSnapshot } from "./rules.ts";
+import type { UnpricedCause } from "./shown-state.ts";
 import { exportPaste } from "./teams.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
@@ -71,6 +72,8 @@ export interface Fighter {
   status: string | null;
   boosts: Record<"atk" | "def" | "spa" | "spd" | "spe", number>;
   mega: boolean;
+  /** The ability in force when the set (or its Mega Evolution) does not give it (`probe-damage/4`, `probe-damage-sheet/1`); absent for every other set. */
+  ability?: string;
   /**
    * Where the Pokemon is, for the history declarations of the feature set `probe-outcome/1` (absent for a placeholder): its side, the
    * position letter of its active slot (null for a benched Pokemon) and the name the channel shows it under. Never part of a query.
@@ -82,6 +85,8 @@ export interface Fighter {
 export interface OwnSlot {
   fighter: Fighter;
   name: string;
+  /** As `Foe.unpriced`, for a row of this Pokemon's moves. */
+  unpriced?: UnpricedCause;
 }
 export interface Foe {
   mon: PublicMon;
@@ -92,6 +97,8 @@ export interface Foe {
    * active slot L - 1 (location 1 is slot `a`). Legacy convention (`damage-aware@v1` and `@v2`, bug-for-bug, #1180): the reverse.
    */
   loc: number;
+  /** `probe-damage/4` and `probe-damage-sheet/1` only: why no number is given for this foe. A row into it is `unsupported` and nothing is asked. */
+  unpriced?: UnpricedCause;
 }
 
 /** The reader's state does not show an own Pokemon the request lists: the request plays the `actor-rule` candidate and is counted. */
@@ -185,6 +192,11 @@ export interface DamageViewOptions {
   engine_targets?: boolean;
   /** The history facts the queries declare (the feature set `probe-outcome/1`); absent: no query carries a `history` block, byte for byte as before. */
   history?: HistoryDeclarer;
+  /**
+   * Every damage query asks for the steps the engine's hit loop runs before the damage (`probe-damage/4`, `probe-damage-sheet/1`); absent: none
+   * does, byte for byte as before.
+   */
+  hit_steps?: true;
   /** Test seam (v1 only): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */
   assume?: (mon: PublicMon) => AssumedSet;
   counts: ProbeCounts;
@@ -328,7 +340,7 @@ export function damageView(options: DamageViewOptions) {
   /** The probe's whole answer to one damage query (a `computed` or `unsupported` result); a memoised refusal throws `ProbeRefusal`. */
   function* damageResultG(attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): Gen<MechanicsResult | null> {
     const { sides, history } = declared([[attacker], [defender]], [attacker]);
-    return yield* queryG({ kind: "damage", attacker: sides[0]?.[0] as Combatant, defender: sides[1]?.[0] as Combatant, move, state: field(state, attackerIsOwn), ...(history === undefined ? {} : { history }) });
+    return yield* queryG({ kind: "damage", attacker: sides[0]?.[0] as Combatant, defender: sides[1]?.[0] as Combatant, move, state: field(state, attackerIsOwn), ...(options.hit_steps === undefined ? {} : { hit_steps: options.hit_steps }), ...(history === undefined ? {} : { history }) });
   }
   const damageResult = (attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): MechanicsResult | null => run(damageResultG(attacker, defender, move, state, attackerIsOwn));
 
@@ -363,7 +375,7 @@ export function damageView(options: DamageViewOptions) {
   }
 
   function combatant(fighter: Fighter): Combatant {
-    return { set: fighter.paste, boosts: { ...fighter.boosts }, status: fighter.status, hp: fighter.hp, mega: fighter.mega };
+    return { set: fighter.paste, boosts: { ...fighter.boosts }, status: fighter.status, hp: fighter.hp, mega: fighter.mega, ...(fighter.ability === undefined ? {} : { ability: fighter.ability }) };
   }
 
   /** The declared field, the attacker's side first (a query's `sides` are the attacker's, then the defender's). */

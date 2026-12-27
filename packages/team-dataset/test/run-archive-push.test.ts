@@ -47,6 +47,15 @@ const code = (action: () => unknown): string => {
 };
 
 describe("the archive of one generation", () => {
+  it("does not take a copy of networks made for a measurement: it holds no run config", async () => {
+    const dir = makeRun(root, 2);
+    expect((await openRun(dir)).dir).toBe(dir);
+    // what scripts/two_units.py leaves out of its copies, and the marker it adds
+    rmSync(join(dir, "run-config.json"));
+    put(dir, "ONLY-FOR-THIS-MEASUREMENT.json", "{}");
+    expect(await refusal(() => openRun(dir))).toBe("run_invalid");
+  });
+
   it("holds every file of the generation, its checkpoints and its run files, byte for byte, in bounded parts", async () => {
     const dir = makeRun(root, 2);
     put(dir, "native/g000001.json", "{}");
@@ -57,8 +66,8 @@ describe("the archive of one generation", () => {
     expect(index.parts.slice(0, -1).every((part) => part.raw_size === SEGMENT)).toBe(true);
     const files = await unpacked(store, 1);
     expect([...files.keys()].filter((path) => !path.startsWith("checkpoints/"))).toEqual([
-      "generations/g000001/empty.txt",
       "generations/g000001/episodes/a.json",
+      "generations/g000001/learner-path.json",
       "generations/g000001/manifest.json",
       "generations/g000001/stream.jsonl",
       "metrics/g000001.json",
@@ -305,6 +314,7 @@ describe("what is never archived", () => {
   it.each([
     ["a private lineage", { lineage_id: "private-main" }, "run_private"],
     ["a private pool", { private_pool: { share_permille: 150 } }, "run_private"],
+    ["public teams", { public_teams: { share_permille: 300 } }, "run_private"],
     ["a config that is not one", { seeds: null }, "run_invalid"],
   ])("%s", async (_, change, code) => {
     const dir = makeRun(root, 1);
@@ -325,7 +335,7 @@ describe("what is never archived", () => {
   it.each([
     ["a changed file", (dir: string) => put(dir, "generations/g000000/episodes/a.json", "{}"), "generation_changed"],
     ["a file its manifest does not list", (dir: string) => put(dir, "generations/g000000/more.json", "{}"), "generation_changed"],
-    ["a missing file", (dir: string) => rmSync(join(dir, "generations/g000000/empty.txt")), "generation_changed"],
+    ["a missing file", (dir: string) => rmSync(join(dir, "generations/g000000/learner-path.json")), "generation_changed"],
     ["a link", (dir: string) => symlinkSync("/etc/hostname", join(dir, "generations/g000000/link")), "generation_invalid"],
     ["a missing checkpoint", (dir: string) => rmSync(join(dir, "checkpoints"), { recursive: true }), "generation_invalid"],
     ["a missing manifest", (dir: string) => rmSync(join(dir, "generations/g000000/manifest.json")), "generation_invalid"],
@@ -367,7 +377,7 @@ describe("what is never archived", () => {
   it("any file that names a home directory, before anything of the generation is stored", async () => {
     // As Python's json.dumps and a careful writer would hide it.
     const text = '{"p":"\\u002fhome\\u002fada\\/x"}\n';
-    for (const path of ["backend-events.jsonl", "metrics/g000000.json", "native/g000000.json", "native/profile.json", "warm-start/records/battle.json", "generations/g000000/manifest.json", "generations/g000000/episodes/a.json", "generations/g000000/stream.jsonl", "generations/g000000/empty.txt"]) {
+    for (const path of ["backend-events.jsonl", "metrics/g000000.json", "native/g000000.json", "native/profile.json", "warm-start/records/battle.json", "generations/g000000/manifest.json", "generations/g000000/episodes/a.json", "generations/g000000/stream.jsonl", "generations/g000000/learner-path.json"]) {
       removeDir(join(root, "run.push"));
       removeDir(join(root, "run"));
       const dir = makeRun(root, 1);

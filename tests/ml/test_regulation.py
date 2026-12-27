@@ -9,13 +9,18 @@ from pathlib import Path
 
 import pytest
 from areneon_ml import regulation
+from areneon_ml.model.gamedata import GameData, GameDataError
 from areneon_ml.regulation import (
     ACTIVE_FORMAT,
     ACTIVE_OPEN_FORMAT,
     ACTIVE_REGULATION,
     ActiveRegulationError,
+    EngineDataVersionError,
     active_regulation,
+    engine_data_path,
+    engine_data_versions,
     parse_active_regulation,
+    parse_engine_data_versions,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -112,3 +117,41 @@ def test_a_doctored_record_is_refused(text: str) -> None:
 def test_an_error_names_the_record_path(text: str) -> None:
     with pytest.raises(ActiveRegulationError, match=r"config/regulation/active\.json"):
         parse_active_regulation(text)
+
+
+# ---- which engine-data table a format plays with ----
+
+VERSION_CASES = json.loads(
+    (REPO / "fixtures" / "regulation" / "engine-data-version-cases.json").read_text()
+)
+
+
+def test_every_format_of_the_record_has_its_table() -> None:
+    assert engine_data_versions()[ACTIVE_FORMAT] == 2
+    for name, version in engine_data_versions().items():
+        table = json.loads(engine_data_path(name).read_text())
+        assert (table["format_id"], table["schema_version"]) == (name, version)
+        GameData.from_table(table)
+    with pytest.raises(EngineDataVersionError, match="names no engine-data version"):
+        engine_data_path("gen9unlisted")
+
+
+def test_a_table_older_than_its_formats_version_is_refused() -> None:
+    old = json.loads((engine_data_path(ACTIVE_FORMAT).parent / "engine-data.json").read_text())
+    with pytest.raises(GameDataError, match=r"needs version 2 \(engine-data-2.json\)"):
+        GameData.from_table(old)
+    # A run of the frozen regulation may use either, so its checkpoints keep their table.
+    frozen = engine_data_path("gen9championsvgc2026regmc").parent
+    for name in ("engine-data.json", "engine-data-2.json"):
+        GameData.from_table(json.loads((frozen / name).read_text()))
+
+
+@pytest.mark.parametrize("text", VERSION_CASES["accepted"])
+def test_a_record_of_versions_is_read(text: str) -> None:
+    assert parse_engine_data_versions(text) == json.loads(text)["versions"]
+
+
+@pytest.mark.parametrize("text", VERSION_CASES["refused"])
+def test_a_record_of_versions_of_another_shape_is_refused(text: str) -> None:
+    with pytest.raises(EngineDataVersionError):
+        parse_engine_data_versions(text)

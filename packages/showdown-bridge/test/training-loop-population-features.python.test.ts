@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/engine.ts";
 import { resolveFormat } from "../src/formats.ts";
 import { featureSetup } from "../src/league-generation.ts";
@@ -20,7 +20,7 @@ import { activeFormatSample } from "../src/active-sample.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 const GENERATIONS = 2;
 const LABELS = ["m0", "m1"] as const;
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };
@@ -65,6 +65,7 @@ registry = jcs({teacher: []})
 (root / BINDING_NAME).write_bytes(binding_bytes(record_files(root / "records"), registry))
 print(json.dumps(ids))
 `;
+import { engineDataPath } from "../src/engine-data.ts";
 
 interface TinyConfig {
   format_id: string;

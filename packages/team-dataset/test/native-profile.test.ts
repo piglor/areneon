@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { type AskedSettings, checkProfiledCommand, machineDifferences, NativeProfileError, parseNativeProfile, profileDifferences, keptText, readMachine, serviceRecord, SPEED_VARIABLES, speedEnvironment } from "../src/native-profile.ts";
+import { type AskedSettings, checkProfiledCommand, machineDifferences, NativeProfileError, parseNativeProfile, profileDifferences, keptText, type MachineUser, machineUser, readMachine, serviceRecord, SPEED_VARIABLES, speedEnvironment } from "../src/native-profile.ts";
 
 const read = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"));
 const { cases } = read("fixtures/native-loop/native-profile-cases.json") as { cases: { case: string; rule: string; profile: unknown }[] };
@@ -58,8 +58,11 @@ describe("the native play profile", () => {
   });
 
   it("keeps no user's name, as the training loop writes it", () => {
-    const { root, cases: texts } = read("fixtures/native-loop/kept-text-cases.json") as { root: string; cases: { given: string; kept: string }[] };
-    for (const { given, kept } of texts) expect(keptText(given, root), given).toBe(kept);
+    const { root, user, cases: texts } = read("fixtures/native-loop/kept-text-cases.json") as { root: string; user: MachineUser; cases: { given: string; kept: string; user?: MachineUser }[] };
+    for (const { given, kept, user: own } of texts) expect(keptText(given, root, own ?? user), given).toBe(kept);
+    const here = machineUser();
+    expect(keptText(`${here.home}/x`, "/r")).toBe("~/x");
+    expect(machineUser(() => { throw new Error("no such user"); })).toEqual({ home: here.home, name: "" });
   });
 
   it("keeps the service's command and what the files it names held", () => {

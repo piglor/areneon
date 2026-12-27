@@ -71,6 +71,8 @@
     "/s",
     "--sheet-config",
     "/h",
+    "--features-config",
+    "/f",
     "--rinv-cache",
     "/c"
    ]

@@ -151,6 +151,7 @@ impl FakeGame {
             self.send_request(seat);
             return Ok(Picked {
                 refused: Some(text),
+                invalid: false,
             });
         }
         self.chosen[seat] = Some(id);
@@ -183,7 +184,7 @@ impl FakeGame {
                 self.send_requests();
             }
         }
-        Ok(Picked { refused: None })
+        Ok(Picked::default())
     }
 }
 

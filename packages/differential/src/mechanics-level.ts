@@ -16,7 +16,9 @@
 //   computed damage answer; the ledger admits a call move with the kind only on its own evidence, which it lacks for damage).
 //   Abilities that look at moves at switch-in (Anticipation, Forewarn) only print a message. The scenario start validates the
 //   whole set (every move) before anything runs: that is the shared envelope (set check), identical in both backends, never an
-//   engine answer. A `move_outcome` keeps every set move as an entity (the engine's move step may call them).
+//   engine answer. A `damage` query that asks for the damage after the steps the hit loop runs before it (`hit_steps`) is a kind of its
+//   own, `kind:damage_hit_steps`: every entity then needs its own evidence with those steps, and a ledger without the kind admits none
+//   of these queries. A `move_outcome` keeps every set move as an entity (the engine's move step may call them).
 // - HISTORY (review of #562): a query that declares any history (on either side or on any combatant: `moves_used`, `last_move`, a
 //   volatile, a transform, ...) keeps EVERY set move of every combatant as an entity, because declared history is applied to the
 //   set's move slots. `moves_used` marks slots used and requires each used move to be in the set, which Last Resort's `onTry` reads
@@ -68,6 +70,8 @@ export interface MechanicsDescriptor {
   side_conditions: string[];
   /** Pending slot conditions the history declares. */
   slot_conditions: string[];
+  /** Set for a damage query that asks for the steps the hit loop runs before the damage. */
+  hit_steps?: true;
   /** Whether the query declares any history, on either side, on any combatant or at the query level (the bridge reads it from the query). */
   history: boolean;
 }
@@ -94,14 +98,17 @@ const fieldOf = (d: MechanicsDescriptor): string[] => [
   ...d.side_conditions.map((s) => id("side", s)),
 ];
 
+/** The query kind as a ledger counts it. */
+const kindOf = (d: MechanicsDescriptor): string => id("kind", d.hit_steps === true ? `${d.kind}_hit_steps` : d.kind);
+
 /** Every entity of a query: what its answer can depend on (the rule above). */
 export function mechanicsEntities(d: MechanicsDescriptor): string[] {
-  if (d.kind === "stats") return sorted([id("kind", d.kind), ...d.mons.map((mon) => id("species", mon.species))]);
+  if (d.kind === "stats") return sorted([kindOf(d), ...d.mons.map((mon) => id("species", mon.species))]);
   // A move outcome may call the set's other moves, and declared history is applied to the set's move slots; a history-free damage or
   // speed order query never reads an unused move.
   const setMoves = (mon: MonFacts): string[] => (d.kind === "move_outcome" || d.history ? mon.moves.map((m) => id("move", m)) : []);
   return sorted([
-    id("kind", d.kind),
+    kindOf(d),
     ...d.mons.flatMap((mon) => [...monCore(mon), ...setMoves(mon), ...mon.volatiles.map((v) => id("volatile", v))]),
     ...d.used_moves.map((m) => id("move", m)),
     ...fieldOf(d),
@@ -111,7 +118,7 @@ export function mechanicsEntities(d: MechanicsDescriptor): string[] {
 
 /** The entities the oracle's outcome read (the rule above). */
 export function mechanicsExercised(d: MechanicsDescriptor, oracle: Settled<MechanicsResult>): string[] {
-  const kind = id("kind", d.kind);
+  const kind = kindOf(d);
   if (!oracle.ok || oracle.result.kind === "refused") return [kind];
   const moves = d.used_moves.map((m) => id("move", m));
   if (oracle.result.kind === "unsupported") return oracle.result.reason === "query_kind" ? sorted([kind, ...moves]) : [kind];

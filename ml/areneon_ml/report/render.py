@@ -18,6 +18,7 @@ from typing import Any
 from areneon_ml.inspector.page import esc
 from areneon_ml.loop.metrics import answered_on
 from areneon_ml.loop.share import loop_share
+from areneon_ml.loop.state_rows import UNPRICED_CAUSES
 from areneon_ml.progress.gap import GAP_LABEL, SAME_MODE_NOTE
 from areneon_ml.progress.records import (
     ORACLE_NOTICE,
@@ -47,6 +48,10 @@ from areneon_ml.report.move_use import CLASS_ORDER, share_ppm
 from areneon_ml.report.move_use import LABEL as MOVE_USE_LABEL
 from areneon_ml.report.page import document
 
+PRIVATE_BANNER = (
+    "Private: this run trains on real teams. Do not publish this page or send it to anybody."
+)
+PRIVATE_NOTE = "It was evaluated on generated teams. This page holds no team and no game."
 BANNER = "Progress view on validation teams. Not the Training gate. Loss is not skill."
 CLAIM = (
     "Allowed claim: the frozen pair of generation G scored s against opponent O on these "
@@ -602,6 +607,31 @@ def _sheet_section(model: ReportModel) -> str:
         body,
         "A refused belief is the unknown block with a fixed code, never a rule fallback. "
         "A refused share above 1% of the requests invalidates the experiment (ADR-025 erratum E4).",
+    )
+
+
+def _state_rows_section(model: ReportModel) -> str:
+    """The damage rows without a number by cause, per generation (empty for a set that counts none)."""
+    rows = [g for g in model.generations if g.state_rows is not None]
+    if not rows:
+        return ""
+    body = []
+    for g in rows:
+        counts = g.state_rows
+        assert counts is not None
+        by_cause = dict(counts.unpriced)
+        missing = counts.without_number
+        share = 0 if counts.rows == 0 else missing * 1_000_000 // counts.rows
+        body.append(
+            [f"g{g.number}", str(counts.rows), str(missing), pct(share)]
+            + [str(by_cause.get(cause, 0)) for cause in UNPRICED_CAUSES]
+        )
+    return "<h2>Damage rows without a number</h2>" + _table(
+        [("Generation", False), ("Damage rows", True), ("Without a number", True), ("Share", True)]
+        + [(cause.replace("_", " ").capitalize(), True) for cause in UNPRICED_CAUSES],
+        body,
+        "The rows the state of a Pokemon, or a sheet without a set, leaves without a number, by "
+        "cause. A row without a number for another reason is not counted here.",
     )
 
 
@@ -1240,18 +1270,25 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
     head = (
         f"<h1>Run report: {esc(model.run_key)}</h1>"
         f'<p class="banner">{esc(BANNER)}</p>'
-        '<div class="grid">'
+        + (
+            ""
+            if model.data_class == "synthetic"
+            else f'<p class="banner">{esc(PRIVATE_BANNER)}</p>'
+        )
+        + '<div class="grid">'
         f'<div class="stat"><b>{len(model.generations)}</b>generations committed</div>'
         f'<div class="stat"><b>{evaluated if model.progress_root else NOT_EVALUATED}</b>generations with a progress evaluation</div>'
         f'<div class="stat"><b>{esc(model.format_id)}</b>format</div>'
         f'<div class="stat"><b>{esc(model.lineage_id)}</b>lineage</div></div>'
-        f'<p class="note">Run config hash <code>{esc(model.config_hash)}</code>. Synthetic, public-lineage runs only.</p>'
+        f'<p class="note">Run config hash <code>{esc(model.config_hash)}</code>. {"Synthetic, public-lineage runs only." if model.data_class == "synthetic" else esc(PRIVATE_NOTE)}</p>'
         + (
             ""
             if model.family is None
             else f'<p class="note">Policy family: {esc(model.family)}. Its decision latency includes the probe; '
             "a comparison with damage-aware@v1 is between two users of the same probe.</p>"
         )
+        + showdown_banner(model)
+        + environment_banner(model)
     )
     body = "".join(
         [
@@ -1261,6 +1298,7 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
             _training_section(model, tips),
             _forfeit_section(model, tips),
             _sheet_section(model),
+            _state_rows_section(model),
             _private_sheet_section(model),
             _progress_sheet_section(model),
             _counts_section(model, tips),
@@ -1277,6 +1315,33 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
         body,
         tips.items,
         f"{esc(BANNER)} Built by <code>python -m areneon_ml.loop report</code> from the files listed above; it reads no Episode content beyond counts.",
+    )
+
+
+def showdown_banner(model: ReportModel) -> str:
+    """The warnings of a run that has a native engine and plays on Showdown, and of an event log
+    that is not whole; empty without either."""
+    halted = None if model.on_showdown is None else model.on_showdown.text()
+    said = [text for text in (halted, model.event_log_warning) if text is not None]
+    return "".join(f'<p class="banner"><b>Warning:</b> {esc(text)}.</p>' for text in said)
+
+
+def environment_banner(model: ReportModel) -> str:
+    """Where the run went on in another inference environment, and which generations equal bytes
+    are claimed among; empty for a run that kept one."""
+    changes = sorted(model.environment_changes.items())
+    if not changes:
+        return ""
+    said = "; ".join(f"at generation {g}: {', '.join(c.fields)}" for g, c in changes)
+    starts = [1, *(g for g, _ in changes)]
+    ends = [*(g - 1 for g, _ in changes), model.generations[-1].number]
+    spans = ", ".join(
+        str(a) if a == b else f"{a} to {b}" for a, b in zip(starts, ends, strict=True)
+    )
+    return (
+        f'<p class="banner"><b>The environment changed</b> {esc(said)}. A generation played again '
+        "gives equal bytes only in the environment it was played in. Generations of one "
+        f"environment: {spans}.</p>"
     )
 
 

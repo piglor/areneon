@@ -24,8 +24,12 @@ def test_it_runs_by_hand_and_on_a_change_of_its_own_files_only() -> None:
     on = doc.get("on") or doc[True]  # YAML 1.1 reads the key `on` as a boolean
     assert sorted(on) == ["pull_request", "workflow_dispatch"]
     paths = on["pull_request"]["paths"]
-    assert len(paths) == 4
     assert all((ROOT / path).is_file() for path in paths)
+    code = [f"packages/team-dataset/{d}/evaluation-teams.ts" for d in ("src", "scripts")]
+    own = {str(PATH.relative_to(ROOT)), *code}
+    # Every teams file it generates from, or reads the hashes of, and nothing else.
+    steps = " ".join(str(step.get("run")) for step in doc["jobs"]["generate"]["steps"])
+    assert sorted(paths) == sorted(own | set(re.findall(r"config/evaluation/[\w.-]+\.json", steps)))
 
 
 def test_it_reads_only_and_uploads_nothing() -> None:

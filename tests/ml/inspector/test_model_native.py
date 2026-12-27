@@ -38,6 +38,7 @@ def test_the_opponent_counts_key_self_rows_by_the_label_the_row_carries() -> Non
         played=1,
         forfeits=0,
         reader_capacity_skips=0,
+        refused_choice_skips=0,
         episodes=2,
         pair_policy_id=PAIR,
         opponents=[(ROUTED, 1)],

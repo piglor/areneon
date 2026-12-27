@@ -1,4 +1,4 @@
-import { interpretChannel, ownChannel, type PublicFlag, shownSpecies, worldFactsAtRequests } from "@areneon/public-state";
+import { interpretChannel, ownChannel, type PublicFlag, type PublicSide, setFactsSide, shownSpecies, worldFactsAtRequests } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ const rosterIndex = (roster: readonly { base_species: string; species: string | 
 
 export interface Case {
   id: string;
-  input: WorldInput;
+  input: WorldInput & { readonly believed: PublicSide };
 }
 
 /**
@@ -70,7 +70,7 @@ export function casesOf(battles: readonly BattleLike[]): Case[] {
         });
         out.push({
           id: `${battle.id}/${player}/${frame.index}`,
-          input: { request, team: battle.teams[player] as PokemonSet[], state: frame.state, flags: run.flags.filter((flag: PublicFlag) => flag.index <= frame.index), facts: facts.get(frame.index) ?? null, opponent: { members } },
+          input: { request, team: battle.teams[player] as PokemonSet[], state: frame.state, believed: setFactsSide(player, battle.channels[player].lines.slice(0, frame.index + 1), frame.state.opponent), flags: run.flags.filter((flag: PublicFlag) => flag.index <= frame.index), facts: facts.get(frame.index) ?? null, opponent: { members } },
         });
       }
     }

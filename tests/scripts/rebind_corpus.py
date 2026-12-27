@@ -42,6 +42,44 @@ SUBSTITUTE_RECORDS = {
 }
 
 
+#: The columns the volatile rule moved: a volatile the engine does not keep (a type message, an
+#: ability's count, a slot condition's start under its user's name) is no longer counted, and a
+#: numbered one is one entry, so the number of volatiles started and the oldest age change.
+VOLATILE_COLUMNS = ["mon_num.hist_volatile_count", "mon_num.hist_volatile_oldest_age"]
+#: How many records of the corpus the volatile rule changes, per configuration (measured on the
+#: committed corpus; every table gives the same count for a configuration). None is a revival
+#: record, none overlaps a Substitute-rule one; one record moves only the count, not the age.
+VOLATILE_RECORDS = {
+    "history": 88,
+    "matchup-recent-history": 88,
+    "matchup-target-recent-history": 88,
+    "matchup-recent-history-outcome": 84,
+    "matchup-target-recent-history-outcome": 84,
+    "matchup-target-recent-history-damage-2": 84,
+    "lineage": 84,
+}
+
+
+#: The digest of every record of the corpus, for a configuration without history facts: an opposing
+#: Pokemon's item and ability are the held facts since the record was made, so both encoders give
+#: other values than the record's, and still the same as each other on every record. Measured on
+#: the committed corpus; every table gives the same digest for a configuration.
+HELD_FACTS_DIGESTS = {
+    "harness": "8a0e5bd86d5f9dab24c13600ec3a4499ee71c898d5c5433b356d0051276e48de",
+    "matchup-target-recent": "8f607b7a4a92fcccffee1867a09b2069f7b0f2144b0ecada5c0b01bdabea72e8",
+    "outcome": "be59e4b97933295dc7e384da44d294546e910ab73b606e983b568497e443fb17",
+}
+
+
+def with_held_facts(record: dict[str, Any], name: str) -> dict[str, Any]:
+    """The record with the digest of ``name`` under the held facts; the rest is the record's."""
+    moved: dict[str, Any] = json.loads(json.dumps(record))
+    (entry,) = [e for e in moved["verification"]["option_sets"] if e["name"] == name]
+    for part in entry["versions"]:
+        part["corpus_digest"] = HELD_FACTS_DIGESTS[name]
+    return moved
+
+
 def holds_history_facts(name: str) -> bool:
     (spec,) = [c for c in verify.configs() if c.name == name]
     return is_set(spec.config.options, HISTORY_FACTS)
@@ -50,13 +88,15 @@ def holds_history_facts(name: str) -> bool:
 def check(table: str, name: str) -> None:
     """A part equals the record when the tree runs the record's cut. The record is a historical
     cut now (the tree's facts format moved on), so for a configuration that holds history facts
-    the part is the record's plus one declared change: exactly ``SUBSTITUTE_RECORDS`` more
-    records differ, none of them a revival, each only in ``SUBSTITUTE_COLUMNS``; the record's own
+    the part is the record's plus two declared changes: exactly ``SUBSTITUTE_RECORDS`` more
+    records differ in ``SUBSTITUTE_COLUMNS`` and ``VOLATILE_RECORDS`` in ``VOLATILE_COLUMNS``,
+    none of them a revival; the record's own
     differences, jobs, records and old version are measured as declared, and the tables and the
-    game data are as before. A configuration without history facts equals the record exactly."""
+    game data are as before. A configuration without history facts equals the record in all but its
+    digest, which is the one of ``HELD_FACTS_DIGESTS``."""
     record = committed()
     if HISTORY_FACTS_FORMAT == verify.NEW_FORMAT or not holds_history_facts(name):
-        assert verify.part_problems(record, table, name) == []
+        assert verify.part_problems(with_held_facts(record, name), table, name) == []
         return
     old_table = json.loads(verify.table_file(table, True).read_bytes())
     new_table = json.loads(verify.table_file(table, False).read_bytes())
@@ -73,11 +113,14 @@ def check(table: str, name: str) -> None:
     assert {k: measured[k].declared() for k in declared} == declared
     assert all(measured[k].revive and not measured[k].outside for k in declared)
     extra = [d for k, d in measured.items() if k not in declared]
-    assert len(extra) == SUBSTITUTE_RECORDS[name]
+    substitute = [d for d in extra if d.columns == SUBSTITUTE_COLUMNS]
+    volatile = [d for d in extra if d.columns and set(d.columns) <= set(VOLATILE_COLUMNS)]
+    assert len(substitute) == SUBSTITUTE_RECORDS[name]
+    assert len(volatile) == VOLATILE_RECORDS[name]
+    assert len(extra) == len(substitute) + len(volatile)
     for d in extra:
         assert not d.revive, d.record
         assert not d.outside, d.record
-        assert d.columns == SUBSTITUTE_COLUMNS, d.record
         assert d.tensors == ["mon_num"], d.record
     (entry,) = [e for e in record["verification"]["option_sets"] if e["name"] == name]
     (cut,) = [e for e in entry["versions"] if e["table"] == table]

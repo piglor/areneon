@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InMemoryObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { pushEvaluation } from "../src/run-archive-evaluation.ts";
 import { olderRecordsDir, type PullInput, pullRun, receiptFile } from "../src/run-archive-pull.ts";
 import { pushCommitted } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
+import { noteWithoutGames } from "../src/run-archive-without-games.ts";
 import { commit, evaluate, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, watchState } from "./run-archive-support.ts";
 
 let root: string;
@@ -81,7 +82,24 @@ describe("deleting a run's results", () => {
     expect(await cli()).toBe(0);
     expect(gone).toEqual([]);
     const parts = store.keys().filter((key) => key.includes("/parts/")).length;
-    expect(said).toEqual([`{"run_key":"${RUN_KEY}","would_delete":{"parts":${parts},"indexes":2,"evaluations":1,"stops":1,"watch":1},"generations":{"first":0,"last":1},"refusals":[]}`, "run-archive-delete: nothing was deleted; give --delete to delete"]);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","would_delete":{"parts":${parts},"indexes":2,"evaluations":1,"stops":1,"claims":0,"watch":1},"generations":{"first":0,"last":1},"refusals":[]}`, "run-archive-delete: nothing was deleted; give --delete to delete"]);
+  });
+
+  it("does not delete games on the strength of a copy that lacks them", async () => {
+    const other = join(root, "other");
+    mkdirSync(other);
+    const dir = makeRun(other, 2);
+    noteWithoutGames(dir);
+    store = newStore();
+    put(`${dir}.watch`, "watch.json", watchState());
+    const run = await openRun(dir);
+    await (await WatchLog.open(store, run)).push();
+    await pushCommitted(store, run, { segmentBytes: 1000, watch: 0 });
+    await pullAgain({});
+    said = [];
+    expect(await cli(["--delete"])).toBe(1);
+    expect(said.join("\n")).toContain("copy_changed");
+    expect(gone).toEqual([]);
   });
 
   it("leaves the pulled run as it is", async () => {
@@ -154,6 +172,11 @@ describe("deleting a run's results", () => {
     const { read_only: _, slim: __, ...older } = JSON.parse(readFileSync(receiptFile(home), "utf8")) as Record<string, unknown>;
     writeFileSync(receiptFile(home), JSON.stringify(older));
     await refuses({ code: "copy_slim" }, { code: "copy_read_only" }, { code: "watch_changed" });
+  });
+
+  it("refuses after a pull to go on", async () => {
+    await pullAgain({ toGoOn: true });
+    await refuses({ code: "copy_to_go_on" }, { code: "copy_changed", generation: 0 });
   });
 
   it("refuses after a slim pull, whatever its receipt says", async () => {

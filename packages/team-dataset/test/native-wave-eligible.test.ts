@@ -19,8 +19,14 @@ describe("nativeWaveRefusals", () => {
     });
   }
 
-  it("serves exactly the feature sets of the native path", () => {
-    expect(NATIVE_FEATURE_SETS).toEqual(["probe-damage/1", "probe-damage/2", "probe-outcome/1"]);
+  // A set the worker cannot build would pass this check and end the run at its first native generation, and a set missing here is
+  // refused although it is built. Neither twin can import the Rust list, so it is read from the source.
+  it("serves exactly the feature sets the Rust worker builds", () => {
+    const root = (path: string): string => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+    const names = new Map([...root("crates/areneon-observe/src/rows_driver.rs").matchAll(/pub const (SET_\w+): &str = "([^"]+)";/g)].map((m) => [m[1], m[2]]));
+    const arms = /let sets = match feature_set \{([\s\S]*?)_ =>/.exec(root("crates/areneon-loop/src/features.rs"))?.[1] ?? "";
+    expect([...arms.matchAll(/(SET_\w+) => Sets::/g)].map((m) => names.get(m[1]))).toEqual(NATIVE_FEATURE_SETS);
+    expect(NATIVE_FEATURE_SETS).toEqual(["probe-damage/1", "probe-damage/4", "probe-damage-sheet/1"]);
   });
 
   it("reads a config that is not an object as one with nothing to refuse", () => {

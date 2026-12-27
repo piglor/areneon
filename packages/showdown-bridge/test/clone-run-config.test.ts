@@ -54,6 +54,20 @@ describe("the CloneRunConfig reader (ADR-019 track 1)", () => {
     expect(() => readCloneRunConfig(unknown)).toThrow(CloneRunConfigError);
   });
 
+  it("takes the corrected damage rows, and those of the opponent's sheet only beside the opponent_sheet option", () => {
+    const plain = sample("opponent-sheet") as { model: { encoder: { options: Record<string, unknown> } } };
+    const { opponent_sheet } = plain.model.encoder.options;
+    expect(opponent_sheet).toBeDefined();
+    const cloned = (feature_set: string, options: Record<string, unknown>) =>
+      readCloneRunConfig({ ...plain, model: { ...plain.model, encoder: { ...plain.model.encoder, options: { ...options, candidate_features: { feature_set, feature_set_hash: "c".repeat(64) } } } } });
+    const setOf = (config: ReturnType<typeof readCloneRunConfig>) => config.model.encoder.options?.candidate_features?.feature_set;
+    expect(setOf(cloned("probe-damage/4", {}))).toBe("probe-damage/4");
+    expect(setOf(cloned("probe-damage-sheet/1", { opponent_sheet }))).toBe("probe-damage-sheet/1");
+    const alone = () => cloned("probe-damage-sheet/1", {});
+    expect(alone).toThrow(CloneRunConfigError);
+    expect(alone).toThrow("candidate_features probe-damage-sheet/1 needs the opponent_sheet encoder option");
+  });
+
   it("takes clone.situation_weights (ADR-010 erratum A13): both keys, the streak alone, the reader rules, absent keeps the hash", async () => {
     const plain = readCloneRunConfig(sample("tiny"));
     const both = readCloneRunConfig(sample("situation-weights"));

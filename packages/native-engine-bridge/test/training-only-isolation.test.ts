@@ -13,7 +13,7 @@ const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 /** Everything that names the backend: the TS package and its entry point, the Python loop package and the native module binding. */
 // Words, not import shapes: a relative, multi-name or parenthesized Python import, an importlib string and a TS specifier all name it.
 // The fragments ("engine-bridge", a string ending in "native-" and then a plus) catch a specifier built by concatenation.
-export const NATIVE_NAMES = /native-engine-bridge|engine-bridge|native-["'`]\s*\+|nativeBattleBackend|\bnative_play\b|areneon[-_]loop|native_module|native-run|native-host|native-generation|native_run|playNativeGeneration|nativeGenerationRunner|nativeHost\b/;
+export const NATIVE_NAMES = /native-engine-bridge|engine-bridge|native-["'`]\s*\+|nativeBattleBackend|\bnative_play\b|areneon[-_]loop|native_module|native-run|native-host|native-generation|\/native-share|\/native-seam|\/share-gather|\/native-training|native_run|playNativeGeneration|playNativeShare|nativeGenerationRunner|nativeHost\b/;
 
 /** The evaluation kinds, by path: any source whose path has one of these words is an evaluation, comparison or admission-sampling path. */
 export const EVALUATION_KINDS: Record<string, RegExp> = {
@@ -34,16 +34,41 @@ export const EVALUATION_KINDS: Record<string, RegExp> = {
 
 /** The backend's own homes (never scanned) and the only other places that may name it: the training play script and the admission tools. */
 export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_play\/|^crates\/areneon-loop(-ninjask|-py)?\//;
+/**
+ * The owner's own forms of the play script and of the engine comparison, which ask for their terminal first. They are in the package that no
+ * other code may name, so they are given by a pattern.
+ */
+const OWNER_SCRIPTS = /^packages\/private-[a-z-]+\/scripts\/(?:private-play-generation|compare-engines)\.ts$/;
+const isAllowed = (file: string): boolean => ALLOWED_USERS.has(file) || OWNER_SCRIPTS.test(file);
 export const ALLOWED_USERS = new Set([
   // The training play script (N7 S7 wires it here; named now so the scan never needs loosening).
   "packages/team-dataset/scripts/play-generation.ts",
+  // The entry point from which the play script for a run on the owner's own teams (`OWNER_SCRIPTS`) takes the runner.
+  "packages/team-dataset/src/native-training.ts",
+  // What a difference in the check with the run's own model revokes: the loop's driver asks for it. It reads two files, resumes the standing and prints.
+  "packages/team-dataset/src/own-model-check.ts",
   // The admission and measurement tools of the backend (see isolation.test.ts).
   "packages/team-dataset/src/native-campaign.ts",
   "packages/team-dataset/src/native-campaign-cli.ts",
   "packages/team-dataset/src/native-engine-arm-cli.ts",
+  // Compares the two engines over the kept record of a training game that the native engine played wrongly: a tool to find an engine fault, no evaluation. It writes nothing but its text.
+  "packages/team-dataset/scripts/compare-refused-game.ts",
+  // Compares the two engines on the real teams a run trains with, before it starts: the native engine is what is checked. It gives counts.
+  "packages/team-dataset/scripts/compare-engines-thread.ts",
+  // Counts how many games of a run's plan the native engine would play: it asks the router and plays nothing.
+  "packages/team-dataset/src/mixed-pool-check.ts",
+  "packages/team-dataset/src/mixed-pool-command.ts",
   // The training generation host and runner of the native backend (ADR-032), reached from the play script only.
   "packages/team-dataset/src/native-generation.ts",
   "packages/team-dataset/src/native-host.ts",
+  // One share of a generation, what it has in common with playing a whole one, and its manifest (a type of the share): training play like native-generation.ts.
+  "packages/team-dataset/src/native-share.ts",
+  "packages/team-dataset/src/native-seam.ts",
+  "packages/team-dataset/src/share-gather.ts",
+  "packages/team-dataset/src/share-exchange.ts",
+  "packages/team-dataset/src/native-unit.ts",
+  "packages/team-dataset/src/native-units.ts",
+  "packages/team-dataset/src/share-manifest-writer.ts",
   // The wave host port and the backend over it (ADR-032 L5a): the same reach as native-host.ts.
   "packages/team-dataset/src/native-wave-host.ts",
   // The ADR-034 wave host (#1683): the same port as native-wave-host.ts, played by the inference service and the Rust workers; reached from native-run.ts only.
@@ -59,6 +84,14 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/native_run.py",
   // The record of which host plays a run's native generations: it reads the driver's own settings (NativeRun) and writes one file, and imports no engine.
   "ml/areneon_ml/loop/native_host.py",
+  // The operator's switch between native and Showdown play: it reads the run's config and appends one event to its log, and imports no engine.
+  "ml/areneon_ml/loop/switch_backend.py",
+  // The check of the engine with the run's own model: its declaration, its result and its deadline. It reads the run's config and records, and imports no engine.
+  "ml/areneon_ml/loop/own_model_check.py",
+  // May a pair be adopted: it reads the kept summaries for the tensor audit and imports no engine.
+  "ml/areneon_ml/loop/adoption.py",
+  // The checks of the installed worker and of the service's Python before a run plays: they read a build record and start an interpreter.
+  "ml/areneon_ml/loop/native_install.py",
   // How the driver starts the play session of a run on the inference service: it checks that the service command names the service's module and passes it on, and imports no engine.
   "ml/areneon_ml/loop/native_service.py",
   // The schedule of the tensor audit: it reads the committed generations' records and imports no engine.
@@ -73,6 +106,8 @@ export const ALLOWED_USERS = new Set([
   "packages/team-dataset/src/throughput/wave-launcher.ts",
   // The inference benchmark times the native inference path (`areneon_ml.native_play` buckets and softmax) on a synthetic batch; a throughput tool, no evaluation and no model-input path.
   "scripts/inference_benchmark.py",
+  // The memory check of the inference service's batches: it sets them up with untrained networks and made-up queries, reads the card and hashes the answers; a throughput tool, no evaluation.
+  "scripts/service_memory.py",
   // The M-C window's idle check names the wave service and worker processes as other work, and its preconditions read the worker binary and the service command; neither imports or calls the backend.
   "packages/team-dataset/src/throughput/guard.ts",
   "packages/team-dataset/src/throughput/mc-window.ts",
@@ -121,10 +156,10 @@ export function scanSource(file: string, text: string): Finding[] {
   const kinds = Object.entries(EVALUATION_KINDS).filter(([, pattern]) => pattern.test(file));
   // A dynamic import whose specifier is not a plain literal cannot be resolved statically: refused in an evaluation-kind source.
   if (kinds.length > 0 && (file.endsWith(".py") ? NON_LITERAL_PY_IMPORT.test(text) : NON_LITERAL_IMPORT.test(text))) found.push({ file, what: "an evaluation-kind source has a non-literal dynamic import" });
-  if (ALLOWED_USERS.has(file)) found.push(...reexports(file, text));
+  if (isAllowed(file)) found.push(...reexports(file, text));
   if (!NATIVE_NAMES.test(text)) return found;
   for (const [kind] of kinds) found.push({ file, what: `${kind} source names the native backend` });
-  if (kinds.length === 0 && !ALLOWED_USERS.has(file)) found.push({ file, what: "names the native backend outside the training play script" });
+  if (kinds.length === 0 && !isAllowed(file)) found.push({ file, what: "names the native backend outside the training play script" });
   return found;
 }
 
@@ -185,11 +220,11 @@ describe("the native backend is reachable only from the training play script", (
       ["ml/areneon_ml/inspector/resimulate.py", py, "replay"],
     ];
     // The generation host and runner names (a progress or search source that imports one reaches the backend through it).
-    for (const name of ["playNativeGeneration", "nativeGenerationRunner", "nativeHost"]) {
+    for (const name of ["playNativeGeneration", "playNativeShare", "nativeGenerationRunner", "nativeHost"]) {
       cases.push(["packages/team-dataset/src/progress-pool.ts", `import { ${name} } from "./x.ts";`, "progress"]);
       cases.push(["packages/showdown-bridge/src/search-actor.ts", `const r = ${name}(o);`, "search"]);
     }
-    for (const mod of ["native-run", "native-host", "native-generation"]) cases.push(["packages/team-dataset/src/progress-pool.ts", `import { x } from "./${mod}.ts";`, "progress"]);
+    for (const mod of ["native-run", "native-host", "native-generation", "native-share", "native-seam", "share-gather", "native-training"]) cases.push(["packages/team-dataset/src/progress-pool.ts", `import { x } from "./${mod}.ts";`, "progress"]);
     cases.push(["ml/areneon_ml/progress/run.py", "from areneon_ml.loop.native_run import NativeRun\n", "progress"]);
     for (const [file, text, kind] of cases) expect(scanSource(file, text).map((f) => f.what), file).toContain(`${kind} source names the native backend`);
   });
@@ -253,6 +288,8 @@ describe("the native backend is reachable only from the training play script", (
     expect(scanSource("ml/areneon_ml/loop/records.py", "from areneon_ml.native_play import setup\n")).toHaveLength(1);
     expect(scanSource("packages/team-dataset/scripts/play-generation.ts", ts)).toEqual([]);
     expect(scanSource("packages/native-engine-bridge/src/shadow-sample.ts", ts)).toEqual([]);
+    for (const name of ["private-play-generation", "compare-engines"]) expect(scanSource(`packages/private-x/scripts/${name}.ts`, ts)).toEqual([]);
+    for (const path of ["private-x/scripts/other.ts", "private-x/src/compare-engines.ts", "team-dataset/scripts/compare-engines.ts"]) expect(scanSource(`packages/${path}`, ts), path).toHaveLength(1);
     expect(scanSource("ml/areneon_ml/native_play/rinv.py", py())).toEqual([]);
     expect(scanSource("packages/showdown-bridge/src/progress-pool.ts", "const x = 1;")).toEqual([]);
   });

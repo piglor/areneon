@@ -27,7 +27,15 @@ LOOK_SECONDS = 1.0
 
 
 def marked(mark: str, proc: Path = Path("/proc")) -> list[int]:
-    """The processes that carry a mark, those that have ended but are not reaped included."""
+    """The processes that carry a mark, those that have ended but are not reaped included.
+
+    One look at ``/proc``. A process in the middle of ``exec`` (the moments after the kernel has
+    built its new memory and before it has set up its arguments and environment, which is after
+    its starter's ``Popen`` has returned) shows an empty environment and is missed by that look;
+    the next look sees it. So a caller that must find a process it has just started looks again
+    until a deadline, and a check that nothing is left is as sure as one look can be: it can miss a
+    process in that moment, and a loop that repeats it finds that process at its next turn.
+    """
     if not mark:
         return []
     wanted = f"{MARK}={mark}".encode()

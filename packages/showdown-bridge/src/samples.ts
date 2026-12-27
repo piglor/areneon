@@ -15,6 +15,7 @@ import { evaluationSamples } from "./evaluation-samples.ts";
 import { type EngineData, engineDataHash, exportEngineData, exportEngineDataV2 } from "./engine-data.ts";
 import type { Engine } from "./engine.ts";
 import { episodeFromRecord } from "./episode-io.ts";
+import type { Episode } from "./episode.ts";
 import { LEAGUE_SEED_DERIVATION } from "./league-seed.ts";
 import { damageAwareSamples } from "./damage-aware-samples.ts";
 import { usagePriorSamples } from "./usage-prior-samples.ts";
@@ -25,6 +26,7 @@ import { featureSetRebindSamples } from "./feature-set-rebind-samples.ts";
 import { worldWritersSamples } from "./world-writers-samples.ts";
 import { backendAdmissionSamples } from "./backend-admission-samples.ts";
 import { backendEventSamples } from "./backend-event-samples.ts";
+import { nativeCheckResultSamples } from "./native-check-result-samples.ts";
 import { battleStateSpecSamples } from "./battle-state-spec-samples.ts";
 import { battleTraceSamples } from "./battle-trace-samples.ts";
 import { searchConfigSamples } from "./search-config-samples.ts";
@@ -35,7 +37,11 @@ import { privateSamples, privateSnapshotSamples } from "./private-samples.ts";
 import { privateTestSamples } from "./private-test-samples.ts";
 import { ladderRecordSamples } from "./ladder-record-samples.ts";
 import { runArchiveIndexSamples } from "./run-archive-index-samples.ts";
+import { shareFailureSamples } from "./share-failure-samples.ts";
+import { shareManifestSamples } from "./share-manifest-samples.ts";
+import { shareOrderSamples } from "./share-order-samples.ts";
 import { runCampaignFilesSamples } from "./run-campaign-files-samples.ts";
+import { runClaimSamples } from "./run-claim-samples.ts";
 import { runWatchRecordSamples } from "./run-watch-record-samples.ts";
 import { runInputManifestSamples } from "./run-input-manifest-samples.ts";
 import { bestResponseSamples } from "./best-response-samples.ts";
@@ -52,6 +58,7 @@ import { readTeamVocabulary, teamVocabularyHash } from "./team-vocabulary.ts";
 import { evaluationRunManifest, loadTrainingSet } from "./training-loader.ts";
 import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
 import type { RequestRecord } from "./runner.ts";
+import { CANDIDATE_RULE } from "./waiting-switches.ts";
 
 export const SAMPLES_DIR = fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url));
 export const SAMPLE_HASHES = "hashes.json";
@@ -115,6 +122,16 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const classed = { opponent_team_data_class: "synthetic" } as const;
   const collected = (collection: unknown) =>
     mutated(episode, (e) => ((e.provenance as Record<string, unknown>).collection = collection));
+  const ruled = (value: unknown, candidate_rule: string) => mutated(value as Episode, (e) => ((e.provenance as Record<string, unknown>).candidate_rule = candidate_rule));
+  // The golden battle with p1's answers to its move requests rewritten to a switch whose slot shows none: it still waits at the
+  // next forced switch, so the rule changes that list. A sample of the record's shape, not of a battle the engine would play.
+  const waitingEpisode = ruled(
+    mutated(episode, (e) => {
+      const moves = new Set(record.requests.p1.filter((r) => r.phase === "move").map((r) => r.request_seq));
+      for (const d of e.decisions as Episode["decisions"]) if (moves.has(d.identity.request_seq)) d.choice = "switch 3, switch 4";
+    }),
+    CANDIDATE_RULE,
+  );
   const identity = { request_seq: turn.request_seq, request_hash: turn.request_hash };
 
   const leagueEpisode = await episodeFromRecord(record, "p1", {
@@ -469,6 +486,19 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: hexOf("a"), routing_format: 2, tier: "full" },
     { kind: "battle-native", backend_format: 1, backend_commit: "2".repeat(40), admission_hash: hexOf("b"), routing_format: 2, tier: "provisional" },
   ];
+  // The passed check with the run's own model (ADR-031 erratum E31.2), and one that was made for something else.
+  const ownModelCheck = {
+    result_hash: hexOf("c"),
+    backend_commit: "1".repeat(40),
+    showdown_commit: (checkpointRecord as { manifest: { showdown_commit: string } }).manifest.showdown_commit,
+    admission_hash: hexOf("a"),
+    generation: 30,
+    preview: hexOf("d"),
+    battle: hexOf("e"),
+    battles: 24_000,
+    steps: 250_000,
+  };
+  const checkedWith = (change: Record<string, unknown>) => recordWith((r) => (r.simulators = [{ ...routedSimulators[0], own_model_check: { ...ownModelCheck, ...change } }]));
 
   // The team system's records (ADR-013 section 4). The team is the golden
   // synthetic one; ids and keys that name no real artefact are placeholders.
@@ -794,6 +824,16 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   // ADR-027 section 5 (#1153): a mixed-format run's config, and the records it writes. The open format differs from the
   // closed manifest in its format id and its rules hash; the manifests are listed in the order of their JCS bytes.
   const sheetRegimes = { open_format: "gen9championsvgc2026regmcbo3", closed_share_ppm: 500000, open_only_generations: 10, closed_sheet_source: "revealed-only/1" };
+  // Public teams beside a generated dataset.
+  const publicTeams = () => ({
+    team_dataset: { path: ".tmp/datasets/train-v1", dataset_hash: hexOf("5") },
+    public_teams: { path: "private-data/public-teams", snapshot_hash: hexOf("6"), share_permille: 300 } as Record<string, unknown>,
+  });
+  const withPublicTeams = (change: (named: Record<string, unknown>, c: Record<string, unknown>) => void) =>
+    runConfigWith((c) => {
+      Object.assign(c, publicTeams());
+      change(c.public_teams as Record<string, unknown>, c);
+    });
   const sheetRegimesWith = (change: (c: Record<string, unknown>) => void) =>
     runConfigWith((c) => {
       c.sheet_regimes = { ...sheetRegimes };
@@ -901,6 +941,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.league_opponents = [];
     }),
     "checkpoint-record/simulators": recordWith((r) => (r.simulators = nativeSimulators.slice(0, 1))),
+    "checkpoint-record/own-model-check": checkedWith({}),
     "checkpoint-record/simulators-routing-2": recordWith((r) => (r.simulators = routedSimulators.slice(0, 1))),
     "checkpoint-record/exploiter": recordWith((r) => {
       r.lineage_id = "exploiter-of-main-0";
@@ -1034,6 +1075,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(runSection(c, "model"), "encoder").options = { history_facts: true, candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") } };
     }),
     "training-run-config/team-dataset": runConfigWith((c) => (c.team_dataset = { path: ".tmp/datasets/train-v1", dataset_hash: hexOf("5") })),
+    "training-run-config/public-teams": withPublicTeams(() => undefined),
+    "training-run-config/public-teams-weights": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 4 }, { source_id: "league-b", weight: 1 }])),
     "training-run-config/warm-start": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("b") })),
     "training-run-config/search-distill": distilling(),
     "training-run-config/value-warmup": runConfigWith((c) => {
@@ -1164,6 +1207,23 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.peak_accelerator_reserved_bytes = 4_294_967_296;
       r.peak_rss_bytes = { driver: 2_147_483_648, game_process: 629_145_600, policy_worker: 452_984_832 };
     }),
+    "run-metrics/device-memory": runMetricsWith((r) => {
+      r.device = "cuda";
+      r.peak_accelerator_memory_bytes = 3_221_225_472;
+      r.peak_accelerator_reserved_bytes = 4_294_967_296;
+      r.device_memory_at_end = { in_use: 7_516_192_768, total: 17_179_869_184 };
+    }),
+    "run-metrics/learner-passes": runMetricsWith((r) => {
+      r.learner_passes = {
+        battle: { store: "held", passes: 32, candidates: 37_824, padded_candidates: 175_616, width_median: 342, width_max: 530, mean_median: 78, mean_max: 91 },
+        preview: { store: "too_big", passes: 4, candidates: 11_520, padded_candidates: 11_520, width_median: 360, width_max: 360, mean_median: 360, mean_max: 360 },
+      };
+    }),
+    "run-metrics/early-load": runMetricsWith((r) => {
+      const loaded = { missing: 9, unfinished: 2, changed: 0, refused: 0, limit: 0, worker: 1, apart: 0 };
+      r.early_load = { episodes: 1280, used: 1268, loaded, held_bytes: 764_411_904, limit_bytes: 4_294_967_296, workers: 4, cpu_ms: 151_000 };
+    }),
+    "run-metrics/learner-shared-parts": runMetricsWith((r) => (r.learner_shared_parts = true)),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
     "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
@@ -1193,8 +1253,17 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "league-run-record/native": nativeLeagueRun,
     "league-run-record/native-exposure": { ...nativeLeagueRun, native: exposureCounts },
     // One native game skipped for a reader capacity refusal: neither played nor forfeited, and no Episode (played + forfeits + skips = games).
+    "league-run-record/native-refused-choice": { ...nativeLeagueRun, played: 4, episodes: 8, refused_choice_skips: 1 },
     "league-run-record/native-skipped": { ...nativeLeagueRun, played: 4, episodes: 8, reader_capacity_skips: 1 },
+    // A game on Showdown is skipped for the encoder's capacity too, so these skips are not bounded by the native games.
+    "league-run-record/routed-skipped": { ...nativeLeagueRun, played: 4, episodes: 8, reader_capacity_skips: 1, native: { ...nativeCounts, native_games: 0, routed_games: 6, shadow_games: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 } },
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
+    "training-run-config/candidate-features-4": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/4", feature_set_hash: hexOf("c") } };
+    }),
+    "training-run-config/candidate-features-sheet": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage-sheet/1", feature_set_hash: hexOf("c") }, opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("d") } };
+    }),
     "training-run-config/native-backend-arm": nativeBackendWith(nativeBackend, true),
     "training-run-config/native-backend-full": nativeBackendWith({ ...nativeBackend, tier: "full" }, undefined),
     "training-run-config/native-backend-probe": nativeBackendsWith([nativeBattle, nativeProbe]),
@@ -1274,6 +1343,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "evaluation-reply/evaluation-choice": withChoice(evaluationOf(priorOf(battleQuery.candidates.length), 620000), "move 1"),
     "evaluation-reply/value-out-of-unit": evaluationOf(priorOf(battleQuery.candidates.length), -150000),
     "evaluation-reply/invalid-query": replyOf({ kind: "error", error: "invalid_query", detail: "the query's identity differs from its observation's identity" }),
+    "evaluation-reply/encoder-capacity": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "encoder_capacity" }),
+    "policy-reply/encoder-capacity": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "encoder_capacity" }),
     "policy-reply/recommendation": replyOf({ kind: "recommendation", recommendation }),
     "policy-reply/unsupported-candidate": replyOf({ kind: "error", error: "unsupported_candidate", detail: "a candidate has a shape the worker does not know" }),
     "policy-reply/invalid-query": replyOf({ kind: "error", error: "invalid_query", detail: "the query's identity differs from its observation's identity" }),
@@ -1306,6 +1377,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "episode/p1": episode,
     "episode/league": leagueEpisode,
     "episode/evaluation-sealed": sealedEpisode,
+    "episode/own-waiting-switch": waitingEpisode,
   };
   // Schema-valid, refused by readEpisode (the sparring rule and the class rule).
   // No valid sparring sample exists: it must be private, and the data-class
@@ -1329,6 +1401,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/opponent-sheet-unsorted": { ...battleQuery, opponent_sheet: sheetWith((slot) => (field(slot, "item").entries = [{ id: null, ppm: 300000 }, { id: "ix", ppm: 600000 }])) },
     "training-example/opponent-sheet-other-wrong": { ...exampleOf("battle"), opponent_sheet: sheetWith((slot) => (field(slot, "item").other_ppm = 99999)) },
     // Schema-valid, refused by the CheckpointRecord reader: the arrays are sorted and unique, and no id refers to the record itself.
+    "checkpoint-record/own-model-check-another-engine": checkedWith({ backend_commit: "2".repeat(40) }),
+    "checkpoint-record/own-model-check-another-pin": checkedWith({ showdown_commit: "3".repeat(40) }),
+    "checkpoint-record/own-model-check-another-ledger": checkedWith({ admission_hash: hexOf("b") }),
     "checkpoint-record/simulators-unsorted": recordWith((r) => (r.simulators = [...nativeSimulators].reverse())),
     "checkpoint-record/simulators-routed-unsorted": recordWith((r) => (r.simulators = [...routedSimulators].reverse())),
     "checkpoint-record/simulators-duplicate": recordWith((r) => (r.simulators = [nativeSimulators[0], nativeSimulators[0]])),
@@ -1344,7 +1419,15 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       const games = runSection(c, "generation");
       games.baseline_games = [...(games.baseline_games as unknown[]), ...(games.baseline_games as unknown[])];
     }),
+    "training-run-config/public-teams-no-dataset": withPublicTeams((_p, c) => delete c.team_dataset),
+    "training-run-config/public-teams-population": populated((_p, c) => Object.assign(c, publicTeams())),
+    "training-run-config/public-teams-search-labels": distilling((c) => Object.assign(c, publicTeams())),
+    "training-run-config/public-teams-weights-unsorted": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-b", weight: 1 }, { source_id: "league-a", weight: 4 }])),
+    "training-run-config/public-teams-weights-repeated": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 1 }, { source_id: "league-a", weight: 4 }])),
     "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = SAMPLE_FORMAT)),
+    "training-run-config/candidate-features-sheet-alone": runConfigWith((c) => {
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage-sheet/1", feature_set_hash: hexOf("c") } };
+    }),
     "training-run-config/native-backend-probe-without-features": nativeBackendsWith([nativeBattle, nativeProbe], false),
     "training-run-config/native-backend-probe-alone": nativeBackendsWith([nativeProbe]),
     "training-run-config/native-backend-probe-first": nativeBackendsWith([nativeProbe, nativeBattle]),
@@ -1355,11 +1438,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
     "league-run-record/native-exposure-max-wrong": mutated(nativeLeagueRun, (r) => (r.native = { ...exposureCounts, max_expected_contaminated: 2 })),
     "league-run-record/native-exposure-half": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, exposure_p_bound_ppb: 150_000_000 })),
+    "league-run-record/refused-skips-do-not-sum": mutated(nativeLeagueRun, (r) => (r.refused_choice_skips = 2)),
     "league-run-record/skips-do-not-sum": mutated(nativeLeagueRun, (r) => (r.reader_capacity_skips = 2)),
-    "league-run-record/skips-exceed-native": mutated(nativeLeagueRun, (r) => {
+    "league-run-record/refused-skips-exceed-native": mutated(nativeLeagueRun, (r) => {
       r.played = 4;
       r.episodes = 8;
-      r.reader_capacity_skips = 1;
+      r.refused_choice_skips = 1;
       r.native = { ...nativeCounts, native_games: 0, routed_games: 6, shadow_games: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 };
     }),
     "league-run-record/native-games-do-not-sum": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, routed_games: 2 })),
@@ -1643,6 +1727,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-set/unsorted-episodes": { ...training.set, episode_hashes: [hashB, hashA] },
     "training-set/duplicate-manifests": { ...training.set, evaluation_manifest_hashes: [hashA, hashA] },
     "episode/sparring-synthetic": collected({ kind: "sparring", session_id: "sparring-session-1" }),
+    // The rule named on an Episode whose lists it does not change.
+    "episode/candidate-rule-unneeded": ruled(episode, CANDIDATE_RULE),
     "episode/class-below-opponent": collected({ ...league, opponent_team_data_class: "private" }),
     // A private run's league Episode (ADR-015 erratum E1, #1062) whose opponent's team is private, kept synthetic-labelled: the
     // class may rise above its teams (a floor) but never fall below them. The private loader's tests flip the label in code.
@@ -1663,6 +1749,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/opponent-sheet-null": { ...battleQuery, opponent_sheet: null },
     "training-example/opponent-sheet-oracle-kind": { ...exampleOf("battle"), opponent_sheet: sheetOf("oracle-diagnostic", exactSlot) },
     "checkpoint-record/no-manifest": recordWith((r) => delete r.manifest),
+    "checkpoint-record/own-model-check-no-battle": checkedWith({ battles: 0 }),
     "checkpoint-record/simulators-empty": recordWith((r) => (r.simulators = [])),
     "checkpoint-record/simulators-unknown-tier": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], tier: "partial" }])),
     "checkpoint-record/simulators-unknown-routing-format": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], routing_format: 3 }])),
@@ -1696,6 +1783,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/inference-divergence-fractional": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0.5, target_met: true })),
     "run-metrics/fractional-ms": runMetricsWith((r) => (r.phase_ms = { ...runMetrics.phase_ms, play: 1.5 })),
     "run-metrics/negative-reserved": runMetricsWith((r) => (r.peak_accelerator_reserved_bytes = -1)),
+    "run-metrics/device-memory-extra-field": runMetricsWith((r) => (r.device_memory_at_end = { in_use: 1, total: 2, free: 1 })),
+    "run-metrics/learner-passes-unknown-store": runMetricsWith((r) => {
+      r.learner_passes = { battle: { store: "maybe", passes: 1, candidates: 1, padded_candidates: 1, width_median: 1, width_max: 1, mean_median: 1, mean_max: 1 } };
+    }),
+    "run-metrics/learner-shared-parts-false": runMetricsWith((r) => ((r as { learner_shared_parts?: boolean }).learner_shared_parts = false)),
+    "run-metrics/early-load-no-reasons": runMetricsWith((r) => (r.early_load = { episodes: 2, used: 1, held_bytes: 1, limit_bytes: 1, workers: 1, cpu_ms: 1 })),
     "run-metrics/profile-unknown-field": runMetricsWith((r) => (r.profile = { ...profileSample(), kernel: 1 })),
     "run-metrics/profile-fractional-ms": runMetricsWith((r) => {
       const profile = profileSample();
@@ -1754,7 +1847,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       (c) => (runSection(runSection(c, "model"), "encoder").options = { history_facts: false }),
     ),
     "clone-run-config/candidate-features-unknown-set": cloneWith((c) => {
-      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/4", feature_set_hash: hexOf("c") } };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/9", feature_set_hash: hexOf("c") } };
     }),
     "clone-run-config/situation-weights-float": weighted({ streak_ppm: 5000000.5 }, { recent_history: true }),
     "clone-run-config/situation-weights-zero": weighted({ streak_ppm: 0 }, { recent_history: true }),
@@ -1870,7 +1963,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: "abc" } };
     }),
     "training-run-config/candidate-features-unknown-set": runConfigWith((c) => {
-      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/4", feature_set_hash: hexOf("c") } };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/9", feature_set_hash: hexOf("c") } };
     }),
     "training-run-config/zero-games": runConfigWith((c) => (runSection(c, "generation").games = 0)),
     "training-run-config/unknown-device": runConfigWith((c) => (runSection(c, "learner").device = "tpu")),
@@ -1887,6 +1980,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(c, "generation").baseline_games = ["a", "b", "c", "d"].map((n) => ({ actor: "actor-rule", policy_id: `actor-rule@${n}`, games: 1 }));
     }),
     "training-run-config/dataset-short-hash": runConfigWith((c) => (c.team_dataset = { path: ".tmp/datasets/train-v1", dataset_hash: "abc" })),
+    "training-run-config/public-teams-no-share": withPublicTeams((p) => delete p.share_permille),
+    "training-run-config/public-teams-share-zero": withPublicTeams((p) => (p.share_permille = 0)),
+    "training-run-config/public-teams-weight-zero": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 0 }])),
     "training-run-config/dataset-no-path": runConfigWith((c) => (c.team_dataset = { dataset_hash: hexOf("5") })),
     "training-run-config/population-members-zero": populated((p) => (p.members = 0)),
     "training-run-config/population-members-seventeen": populated((p) => (p.members = 17)),
@@ -2137,6 +2233,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "evaluation-reply/recommendation": replyOf({ kind: "recommendation", recommendation }),
     "evaluation-reply/extra-field": { ...evaluationOf([1000000], 0), probabilities: [1] },
     "policy-reply/unknown-error": replyOf({ kind: "error", error: "timeout", detail: "slow" }),
+    "policy-reply/unknown-cause": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "slow" }),
+    "evaluation-reply/unknown-cause": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "slow" }),
     "policy-reply/unknown-kind": replyOf({ kind: "retry" }),
     "policy-reply/extra-field": { ...replyOf({ kind: "recommendation", recommendation }), probabilities: [1] },
     "policy-reply/no-query-id": mutated(replyOf({ kind: "recommendation", recommendation }), (r) => delete r.query_id),
@@ -2172,6 +2270,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       elapsed_ms: 3,
       deadline_outcome: "late",
     },
+    "episode/candidate-rule-unknown": ruled(waitingEpisode, "own-waiting-switches/2"),
     "episode/omniscient-log": { ...episode, omniscient_log: [] },
     "episode/collection-no-run-id": collected({ ...classed, kind: "league", seed: record.seed, opponent_policy_id: "first-legal@golden" }),
     "episode/collection-league-sealed": collected({ ...league, ...classed, sealed: false }),
@@ -2198,6 +2297,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const featureSetRebindOnes = featureSetRebindSamples();
   const admissionOnes = backendAdmissionSamples();
   const eventOnes = backendEventSamples();
+  const checkResultOnes = nativeCheckResultSamples();
   const battleStateOnes = battleStateSpecSamples(engine, SAMPLE_FORMAT);
   const battleTraceOnes = battleTraceSamples();
   const searchConfigOnes = searchConfigSamples(SAMPLE_FORMAT);
@@ -2211,10 +2311,14 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const ladderOnes = ladderRecordSamples();
   const runInputOnes = runInputManifestSamples();
   const runArchiveOnes = runArchiveIndexSamples();
+  const shareOrderOnes = shareOrderSamples();
+  const shareFailureOnes = shareFailureSamples();
+  const shareManifestOnes = shareManifestSamples();
   const runWatchOnes = runWatchRecordSamples();
+  const runClaimOnes = runClaimSamples();
   const runCampaignOnes = runCampaignFilesSamples();
   for (const kind of ["valid", "invalid", "readerInvalid"] as const) Object.assign(privateOnes[kind], privateManifests[kind], privateTests[kind]);
-  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...encoderRebindOnes.valid, ...datasetRebindOnes.valid, ...featureSetRebindOnes.valid, ...admissionOnes.valid, ...eventOnes.valid, ...battleStateOnes.valid, ...battleTraceOnes.valid, ...searchConfigOnes.valid, ...previewSolveOnes.valid, ...scriptedOnes.valid, ...throughputOnes.valid, ...bestOnes.valid, ...leagueV2Ones.valid, ...ladderOnes.valid, ...runInputOnes.valid, ...runArchiveOnes.valid, ...runWatchOnes.valid, ...runCampaignOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...encoderRebindOnes.invalid, ...datasetRebindOnes.invalid, ...featureSetRebindOnes.invalid, ...admissionOnes.invalid, ...eventOnes.invalid, ...battleStateOnes.invalid, ...battleTraceOnes.invalid, ...searchConfigOnes.invalid, ...previewSolveOnes.invalid, ...scriptedOnes.invalid, ...throughputOnes.invalid, ...bestOnes.invalid, ...leagueV2Ones.invalid, ...ladderOnes.invalid, ...runInputOnes.invalid, ...runArchiveOnes.invalid, ...runWatchOnes.invalid, ...runCampaignOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...encoderRebindOnes.readerInvalid, ...datasetRebindOnes.readerInvalid, ...featureSetRebindOnes.readerInvalid, ...admissionOnes.readerInvalid, ...eventOnes.readerInvalid, ...battleStateOnes.readerInvalid, ...battleTraceOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...previewSolveOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...throughputOnes.readerInvalid, ...bestOnes.readerInvalid, ...leagueV2Ones.readerInvalid, ...ladderOnes.readerInvalid, ...runInputOnes.readerInvalid, ...runArchiveOnes.readerInvalid, ...runWatchOnes.readerInvalid, ...runCampaignOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
+  for (const [kind, cases] of [["valid", { ...valid, ...evalSamples.valid, ...progressOnes.valid, ...mechanicsOnes.valid, ...damageAwareOnes.valid, ...usagePriorOnes.valid, ...usageWeightOnes.valid, ...worldWritersOnes.valid, ...encoderRebindOnes.valid, ...datasetRebindOnes.valid, ...featureSetRebindOnes.valid, ...admissionOnes.valid, ...eventOnes.valid, ...checkResultOnes.valid, ...runCampaignOnes.valid, ...battleStateOnes.valid, ...battleTraceOnes.valid, ...searchConfigOnes.valid, ...previewSolveOnes.valid, ...scriptedOnes.valid, ...throughputOnes.valid, ...bestOnes.valid, ...leagueV2Ones.valid, ...ladderOnes.valid, ...runInputOnes.valid, ...runWatchOnes.valid, ...shareFailureOnes.valid, ...runClaimOnes.valid, ...runArchiveOnes.valid, ...shareOrderOnes.valid, ...shareManifestOnes.valid, ...privateOnes.valid }], ["invalid", { ...invalid, ...evalSamples.invalid, ...progressOnes.invalid, ...mechanicsOnes.invalid, ...damageAwareOnes.invalid, ...usagePriorOnes.invalid, ...usageWeightOnes.invalid, ...worldWritersOnes.invalid, ...encoderRebindOnes.invalid, ...datasetRebindOnes.invalid, ...featureSetRebindOnes.invalid, ...admissionOnes.invalid, ...eventOnes.invalid, ...checkResultOnes.invalid, ...runCampaignOnes.invalid, ...battleStateOnes.invalid, ...battleTraceOnes.invalid, ...searchConfigOnes.invalid, ...previewSolveOnes.invalid, ...scriptedOnes.invalid, ...throughputOnes.invalid, ...bestOnes.invalid, ...leagueV2Ones.invalid, ...ladderOnes.invalid, ...runInputOnes.invalid, ...runWatchOnes.invalid, ...shareFailureOnes.invalid, ...runClaimOnes.invalid, ...runArchiveOnes.invalid, ...shareOrderOnes.invalid, ...shareManifestOnes.invalid, ...privateOnes.invalid }], ["reader-invalid", { ...readerInvalid, ...evalSamples.readerInvalid, ...progressOnes.readerInvalid, ...mechanicsOnes.readerInvalid, ...damageAwareOnes.readerInvalid, ...usagePriorOnes.readerInvalid, ...usageWeightOnes.readerInvalid, ...worldWritersOnes.readerInvalid, ...encoderRebindOnes.readerInvalid, ...datasetRebindOnes.readerInvalid, ...featureSetRebindOnes.readerInvalid, ...admissionOnes.readerInvalid, ...eventOnes.readerInvalid, ...checkResultOnes.readerInvalid, ...runCampaignOnes.readerInvalid, ...battleStateOnes.readerInvalid, ...battleTraceOnes.readerInvalid, ...searchConfigOnes.readerInvalid, ...previewSolveOnes.readerInvalid, ...scriptedOnes.readerInvalid, ...throughputOnes.readerInvalid, ...bestOnes.readerInvalid, ...leagueV2Ones.readerInvalid, ...ladderOnes.readerInvalid, ...runInputOnes.readerInvalid, ...runWatchOnes.readerInvalid, ...runClaimOnes.readerInvalid, ...runArchiveOnes.readerInvalid, ...shareOrderOnes.readerInvalid, ...shareManifestOnes.readerInvalid, ...privateOnes.readerInvalid }]] as const) {
     for (const [key, value] of Object.entries(cases)) {
       const [contract, name] = key.split("/") as [string, string];
       samples[`v1/${contract}/${kind}/${name}.json`] = value;

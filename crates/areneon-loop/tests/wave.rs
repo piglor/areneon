@@ -145,6 +145,7 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
                     decisions.push(DecisionRecord {
                         player: seat,
                         request_seq: request.request_seq,
+                        rows: None,
                         tensor_sha256: NULL_DIGEST.to_owned(),
                         sheet_sha256: None,
                     });
@@ -206,8 +207,10 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
         request_hashes: [p1.request_hashes, p2.request_hashes],
         choices,
         decisions,
+        forced_lists: Vec::new(),
         winner: outcome.winner,
         turns: outcome.turns,
+        feature_state: None,
     }
 }
 

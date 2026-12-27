@@ -7,6 +7,7 @@
 // HP/KO-leaf scores of the configured top-k, and the oracle rollout values of that top-k. `summarise` turns the decisions into the
 // integers and ppm of the S0 tables with the arithmetic of `s0-measures.ts`.
 
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import {
   battleClass,
   buildFeatures,
@@ -143,7 +144,7 @@ export async function measureBattle(options: MeasureOptions, spec: OracleSpec, g
     if (options.seats !== undefined && !options.seats.includes(seat)) continue;
     if ((taken[seat] ?? 0) >= options.max_decisions) continue;
     const text = ([...d.channel].reverse().find((line) => line.startsWith("|request|")) as string).slice("|request|".length);
-    const candidates = enumerateCandidates(decodeRequest(text)).candidates;
+    const candidates = enumerateCandidates(withoutTurnChoice(decodeRequest(text))).candidates;
     const open = candidates.flatMap((c, i) => (c.pending ? [] : [i]));
     if (open.length < 2) continue;
     out.seen += 1;

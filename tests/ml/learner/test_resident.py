@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 import torch
-from areneon_ml.learner.trainer import Learner, LearnerError
+from areneon_ml.learner.trainer import Learner, LearnerError, _Passes
 from areneon_ml.model.batch import ResidentQueries, collate
 from areneon_ml.model.network import ROLES
 
@@ -138,3 +138,50 @@ def test_a_table_holds_its_chosen_candidates_and_threat_flags_on_the_device() ->
     assert torch.equal(table.chosen, torch.tensor([s.chosen for s in table.steps]))
     assert torch.equal(table.threatened, torch.tensor([bool(s.threatened) for s in table.steps]))
     assert table.threatened.any()
+
+
+@pytest.mark.parametrize("name", ["plain", "shared-trunk"])
+@pytest.mark.parametrize("micro", [None, MICRO])
+def test_the_passes_say_what_the_minibatches_held(
+    name: str, micro: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trained: dict[str, list[tuple[int, int]]] = {role: [] for role in ROLES}
+    original = Learner._minibatch_loss
+
+    def spy(self: Learner, role: str, table: Any, warm: bool, index: list[int], *rest: Any) -> Any:
+        own = [table.steps[i].query.pending.shape[0] for i in index]
+        trained[role].append((sum(own), max(own) * len(own)))
+        return original(self, role, table, warm, index, *rest)
+
+    monkeypatch.setattr(Learner, "_minibatch_loss", spy)
+    student, _, _ = run(CASES[name](), micro, tmp_path)
+    found = student.last_passes()
+    assert sorted(found) == sorted(ROLES)
+    for role, passes in found.items():
+        assert passes["passes"] == len(trained[role])
+        assert passes["candidates"] == sum(real for real, _ in trained[role])
+        assert passes["padded_candidates"] == sum(padded for _, padded in trained[role])
+
+
+@pytest.mark.parametrize(("budget", "store"), [(BIG, "held"), (1, "too_big"), (None, "off")])
+def test_the_passes_say_whether_the_store_was_used(
+    budget: int | None, store: str, tmp_path: Path
+) -> None:
+    student, _, _ = run(CASES["plain"](), None, tmp_path, budget)
+    assert {passes["store"] for passes in student.last_passes().values()} == {store}
+
+
+def test_the_figures_of_the_passes_are_whole_numbers() -> None:
+    passes = _Passes("held", [2, 10, 3, 5, 4])
+    for index in ([0, 1], [2, 3], [4], [1, 1, 0]):
+        passes.add(index)
+    assert passes.as_dict() == {
+        "store": "held",
+        "passes": 4,
+        "candidates": 46,
+        "padded_candidates": 20 + 10 + 4 + 30,
+        "width_median": 5,
+        "width_max": 10,
+        "mean_median": 4,
+        "mean_max": 7,
+    }

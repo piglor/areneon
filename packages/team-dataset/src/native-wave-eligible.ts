@@ -2,8 +2,8 @@
 // sheet or search code that the native observation path does not port. The reasons are rule sentences, never a value of the config. The Python twin (next PR, L5a-2) is
 // `areneon_ml.loop.native_eligible`; both read `fixtures/native-loop/native-eligible.json`.
 
-/** The candidate feature sets the native path serves (ADR-033 and the probes of N3 and N4). */
-export const NATIVE_FEATURE_SETS: readonly string[] = ["probe-damage/1", "probe-damage/2", "probe-outcome/1"];
+/** The candidate feature sets the Rust worker builds (`FeatureServing::new`), in its order. */
+export const NATIVE_FEATURE_SETS: readonly string[] = ["probe-damage/1", "probe-damage/4", "probe-damage-sheet/1"];
 
 export interface EligibleInput {
   /** The run config as read (`TrainingRunConfig`) or as raw JSON: only the members below are looked at. */

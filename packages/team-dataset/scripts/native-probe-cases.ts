@@ -4,11 +4,15 @@
 // native layer answers differently, so the file is a statement of equality at the pin it was made at.
 //
 //   node packages/team-dataset/scripts/native-probe-cases.ts --out CASES.jsonl [--bin PATH --dex PATH] [--speed N] [--seed S]
+//   node packages/team-dataset/scripts/native-probe-cases.ts --named blocked-moves|declared-ability --out CASES.jsonl
+//       the hand-named cases (`cases_blocked_moves.jsonl`, `cases_declared_ability.jsonl` there) with the pinned probe's answers. It needs no
+//       build of the fork: they are written before the layer answers them right, and the fork's own tests compare it with them.
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 import { jcs, loadEngine, mechanicsQueryHash, nativeAbstained, nativeCase, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
-import { COMMITTED_CORPORA, corpusBattles, remembering } from "../src/differential-mechanics.ts";
+import { COMMITTED_CORPORA, corpusBattles, harnessConfigs, remembering } from "../src/differential-mechanics.ts";
 import { builderQueries, moveSweep, nativeHarness, speedSweep } from "../src/differential-native.ts";
+import { NAMED_CASES, type NamedCases, namedCaseLines } from "../src/native-named-cases.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 
 const FORMAT = ACTIVE_FORMAT;
@@ -23,6 +27,18 @@ const flag = (name: string, fallback?: string): string => {
   return value;
 };
 const engine = loadEngine();
+if (args.includes("--named")) {
+  const which = flag("named");
+  if (!Object.hasOwn(NAMED_CASES, which)) {
+    console.error(`native-probe-cases: --named is one of ${Object.keys(NAMED_CASES).join(", ")}`);
+    process.exit(2);
+  }
+  const configs = harnessConfigs(engine);
+  const text = namedCaseLines({ engine, config: configs.oracle, snapshot: configs.snapshot }, which as NamedCases);
+  writeFileSync(flag("out"), text);
+  console.log(JSON.stringify({ named: which, cases: text.split("\n").length - 1, showdown_commit: engine.commit }));
+  process.exit(0);
+}
 const command = { bin: flag("bin", process.env.ARENEON_NINJASK_PROBE), dex: flag("dex", process.env.ARENEON_NINJASK_DATA === undefined ? undefined : `${process.env.ARENEON_NINJASK_DATA}/format/${FORMAT}.json`) };
 const h = nativeHarness(engine, "0".repeat(40), command);
 const oracle = probeBackend(engine, { config: h.configs.oracle, snapshot: h.configs.snapshot });

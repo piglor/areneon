@@ -45,7 +45,7 @@ use crate::seat_log::SeatChannel;
 
 /// The exported tables of the format (species, items, moves, terrains), relative to the repository root.
 fn engine_data_file() -> Result<String, ObservedError> {
-    active::fixture_file("engine-data.json").map_err(ObservedError::Data)
+    active::engine_data_file().map_err(ObservedError::Data)
 }
 
 /// The committed volatile-copy table the public-state wrapper adds to the reader's data.
@@ -173,7 +173,7 @@ pub struct SeatTables {
     public: &'static PublicData<'static>,
     proto_names: Vec<String>,
     assumed: AssumedTables,
-    /// Species id to its name and its base species' id.
+    /// Species id to its name and its base species' id; a cosmetic form, which the engine data has no row for, has its id as its name.
     species: HashMap<String, (String, String)>,
     /// Item id to name.
     items: HashMap<String, String>,
@@ -229,8 +229,22 @@ impl SeatTables {
         let names = read_json(root, DATA_FILE)?;
         let baseline = read_json(root, BASELINE_FILE)?;
         let assumed = AssumedTables::load(root).map_err(|e| ObservedError::Data(e.to_string()))?;
+        // As the wrapper of the reference's reader: a cosmetic form is known by its base species.
+        let forms_file =
+            active::fixture_file("cosmetic-forms.json").map_err(ObservedError::Data)?;
+        let forms: Vec<(String, String)> = read_json(root, &forms_file)?["forms"]
+            .as_object()
+            .ok_or_else(|| ObservedError::Data("the cosmetic forms are not an object".to_owned()))?
+            .iter()
+            .map(|(form, base)| Some((form.clone(), base.as_str()?.to_owned())))
+            .collect::<Option<_>>()
+            .ok_or_else(|| ObservedError::Data("a cosmetic form is bad".to_owned()))?;
+        let leaked: Vec<(&'static str, &'static str)> = forms
+            .iter()
+            .map(|(form, base)| (&*form.clone().leak(), &*base.clone().leak()))
+            .collect();
         let public: &'static PublicData<'static> = Box::leak(Box::new(PublicData {
-            species: &[],
+            species: Box::leak(leaked.into_boxed_slice()),
             terrains: &[],
             volatile_copy: Some(VolatileCopy {
                 not_copied: leak_strings(strings(&copy["not_copied"], "not_copied")?),
@@ -252,6 +266,9 @@ impl SeatTables {
                 return Err(ObservedError::Data("a species entry is bad".to_owned()));
             };
             species.insert(id.to_owned(), (name.to_owned(), base.to_owned()));
+        }
+        for (form, base) in forms {
+            species.entry(form.clone()).or_insert((form, base));
         }
         let terrains = engine["terrains"]
             .as_array()
@@ -397,6 +414,19 @@ pub fn phase_of(request: &Value) -> Phase {
     }
 }
 
+/// The state of a reader, as the reference's record has it.
+pub(crate) fn state_json(reader: &PublicReader<'_>) -> Result<Value, String> {
+    let mut text = String::new();
+    let mut writer = JsonWriter::new(&mut text);
+    reader
+        .write_state(&mut writer)
+        .map_err(|e| format!("the state could not be written ({e:?})"))?;
+    writer
+        .finish()
+        .map_err(|e| format!("the state could not be written ({e:?})"))?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
 /// One seat's reader over its channel.
 pub struct SeatReader {
     reader: Box<PublicReader<'static>>,
@@ -470,20 +500,6 @@ impl SeatReader {
         }
     }
 
-    fn state_json(&self) -> Result<Value, ObservedError> {
-        let mut text = String::new();
-        {
-            let mut writer = JsonWriter::new(&mut text);
-            self.reader.write_state(&mut writer).map_err(|e| {
-                ObservedError::Reader(format!("the state could not be written ({e:?})"))
-            })?;
-            writer.finish().map_err(|e| {
-                ObservedError::Reader(format!("the state could not be written ({e:?})"))
-            })?;
-        }
-        serde_json::from_str(&text).map_err(|e| ObservedError::Reader(e.to_string()))
-    }
-
     /// Feed the lines of `channel` up to the first `upto` and read the request they end in.
     ///
     /// # Errors
@@ -517,7 +533,7 @@ impl SeatReader {
                 ));
             }
         };
-        let state = self.state_json()?;
+        let state = state_json(&self.reader).map_err(ObservedError::Reader)?;
         let mut foes = Vec::new();
         for position in 0..POSITIONS {
             let letter = char::from(b'a'.saturating_add(u8::try_from(position).unwrap_or(0)));
@@ -696,6 +712,7 @@ impl<'s, 'a> ObservedView<'s, 'a> {
                 stage("spe"),
             ],
             mega: shown["mega"].as_bool().unwrap_or(false),
+            ability: None,
         })
     }
 }

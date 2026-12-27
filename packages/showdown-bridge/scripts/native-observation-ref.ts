@@ -8,6 +8,7 @@
 // each request line), `world-facts` and `history-facts` (the facts before each request line), `assumed-sets`
 // (`buildAssumedSet` for each opposing active at each request) and `rows` (the feature builders `probe-damage/1` and
 // `/2` at each move request). A stream ends at its first refusal, as a reader stops. This file decides nothing.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -321,7 +322,7 @@ async function engineSetup(): Promise<Setup> {
       const last = lines[lines.length - 1] as string;
       const decoded = decodeRequest(last.slice(REQUEST.length));
       if (decoded.phase !== "move") return null;
-      const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+      const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
       const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines }, sheetRegimeOf(engine.commit, GOLDEN_FORMAT));
       const out: { [set: string]: unknown } = {};
       for (const set of ["probe-damage/1", "probe-damage/2"] as const) out[set] = features.buildFeatures(engine, configs, channel, team as never, candidates, memo, set);

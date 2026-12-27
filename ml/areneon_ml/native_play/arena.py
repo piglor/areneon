@@ -17,12 +17,14 @@ derived from the encoder's ``Layout`` widths exactly as there:
     cand_tok  int64    candidate  SLOTS * len(layout.cand_tok)
     team_tok  int64    candidate  max_picks
     pending   float32  candidate  1
+    cand_num  float32  candidate  SLOTS * len(layout.cand_num)   (only with a feature set)
 
 ``MAX_ROWS`` is not repeated here: it is the ``mon_cat`` stride over its column count. A row's
 ``mon_*`` hold ``mon_rows`` written token rows (own first) then zero padding; only those are read.
 The tensors are zero-copy views of the arena (``torch.frombuffer`` over the addresses, fixed for the
 host's life), so they are valid until the row's half-wave is ``apply``-ed and parked again.
-Features and probe rows (``cand_num``, ``thr_*``, ``foe_*``) are not in the arena and are refused.
+A layout with threat or foe priority rows (``thr_*``, ``foe_*``) has no place in the arena and is
+refused.
 """
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ TENSORS: tuple[tuple[str, str, str], ...] = (
     ("team_tok", "int64", "candidate"),
     ("pending", "float32", "candidate"),
 )
+# The one buffer an encoder with a feature set adds, after the others.
+FEATURE_TENSOR: tuple[str, str, str] = ("cand_num", "float32", "candidate")
 TENSOR_FIELDS = 6  # name, dtype, address, capacity, stride, per
 _DTYPES: dict[str, tuple[Any, torch.dtype]] = {
     "int64": (ctypes.c_int64, torch.int64),
@@ -59,9 +63,14 @@ class ArenaError(DriverError):
     """The arena does not have the layout the encoder implies, or a row does not fit it."""
 
 
+def tensors_for(layout: Layout) -> tuple[tuple[str, str, str], ...]:
+    """The buffers of an arena of ``layout``, in the order of ``RowArena::tensors``."""
+    return (*TENSORS, FEATURE_TENSOR) if layout.cand_num else TENSORS
+
+
 def expected_strides(layout: Layout, max_picks: int, max_rows: int) -> dict[str, int]:
     """The stride of each buffer in values, as ``RowArena::tensors`` computes it."""
-    return {
+    strides = {
         "mon_cat": max_rows * len(layout.mon_cat),
         "mon_num": max_rows * len(layout.mon_num),
         "field_cat": len(layout.field_cat),
@@ -71,6 +80,9 @@ def expected_strides(layout: Layout, max_picks: int, max_rows: int) -> dict[str,
         "team_tok": max_picks,
         "pending": 1,
     }
+    if layout.cand_num:
+        strides["cand_num"] = SLOTS * len(layout.cand_num)
+    return strides
 
 
 class _Half:
@@ -79,7 +91,8 @@ class _Half:
     def __init__(self, tensors: Sequence[Sequence[Any]], strides: dict[str, int]) -> None:
         self.flat: dict[str, torch.Tensor] = {}
         self.blocks: dict[str, int] = {}
-        for found, (name, dtype, per) in zip(tensors, TENSORS, strict=True):
+        table = (*TENSORS, FEATURE_TENSOR)[: len(strides)]
+        for found, (name, dtype, per) in zip(tensors, table, strict=True):
             f_name, f_dtype, address, capacity, stride, f_per = found
             if (f_name, f_dtype, f_per) != (name, dtype, per):
                 raise ArenaError("a buffer's name, dtype or indexing is not the expected one")
@@ -113,8 +126,8 @@ class ArenaQuerySource:
         max_picks: int,
         max_rows: int | None = None,
     ) -> None:
-        if layout.cand_num or layout.thr_cat or layout.foe_cat:
-            raise ArenaError("the arena holds no features or probe rows")
+        if layout.thr_cat or layout.foe_cat:
+            raise ArenaError("the arena holds no threat or priority rows")
         self._tensors_of = tensors_of
         self._layout = layout
         self._max_picks = max_picks
@@ -124,7 +137,9 @@ class ArenaQuerySource:
     def _half(self, half: int) -> _Half:
         if half not in self._halves:
             tensors = self._tensors_of(half)
-            if len(tensors) != len(TENSORS) or any(len(t) != TENSOR_FIELDS for t in tensors):
+            if len(tensors) != len(tensors_for(self._layout)) or any(
+                len(t) != TENSOR_FIELDS for t in tensors
+            ):
                 raise ArenaError("the arena does not hold the expected buffers")
             max_rows = self._max_rows
             if max_rows is None:  # the host's own MAX_ROWS: the mon_cat stride over its columns
@@ -147,7 +162,7 @@ class ArenaQuerySource:
         rows_held = min(arena.blocks[n] for n in ("mon_cat", "mon_num", "field_cat", "field_num"))
         if ordinal is None or not 0 <= ordinal < rows_held:
             raise ArenaError("a row's ordinal is not in the arena")
-        held = min(arena.blocks[n] for n in ("cand_cat", "cand_tok", "team_tok", "pending"))
+        held = min(arena.blocks[n] for n, _, per in tensors_for(self._layout) if per == "candidate")
         if offset < 0 or count < 1 or offset + count > held:
             raise ArenaError("a row's candidates are not in the arena")
         if not 1 <= mon_rows <= (self._max_rows or 0) or not 0 <= row.n_own <= mon_rows:
@@ -173,6 +188,7 @@ class ArenaQuerySource:
             return flat[name][offset * stride : (offset + count) * stride]
 
         cand_width = (len(layout.cand_cat), len(layout.cand_tok))
+        numbers = len(layout.cand_num)
         return EncodedQuery(
             kind="preview" if row.preview else "battle",
             n_own=row.n_own,
@@ -184,4 +200,7 @@ class ArenaQuerySource:
             cand_tok=block("cand_tok", SLOTS * cand_width[1]).view(count, SLOTS, cand_width[1]),
             team_tok=block("team_tok", self._max_picks).view(count, self._max_picks),
             pending=block("pending", 1),
+            cand_num=(
+                block("cand_num", SLOTS * numbers).view(count, SLOTS, numbers) if numbers else None
+            ),
         )

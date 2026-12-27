@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeFormatSample, pairFeatureSetup, type PolicyQueryInput, policyId, readTrainingExample, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { activeFormatSample, engineDataPath, pairFeatureSetup, type PolicyQueryInput, policyId, readTrainingExample, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { readEpisode } from "../../showdown-bridge/src/episode-io.ts";
@@ -17,13 +17,14 @@ import { foeSix, type GameScore, NO_KNOWN_TEAMS, type Pair, playGame, previewCha
 import { type Answer, answer, type Ask, type Job } from "../src/preview-practice/jobs.ts";
 import { type MatchupTeams, matchupTeams, sameDecision, shownGenders } from "../src/preview-practice/matchup.ts";
 import { openSetup, type Setup, type SetupFiles } from "../src/preview-practice/setup.ts";
-import { DATASETS, smallDesign } from "./preview-practice-support.ts";
+import { runPractice } from "../src/preview-practice/run.ts";
+import { DATASETS, fakeAsk, smallDesign } from "./preview-practice-support.ts";
 import { engine, FORMAT } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const SOURCES = join(ROOT, "packages/team-dataset/src/preview-practice");
-const DATA = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+const DATA = engineDataPath(FORMAT);
 
 type RawConfig = Record<string, unknown> & { model: { encoder: { options?: unknown } } };
 const rawConfig = (): RawConfig => activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as RawConfig;
@@ -78,6 +79,43 @@ describe("the practice code never holds the real opponent", () => {
     expect(part("const practice = ", "const scoring = ")).not.toMatch(/\.foe\b/);
     expect(part("const scoring = ", "const decided = ")).toMatch(/made\.foe\b/);
     expect(run.match(/\.foe\b/g)).toHaveLength(2); // both in the scoring part
+  });
+});
+
+describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("a schedule in the analysis", () => {
+  it("replayed on the lines of a full run gives the result of the run that played it", async () => {
+    const score = ({ seed, order }: { seed: string; order: string | null }): Partial<GameScore> => ({ score2: (Number.parseInt(digest([seed, order]).slice(0, 6), 16) % 3) as 0 | 1 | 2 });
+    const sizes = { rounds: 6, draw_limit: 8, scoring: 2, network_scoring: 4 };
+    const schedule = [{ rounds: 2, choices: 8 }, { rounds: 1, choices: 4 }, { rounds: 3, choices: 2 }];
+    const dir = mkdtempSync(join(tmpdir(), "areneon-schedule-"));
+    try {
+      const program = [
+        "import json, sys; from pathlib import Path; sys.path[:0] = [sys.argv[1]]",
+        "from scripts import preview_practice_analysis as pa",
+        "read = lambda n: (json.loads(Path(sys.argv[2], n + '.json').read_text()), pa.whole_lines(Path(sys.argv[2], n + '.jsonl')))",
+        "full, played = read('full'), read('played')",
+        "schedule = played[0]['games']['schedule']",
+        "rows = [pa.read_rows(lines) for _, lines in (full, played)]",
+        "print(json.dumps([pa.gains(full[0], rows[0], 6, pa.mix, schedule), pa.gains(played[0], rows[1], 6, pa.mix), pa.gains(full[0], rows[0], 6, pa.mix), pa.analyse(*played)['games']]))",
+      ].join("\n");
+      let differs = 0;
+      for (let k = 0; k < 6; k += 1) {
+        for (const [name, games] of Object.entries({ full: sizes, played: { ...sizes, schedule } })) {
+          const design = smallDesign({ key: `schedule/${k}` }, games);
+          const lines = [JSON.stringify({ id: "design", design_sha256: digest(design) })];
+          await runPractice({ design, ask: fakeAsk(design, { score }).ask, processes: 2, finished: [], machine: "here", line: (text) => lines.push(text), progress: () => undefined, now: () => 0 });
+          writeFileSync(join(dir, `${name}.json`), JSON.stringify(design));
+          writeFileSync(join(dir, `${name}.jsonl`), `${lines.join("\n")}\n`);
+        }
+        const [replayed, played, everything, count] = JSON.parse(execFileSync(PYTHON, ["-I", "-c", program, ROOT, dir], { encoding: "utf8" })) as [unknown, unknown, unknown, number];
+        expect(replayed).toEqual(played);
+        expect(count).toBe(2 * (16 + 4 + 6 + 16 + 4));
+        differs += JSON.stringify(everything) === JSON.stringify(played) ? 0 : 1;
+      }
+      expect(differs).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

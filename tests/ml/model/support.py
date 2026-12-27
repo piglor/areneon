@@ -8,11 +8,12 @@ from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from areneon_ml.model.encoder import Encoder, EncoderConfig
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ModelConfig
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 ROOT = Path(__file__).resolve().parents[3]
 FORMAT_DIR = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT
@@ -35,7 +36,7 @@ TINY_MODEL = ModelConfig(encoder=TINY_ENCODER, d_model=16, n_layers=1, n_heads=2
 
 @cache
 def table() -> dict[str, Any]:
-    loaded: dict[str, Any] = json.loads((FORMAT_DIR / "engine-data.json").read_text())
+    loaded: dict[str, Any] = json.loads((engine_data_path(ACTIVE_FORMAT)).read_text())
     return loaded
 
 
@@ -96,3 +97,11 @@ def candidates_for(body: dict[str, Any]) -> list[dict[str, Any]]:
             for a, b in itertools.product(_slot_options(body, 0)[:9], _slot_options(body, 1)[:9])
         ]
     return [{"choice": order, "pending": number % 3 == 0} for number, order in enumerate(orders)]
+
+
+def version_1_game() -> GameData:
+    """The live format's version 1 table, for a comparison with it: a run of the format refuses it
+    (``check_engine_data_version``)."""
+    table = json.loads((FORMAT_DIR / "engine-data.json").read_text())
+    with mock.patch("areneon_ml.model.gamedata.check_engine_data_version"):
+        return GameData.from_table(table)

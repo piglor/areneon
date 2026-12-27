@@ -29,7 +29,7 @@ use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
 use areneon_loop::record::NativeGameRecord;
 use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, RoutingLedger, ledger_path};
 use areneon_loop::sampler::Player;
-use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, skip_cap};
+use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, Skip, SkipCause};
 use areneon_observe::corpus::{self, Kind};
 use areneon_observe::encoder_driver::{
     EncoderData, Mode, OwnedQuery, decision_kind, queries_records,
@@ -185,7 +185,7 @@ impl Engine for Script {
         for (slot, seat, _) in picks {
             self.answered[*slot][seat.index()] += 1;
         }
-        Ok(picks.iter().map(|_| Picked { refused: None }).collect())
+        Ok(picks.iter().map(|_| Picked::default()).collect())
     }
 
     fn outcome(&self, slot: Slot) -> Option<Outcome> {
@@ -852,6 +852,8 @@ fn a_channel_that_shrank_fails_the_attempt_instead_of_reading_as_nothing_new() {
 enum Crowd {
     /// More distinct known moves for one Pokemon than the reader keeps for it: the reader refuses with `CapacityOverflow`.
     Moves(usize),
+    /// More moves for one own Pokemon than the encoder has places for (its `max_moves`), and no more than the reader keeps.
+    Listed(usize),
     /// A move id the reader does not know: a refusal of another class.
     Unknown,
 }
@@ -905,6 +907,13 @@ impl Crowded {
         let Ok(mut value) = serde_json::from_str::<Value>(body) else {
             return line.to_owned();
         };
+        if let Crowd::Listed(count) = self.crowd {
+            if value.get("active").is_some() {
+                value["side"]["pokemon"][0]["moves"] =
+                    self.ids.iter().take(count).cloned().collect();
+            }
+            return format!("|request|{value}");
+        }
         let Some(moves) = value
             .get_mut("active")
             .and_then(|a| a.get_mut(0))
@@ -924,6 +933,7 @@ impl Crowded {
         };
         *moves = match self.crowd {
             Crowd::Moves(count) => self.ids.iter().take(count).map(|id| named(id)).collect(),
+            Crowd::Listed(_) => unreachable!("returned above"),
             Crowd::Unknown => vec![named("not-a-known-move")],
         };
         format!("|request|{value}")
@@ -1000,7 +1010,14 @@ fn a_capacity_refusal_skips_its_game_and_the_others_commit_as_without_it() {
             true,
         );
         let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
-        assert_eq!(h.skipped(), vec![1], "slots {slots}");
+        assert_eq!(
+            h.skipped(),
+            vec![Skip {
+                plan_index: 1,
+                cause: SkipCause::ReaderCapacity
+            }],
+            "slots {slots}"
+        );
         assert_eq!(
             records.iter().map(|r| r.plan_index).collect::<Vec<_>>(),
             vec![0, 2],
@@ -1012,6 +1029,32 @@ fn a_capacity_refusal_skips_its_game_and_the_others_commit_as_without_it() {
         assert_eq!(lines_of(&records), lines_of(&wanted), "slots {slots}");
         assert!(without.skipped().is_empty());
     }
+}
+
+#[test]
+fn a_game_the_encoder_has_no_place_for_is_skipped_like_one_the_reader_has_none_for() {
+    let games = Arc::new(recorded(3));
+    let cfg = config(Arc::new(row_encoder(&games)));
+    let over = Crowd::Listed(encoder_config().max_moves + 1);
+    let mut h = crowded_host(&cfg, &games, &[0, 1, 2], 3, (&[1], over), true);
+    let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+    assert_eq!(
+        h.skipped(),
+        vec![Skip {
+            plan_index: 1,
+            cause: SkipCause::ReaderCapacity
+        }]
+    );
+    assert_eq!(records.len(), 2);
+    // without the opt-in the attempt ends, and its message is text
+    let mut h = crowded_host(&cfg, &games, &[0, 1, 2], 3, (&[1], over), false);
+    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("shows 5 moves, more than max_moves"),
+        "{error}"
+    );
 }
 
 /// A host over the plan games `plan` on the recorded channels, as they are.
@@ -1071,11 +1114,9 @@ fn a_refusal_of_another_class_voids_the_attempt_even_when_games_may_be_skipped()
 }
 
 #[test]
-fn more_skips_than_the_cap_void_the_attempt() {
+fn a_host_names_every_skipped_game_and_leaves_the_cap_to_its_caller() {
     let games = Arc::new(recorded(3));
     let cfg = config(Arc::new(row_encoder(&games)));
-    // three games hold one skip (one in a hundred, at least one): two skipped games are one too many
-    assert_eq!(skip_cap(3), 1);
     let mut h = crowded_host(
         &cfg,
         &games,
@@ -1084,24 +1125,13 @@ fn more_skips_than_the_cap_void_the_attempt() {
         (&[1, 2], Crowd::Moves(PP + 1)),
         true,
     );
-    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
-    assert_eq!(
-        error,
-        HostError::Attempt(AttemptError::SkipCap { skipped: 2, cap: 1 })
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("skipped for a reader capacity refusal"),
-        "{error}"
-    );
-}
-
-#[test]
-fn the_cap_is_one_game_in_a_hundred_and_at_least_one() {
-    for (planned, cap) in [(0, 1), (1, 1), (100, 1), (101, 2), (512, 6), (1000, 10)] {
-        assert_eq!(skip_cap(planned), cap, "{planned} games");
-    }
+    let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+    assert_eq!(records.len(), 1);
+    let skipped = [1, 2].map(|plan_index| Skip {
+        plan_index,
+        cause: SkipCause::ReaderCapacity,
+    });
+    assert_eq!(h.skipped(), skipped);
 }
 
 // ---- per-game routing of the opponent sheet ----

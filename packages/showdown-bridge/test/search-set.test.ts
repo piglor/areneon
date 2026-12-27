@@ -1,6 +1,7 @@
 // The searched set of a decision (ADR-026 erratum E2 decision 2, SD-b): prior-top-k as the actor always searched it, and
 // slot-cover, which reaches every move and switch of each active slot. Hand-worked sets, then the committed corpora: a stalling
 // move (the engine's list, read from the reviewed data file, never named here) is in the set whenever a slot offers it.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -72,7 +73,7 @@ describe("slot-cover over the committed corpora", () => {
           const decoded = decodeRequest(body);
           if (decoded.phase !== "move") continue;
           const { active } = JSON.parse(body) as { active: { moves: { id: string }[] }[] };
-          const { candidates } = enumerateCandidates(decoded);
+          const { candidates } = enumerateCandidates(withoutTurnChoice(decoded));
           requests += 1;
           for (const priorOf of priors) {
             const set = new Set(slotCover(candidates, priorOf(candidates.length), 16).map((i) => (candidates[i] as Candidate).choice));

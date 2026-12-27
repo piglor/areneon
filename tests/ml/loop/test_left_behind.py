@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,17 @@ from areneon_ml.loop.left_behind import Started, match_mark, named
 from areneon_ml.loop.tether import MARK, marked
 
 SLEEP = "import time; print(flush=True); time.sleep(60)"
+
+
+def until(found: Callable[[], bool], seconds: float = 10.0) -> bool:
+    """Whether ``found`` holds before the deadline. ``Popen`` returns before the kernel has set up
+    the new process's environment, so a look at ``/proc`` right after it can miss the mark."""
+    deadline = time.monotonic() + seconds
+    while not found():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 @pytest.fixture
@@ -63,9 +75,9 @@ def test_a_match_beside_the_run_has_a_mark_of_its_own_that_the_start_knows(
         ["sleep", "60"], env={MARK: match_mark("here")}, start_new_session=True
     )
     try:
-        assert start.groups() == {child.pid, match.pid}
+        assert until(lambda: start.groups() == {child.pid, match.pid}), start.groups()
         assert marked("here") == [child.pid]  # what the run's tether would end
-        assert marked(match_mark("here")) == [match.pid]
+        assert until(lambda: marked(match_mark("here")) == [match.pid])
         assert marked("") == []
     finally:
         match.kill()
@@ -96,3 +108,19 @@ def test_a_group_number_and_a_path_are_seen_but_prove_nothing(
     (folder / "stat").write_text("7 (x) S 1 7 " + "0 " * 20)
     monkeypatch.setattr(left_behind, "PROC", tmp_path / "proc")
     assert not named(7, tmp_path)
+
+
+def test_a_process_in_the_middle_of_exec_is_missed_by_one_look_and_seen_by_the_next(
+    tmp_path: Path,
+) -> None:
+    # between its starter's `Popen` returning and the kernel setting up its environment, a live
+    # process shows an empty `environ`: the state is made here by a process folder not yet filled
+    folder = tmp_path / "7"
+    folder.mkdir()
+    (folder / "environ").write_bytes(b"")
+    assert marked("here", tmp_path) == []
+    (folder / "environ").write_bytes(f"A=1\0{MARK}=here\0".encode())
+    assert marked("here", tmp_path) == [7]
+    looks = iter([False, False, True])
+    assert until(lambda: next(looks), seconds=5)
+    assert not until(lambda: False, seconds=0.05)

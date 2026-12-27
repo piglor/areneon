@@ -18,6 +18,8 @@ Rules the reducer keeps:
   tag (with `[of]`, which of the two Pokemon owns the effect depends on the
   message); a move counts as revealed when it was chosen, not when another
   effect called it (`[from]`).
+* An opponent's item and ability are the held facts (`held_facts.py`): what it holds and which
+  ability is in force now, or unknown. The handlers below set them for the own side only.
 * Illusion. A switch-in is bound to the Pokemon it is shown as. `|replace|` (and, for the
   player's own Pokemon, the player's next request) says who it was: everything seen under the
   disguise moves to the real Pokemon and the disguised one is put back as it was before the
@@ -43,6 +45,7 @@ from .errors import (
     UnknownLineError,
     VocabularyError,
 )
+from .held_facts import HeldFacts
 from .history import HistoryTracker
 from .sheet import SheetMon, parse_sheet
 from .state import STAT_KEYS, BattleState, PokemonState, Recent, SideState, zero_boosts
@@ -101,7 +104,6 @@ _NO_STATE: dict[str, tuple[int, int | None]] = {
     "-hitcount": (2, 2),
     "-singlemove": (2, 2),
     "-singleturn": (2, 2),
-    "-fieldactivate": (1, 1),
     "-ohko": (0, 0),
     "-zbroken": (1, 1),
 }
@@ -163,6 +165,7 @@ _ACTIVE_KEYS = frozenset(
 )
 _MOVE_KEYS = frozenset({"move", "id", "pp", "maxpp", "target", "disabled", "disabledSource"})
 ILLUSION = "Illusion"  # the ability whose end `|replace|` reports (protocol: "Illusion has ended")
+STRUGGLE = "struggle"  # what the engine has a Pokemon with no usable move do
 _SET_KEYS = ("species", "name", "item", "ability", "moves", "level", "gender")
 
 
@@ -272,6 +275,7 @@ class _Reducer:
         self.state.opponent = SideState(player="p2" if player == "p1" else "p1")
         self._preview_own: set[int] = set()
         self._team = team
+        self._held = HeldFacts(player, vocab.form_abilities)
         # By (player, position letter): the name the position shows, and its unsettled disguise.
         self._shown: dict[tuple[str, str], str] = {}
         self._disguise: dict[tuple[str, str], _Disguise] = {}
@@ -287,8 +291,13 @@ class _Reducer:
         # The (player, move id) of the side-condition stalling moves (Quick Guard, Wide Guard) whose
         # `-singleturn` was printed this turn: the condition is up for the rest of the turn (#1281).
         self._guards: set[tuple[str, str]] = set()
+        self._activations: dict[str, int] = {}
         if vocab.history_data is not None:
             self.state.history = HistoryTracker(player, dict(vocab.history_data))
+            self._activations = {
+                str(a["id"]): int(a["duration"])
+                for a in vocab.history_data.get("field_activations", ())
+            }
         for pokemon_set in team:
             self.state.own.roster.append(self._own_mon(pokemon_set))
         names = [mon.name for mon in self.state.own.roster]
@@ -339,6 +348,7 @@ class _Reducer:
             "-weather": self._weather,
             "-fieldstart": self._fieldstart,
             "-fieldend": self._fieldend,
+            "-fieldactivate": self._fieldactivate,
             "-sidestart": self._sidestart,
             "-sideend": self._sideend,
             "-swapsideconditions": self._swapsideconditions,
@@ -385,19 +395,44 @@ class _Reducer:
             line = _parse_line(raw)
             if self.state.history is not None:
                 self.state.history.feed(raw)
-            if line.kind in _NO_STATE:
-                _arity(line, *_NO_STATE[line.kind])
-                if line.kind in _OBSERVED:
-                    self._observe(line)
-                return
-            handler = self._handlers.get(line.kind)
-            if handler is None:
-                raise UnknownLineError(f"no rule for line type {line.kind!r}", raw)
-            handler(line)
+            self._handle(line)
+            self._held.feed(raw)
+            if self._held.changed:
+                self._show_held()
         except ReducerError as error:
             if error.line is None:
                 error.line = raw
             raise
+
+    def _handle(self, line: _Line) -> None:
+        if line.kind in _NO_STATE:
+            _arity(line, *_NO_STATE[line.kind])
+            if line.kind in _OBSERVED:
+                self._observe(line)
+            return
+        handler = self._handlers.get(line.kind)
+        if handler is None:
+            raise UnknownLineError(f"no rule for line type {line.kind!r}", line.raw)
+        handler(line)
+
+    def _show_held(self) -> None:
+        """Give the opposing roster the facts of the tracker: by position on the field, by name on
+        the bench. An added entry (Illusion) off the field keeps what it had."""
+        self._held.changed = False
+        side = self.state.opponent
+        on_field = {index: letter for letter, index in side.slots.items() if index is not None}
+        for index, mon in enumerate(side.roster):
+            if index in on_field:
+                held = self._held.at(on_field[index])
+            elif mon.name is None or mon.phantom:
+                continue
+            else:
+                held = self._held.named(mon.name)
+            if held is None:
+                continue
+            mon.item = None if held.item is None else self.vocab.item(held.item)
+            mon.item_known, mon.item_lost = held.item_known, held.item_lost
+            mon.ability = None if held.ability is None else self.vocab.ability(held.ability)
 
     # -- references ----------------------------------------------------------
 
@@ -527,9 +562,18 @@ class _Reducer:
             return
         kind, name = prefixed.groups()
         if kind == "item":
-            mon.item, mon.item_known = self.vocab.item(name), True
+            item = self.vocab.item(name)
+            if mon.own:
+                mon.item, mon.item_known = item, True
         elif kind == "ability":
-            mon.ability = self.vocab.ability(name)
+            self._own_ability(mon, self.vocab.ability(name))
+
+    @staticmethod
+    def _own_ability(mon: PokemonState, ability: str | None) -> None:
+        """An own Pokemon's ability as a line says it, until the next request states it. An
+        opponent's comes from the held facts."""
+        if mon.own:
+            mon.ability = ability
 
     # -- header --------------------------------------------------------------
 
@@ -653,8 +697,10 @@ class _Reducer:
         _arity(line, 1, 1)
         self._require_stall_outcome(line)
         self.state.turn = _integer(line.args[0], line)
+        self._expire_activations(0)
         self._actions, self._actor = 0, None
         self._guards.clear()
+        self._end_guards()
         for side in (self.state.own, self.state.opponent):
             for mon in side.roster:
                 recent = mon.recent
@@ -697,6 +743,13 @@ class _Reducer:
             return
         raise MalformedLineError("a stalling move with no -singleturn or -fail", line.raw)
 
+    def _end_guards(self) -> None:
+        """The turn's residual ends the side-wide guards (the engine prints no line for it)."""
+        for side in (self.state.own, self.state.opponent):
+            for guard in self.vocab.ally_side_moves & (self.vocab.stall_moves or frozenset()):
+                side.conditions.pop(guard, None)
+                side.condition_started.pop(guard, None)
+
     def _stall_succeeded(self, mon: PokemonState) -> None:
         recent = mon.recent
         kept = recent.stall_turn is not None and recent.stall_turn >= self.state.turn - 1
@@ -715,11 +768,18 @@ class _Reducer:
             self._acted(self._mon(line.args[0], line))
         elif line.kind == "upkeep":
             self._actor = None
+            self._expire_activations(1)
+            self._end_guards()
         elif line.kind == "-singleturn":
             side, _, _ = self._ref(line.args[0], line)
             shown = to_id(line.args[1].removeprefix("move: "))
             if shown in self.vocab.ally_side_moves:
                 self._guards.add((side.player, shown))
+                # The engine's side holds the condition until the turn's residual: a request in
+                # the middle of the turn (a forced switch) sees it.
+                if shown in (self.vocab.stall_moves or ()):
+                    side.conditions[shown] = 1
+                    side.condition_started.setdefault(shown, self.state.turn)
             if self._stalling is not None and self._mon(line.args[0], line) is self._stalling:
                 self._stall_succeeded(self._stalling)
                 self._stalling = None
@@ -967,6 +1027,7 @@ class _Reducer:
         mon.types = None
         mon.temp_species = None
         mon.ability_suppressed = False
+        mon.called = ()
         if mon.moves_base is not None:  # Transform ends with the stay on the field
             mon.moves_revealed, mon.moves_base = mon.moves_base, None
 
@@ -1092,7 +1153,7 @@ class _Reducer:
         real.name, real.brought = name, True
         real.species, real.level = details.species, details.level
         real.gender, real.shiny = details.gender or None, details.shiny
-        real.ability = self.vocab.ability(ILLUSION)
+        self._own_ability(real, self.vocab.ability(ILLUSION))
         self._shown[key] = name
         hp = _optional(line, 2)
         if hp is not None:
@@ -1179,7 +1240,7 @@ class _Reducer:
         """Move what `shown` gained since `before` (the entry at the switch-in) to `real`."""
         real.hp_num, real.hp_den = shown.hp_num, shown.hp_den
         real.status, real.fainted = shown.status, shown.fainted
-        if (shown.item, shown.item_known, shown.item_lost) != (
+        if real.own and (shown.item, shown.item_known, shown.item_lost) != (
             before.item,
             before.item_known,
             before.item_lost,
@@ -1190,7 +1251,7 @@ class _Reducer:
                 shown.item_lost,
             )
         if shown.ability != before.ability:
-            real.ability = shown.ability
+            self._own_ability(real, shown.ability)
         if shown.mega != before.mega:
             real.mega, real.mega_stone = shown.mega, shown.mega_stone
         real.boosts, real.volatiles = dict(shown.boosts), set(shown.volatiles)
@@ -1202,6 +1263,7 @@ class _Reducer:
             for move in shown.moves_revealed
             if move not in real.moves_revealed and move not in before.moves_revealed
         ]
+        real.called = shown.called
         real.recent = copy.deepcopy(shown.recent)
         real.active_slot, real.brought = letter, True
 
@@ -1259,9 +1321,9 @@ class _Reducer:
         _arity(line, 1, 4)
         if len(line.args) > 1 and to_id(line.args[1]) == "moveskillswap":
             # Both abilities changed; what each now holds is not stated per Pokemon.
-            self._mon(line.args[0], line).ability = None
+            self._own_ability(self._mon(line.args[0], line), None)
             if "of" in line.tags:
-                self._mon(line.tags["of"], line).ability = None
+                self._own_ability(self._mon(line.tags["of"], line), None)
 
     def _mega(self, line: _Line) -> None:
         # `|-mega|POKEMON|SPECIES|STONE`: the species is the one shown before the forme change.
@@ -1301,8 +1363,7 @@ class _Reducer:
                 shown = f"{'own' if side is self.state.own else 'opponent'}:{letter}"
         self._require_stall_outcome(line)
         self._actor = mon  # a called move (`[from]`) is still its user's
-        if "from" not in line.tags and move not in mon.moves_revealed:
-            mon.moves_revealed.append(move)
+        self._reveal_move(mon, move, line)
         if "from" in line.tags and line.tags["from"] != "lockedmove":
             return  # not the Pokemon's own action: a called, reflected or copied move
         if self.vocab.stall_moves is None:
@@ -1313,6 +1374,25 @@ class _Reducer:
         if move in self.vocab.stall_moves:
             self._stalling, self._stalling_move = mon, move
             self._stalling_player = self._ref(line.args[0], line)[0].player
+
+    @staticmethod
+    def _reveal_move(mon: PokemonState, move: str, line: _Line) -> None:
+        """A move no other effect called is the Pokemon's own.
+
+        A called move that goes on in the next turn (a charge, a rampage) names its caller no more
+        when a choice item forbids it. Such a line has no animation (`[still]`), as the first turn
+        of a chosen charge has: it says nothing if that move was called since the Pokemon
+        entered or last chose one, whatever else was called in between (Magic Bounce)."""
+        if "from" in line.tags:
+            if not mon.own and move not in mon.called:
+                mon.called = (*mon.called, move)
+            return
+        if "still" in line.tags and move in mon.called:
+            return
+        if move != STRUGGLE:  # which no set holds: it does not end what was called
+            mon.called = ()
+        if move not in mon.moves_revealed:
+            mon.moves_revealed.append(move)
 
     def _faint(self, line: _Line) -> None:
         _arity(line, 1, 1)
@@ -1454,6 +1534,26 @@ class _Reducer:
             self.state.field_conditions.add(found)
             self.state.field_started.setdefault(found, self.state.turn)
 
+    def _fieldactivate(self, line: _Line) -> None:
+        """A field condition the engine announces only as `-fieldactivate` (Fairy Lock: no
+        `-fieldstart`, no `-fieldend`): it is up from this turn and the engine ends it after its
+        fixed duration (`field_activations` of the history-facts data), so the turn line ends it."""
+        _arity(line, 1, 1)
+        found = to_id(line.args[0].removeprefix("move: "))
+        if line.args[0].startswith("move: ") and found in self._activations:
+            self.state.field_conditions.add(found)
+            self.state.field_started.setdefault(found, self.state.turn)
+
+    def _expire_activations(self, early: int) -> None:
+        """End the activated conditions whose duration has run out. The engine counts a condition
+        down in the residual phase, before `|upkeep`, so an end-of-turn request already sees it
+        gone (`early` is 1 at that line); the turn line is the fallback for a log without one."""
+        for name, duration in self._activations.items():
+            began = self.state.field_started.get(name)
+            if began is not None and self.state.turn - began >= duration - early:
+                self.state.field_conditions.discard(name)
+                del self.state.field_started[name]
+
     def _fieldend(self, line: _Line) -> None:
         _, found = self._field_effect(line)
         if found in self.vocab.terrains:
@@ -1499,7 +1599,7 @@ class _Reducer:
         mon = self._mon(line.args[0], line)
         kind, found = self._volatile(line.args[1], line)
         if kind == "ability":
-            mon.ability = found
+            self._own_ability(mon, found)
         mon.volatiles.add(found)
         if kind != "ability":
             self._track_derived(mon, found, start=True)
@@ -1537,18 +1637,27 @@ class _Reducer:
         mon.volatiles.discard(found)
         if kind != "ability":
             self._track_derived(mon, found, start=False)
+            if self.vocab.conditions is not None:
+                # The engine has one volatile (`stockpile`) the lines print as `stockpile1`,
+                # `stockpile2` and end as `-end|Stockpile`: the numbered forms end with it.
+                base = self.vocab.resolve_volatile(found)
+                mon.volatiles -= {
+                    held for held in mon.volatiles if self.vocab.without_derived(held) == base
+                }
         if found == "typechange":  # Mimicry: `-end|POKEMON|typechange|[silent]`
             mon.types = None
 
     def _item(self, line: _Line) -> None:
         _arity(line, 2, 2)
         mon = self._mon(line.args[0], line)
-        mon.item, mon.item_known, mon.item_lost = self.vocab.item(line.args[1]), True, False
+        item = self.vocab.item(line.args[1])
+        if mon.own:
+            mon.item, mon.item_known, mon.item_lost = item, True, False
         # Frisk (#1171): `|-item|TARGET|ITEM|[from] ability: Frisk|[of] FRISKER`. The item is the
         # target's; the ability is the Frisk holder's, who is named by `[of]`.
         holder = line.tags.get("of")
         if holder is not None and to_id(line.tags.get("from", "")) == "abilityfrisk":
-            self._mon(holder, line).ability = self.vocab.ability("Frisk")
+            self._own_ability(self._mon(holder, line), self.vocab.ability("Frisk"))
 
     def _enditem(self, line: _Line) -> None:
         _arity(line, 2, 2)
@@ -1558,7 +1667,8 @@ class _Reducer:
         # `getItem()` names nothing and the line says so. Any other empty name is refused.
         if not (line.args[1] == "" and line.tags.get("from") == FLING_SOURCE):
             self.vocab.item(line.args[1])
-        mon.item, mon.item_known, mon.item_lost = None, True, True
+        if mon.own:
+            mon.item, mon.item_known, mon.item_lost = None, True, True
 
     def _ability(self, line: _Line) -> None:
         _arity(line, 2, 3)
@@ -1567,10 +1677,12 @@ class _Reducer:
         if extra not in (None, "boost"):
             self.vocab.ability(extra or "")
         mon = self._mon(line.args[0], line)
-        mon.ability, mon.ability_suppressed = self.vocab.ability(line.args[1]), False
+        shown = self.vocab.ability(line.args[1])
+        self._own_ability(mon, shown)
+        mon.ability_suppressed = False
         source, holder = line.tags.get("from"), line.tags.get("of")
         if source is not None and holder is not None and to_id(source) in _ABILITY_COPIES:
-            self._mon(holder, line).ability = mon.ability
+            self._own_ability(self._mon(holder, line), shown)
 
     def _endability(self, line: _Line) -> None:
         _arity(line, 1, 1)

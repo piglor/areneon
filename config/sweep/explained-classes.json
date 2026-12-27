@@ -1,0 +1,26 @@
+{
+  "data_class": "synthetic",
+  "pooled_ranges": [
+    [
+      13000,
+      14020
+    ],
+    [
+      15120,
+      16140
+    ],
+    [
+      16140,
+      17160
+    ]
+  ],
+  "classes": [
+    {
+      "id": "choice-lock-after-magic-room",
+      "pattern": "^facts \\S+ \\d+: (field_last_move|own:[a-c] .+ moves_used): fact \\S+ engine \\S+ \\[explained: choice-lock-after-magic-room\\]$",
+      "reason": "A holder of a Choice item chose another move while Magic Room was up, and the room ended before it moved. The engine's `choicelock` condition (data/conditions.ts, onBeforeMove) then prints `|move|MON|MOVE||[still]` and `-fail|MON` and runs no move: the last move of the battle stays the one before, and the move is not used. The reader takes it for a move that failed. The lines do not name the item, so an ordinary failed move of such a turn looks the same; the player knows it for its own Pokemon only, and the reader is not given the items. Seen in s016521 (Oranguru, Instruct) and s012403 (Ampharos, Meteor Beam; outside the pooled battles). Tagged by the test only when the room ended earlier in the turn of that move.",
+      "pooled_battles": 3060,
+      "pooled_count": 1
+    }
+  ]
+}

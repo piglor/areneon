@@ -4,10 +4,12 @@ import {
   type Engine,
   legalChoiceSet,
   type LegalChoiceSet,
+  type OwnChoice,
   type PlayerChannel,
   type PokemonSet,
   resolveFormat,
   teamSheetsOf,
+  turnChoiceKnown,
   type RulesSnapshot,
   searchSkipReason,
   type SearchSkipReason,
@@ -15,6 +17,7 @@ import {
   higherClass,
   classOfSets,
   validateTeam,
+  withWaitingSwitches,
 } from "@areneon/showdown-bridge";
 import { A2Channel } from "./a2-channel.ts";
 import { type ChallengeRefusal, decideChallenge, timerOn, toId, userName } from "./challenge.ts";
@@ -183,6 +186,11 @@ export interface A2BattleRecord {
   ots_failure: { reason: OtsFailure; detail: string } | null;
   /** A live human match on the local server (ADR-005 §1) in which the engine refused a non-pending candidate: excluded from evaluation. */
   defect: boolean;
+  /**
+   * Set when a forced switch offered a Pokémon that the bot's own waiting switch brings in, because this process did not know
+   * the turn's own choice, and the engine refused it. `a2Episode` refuses the battle: it is a record and an incident only.
+   */
+  own_switch_unknown?: true;
   /** Requests the server answered for the bot (`server_auto_choose_detected`): it must never fire (ADR-005 §3). */
   server_auto_chooses: AutoChooseDetection[];
   decisions: DecisionRecord[];
@@ -247,6 +255,8 @@ export type SessionLog =
    * record is kept for analysis, but it can never be an Episode or training data (ADR-008 E1b).
    */
   | { event: "incident"; room: string; kind: "rejoin_without_timer_snapshot"; request_seq: number }
+  /** The engine refused a Pokémon that the bot's own waiting switch brings in: this process did not know that choice. */
+  | { event: "incident"; room: string; kind: "own_switch_unknown"; request_seq: number }
   /** A `|popup|` or a global `|error|`: server text for the operator. */
   | { event: "server_message"; line: string };
 
@@ -286,7 +296,7 @@ interface Battle {
   otsFailure: A2BattleRecord["ots_failure"];
   player: PlayerChannel["player"] | null;
   /** The open request, numbered as the current connection numbers it. */
-  current: (CurrentRequest & { phase: SequencedRequest["phase"] }) | null;
+  current: (CurrentRequest & { phase: SequencedRequest["phase"]; channel_request_seq: number }) | null;
   pending: Pending | undefined;
   /** The deadline of `pending` and the server auto-choose detector. */
   watchdog: DeadlineWatchdog;
@@ -297,7 +307,9 @@ interface Battle {
   answered: Map<number, string>;
   /** The last decision's receipt and deadline, inherited by an update request. */
   last: { received_at: number; deadline: Deadline } | undefined;
-  /** Live human match: choices for the current request the engine refused as defects. */
+  /** The choice the bot last sent for each request, numbered as `channel_request_seq`: what the rule for its own waiting switches reads. */
+  own: Map<number, string>;
+  /** Choices for the current request the engine refused, each followed by the next candidate. */
   refused: string[];
   /** The next request is the server's re-send on a rejoin. */
   rejoin: boolean;
@@ -309,6 +321,7 @@ interface Battle {
   result: BattleResult;
   winner: string | null;
   defect: boolean;
+  ownSwitchUnknown: boolean;
   autoChooses: AutoChooseDetection[];
   decisions: DecisionRecord[];
   /** Each kept connection's own channel, as the record lists them. */
@@ -594,6 +607,7 @@ class Session {
       ots: battle.ots.status,
       ots_failure: battle.otsFailure,
       defect: battle.defect,
+      ...(battle.ownSwitchUnknown ? { own_switch_unknown: true as const } : {}),
       server_auto_chooses: battle.autoChooses,
       decisions: battle.decisions,
       channels: battle.channels,
@@ -728,6 +742,8 @@ class Session {
       result: "unfinished",
       winner: null,
       defect: false,
+      ownSwitchUnknown: false,
+      own: new Map(),
       autoChooses: [],
       decisions: [],
       channels: [],
@@ -873,25 +889,28 @@ class Session {
   #request(
     battle: Battle,
     state: RoomOnConnection,
-    request: SequencedRequest,
+    received: SequencedRequest,
     resend: boolean,
     rest: RoomEvent[],
     now: number,
   ): void {
-    const { rqid } = request;
+    const { rqid } = received;
     if (rqid === undefined) throw new SessionError(`${battle.room}: a request without an rqid is not from the server`);
-    const sequenced = request as Pending["request"];
     const rejoin = battle.rejoin;
     battle.rejoin = false;
-    const seen = battle.seen.get(rqid) === request.request_hash;
-    battle.seen.set(rqid, request.request_hash);
+    const seen = battle.seen.get(rqid) === received.request_hash;
+    battle.seen.set(rqid, received.request_hash);
     const channel = this.#build(battle, state.channel as A2Channel, state);
     const channel_request_seq = channel.lines.filter((line) => line.startsWith("|request|")).length;
+    const own: OwnChoice[] = [...battle.own].map(([request_seq, choice]) => ({ request_seq, choice }));
+    const request = withWaitingSwitches(received, channel.lines, own);
+    const sequenced = request as Pending["request"];
+    const unknown = request.phase === "forceSwitch" && !turnChoiceKnown(channel.lines, own);
     const legal =
       request.phase === "wait"
         ? null
         : legalChoiceSet({ request, showdown_commit: this.#options.engine.commit, judge: null });
-    battle.current = { request_seq: request.request_seq, rqid, legal, phase: request.phase };
+    battle.current = { request_seq: request.request_seq, rqid, legal, phase: request.phase, channel_request_seq, ...(unknown ? { own_turn_unknown: true as const } : {}) };
     const resent = resend || (rejoin && seen);
     if (!resent) this.#autoChoose(battle, request);
     if (resent) return this.#resent(battle, sequenced, legal, rest, channel_request_seq);
@@ -1015,6 +1034,7 @@ class Session {
       elapsed_ms: this.#clock() - received_at,
     };
     battle.answered.set(request.rqid, choice);
+    battle.own.set(channel_request_seq, choice);
     battle.watchdog.onAnswered(request.rqid);
     battle.last = { received_at, deadline };
     battle.decisions.push(decision);
@@ -1061,15 +1081,20 @@ class Session {
     const current = battle.current;
     const refusal = classifyRefusal({ error, submission, current, mode, refused: battle.refused });
     this.#log({ event: "refusal", room: battle.room, refusal });
-    if (refusal.kind !== "defect") return;
-    battle.defect = true;
+    if (refusal.kind === "own_switch_waiting") {
+      battle.ownSwitchUnknown = true;
+      this.#log({ event: "incident", room: battle.room, kind: "own_switch_unknown", request_seq: submission.request_seq });
+    } else if (refusal.kind === "defect") battle.defect = true;
+    else return;
     battle.refused.push(submission.choice);
     const next = refusal.next;
     if (next === undefined) return;
-    // A defect is only ever classified against an open request.
+    // Both are only ever classified against an open request.
     const open = current as NonNullable<Battle["current"]>;
     const rqid = open.rqid as number;
     battle.submission = { request_seq: open.request_seq, choice: next.choice, rqid };
+    battle.answered.set(rqid, next.choice);
+    battle.own.set(open.channel_request_seq, next.choice);
     this.#choose(battle, open.phase, next.choice, rqid);
   }
 

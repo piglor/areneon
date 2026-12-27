@@ -1,5 +1,6 @@
 // One simulated turn of a search on a world (ADR-026 section 2): the player's view of the engine's output, the engine seed's
 // effect, refusals, and that the world itself is never changed. The leaf values the search reads off the result.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type Engine, loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig } from "../src/mechanics-config.ts";
@@ -33,7 +34,7 @@ beforeAll(() => {
 
 const firstOwn = (w: ScenarioWorld): string => {
   const request = activeRequest(cloneWorld(engine, JSON.stringify(w.battle.toJSON()), SEED), w.seat) as object;
-  return (enumerateCandidates(decodeRequest(JSON.stringify(request))).candidates.find((c) => !c.pending) as { choice: string }).choice;
+  return (enumerateCandidates(withoutTurnChoice(decodeRequest(JSON.stringify(request)))).candidates.find((c) => !c.pending) as { choice: string }).choice;
 };
 
 describe("playerView: the engine's own split rule", () => {
@@ -96,7 +97,7 @@ describe("a turn on a world", () => {
 
   it("takes the opponent's first non-pending choice in canonical order when it must choose alone", () => {
     const clone = cloneWorld(engine, JSON.stringify(world.battle.toJSON()), SEED);
-    expect(foeSwitchChoice(clone, world.seat)).toBe(legalReplies(engine, world)[0]);
+    expect(foeSwitchChoice(clone, world.seat, { lines: [], foe: "move 1, move 1" })).toBe(legalReplies(engine, world)[0]);
   });
 
   it("reads a request from the clone", () => {

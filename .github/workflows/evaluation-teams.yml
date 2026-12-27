@@ -1,7 +1,7 @@
 name: evaluation-teams
 
-# Do the two evaluation datasets of `config/evaluation/sheet-policy-teams.json` come out of the generator with the hashes the file records?
-# Generates each of them twice, checks them (`packages/team-dataset/scripts/evaluation-teams.ts`: hashes, usable teams, no team of the training
+# Do the evaluation datasets of `config/evaluation/sheet-policy-teams.json` and `config/evaluation/rate-pilot-teams.json` come out of the generator with the hashes the file records?
+# Generates each of the first file's twice and the second file's once, checks them (`packages/team-dataset/scripts/evaluation-teams.ts`: hashes, usable teams, no team of the training
 # dataset or of the other set) and writes the counts to the summary. The teams are neither uploaded nor printed: whoever needs them runs the same
 # command. Runs when the file, the command or this workflow changes in a pull request, and by hand:
 #   gh workflow run evaluation-teams.yml --ref <branch>
@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - config/evaluation/rate-pilot-teams.json
       - config/evaluation/sheet-policy-teams.json
       - packages/team-dataset/src/evaluation-teams.ts
       - packages/team-dataset/scripts/evaluation-teams.ts
@@ -55,6 +56,7 @@ jobs:
           node packages/team-dataset/scripts/evaluation-teams.ts --training "$RUNNER_TEMP/training/train-md-v1" --out "$RUNNER_TEMP/sets" --repeat > "$RUNNER_TEMP/report.json"
           { echo '```json'; cat "$RUNNER_TEMP/report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/report.json"
+          node packages/team-dataset/scripts/evaluation-teams.ts --training "$RUNNER_TEMP/training/train-md-v1" --out "$RUNNER_TEMP/pilot-sets" --config config/evaluation/rate-pilot-teams.json
       - name: the read-back with the dataset hash command
         run: |
           set -euo pipefail

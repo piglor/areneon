@@ -212,7 +212,7 @@ fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path, parts: &Arc<Parts>) -> Fea
             }))),
             admission: Arc::new(admission),
             pinned: SharedTransport::new(Box::new(Timed(
-                LazyLine::new(probe, probe_args),
+                LazyLine::new(probe, probe_args, Duration::from_mins(2)),
                 Arc::clone(parts),
             ))),
             legality: SharedSource::new(Box::new(Timed(
@@ -243,7 +243,7 @@ fn play(seat: &Seat, serving: &FeatureServing) -> Vec<Duration> {
         );
         times.push(started.elapsed());
         match (got, want) {
-            (Ok(Some(rows)), Some(want)) => assert_eq!(&rows, want, "a row differs"),
+            (Ok(rows), Some(want)) => assert_eq!(&rows, want, "a row differs"),
             (Err(_), None) => break,
             (got, _) => panic!("another outcome than the reference's: {got:?}"),
         }

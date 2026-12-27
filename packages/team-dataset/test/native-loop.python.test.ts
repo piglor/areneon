@@ -5,7 +5,7 @@
 // Needs the built module (`scripts/fetch-native-module.sh`: ARENEON_NINJASK_PYTHON (3.12), ARENEON_NINJASK_DATA, ARENEON_NINJASK_PYTHONPATH),
 // the project's Python environment, and the full root ledger the repository's routing form names: fetch it with
 //   node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-//     --form config/backends/<format>.native-battle.routing.a2eddd7d-44618a3a.jsonl --out .tmp/native-ledger.jsonl
+//     --form config/backends/<format>.native-battle.routing.a2eddd7d-aec85fc1-44ad8558bd3a.jsonl --out .tmp/native-ledger.jsonl
 // (or point ARENEON_NATIVE_LEDGER at it). Skipped without them; required under ARENEON_REQUIRE_NINJASK=1.
 import { createHash } from "node:crypto";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -15,9 +15,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines, readBackendEventLog } from "@areneon/differential";
 import { newStanding, routePlan } from "@areneon/native-engine-bridge";
-import { ACTIVE_FORMAT, loadEngine, planGeneration, poolShape, readFormTable, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataPath, loadEngine, planGeneration, poolShape, readFormTable, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { jcs } from "@areneon/differential";
-import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
+import { GOLDEN_FORMAT } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-engine-bridge/test/support.ts";
@@ -30,7 +30,7 @@ const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const FORMAT = ACTIVE_FORMAT;
 const LEDGER = process.env.ARENEON_NATIVE_LEDGER ?? join(ROOT, ".tmp/native-ledger.jsonl");
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 const gen = (n: number): string => `g${String(n).padStart(6, "0")}`;
 const GENERATIONS = Number(process.env.ARENEON_NATIVE_LOOP_GENERATIONS ?? 3);
 const GAMES = 24;
@@ -68,7 +68,8 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
     "-I", "-m", "areneon_ml.loop", "run", "--config", config, "--run-dir", runDir, "--engine-data", DATA,
     "--generations", String(generations), "--node", process.execPath, "--worker-python", PYTHON, ...extra,
   ];
-  const withLedger = ["--backend-ledger", LEDGER];
+  // The path without the wave: no tensor audit compares its games.
+  const withLedger = ["--backend-ledger", LEDGER, "--unaudited-experiment"];
   const run = (config: string, runDir: string, ...extra: string[]): RunSummary => JSON.parse(execFileSync(PYTHON, args(config, runDir, GENERATIONS, ...extra), { encoding: "utf8", env: process.env, maxBuffer: 1 << 26 })) as RunSummary;
   const manifest = (runDir: string, g: number) => json<{ training_set_hash: string | null; checkpoints: Record<string, string> }>(runDir, "generations", gen(g), "manifest.json");
   const games = (runDir: string, g: number): GameRow[] => json<{ games: GameRow[] }>(runDir, "generations", gen(g), "generation.json").games;

@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "./waiting-switches.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CloneJudge, type Verdict } from "./choice-judge.ts";
@@ -140,7 +141,8 @@ export function captureCase(engine: Engine, spec: ChoiceCaseSpec): ChoiceCase {
   if (!CASE_KINDS[spec.kind](request)) {
     throw new ChoiceCaseError(`${spec.id}: the request is not a ${spec.kind} case`);
   }
-  const { candidates } = enumerateCandidates(request);
+  // The corpus is about the request alone. A case with an own switch waiting would show a refused candidate in its verdicts.
+  const { candidates } = enumerateCandidates(withoutTurnChoice(request));
   const verdicts = new CloneJudge(engine, battle, spec.player).judge(
     request.request_hash,
     candidates.map((c) => c.choice),
@@ -210,7 +212,7 @@ export function missedActions(
   engine: Engine,
   replayed: ReplayedCase,
   player: Player,
-  offered: string[] = enumerateCandidates(replayed.request).candidates.map((c) => c.choice),
+  offered: string[] = enumerateCandidates(withoutTurnChoice(replayed.request)).candidates.map((c) => c.choice),
 ): string[] {
   const { battle, request } = replayed;
   const judge = new CloneJudge(engine, battle, player);

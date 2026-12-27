@@ -12,7 +12,9 @@ import importlib
 import importlib.metadata
 import json
 import os
+import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -21,7 +23,7 @@ from areneon_contracts.contracts import jcs
 FINGERPRINT_FILE = "inference-env.json"
 HASH_LENGTH = 64
 
-#: Exactly the fields §4 lists, at the top level (R-inv is a nested object).
+#: Exactly the fields §4 lists, at the top level (R-inv and the processor are nested objects).
 FIELDS = (
     "gpu_name",
     "sm_count",
@@ -38,7 +40,15 @@ FIELDS = (
     "torch_compile",
     "graph_config_hash",
     "r_inv",
+    "processor",
 )
+#: A file written before the processor was named lacks it: it is still read, as another environment.
+FIELDS_BEFORE_PROCESSOR = frozenset(FIELDS) - {"processor"}
+PROCESSOR_FIELDS = ("model", "instruction_sets", "torch_capability")
+CPUINFO = Path("/proc/cpuinfo")
+#: The flags that name vector arithmetic. The others (the kernel's mitigations, a hypervisor) can
+#: differ between two machines with one processor and change no result.
+_VECTOR_SETS = re.compile(r"(?:s?sse|avx|fma|f16c|amx|asimd|sve|sme)[a-z0-9_]*")
 R_INV_FIELDS = ("result", "queries", "report_sha256")
 #: ADR-034 §3: present only when the policy is served by the inference service, and then all four
 #: (the reader accepts the set as a whole). In-process files hold none, byte for byte as before.
@@ -73,6 +83,27 @@ def _driver_version() -> str | None:
 
 def _cudnn_version() -> str:
     return str(torch.backends.cudnn.version())  # type: ignore[no-untyped-call]
+
+
+def processor(cpuinfo: Path = CPUINFO) -> dict[str, Any]:
+    """The processor: its model, its vector instruction sets and the one torch's kernels use.
+
+    Some numbers are computed on it even when the policy runs on a GPU: the games played on
+    Showdown and the batch-1 re-score. What the system does not tell is null or empty.
+    """
+    try:
+        text = cpuinfo.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    model = re.search(r"^model name\s*:\s*(.+)$", text, re.MULTILINE)
+    flags = re.search(r"^(?:flags|Features)\s*:\s*(.+)$", text, re.MULTILINE)
+    return {
+        "model": model[1].strip() if model else None,
+        "instruction_sets": sorted(
+            {flag for flag in (flags[1].split() if flags else ()) if _VECTOR_SETS.fullmatch(flag)}
+        ),
+        "torch_capability": torch.backends.cpu.get_cpu_capability(),
+    }
 
 
 def r_inv_entry(passed: bool, queries: int, report_sha256: str) -> dict[str, Any]:
@@ -132,6 +163,7 @@ def fingerprint(graph_config_hash: str, r_inv: Mapping[str, Any]) -> dict[str, A
         "torch_compile": False,
         "graph_config_hash": graph_config_hash_check(graph_config_hash),
         "r_inv": dict(r_inv),
+        "processor": processor(),
     }
 
 
@@ -153,8 +185,13 @@ def read_fingerprint(path: os.PathLike[str] | str) -> dict[str, Any]:
     with open(path, encoding="utf-8") as handle:
         document: dict[str, Any] = json.load(handle)
     keys = set(document)
-    whole = keys in (set(FIELDS), set(FIELDS) | set(SERVICE_FIELDS))
-    if not whole or set(document["r_inv"]) != set(R_INV_FIELDS):
+    own = keys - set(SERVICE_FIELDS)
+    whole = own in (set(FIELDS), FIELDS_BEFORE_PROCESSOR) and keys - own in (
+        set(),
+        set(SERVICE_FIELDS),
+    )
+    named = "processor" not in keys or set(document["processor"]) == set(PROCESSOR_FIELDS)
+    if not whole or not named or set(document["r_inv"]) != set(R_INV_FIELDS):
         raise ValueError("inference-env.json does not hold exactly the fingerprint fields")
     if keys & set(SERVICE_FIELDS):
         service_entry(

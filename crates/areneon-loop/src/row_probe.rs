@@ -131,7 +131,10 @@ impl RowProbe {
                 *self.counts.abstained.entry(entity).or_default() += 1;
                 Ok(None)
             }
-            Err(NativeFailure::Failure(ProbeFailure::Defect(why))) => Err(why),
+            // the layer's own words can hold a part of the query: they are not passed on
+            Err(NativeFailure::Failure(ProbeFailure::Defect(_))) => {
+                Err("the native probe answered in a form it does not have".to_owned())
+            }
             Err(NativeFailure::Failure(_)) => {
                 Err("the native probe refused a query it was given".to_owned())
             }
@@ -347,13 +350,17 @@ mod tests {
         let replies = found.answer(&[query(&body)]).unwrap();
         assert_eq!(result(&replies[0]), answer);
         assert_eq!(found.counts().unadmitted_by["query:shape"], 1);
-        // an ability received in battle: the layer has no such member, so it must not be asked
+        // an ability received in battle is the layer's too, and it is asked with it; one the contract does not have there is not
         let mut changed = json!({"kind": "damage", "attacker": side("A"), "defender": side("B"), "move": "tackle", "state": body["state"]});
         let answer = json!({"kind": "unsupported", "reason": "query_kind"});
         let mut plain = probe(Ok(answer.clone()), true, Vec::new());
         assert!(plain.answer(&[query(&changed)]).is_ok());
         assert_eq!(plain.counts().native, 1);
         changed["defender"]["ability"] = json!("levitate");
+        let mut plain = probe(Ok(answer.clone()), true, Vec::new());
+        assert!(plain.answer(&[query(&changed)]).is_ok());
+        assert_eq!(plain.counts().native, 1);
+        changed["defender"]["ability"] = Value::Null;
         let mut found = probe(Ok(hp(9)), true, vec![(changed.clone(), answer.clone())]);
         let replies = found.answer(&[query(&changed)]).unwrap();
         assert_eq!(result(&replies[0]), answer);
@@ -404,10 +411,9 @@ mod tests {
         let defect = Err(NativeFailure::Failure(ProbeFailure::Defect(
             "odd".to_owned(),
         )));
-        assert_eq!(
-            probe(defect, true, Vec::new()).answer(&asked).unwrap_err(),
-            "odd"
-        );
+        // in fixed words: the layer's own can hold a part of the query
+        let words = probe(defect, true, Vec::new()).answer(&asked).unwrap_err();
+        assert!(words.contains("a form it does not have"), "{words}");
         let refused = Err(NativeFailure::Failure(ProbeFailure::Unqueueable));
         assert!(probe(refused, true, Vec::new()).answer(&asked).is_err());
         assert!(

@@ -37,8 +37,8 @@ def _with(path: str, value: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("raw", "message"),
     [
-        (None, "not a version 1 record"),
-        (_with("schema_version", 2), "not a version 1 record"),
+        (None, "not a version 2 record"),
+        (_with("schema_version", 1), "not a version 2 record"),
         (_with("more", 1), "the native check rule does not have exactly"),
         (_with("check_1.more", 1), "check_1 does not have exactly"),
         (_with("check_2", None), "check_2 does not have exactly"),
@@ -47,6 +47,8 @@ def _with(path: str, value: Any) -> dict[str, Any]:
         (_with("check_1.audits", True), "check_1.audits is not a whole number"),
         (_with("pair_tests.t2_games", -1), "pair_tests.t2_games is not a whole number"),
         (_with("check_2.min_generation", 50), "not before its deadline_generation"),
+        (_with("scripted_draws", 1), "scripted_draws is not a word"),
+        (_with("scripted_draws", "Two words"), "scripted_draws is not a word"),
         (_with("battle_ranges", None), "battle_ranges does not have exactly"),
         (_with("battle_ranges.more", {"first": 1, "last": 2}), "battle_ranges does not have"),
         (_with("battle_ranges.check_1.more", 1), "battle_ranges.check_1 does not have exactly"),

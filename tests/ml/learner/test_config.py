@@ -158,6 +158,7 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("aux-opponent-heads-no-term.json", "heads nothing trains"),
         ("aux-opponent-empty.json", "at least one of action_micro"),
         ("native-backend-provisional-format-2.json", "needs experiment_arm"),
+        ("candidate-features-sheet-alone.json", "needs the opponent_sheet encoder option"),
         ("native-backend-probe-without-features.json", "needs the candidate_features"),
         ("native-backend-probe-alone.json", "battle-native entry comes first"),
         ("native-backend-probe-first.json", "battle-native entry comes first"),
@@ -166,6 +167,11 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("sheet-regimes-belief-source.json", "closed_sheet_source belief is accepted once"),
         ("sheet-regimes-population.json", "cannot be combined with a population"),
         ("sheet-regimes-opponent-sheet.json", "cannot be combined with the opponent_sheet"),
+        ("public-teams-no-dataset.json", "public_teams: needs a team_dataset"),
+        ("public-teams-population.json", "public_teams: cannot be combined with a population"),
+        ("public-teams-search-labels.json", "public_teams: cannot be combined with generation"),
+        ("public-teams-weights-unsorted.json", "sorted by source_id and unique"),
+        ("public-teams-weights-repeated.json", "sorted by source_id and unique"),
         ("learner-cuda-graphs-cpu.json", r"learner\.cuda_graphs needs learner\.device cuda"),
         ("learner-cuda-graphs-population.json", "cuda_graphs cannot be combined with a population"),
     ],
@@ -177,7 +183,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 52
+    assert len(READER_INVALID) == 58
 
 
 @pytest.mark.parametrize("name", INVALID)
@@ -283,3 +289,48 @@ def test_the_belief_needs_the_option_and_the_option_needs_the_belief() -> None:
     with pytest.raises(RunConfigError, match="unless closed_sheet_source is belief"):
         read_run_config(mixed("revealed-only/1", True))
     assert read_run_config(mixed("revealed-only/1", False)).sheet_regimes is not None
+
+
+def with_owner_teams(name: str = "public-teams", **change: Any) -> dict[str, Any]:
+    """No committed sample carries the private label, so these are made here (TS alike)."""
+    pool = {
+        "data_class": "private",
+        "snapshot_hash": "a" * 64,
+        "pool_commitment": "b" * 64,
+        "share_permille": 150,
+    }
+    return {
+        **raw(f"valid/{name}.json"),
+        "lineage_id": "private-one",
+        "private_pool": pool,
+        **change,
+    }
+
+
+def test_the_owners_teams_need_a_private_lineage() -> None:
+    assert read_run_config(with_owner_teams()).raw["private_pool"]["share_permille"] == 150
+    with pytest.raises(RunConfigError, match="the lineage_id of such a run starts with private-"):
+        read_run_config(with_owner_teams(lineage_id="one"))
+
+
+def test_the_owners_teams_and_the_public_ones_share_the_seats() -> None:
+    body = with_owner_teams()
+    body["private_pool"]["share_permille"] = 700
+    assert read_run_config(body).raw["public_teams"]["share_permille"] == 300
+    body["private_pool"]["share_permille"] = 701
+    with pytest.raises(RunConfigError, match="the shares together are above 1000"):
+        read_run_config(body)
+    body["private_pool"] = {**body["private_pool"], "data_class": "synthetic"}
+    with pytest.raises(RunConfigError):
+        read_run_config(body)
+
+
+def test_the_owners_teams_are_refused_where_the_other_plans_draw() -> None:
+    dataset = raw("valid/public-teams.json")["team_dataset"]
+    for body, message in (
+        (with_owner_teams("tiny"), "private_pool: needs a team_dataset"),
+        (with_owner_teams("population", team_dataset=dataset), "private_pool: cannot be combined"),
+        (with_owner_teams("search-distill"), "cannot be combined with generation.search_labels"),
+    ):
+        with pytest.raises(RunConfigError, match=message):
+            read_run_config(body)

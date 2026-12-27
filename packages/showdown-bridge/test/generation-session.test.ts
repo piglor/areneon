@@ -9,10 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { engineDataHash, readEngineDataAny } from "../src/engine-data.ts";
-import { type GenerationRequest, openGenerationRun, runGenerationCli, ServiceLifetimeError, UsageError } from "../src/generation-cli.ts";
+import { engineDataHash, engineDataPath, readEngineDataAny } from "../src/engine-data.ts";
+import { type GenerationRequest, type NativeRunSetup, openGenerationRun, runGenerationCli, ServiceLifetimeError, UsageError } from "../src/generation-cli.ts";
 import { GENERATION_SESSION_FORMAT, parseSessionLine, runSession, SessionRequestError } from "../src/generation-session.ts";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { trainingTeamPool } from "../src/league-generation.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { SERVED_WEIGHTS_FILE, servedWeights } from "../src/served-weights.ts";
@@ -24,7 +24,7 @@ const SHARD = fileURLToPath(new URL("./session-shard-script.ts", import.meta.url
 const HANGS = fileURLToPath(new URL("./close-hangs-script.ts", import.meta.url));
 const SIGNAL = fileURLToPath(new URL("./session-signal-script.ts", import.meta.url));
 const ORPHAN = fileURLToPath(new URL("./session-orphan-script.ts", import.meta.url));
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 
 let dir: string;
 let A: string;
@@ -74,19 +74,25 @@ function tree(root: string, prefix = ""): Record<string, string> {
 }
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => undefined);
 
+const reloadLine = (generation: number, preview: string, battle: string): string => JSON.stringify({ kind: "reload", generation, preview, battle });
+
 describe("the session's request lines", () => {
   it("reads a generation request and an end request", () => {
     expect(parseSessionLine(request(2, A, B, "o"))).toEqual({ kind: "generation", request: { generation: 2, preview: A, battle: B, policy_id: policy, out: "o" } });
     const native = parseSessionLine(request(2, A, B, "o", { native_state: "s", native_summary: "m", routed_policy_id: "r" }));
     expect(native).toMatchObject({ request: { native_state: "s", native_summary: "m", routed_policy_id: "r" } });
     expect(parseSessionLine('{"kind":"end"}')).toEqual({ kind: "end" });
+    expect(parseSessionLine(reloadLine(3, A, B))).toEqual({ kind: "reload", request: { generation: 3, preview: A, battle: B } });
   });
 
   it("refuses a field the format does not name, a missing or mistyped one, and anything that is not one object", () => {
     const refused = (line: string, rule: RegExp): void => expect(() => parseSessionLine(line)).toThrow(rule);
     refused(request(1, A, B, "o", { extra: 1 }), /no field extra/);
     refused('{"kind":"end","generation":1}', /no field generation/);
-    refused('{"kind":"stop"}', /generation or end/);
+    refused('{"kind":"stop"}', /generation, reload or end/);
+    refused(JSON.stringify({ kind: "reload", generation: 2, preview: A, battle: B, out: "o" }), /a reload request has no field out/);
+    refused(reloadLine(0, A, B), /positive integer/);
+    refused(reloadLine(2, "", B), /preview must be a non-empty string/);
     refused("not json", /one JSON object/);
     refused("[1]", /one JSON object/);
     refused("null", /one JSON object/);
@@ -126,6 +132,27 @@ describe("the session loop", () => {
       expect(await runSession({ input: lines(reqs(1)[0] as string, '{"kind":"generation"}'), print: () => undefined, play: stub })).toBe(2);
       expect(stub).toHaveBeenCalledTimes(1);
       expect(error.mock.calls.flat().join(" ")).toMatch(/generation must be a positive integer/);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("starts a reload between two generations without waiting for it, and answers nothing", async () => {
+    const out: string[] = [];
+    const happened: string[] = [];
+    const input = lines(reqs(1)[0] as string, reloadLine(2, A, B), reqs(2)[1] as string);
+    const code = await runSession({ input, print: (line) => out.push(line), play: (r) => (happened.push(`play ${r.generation}`), Promise.resolve(0)), reload: (r) => void happened.push(`reload ${r.generation}`) });
+    expect([code, happened]).toEqual([0, ["play 1", "reload 2", "play 2"]]);
+    expect(out.slice(1)).toEqual(['{"code":0,"generation":1,"kind":"generation_end"}', '{"code":0,"generation":2,"kind":"generation_end"}']);
+  });
+
+  it("refuses a reload with code 2 when the session has no host for it", async () => {
+    const error = quiet();
+    try {
+      const stub = play([]);
+      expect(await runSession({ input: lines(reloadLine(1, A, B), ...reqs(1)), print: () => undefined, play: stub })).toBe(2);
+      expect(stub).not.toHaveBeenCalled();
+      expect(error.mock.calls.flat().join(" ")).toMatch(/no host to reload/);
     } finally {
       error.mockRestore();
     }
@@ -328,7 +355,7 @@ describe("play-generation --session", () => {
   describe("--service-lifetime", () => {
     const digest = (c: string): string => c.repeat(64);
     /** A native runner with a run-lifetime host factory that records what the process asks of it. */
-    const kit = (failAt?: number) => {
+    const kit = (failAt?: number, goneAt?: number) => {
       const log: string[] = [];
       const runner = Object.assign(
         (context: { generation: number; early?: { handle: unknown; cancel(): Promise<void> } }) => (log.push(`play ${context.generation} ${String((context.early?.handle as { tag?: string } | undefined)?.tag)}`), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 1, summary: { committed_attempt: 1 } })),
@@ -343,6 +370,10 @@ describe("play-generation --session", () => {
                 if (next.generation === failAt) return Promise.reject(new Error("the service refused the reload"));
                 return Promise.resolve({ handle: { tag: `g${next.generation}` }, served: { preview: digest("1"), battle: digest(next.generation === 1 ? "2" : "3") } });
               },
+              check: () => {
+                log.push("check");
+                if (log.includes(`begin ${String(goneAt)}`)) throw new Error("the service ended after its reload");
+              },
               close: () => (log.push("close"), Promise.resolve()),
             };
           },
@@ -350,12 +381,12 @@ describe("play-generation --session", () => {
       );
       return { log, runner };
     };
-    const play = async (flags: string[], generations: number[], runner: unknown) => {
+    const play = async (flags: string[], generations: (number | string)[], runner: unknown, script?: string, standing: object = {}) => {
       const root = mkdtempSync(join(dir, "lifetime-"));
       const state = join(root, "state.json");
-      writeFileSync(state, "{}");
+      writeFileSync(state, JSON.stringify(standing));
       const printed: string[] = [];
-      const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, undefined, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
+      const code = await runGenerationCli([...common(), "--session", "--native-wave", "--native-workers", "3", ...flags], (line) => printed.push(line), pool({ n: 0 }) as never, script, undefined, undefined, undefined, runner as never, lines(...generations.map((g) => typeof g === "string" ? g : request(g, A, B, join(root, `g${g}`), { native_state: state, native_summary: join(root, `s${g}.json`), routed_policy_id: `policy:${"e".repeat(64)}` }))));
       return { code, root, printed };
     };
 
@@ -366,6 +397,39 @@ describe("play-generation --session", () => {
       expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "play 2 g2", "close"]);
       expect(readFileSync(join(root, "g1", SERVED_WEIGHTS_FILE), "utf8")).toBe(`{"battle":{"id":"${B}","served_weights_digest":"${digest("2")}"},"format":"served-weights/1","preview":{"id":"${A}","served_weights_digest":"${digest("1")}"}}\n`);
       expect(readFileSync(join(root, "g2", SERVED_WEIGHTS_FILE), "utf8")).toContain(digest("3"));
+    }, 120_000);
+
+    it("names the parts of each native generation in the phase log, and a play unit's share is no generation", async () => {
+      const log = join(mkdtempSync(join(dir, "phases-")), "phases.jsonl");
+      vi.stubEnv("ARENEON_PHASE_LOG", log);
+      try {
+        const { runner } = kit();
+        expect((await play([], [1, 2], runner)).code).toBe(0);
+        const phases = readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase);
+        const one = ["setup", "reload", "served_weights", "read_standing", "write_summary", "close_workers", "generation_unnamed", "generation"];
+        expect(phases.filter((phase) => phase !== "start" && phase !== "pool_load")).toEqual([...one, ...one]);
+        writeFileSync(log, "");
+        expect((await play([], [1], runner, undefined, { unit: {} })).code).toBe(0);
+        expect(readFileSync(log, "utf8")).not.toContain('"generation"');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }, 120_000);
+
+    it("writes no generation for a play unit that fails before its task is read", async () => {
+      const log = join(mkdtempSync(join(dir, "phases-")), "phases.jsonl");
+      vi.stubEnv("ARENEON_PHASE_LOG", log);
+      const error = quiet();
+      try {
+        // The reload of generation 2 fails.
+        expect((await play([], [1, 2], kit(2).runner, undefined, { unit: {} })).code).toBe(1);
+        const phases = readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase);
+        expect(phases.filter((phase) => phase === "reload")).toHaveLength(2);
+        expect(phases.filter((phase) => phase.startsWith("generation"))).toEqual([]);
+      } finally {
+        error.mockRestore();
+        vi.unstubAllEnvs();
+      }
     }, 120_000);
 
     it("starts a service for each generation with --service-lifetime play, as before, and writes no digest", async () => {
@@ -391,6 +455,76 @@ describe("play-generation --session", () => {
       }
     }, 120_000);
 
+    it("reloads ahead of a generation when it is asked to, once, and plays it with that answer: the same files", async () => {
+      const { log, runner } = kit();
+      const ahead = await play([], [1, reloadLine(2, A, B), 2], runner);
+      expect(ahead.code).toBe(0);
+      expect(log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "check", "play 2 g2", "close"]);
+      const plain = await play([], [1, 2], kit().runner);
+      for (const g of ["g1", "g2"]) expect(readFileSync(join(ahead.root, g, SERVED_WEIGHTS_FILE), "utf8")).toBe(readFileSync(join(plain.root, g, SERVED_WEIGHTS_FILE), "utf8"));
+      expect(ahead.printed).toEqual(plain.printed);
+    }, 120_000);
+
+    it("does not play a generation before the reload made ahead has passed", async () => {
+      const { log, runner } = kit();
+      const open = runner.run_host as (...args: unknown[]) => { begin(next: { generation: number }): Promise<unknown> };
+      runner.run_host = ((...args: unknown[]) => {
+        const host = open(...args);
+        const begin = host.begin.bind(host);
+        return { ...host, begin: async (next: { generation: number }) => {
+          const answer = await begin(next);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          log.push(`passed ${next.generation}`);
+          return answer;
+        } };
+      }) as never;
+      expect((await play([], [1, reloadLine(2, A, B), 2], runner)).code).toBe(0);
+      expect(log.slice(2)).toEqual(["begin 1", "passed 1", "play 1 g1", "begin 2", "passed 2", "check", "play 2 g2", "close"]);
+    }, 120_000);
+
+    it("does not play with a host that ended after it had passed the reload made ahead, nor reload one ahead that cannot tell", async () => {
+      const error = quiet();
+      try {
+        const gone = kit(undefined, 2);
+        const { code, printed } = await play([], [1, reloadLine(2, A, B), 2, 3], gone.runner);
+        expect([code, printed.at(-1)]).toEqual([1, '{"code":1,"generation":2,"kind":"generation_end"}']);
+        expect(gone.log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "check", "close"]);
+        expect(error.mock.calls.flat().join(" ")).toContain("the service ended after its reload");
+        const mute = kit();
+        const open = mute.runner.run_host as (...args: unknown[]) => object;
+        mute.runner.run_host = ((...args: unknown[]) => ({ ...open(...args), check: undefined })) as never;
+        expect((await play([], [1, reloadLine(2, A, B), 2], mute.runner)).code).toBe(2);
+        expect(mute.log).not.toContain("begin 2");
+      } finally {
+        error.mockRestore();
+      }
+    }, 240_000);
+
+    it("a reload made ahead that fails is that generation's failure; one for another generation or pair, or a second one, plays nothing", async () => {
+      const error = quiet();
+      try {
+        const failed = kit(2);
+        const { code, printed } = await play([], [1, reloadLine(2, A, B), 2, 3], failed.runner);
+        expect([code, printed.at(-1)]).toEqual([1, '{"code":1,"generation":2,"kind":"generation_end"}']);
+        expect(failed.log).toEqual(["open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "close"]);
+        expect(error.mock.calls.flat().join(" ")).toContain("the service refused the reload");
+        for (const other of [reloadLine(3, A, B), reloadLine(2, B, B), reloadLine(2, A, A)]) {
+          const { log, runner } = kit();
+          expect((await play([], [1, other, 2], runner)).code, other).not.toBe(0);
+          expect(log, other).not.toContain("play 2 g2");
+        }
+        expect(error.mock.calls.flat().join(" ")).toContain("for another generation or pair");
+        const twice = kit();
+        expect((await play([], [1, reloadLine(2, A, B), reloadLine(2, A, B), 2], twice.runner)).code).toBe(2);
+        expect(twice.log.at(-1)).toBe("close");
+        const none = kit();
+        expect((await play(["--service-lifetime", "play"], [1, reloadLine(2, A, B), 2], none.runner)).code).toBe(2);
+        expect(none.log).not.toContain("begin 2");
+      } finally {
+        error.mockRestore();
+      }
+    }, 240_000);
+
     it("closes the run's host when the process is signalled in a generation, and exits with 128 plus the signal", async () => {
       const signals = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const;
       for (const [name, number] of Object.entries(signals)) {
@@ -406,6 +540,39 @@ describe("play-generation --session", () => {
         expect(readdirSync(root).filter((entry) => entry === "scratch" || entry.startsWith("closed"))).toEqual(["closed"]);
       }
     }, 180_000);
+
+    describe("--native-units", () => {
+      const units = (flags: string[], script: string | undefined, runner: unknown) =>
+        openGenerationRun([...common(), "--session", "--native-wave", "--native-workers", "2", ...flags], { print: () => undefined, poolSource: pool({ n: 0 }) as never, nativeRunner: runner as never, ...(script === undefined ? {} : { shardScript: script }) });
+
+      it("gives the run's host the number of units and the command of one, with the inference service or without", async () => {
+        const { runner } = kit();
+        const seen: { wave: { units?: number }; run: NativeRunSetup }[] = [];
+        const host = runner.run_host;
+        runner.run_host = (wave, run) => (seen.push({ wave: wave as { units?: number }, run: run as NativeRunSetup }), host(wave, run));
+        expect((await play(["--native-units", "2", "--native-routed", "3", "--native-unit-threads", "30", "--native-threads", "2"], [1], runner, "play.ts")).code).toBe(0);
+        expect((await play(["--native-units", "1"], [1], runner)).code).toBe(0);
+        expect(seen.map(({ wave }) => wave.units)).toEqual([2, undefined]);
+        const { run } = seen[0] as (typeof seen)[number];
+        const command = (kind: "native" | "showdown"): string[] => (run.unit_command as NonNullable<NativeRunSetup["unit_command"]>)(kind, 15);
+        const [native, showdown] = [command("native"), command("showdown")];
+        expect(native.slice(0, 2 + process.execArgv.length)).toEqual([process.execPath, ...process.execArgv, "play.ts"]);
+        const flagsOf = (line: string[]): string[] => line.filter((word) => word.startsWith("--") && !process.execArgv.includes(word));
+        expect(flagsOf(native)).toEqual(expect.arrayContaining(["--session", "--native-wave", "--native-routed", "--native-threads", "--native-workers", "--run-dir"]));
+        expect(native.slice(-2)).toEqual(["--native-unit-threads", "15"]);
+        expect(flagsOf(native)).not.toContain("--native-units");
+        expect(flagsOf(showdown).filter((flag) => flag.startsWith("--native"))).toEqual([]);
+        expect(flagsOf(showdown)).toContain("--session");
+        expect(run.worker_python).toBe(native[native.indexOf("--worker-python") + 1]);
+      }, 120_000);
+
+      it("is a whole number from 1 to 16, for a session whose inference service lives for the run", async () => {
+        const { runner } = kit();
+        for (const bad of ["0", "17", "2.5", "two"]) await expect(async () => units(["--native-units", bad], "play.ts", runner), bad).rejects.toThrow("--native-units is a whole number from 1 to 16");
+        await expect(async () => units(["--native-units", "2", "--service-lifetime", "play"], "play.ts", runner)).rejects.toThrow("whose service lives for the run");
+        await expect(async () => units(["--native-units", "2"], undefined, runner)).rejects.toThrow("whose service lives for the run");
+      });
+    });
 
     it("refuses --service-lifetime run without a native wave session with workers and a runner that has a run-lifetime host", async () => {
       const { runner } = kit();

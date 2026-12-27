@@ -159,6 +159,9 @@ lines.on("line", (text) => {
     case "invalid-query":
       reply({ kind: "error", error: "invalid_query", detail: "refused" });
       break;
+    case "encoder-capacity":
+      reply({ kind: "error", error: "invalid_query", detail: "nine moves", cause: "encoder_capacity" });
+      break;
     case "slow":
       setTimeout(() => ok(), 400);
       break;

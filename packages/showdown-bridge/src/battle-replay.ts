@@ -13,7 +13,7 @@
 import type { Engine, PokemonSet, SimBattle } from "./engine.ts";
 import { resolveFormat } from "./formats.ts";
 import type { RulesSnapshot } from "./rules.ts";
-import { addEmitted, type Action, type Draw, forcingSource, installSource, type MaskEntry, type Seat, stateHash, stepRequests, tracedStreamClass } from "./battle-trace.ts";
+import { addEmitted, type Action, type Draw, forcingSource, installSource, type MaskEntry, type OwnSoFar, ownSoFar, type Seat, stateHash, stepRequests, tracedStreamClass } from "./battle-trace.ts";
 import { validateTeam } from "./teams.ts";
 
 /** Bumped when the backend computes anything differently. */
@@ -70,6 +70,7 @@ interface Battle {
   stream: any;
   forcing: ReturnType<typeof forcingSource> | null;
   seqs: Record<Seat, number>;
+  own: Record<Seat, OwnSoFar>;
   winner: Seat | null;
   turns: number;
   out: { channels: Record<Seat, string[]>; omniscient: string[]; bodies: Record<Seat, string[]> };
@@ -102,7 +103,8 @@ export function showdownBattleBackend(engine: Engine, options: ReplayOptions = {
         b.winner = name;
       }
     }
-    const requests = stepRequests(engine, live, b.out.bodies, b.seqs);
+    for (const seat of SEATS) b.own[seat].lines.push(...b.out.channels[seat]);
+    const requests = stepRequests(engine, live, b.out.bodies, b.seqs, b.own);
     const result: ReplayOutput = {
       channels: { p1: b.out.channels.p1, p2: b.out.channels.p2 },
       requests,
@@ -120,7 +122,7 @@ export function showdownBattleBackend(engine: Engine, options: ReplayOptions = {
     const resolved = resolveFormat(engine, input.format_id, options.snapshot);
     const played = { p1: structuredClone(input.teams.p1), p2: structuredClone(input.teams.p2) };
     for (const seat of SEATS) if (!validateTeam(engine, resolved, played[seat]).valid) throw new ReplayError(`the ${seat} team is refused by the validator`);
-    const b: Battle = { stream: null, forcing: null, seqs: { p1: 0, p2: 0 }, winner: null, turns: 0, out: { channels: { p1: [], p2: [] }, omniscient: [], bodies: { p1: [], p2: [] } }, failure: undefined };
+    const b: Battle = { stream: null, forcing: null, seqs: { p1: 0, p2: 0 }, own: ownSoFar(), winner: null, turns: 0, out: { channels: { p1: [], p2: [] }, omniscient: [], bodies: { p1: [], p2: [] } }, failure: undefined };
     const Traced = tracedStreamClass(engine, {
       forward: false,
       started(battle) {
@@ -144,7 +146,10 @@ export function showdownBattleBackend(engine: Engine, options: ReplayOptions = {
     const b = battles.get(input.handle);
     if (b === undefined) throw new ReplayError("no battle has that handle");
     (b.forcing as ReturnType<typeof forcingSource>).load(input.draws);
-    for (const action of input.actions) write(b, action.kind === "choice" ? `>${action.seat} ${action.choice}` : `>${action.command}`);
+    for (const action of input.actions) {
+      if (action.kind === "choice") b.own[action.seat].choices.push({ request_seq: b.seqs[action.seat], choice: action.choice });
+      write(b, action.kind === "choice" ? `>${action.seat} ${action.choice}` : `>${action.command}`);
+    }
     return output(b);
   };
 

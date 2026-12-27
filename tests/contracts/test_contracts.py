@@ -54,13 +54,37 @@ INVALID = sorted(p for p in HASHES if "/invalid/" in p)
 READER_INVALID = sorted(p for p in HASHES if "/reader-invalid/" in p)
 
 
+#: Records that are always private and hold whole games, with their public versions: no committed
+#: file may say so, so a valid one is made here from every valid public sample.
+PRIVATE_TWINS = {
+    "progress-evaluation-record-3": ("progress-evaluation-record-2", 3),
+    "progress-game-record-2": ("progress-game-record", 2),
+}
+
+
 def test_the_corpus_has_both_kinds_for_every_contract() -> None:
     contracts = sorted(
         p.name.removesuffix(".schema.json")
         for p in (REPO / "packages/schema/contracts/v1").iterdir()
     )
-    assert sorted({contract_of(p) for p in VALID}) == contracts
+    assert sorted({contract_of(p) for p in VALID} | set(PRIVATE_TWINS)) == contracts
+    assert not {contract_of(p) for p in VALID} & set(PRIVATE_TWINS)
     assert sorted({contract_of(p) for p in INVALID}) == contracts
+
+
+@pytest.mark.parametrize("twin", sorted(PRIVATE_TWINS))
+def test_a_private_record_is_its_public_version_with_another_version_and_class(twin: str) -> None:
+    public, version = PRIVATE_TWINS[twin]
+    samples = [load(path) for path in VALID if contract_of(path) == public]
+    assert samples
+    for sample in samples:
+        private = sample | {"schema_version": version, "data_class": "private"}
+        validate(twin, private)
+        parsed = parse(twin, private)
+        assert jcs(parsed.model_dump(mode="json", by_alias=True)) == jcs(private)
+        for refused in (public, twin):
+            with pytest.raises(ContractError):
+                validate(refused, private if refused == public else sample)
 
 
 @pytest.mark.parametrize("path", VALID)

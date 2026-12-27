@@ -2,6 +2,7 @@
 // `probe-outcome/1` folds the branches of a part when the `switch` answer's engine run never read the action queue
 // (`observationOf`, a note on the answer object). The native probe reports the same note over its wire (`queue_read`) and its backend
 // registers it beside the result (`noteObservation`), so the fold, the queries the builder asked and the rows are the same from every route.
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { type BatchRunner, batchRunnerOf, buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, FeatureBuildError, loadEngine, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, type Player, playerChannel, type PokemonSet } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA, corpusBattles, harnessConfigs } from "../src/differential-mechanics.ts";
@@ -30,7 +31,7 @@ const fromBytes: BatchRunner = (queries) =>
 function build(route: BatchRunner, player: Player, line: number, from = battle): { queries: string[]; digest: string } {
   const lines = from.channels[player].lines;
   const decoded = decodeRequest((lines[line] as string).slice("|request|".length));
-  const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+  const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
   const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, line + 1) });
   const queries: string[] = [];
   const ask = (query: ParsedMechanicsQuery) => {

@@ -27,11 +27,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import type { ObjectStore } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, generationName, isGrowingRunFile, type RunArchiveIndex, runArchiveIndexHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
-import { evaluationsPrefix, indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
+import { claimsPrefix, evaluationsPrefix, indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
 import { evaluationPath, storedEvaluations } from "./run-archive-evaluation.ts";
 import { confirmedBy, storedIndex, writePushState } from "./run-archive-push.ts";
 import { EVENT_LOG, runFiles } from "./run-archive-records.ts";
-import { noteWatched, storedWatch, writeWatch } from "./run-archive-watch.ts";
+import { leftOutFile, noteWithoutGames, writeLeftOut } from "./run-archive-without-games.ts";
+import { noteWatched, storedAcceptedStops, storedChain, writeWatch } from "./run-archive-watch.ts";
 
 export interface PullReceipt {
   readonly format: "run-pull/1";
@@ -41,7 +42,9 @@ export interface PullReceipt {
   readonly read_only: boolean;
   /** Pulled with --slim: the bulk files were left out, so this is not a run to go on with, to adopt from or to delete by. */
   readonly slim: boolean;
-  /** The files a slim pull left out, over all its generations. */
+  /** Pulled with --to-go-on: older generations lack their bulk files. The run can go on from it, but nothing may be adopted or deleted by it. */
+  readonly to_go_on?: true;
+  /** The files a slim pull, or one to go on, left out, over all its generations, and the games that were never stored. */
   readonly left_out?: { readonly files: number; readonly bytes: number };
   /** The hash of every generation's index, from 0. */
   readonly index_hashes: readonly string[];
@@ -61,7 +64,7 @@ export const isBulkFile = (path: string): boolean => BULK.test(path);
 /** Every object of a run, sorted. */
 export async function runObjects(store: ObjectStore, runKey: string): Promise<string[]> {
   const found: string[] = [];
-  for (const prefix of [evaluationsPrefix, indexesPrefix, partsPrefix, stopsPrefix, watchPrefix]) found.push(...(await store.list(prefix(runKey))));
+  for (const prefix of [claimsPrefix, evaluationsPrefix, indexesPrefix, partsPrefix, stopsPrefix, watchPrefix]) found.push(...(await store.list(prefix(runKey))));
   return found.sort();
 }
 
@@ -78,6 +81,8 @@ export interface PullInput {
   readonly readOnly?: boolean;
   /** Only what is worth keeping at home: no bulk files, and the checkpoints of the last generation alone. Also only to look at. */
   readonly slim?: boolean;
+  /** To go on with the run: no bulk files of the generations the run will not read again. Everything else is as in a whole pull. */
+  readonly toGoOn?: boolean;
   /** Rebuild only up to this generation: how a run goes on from an older one, named by hand. */
   readonly toGeneration?: number;
   readonly say?: (line: string) => void;
@@ -204,6 +209,22 @@ function wanted(indexes: readonly RunArchiveIndex[], input: PullInput): number {
   return newest + 1;
 }
 
+/**
+ * The oldest generation the run still reads whole when it goes on after `count` generations: a resume reads the newest one, and search
+ * distillation the labels of the ones before it. The loop's own pruning keeps the same ones (`areneon_ml.loop.prune`).
+ */
+export function oldestWhole(count: number, config: TrainingRunConfig): number {
+  return Math.min(count - 1, count + 1 - (config.ppo.search_distill?.aggregate_generations ?? 1));
+}
+
+/** The run's own config, from the archive of its first generation. */
+async function archivedConfig(store: ObjectStore, first: RunArchiveIndex, scratch: string): Promise<TrainingRunConfig> {
+  const dir = join(scratch, "config");
+  await unpackFiles(store, first, dir, (path) => path === ARCHIVED_RUN_CONFIG);
+  await checkConfig(dir, first);
+  return parse(join(dir, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig;
+}
+
 /** Copy the changing records of a generation but the event log, which only grows: the next generation's take their place. */
 function saveRecords(index: RunArchiveIndex, dir: string, to: string): void {
   for (const { path } of index.files.filter((file) => isGrowingRunFile(file.path) && file.path !== EVENT_LOG)) {
@@ -229,7 +250,7 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   const input: PullInput = slim ? { ...asked, readOnly: true } : asked;
   const { store, runKey } = input;
   const out = resolve(input.out);
-  const taken = ["", ".pull", ".push", ".watch"].filter((suffix) => occupied(out + suffix));
+  const taken = ["", ".pull", ".push", ".watch", ".left-out.json"].filter((suffix) => occupied(out + suffix));
   if (taken.length > 0) throw new RunArchiveError("output_exists", `; in the way: ${taken.map((suffix) => basename(out) + suffix).join(", ")}`);
   const objects = await runObjects(store, runKey);
   const chain = await readChain(store, runKey, objects);
@@ -240,10 +261,13 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   if (evaluations.some((index) => index.run_config_hash !== configHash)) throw new RunArchiveError("evaluation_invalid");
   // Every index is of this run and config by now, so what they knew of the watch records can be held against those.
   const known = Math.max(-1, ...chain.indexes.map((index) => index.newest_watch_sequence ?? -1));
-  const watch = await storedWatch(store, runKey, configHash, known < 0 ? null : known);
+  const watched = await storedChain(store, runKey, configHash, known < 0 ? null : known);
+  const watch = watched.at(-1) ?? null;
   if (watch === null && input.readOnly !== true) throw new RunArchiveError("watch_missing");
   const count = wanted(chain.indexes, input);
   const [indexes, hashes] = [chain.indexes.slice(0, count), chain.hashes.slice(0, count)];
+  // A rule of the run, so also when the generations asked for do not say it.
+  const withoutGames = chain.indexes.some((index) => index.left_out !== undefined);
   const scratch = onDisk(() => {
     mkdirSync(dirname(out), { recursive: true });
     return mkdtempSync(join(dirname(out), `.${basename(out)}.partial-`));
@@ -252,9 +276,11 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   const beside = join(scratch, "pull");
   try {
     onDisk(() => mkdirSync(beside));
-    const leftOut = { files: 0, bytes: 0 };
+    const games = indexes.flatMap((index) => index.left_out?.files ?? []);
+    const leftOut = { files: games.length, bytes: games.reduce((sum, file) => sum + file.size, 0) };
+    const whole = input.toGoOn === true ? oldestWhole(count, await archivedConfig(store, indexes[0] as RunArchiveIndex, scratch)) : 0;
     for (const index of indexes) {
-      const isWanted = (path: string): boolean => !slim || !(isBulkFile(path) || (path.startsWith("checkpoints/") && index.generation < count - 1));
+      const isWanted = (path: string): boolean => (slim ? !(isBulkFile(path) || (path.startsWith("checkpoints/") && index.generation < count - 1)) : index.generation >= whole || !isBulkFile(path));
       for (const file of index.files.filter(({ path }) => !isWanted(path))) {
         leftOut.files += 1;
         leftOut.bytes += file.size;
@@ -264,26 +290,35 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
       if (index.generation < count - 1) saveRecords(index, partial, join(beside, "records", generationName(index.generation)));
       input.say?.(`generation ${index.generation} is rebuilt`);
     }
+    // The list of what the run lacks on purpose, which the loop's export reads beside it.
+    if (withoutGames) onDisk(() => writeLeftOut(leftOutFile(partial), indexes));
     if (occupied(join(partial, SHEET_CONFIG))) {
       const made = input.sheetConfig(parse(join(partial, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig);
       if (made !== readFileSync(join(partial, SHEET_CONFIG), "utf8")) throw new RunArchiveError("sheet_config_mismatch");
     }
     if (slim) await saveWatchRecords(store, objects, watchPrefix(runKey), join(beside, "watch"));
-    else {
+    else if (input.toGoOn !== true) {
+      // The export reads every generation whole. A run that goes on is checked by the loop itself when it starts.
       try {
         input.provenance(partial, join(beside, "provenance"));
       } catch {
         throw new RunArchiveError("provenance_failed");
       }
     }
-    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(slim ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
+    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(input.toGoOn === true ? { to_go_on: true as const } : {}), ...(slim || input.toGoOn === true || withoutGames ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
     const results = join(scratch, "evaluations");
     onDisk(() => mkdirSync(results));
     for (const index of evaluations) await unpackFiles(store, index, results, () => true);
     const generations = await Promise.all(indexes.map(confirmedBy));
+    const accepted = await storedAcceptedStops(store, watched);
     onDisk(() => {
       writeFileSync(join(beside, "receipt.json"), `${JSON.stringify(receipt)}\n`, { flush: true });
-      writeWatch(join(scratch, "watch"), input.readOnly === true ? null : watch);
+      writeWatch(join(scratch, "watch"), input.readOnly === true ? null : watch, accepted);
+      // That list, and that the run goes on being stored without its games, before the run is there.
+      if (withoutGames) {
+        renameSync(leftOutFile(partial), leftOutFile(out));
+        noteWithoutGames(out);
+      }
       // The watchdog's state first: the run never stands there without its hours and its stop.
       renameSync(join(scratch, "watch"), `${out}.watch`);
       if (watch !== null) noteWatched(out, watch);

@@ -42,6 +42,90 @@ impl OwnedData {
         Ok(data)
     }
 
+    /// A list of strings that the document may leave out (a format without such moves keeps its bytes).
+    fn optional_strings(&self, key: &str) -> Result<Vec<String>, String> {
+        if self.value.get(key).is_none() {
+            return Ok(Vec::new());
+        }
+        self.strings(key)
+    }
+
+    /// The moves that check their accuracy on each hit, with the most hits each makes; the document may leave the list out.
+    fn multiaccuracy(&self) -> Result<Vec<(String, i64)>, String> {
+        self.counted("multiaccuracy_moves", "move", "hits")
+    }
+
+    /// The moves that take volatiles off their user (`{move, volatiles}` entries); the document may leave the list out.
+    fn overwrites(&self) -> Result<Vec<(String, Vec<String>)>, String> {
+        self.volatile_lists("volatile_overwrites", "move")
+    }
+
+    /// The field conditions whose start takes volatiles off the field (`{id, volatiles}` entries); the document may leave the list out.
+    fn field_removals(&self) -> Result<Vec<(String, Vec<String>)>, String> {
+        self.volatile_lists("field_removals", "id")
+    }
+
+    /// A list of `{name_key, volatiles}` entries that the document may leave out.
+    fn volatile_lists(
+        &self,
+        key: &str,
+        name_key: &str,
+    ) -> Result<Vec<(String, Vec<String>)>, String> {
+        let Some(list) = self.value.get(key) else {
+            return Ok(Vec::new());
+        };
+        list.as_array()
+            .ok_or_else(|| format!("data: {key} is not a list"))?
+            .iter()
+            .map(|entry| {
+                let name = entry
+                    .get(name_key)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("data: an entry of {key} has no {name_key}"))?;
+                let ids = entry
+                    .get("volatiles")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| format!("data: an entry of {key} has no volatiles"))?
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| format!("data: a volatile of {key} is not a string"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((name.to_owned(), ids))
+            })
+            .collect()
+    }
+
+    /// A list of `{name_key, count_key}` entries that the document may leave out (a format without them keeps its bytes).
+    fn counted(
+        &self,
+        key: &str,
+        name_key: &str,
+        count_key: &str,
+    ) -> Result<Vec<(String, i64)>, String> {
+        let Some(list) = self.value.get(key) else {
+            return Ok(Vec::new());
+        };
+        let list = list
+            .as_array()
+            .ok_or_else(|| format!("data: {key} is not a list"))?;
+        list.iter()
+            .map(|entry| {
+                let name = entry
+                    .get(name_key)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("data: an entry of {key} has no {name_key}"))?;
+                let count = entry
+                    .get(count_key)
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| format!("data: an entry of {key} has no {count_key}"))?;
+                Ok((name.to_owned(), count))
+            })
+            .collect()
+    }
+
     pub(crate) fn strings(&self, key: &str) -> Result<Vec<String>, String> {
         let list = self
             .value
@@ -70,6 +154,7 @@ impl OwnedData {
     ///
     /// # Errors
     /// The data is malformed.
+    #[allow(clippy::too_many_lines)]
     pub fn with<R>(&self, f: impl FnOnce(&HistoryData<'_>) -> R) -> Result<R, String> {
         let ids = |key: &str| -> Result<Vec<String>, String> {
             Ok(self.strings(key)?.iter().map(|s| to_id(s)).collect())
@@ -90,6 +175,26 @@ impl OwnedData {
         let breakers = self.strings("protect_breaker_moves")?;
         let not_copied = self.strings("volatile_not_copied")?;
         let shed = self.strings("shed_tail_copies")?;
+        let smart = self.optional_strings("smart_target_moves")?;
+        let multi = self.multiaccuracy()?;
+        let multi_refs: Vec<(&str, i64)> = multi.iter().map(|(m, n)| (m.as_str(), *n)).collect();
+        let protocol = self.optional_strings("protocol_starts")?;
+        let overwrites = self.overwrites()?;
+        let overwrite_lists: Vec<Vec<&str>> = overwrites.iter().map(|(_, ids)| refs(ids)).collect();
+        let overwrite_refs: Vec<(&str, &[&str])> = overwrites
+            .iter()
+            .zip(&overwrite_lists)
+            .map(|((m, _), ids)| (m.as_str(), ids.as_slice()))
+            .collect();
+        let removals = self.field_removals()?;
+        let removal_lists: Vec<Vec<&str>> = removals.iter().map(|(_, ids)| refs(ids)).collect();
+        let removal_refs: Vec<(&str, &[&str])> = removals
+            .iter()
+            .zip(&removal_lists)
+            .map(|((m, _), ids)| (m.as_str(), ids.as_slice()))
+            .collect();
+        let fields = self.counted("field_activations", "id", "duration")?;
+        let field_refs: Vec<(&str, i64)> = fields.iter().map(|(m, n)| (m.as_str(), *n)).collect();
         let conditions = self
             .value
             .get("slot_conditions")
@@ -153,6 +258,12 @@ impl OwnedData {
             protect_breaker_moves: &refs(&breakers),
             volatile_not_copied: &refs(&not_copied),
             shed_tail_copies: &refs(&shed),
+            smart_target_moves: &refs(&smart),
+            multiaccuracy_moves: &multi_refs,
+            field_activations: &field_refs,
+            protocol_starts: &refs(&protocol),
+            volatile_overwrites: &overwrite_refs,
+            field_removals: &removal_refs,
         };
         Ok(f(&data))
     }
@@ -527,6 +638,58 @@ mod tests {
         let mut broken = good.clone();
         broken["stall_moves"] = serde_json::json!([1]);
         assert!(OwnedData::new(broken).is_err());
+        // the two hit-loop lists may be left out, and are refused when they have the wrong shape
+        let mut left_out = good.clone();
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("smart_target_moves");
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("multiaccuracy_moves");
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("field_activations");
+        left_out.as_object_mut().unwrap().remove("protocol_starts");
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("volatile_overwrites");
+        left_out.as_object_mut().unwrap().remove("field_removals");
+        assert!(OwnedData::new(left_out).is_ok());
+        for (key, edit) in [
+            ("smart_target_moves", serde_json::json!([1])),
+            ("multiaccuracy_moves", serde_json::json!(5)),
+            ("multiaccuracy_moves", serde_json::json!([{"hits": 3}])),
+            ("multiaccuracy_moves", serde_json::json!([{"move": "x"}])),
+            ("protocol_starts", serde_json::json!([1])),
+            ("volatile_overwrites", serde_json::json!({})),
+            (
+                "volatile_overwrites",
+                serde_json::json!([{"volatiles": []}]),
+            ),
+            ("volatile_overwrites", serde_json::json!([{"move": "x"}])),
+            (
+                "volatile_overwrites",
+                serde_json::json!([{"move": "x", "volatiles": [1]}]),
+            ),
+            ("field_removals", serde_json::json!({})),
+            ("field_removals", serde_json::json!([{"volatiles": []}])),
+            ("field_removals", serde_json::json!([{"id": "x"}])),
+            (
+                "field_removals",
+                serde_json::json!([{"id": "x", "volatiles": [1]}]),
+            ),
+            ("field_activations", serde_json::json!({})),
+            ("field_activations", serde_json::json!([{"id": "x"}])),
+            ("field_activations", serde_json::json!([{"duration": 2}])),
+        ] {
+            let mut broken = good.clone();
+            broken[key] = edit;
+            assert!(OwnedData::new(broken).is_err(), "{key}");
+        }
         let mut broken = good.clone();
         broken["stall_counter"] = serde_json::json!({"start": "x"});
         assert!(OwnedData::new(broken).is_err());

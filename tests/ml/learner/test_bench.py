@@ -10,9 +10,10 @@ import torch
 from areneon_ml.learner.__main__ import EXIT_REFUSED, main
 from areneon_ml.learner.bench import Recorded, benchmark, device_facts, time_passes
 from areneon_ml.learner.trainer import RoleReport, TrainReport
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.learner.support import make_stream, tiny_config
-from tests.ml.model.support import FORMAT_DIR, game, sample
+from tests.ml.model.support import game, sample
 
 
 def recorded() -> Recorded:
@@ -102,7 +103,7 @@ def test_the_cli_prints_one_canonical_line(
     config = tmp_path / "config.json"
     config.write_text(json.dumps(tiny_config().raw))
     args = [
-        "bench", "--config", str(config), "--engine-data", str(FORMAT_DIR / "engine-data.json"),
+        "bench", "--config", str(config), "--engine-data", str(engine_data_path(ACTIVE_FORMAT)),
         "--stream-dir", str(tmp_path), "--repeats", "1",
     ]  # fmt: skip
     assert main(args) == 0
@@ -117,7 +118,7 @@ def test_the_cli_refuses_what_it_cannot_run(
 ) -> None:
     args = [
         "bench", "--config", str(tmp_path / "missing.json"),
-        "--engine-data", str(FORMAT_DIR / "engine-data.json"), "--stream-dir", str(tmp_path),
+        "--engine-data", str(engine_data_path(ACTIVE_FORMAT)), "--stream-dir", str(tmp_path),
     ]  # fmt: skip
     assert main(args) == EXIT_REFUSED
     assert "missing.json" in capsys.readouterr().err

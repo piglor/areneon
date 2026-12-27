@@ -1,0 +1,280 @@
+{
+ "id": "waiting-switch-both-sides",
+ "format": "gen9championsvgc2026regmd",
+ "provenance": "synthetic: teams of Areneon's synthetic generator, every choice made by a seeded script (CC0)",
+ "seed": "sodium,4198f939f597937b6d058bea9d23a791",
+ "teams": {
+  "p1": "Lopunny||Lopunnite|CuteCharm|GrassKnot,TripleAxel,ThunderPunch,HyperVoice|Adamant|,2,3,4,28,29||||50|]Heliolisk||RoseliBerry|DrySkin|VoltSwitch,Glare,Thunderbolt,Protect|Naughty|21,3,8,12,,22||||50|]Alcremie||ToxicOrb|AromaVeil|Protect,Decorate,DazzlingGleam,AlluringVoice|Naughty|10,17,7,,29,3|F|||50|]Banette||Banettite|Frisk|Protect,ThunderWave,WillOWisp,Encore|Quiet|,3,22,,32,9||||50|]Cinderace||LightClay|Blaze|Uturn,PyroBall,Protect,SuckerPunch|Sassy|6,,28,,,32||||50|]Golisopod||Golisopite|EmergencyExit|Uturn,LeechLife,IronHead,Protect|Timid|22,8,,,15,21||||50|",
+  "p2": "Gardevoir||RoseliBerry|Trace|Wish,PsychicTerrain,Psychic,IcePunch|Modest|29,,10,6,16,5||||50|]Gallade||Galladite|Steadfast|Psychic,ConfuseRay,Reflect,AirSlash|Calm|7,,31,,27,1|M|||50|]Clefable||Clefablite|Unaware|DazzlingGleam,IcyWind,LifeDew,Protect|Timid|19,4,15,,28,||||50|]Cobalion||NormalGem|Justified|BodyPress,StealthRock,ThunderWave,Coaching|Impish|30,,15,,3,18|N|||50|]Gourgeist|GourgeistSuper|Leftovers|Frisk|Poltergeist,Protect,ShadowSneak,TrickRoom|Quiet|12,,22,,,32||||50|]Infernape||ShellBell|Blaze|KnockOff,CloseCombat,Overheat,FakeOut|Sassy|25,,20,,,21||||50|"
+ },
+ "choices": [
+  {
+   "player": "p1",
+   "choice": "team 2614"
+  },
+  {
+   "player": "p2",
+   "choice": "team 4152"
+  },
+  {
+   "player": "p1",
+   "choice": "move 2 1, switch 3"
+  },
+  {
+   "player": "p2",
+   "choice": "move 2, move 3 2"
+  },
+  {
+   "player": "p1",
+   "choice": "move 2 1, move 3 2"
+  },
+  {
+   "player": "p2",
+   "choice": "move 2, switch 4"
+  },
+  {
+   "player": "p1",
+   "choice": "switch 3, move 3 2"
+  },
+  {
+   "player": "p2",
+   "choice": "move 3 1, move 2 1"
+  },
+  {
+   "player": "p1",
+   "choice": "switch 3, move 2 2"
+  },
+  {
+   "player": "p2",
+   "choice": "move 2, move 3"
+  }
+ ],
+ "turns": [
+  {
+   "p1": "switch 4, switch 3",
+   "p2": "move 1 1, move 1 1",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [
+    "p1:4"
+   ],
+   "accepted": [
+    "pass, switch 3"
+   ]
+  },
+  {
+   "p1": "switch 4, switch 3",
+   "p2": "switch 3, switch 4",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [
+    "p1:4",
+    "p2:4",
+    "p2:3"
+   ],
+   "accepted": [
+    "pass, switch 3"
+   ]
+  },
+  {
+   "p1": "switch 4, switch 3",
+   "p2": "switch 4, switch 3",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [
+    "p1:4",
+    "p2:3",
+    "p2:4"
+   ],
+   "accepted": [
+    "pass, switch 3"
+   ]
+  },
+  {
+   "p1": "move 1 1, switch 3",
+   "p2": "move 1 1, move 1 1",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  },
+  {
+   "p1": "move 1 1, switch 3",
+   "p2": "switch 3, switch 4",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [
+    "p2:4",
+    "p2:3"
+   ],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  },
+  {
+   "p1": "move 1 1, switch 3",
+   "p2": "switch 4, switch 3",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [
+    "p2:3",
+    "p2:4"
+   ],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  },
+  {
+   "p1": "move 2 1, switch 3",
+   "p2": "move 1 1, move 1 1",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  },
+  {
+   "p1": "move 2 1, switch 3",
+   "p2": "switch 3, switch 4",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [
+    "p2:4",
+    "p2:3"
+   ],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  },
+  {
+   "p1": "move 2 1, switch 3",
+   "p2": "switch 4, switch 3",
+   "force": [
+    false,
+    true
+   ],
+   "waiting": [
+    "p2:3",
+    "p2:4"
+   ],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  },
+  {
+   "p1": "switch 3, switch 4",
+   "p2": "move 1 1, move 1 1",
+   "force": [
+    true,
+    false
+   ],
+   "waiting": [],
+   "accepted": [
+    "switch 3, pass",
+    "switch 4, pass"
+   ]
+  },
+  {
+   "p1": "switch 3, switch 4",
+   "p2": "switch 3, switch 4",
+   "force": [
+    true,
+    false
+   ],
+   "waiting": [
+    "p2:4",
+    "p2:3"
+   ],
+   "accepted": [
+    "switch 3, pass",
+    "switch 4, pass"
+   ]
+  },
+  {
+   "p1": "switch 3, switch 4",
+   "p2": "switch 4, switch 3",
+   "force": [
+    true,
+    false
+   ],
+   "waiting": [
+    "p2:3",
+    "p2:4"
+   ],
+   "accepted": [
+    "switch 3, pass",
+    "switch 4, pass"
+   ]
+  },
+  {
+   "p1": "switch 3, move 1 1",
+   "p2": "move 1 1, move 1 1",
+   "force": [
+    true,
+    false
+   ],
+   "waiting": [],
+   "accepted": [
+    "switch 3, pass",
+    "switch 4, pass"
+   ]
+  },
+  {
+   "p1": "switch 3, move 1 1",
+   "p2": "switch 3, switch 4",
+   "force": [
+    true,
+    false
+   ],
+   "waiting": [
+    "p2:4",
+    "p2:3"
+   ],
+   "accepted": [
+    "switch 3, pass",
+    "switch 4, pass"
+   ]
+  },
+  {
+   "p1": "switch 3, move 1 1",
+   "p2": "switch 4, switch 3",
+   "force": [
+    true,
+    false
+   ],
+   "waiting": [
+    "p2:3",
+    "p2:4"
+   ],
+   "accepted": [
+    "switch 3, pass",
+    "switch 4, pass"
+   ]
+  }
+ ]
+}
