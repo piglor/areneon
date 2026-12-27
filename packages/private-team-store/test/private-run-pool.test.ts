@@ -4,10 +4,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { dirname, join } from "node:path";
 import { canonicalTeamHash, canonicalJson, checkPrivateComponents, exportPaste, holdoutFlag, importPaste, OwnerSessionError, type PokemonSet, type PrivateTeamRecord, readTrainingRunConfig, stampTeam, teamHash, teamVocabularyHash, type TrainingRunConfig, validateTeam } from "@areneon/showdown-bridge";
 import { activeFormatSample } from "@areneon/showdown-bridge";
-import { buildPublicTeams, datasetHash, datasetPoolSource, labelTeam, loadFixtureInputs, readDataset, readIntake, readPublicTeams, trainingTeamsMain, trainingTeamsPath, writePublicTeams } from "@areneon/team-dataset";
+import { buildPublicTeams, datasetHash, datasetPoolSource, labelTeam, loadFixtureInputs, readDataset, readIntake, readPublicTeams, TRAINING_TEAMS_FORMAT, trainingTeamsMain, trainingTeamsPath, writePublicTeams } from "@areneon/team-dataset";
 import { interimPoolSource } from "@areneon/showdown-bridge";
 import { describe, expect, it, vi } from "vitest";
 import { writeLocalCopy } from "../src/local-copy.ts";
+import { OWN_TEAM_RULES } from "../src/own-team-check.ts";
 import { ensurePoolSalt, poolCommitment, readPoolSalt } from "../src/pool-commitment.ts";
 import { PrivatePoolRefusal } from "../src/private-pool.ts";
 import { privateRunPool } from "../src/private-run-pool.ts";
@@ -282,6 +283,11 @@ describe("the training teams file", () => {
     // Making it again needs the snapshots: it is never made from an earlier file.
     expect(await trainingTeamsMain(["--config", config], asked)).toBe(2);
     expect(lines[1]).toBe("training-teams: failed; the reason is withheld because it can name a team");
+  });
+
+  it("has a format of its own for each rule that keeps near copies out", () => {
+    // Another number of shared species needs another format, or a file made by the old rule is still accepted.
+    expect([TRAINING_TEAMS_FORMAT, OWN_TEAM_RULES.shared_species]).toEqual(["training-teams/1", 5]);
   });
 
   it("has no last day without public teams, and says so on the terminal", async () => {

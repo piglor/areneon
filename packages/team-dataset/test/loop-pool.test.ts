@@ -1,6 +1,6 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, admissionLines } from "@areneon/differential";
 import { gameEntities, newStanding } from "@areneon/native-engine-bridge";
@@ -566,12 +566,40 @@ describe("public teams beside the dataset", () => {
       cpSync(join(root, built.snapshot_hash), join(path, built.snapshot_hash), { recursive: true });
     });
 
+    it("is found when the config names the snapshots' place by a relative path", async () => {
+      const near = { ...config, public_teams: { ...named({ source_weights: [{ source_id: "league-a", weight: 4 }] }), path: relative(process.cwd(), path) } };
+      const raw = join(place, "relative.json");
+      writeFileSync(raw, JSON.stringify(near));
+      rmSync(dirname(file), { recursive: true, force: true });
+      expect((await command(raw))[0]).toBe(0);
+      expect(existsSync(file)).toBe(true);
+      rmSync(join(path, built.snapshot_hash), { recursive: true });
+      expect(datasetPoolSource(interim, () => TODAY)(engine, near)).toEqual(made);
+      cpSync(join(root, built.snapshot_hash), join(path, built.snapshot_hash), { recursive: true });
+    });
+
+    it("leaves nothing in a place that is not private", async () => {
+      const raw = join(place, "open.json");
+      writeFileSync(raw, JSON.stringify({ ...config, public_teams: { ...config.public_teams, path: root } }));
+      expect((await command(raw))[1]).toContain("training-teams: refusing");
+      expect(existsSync(join(root, "training-teams"))).toBe(false);
+    });
+
     it("is for one pool: the settings that decide it, not the place of the snapshot", () => {
       expect(poolKey({ ...config, public_teams: { ...named({ source_weights: [{ source_id: "league-a", weight: 4 }] }), path: "/other" } })).toBe(poolKey(config));
       const generation = { excluded_abilities: ["Levitate"] };
       for (const change of [{ public_teams: named() }, { generation }, { format_id: "other" }, { private_pool: { data_class: "private", snapshot_hash: "0".repeat(64), pool_commitment: "0".repeat(64), share_permille: 1 } as const }, { team_dataset: { path: "", dataset_hash: "0".repeat(64) } }]) {
         expect(poolKey({ ...config, ...change })).not.toBe(poolKey(config));
       }
+    });
+
+    it("has the key that the driver computes (tests/ml/loop/test_training_teams.py)", () => {
+      const sample = (name: string) => readTrainingRunConfig(JSON.parse(readFileSync(join(ROOT, `fixtures/contracts/v1/training-run-config/valid/${name}.json`), "utf8")));
+      expect(["tiny", "public-teams", "public-teams-weights"].map((name) => poolKey(sample(name)))).toEqual([
+        "b7d539ffc00bc589dbc8718e4bd6c68e758207f456aecf34e1685705cb922b66",
+        "1035bbc813b9afbfad1fcc8bc83227e3393d512315dd8bfd1ae1ebebd5082c34",
+        "b810950215872d61bfc866b2aafa9f599285bbf81d5284689c9b913bb9bf56ab",
+      ]);
     });
 
     it("refuses a file that was changed, or made for something else, with fixed words", () => {

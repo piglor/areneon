@@ -49,6 +49,7 @@ export async function trainingTeamsMain(argv: readonly string[], ports: Training
     const days = named === undefined ? [] : readPublicTeams({ engine, format_id: config.format_id, root: named.path, snapshot_hash: named.snapshot_hash, today }).manifest.sources.map((one) => one.delete_after);
     const text = trainingTeamsText(engine, config, pool, days.sort()[0] ?? null);
     const path = trainingTeamsPath(root, config);
+    assertPrivateRoot(dirname(dirname(path)));
     if (!existsSync(dirname(path))) mkdirSync(dirname(path), { mode: 0o700 });
     assertPrivateRoot(dirname(path));
     if (!existsSync(path)) writePrivateFile(dirname(path), basename(path), text);

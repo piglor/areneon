@@ -8,9 +8,10 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, resolve } from "node:path";
 import { assertPrivateRoot, type Engine, type GenerationTeamPool, jcs, joinPrivateComponent, type Json, type PokemonSet, type PoolRequest, type PoolSource, privateCount, type PrivateComponent, recordHash, resolveFormat, teamHash, validateTeam } from "@areneon/showdown-bridge";
 
+/** Goes up when a rule that keeps teams out of a pool changes (the near copies of held-out teams): a file made by the old rule is then refused. */
 export const TRAINING_TEAMS_FORMAT = "training-teams/1";
 /** The directory of these files, below the one that holds the snapshots' directories. */
 export const TRAINING_TEAMS_DIR = "training-teams";
@@ -63,8 +64,8 @@ export function poolKey({ format_id, team_dataset, public_teams, private_pool, g
   return recordHash(plain({ format_id, dataset_hash: team_dataset?.dataset_hash ?? null, excluded_abilities: generation.excluded_abilities, public_teams: named, private_pool: private_pool ?? null }));
 }
 
-/** Where the file for `config` lies; `root` holds the snapshots' directories. */
-export const trainingTeamsPath = (root: string, config: PoolRequest): string => join(root, TRAINING_TEAMS_DIR, `${poolKey(config)}.json`);
+/** Where the file for `config` lies, as a whole path; `root` holds the snapshots' directories and may be relative, as in a run config. */
+export const trainingTeamsPath = (root: string, config: PoolRequest): string => resolve(root, TRAINING_TEAMS_DIR, `${poolKey(config)}.json`);
 
 /** The file's text for a finished pool of `config`. */
 export function trainingTeamsText(engine: Engine, config: PoolRequest, pool: GenerationTeamPool, delete_after: string | null): string {

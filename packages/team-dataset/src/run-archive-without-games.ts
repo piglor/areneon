@@ -35,7 +35,7 @@ export function chooseWithoutGames(runDir: string, confirmed: boolean): void {
 }
 
 /** The files of a generation that hold no games. A new one is added here once it is known what is in it. */
-const KNOWN = /^(?:manifest|generation|training-set|train-report|team-set|plan|league-run|learner-path|native-ledger-delta|native-history|served-weights|inference-env|environment-change|learner-[0-9]+|records\/(?:battle|preview))\.json$|^learner-[0-9]+\.safetensors$|^backend-events\.jsonl$/;
+const KNOWN = /^(?:manifest|generation|training-set|train-report|team-set|training-teams|plan|league-run|learner-path|native-ledger-delta|native-history|served-weights|inference-env|environment-change|learner-[0-9]+|records\/(?:battle|preview))\.json$|^learner-[0-9]+\.safetensors$|^backend-events\.jsonl$/;
 
 /** Split the files of a generation, by their paths in its directory, into those that are stored and those that stay. */
 export function splitGames(names: readonly string[]): { stored: string[]; games: string[] } {
