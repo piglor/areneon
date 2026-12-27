@@ -6,6 +6,7 @@ import json
 import shutil
 import stat
 from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from areneon_ml.loop import __main__ as module
 from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_REFUSED, main
 from areneon_ml.loop.warm_start import import_clone
+from areneon_ml.model.gamedata import GameData
 from areneon_ml.private import private_run
 from areneon_ml.private.owner_session import OwnerSession, OwnerSessionError
 from areneon_ml.private.private_root import PrivateRootError
@@ -26,6 +28,7 @@ from areneon_ml.private.private_run import (
     ReportPlaceError,
     guarded_report,
 )
+from areneon_ml.report import dominated
 from areneon_ml.report.render import PRIVATE_BANNER
 
 from tests.ml.loop.support import make_loop, reseal
@@ -223,6 +226,12 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
 ) -> None:
     """A team's line stands in turn in the place of every text (or key) of the files that the two
     commands read of a generation: its own, its metrics and its evaluation. Neither shows it."""
+    # Hundreds of commands: the committed tables are read once, and nothing waits for the disk.
+    game = GameData.from_table(json.loads(DATA.read_text(encoding="utf-8")))
+    monkeypatch.setattr(GameData, "from_table", lambda *_: game)
+    for table in ("committed_move_classes", "committed_dominated_table"):
+        monkeypatch.setattr(dominated, table, cache(getattr(dominated, table)))
+    monkeypatch.setattr("os.fsync", lambda _: None)
     copy, out, page = tmp_path / "copy", reports / "p", reports / "r.html"
     path = with_every_fact(run, copy)
     assert progress(copy, out, monkeypatch) == 0
