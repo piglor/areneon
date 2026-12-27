@@ -39,6 +39,11 @@ CUDA device; it never falls back to the CPU (a CPU run is a different config and
 hash). Updating the torch version means changing it in `ml/pyproject.toml` (CPU, root lock) and in
 this project (CUDA, this lock) together; `tests/scripts/test_gpu_env.py` fails if they differ.
 
+Any other requirement of `ml/pyproject.toml` or `packages/schema/python/pyproject.toml` is in this lock too. After
+changing one, run `uv lock` in both places, here and at the repository root, with the uv version of
+`config/run-host/requirements.json` (another version may rewrite the whole file). CI checks both locks; with a lock
+that does not fit, no GPU host can be set up.
+
 ## GPU inference for training self-play (ADR-030 step 4)
 
 A run whose config says `generation.inference: {kind: "batched", max_batch, device: "cuda"}` starts its
