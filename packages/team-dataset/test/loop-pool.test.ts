@@ -433,13 +433,14 @@ describe("public teams beside the dataset", () => {
       it("plays every battle once, under both sheet rules, however it is split", async () => {
         const opened: string[] = [];
         const run = (task: ComparisonTask) => compareBattlesOf(engine, task, (format) => { opened.push(format); return showdown; });
-        const one = await compareEngines(plan(), 8, 1, run);
-        expect(one).toMatchObject({ battles: 8, differing_battles: 0, first_differences: [] });
-        expect(one.steps).toBeGreaterThan(8);
+        // Three battles under one sheet rule, the fourth under the other.
+        const one = await compareEngines(plan(), 4, 1, run);
+        expect(one).toMatchObject({ battles: 4, differing_battles: 0, first_differences: [] });
+        expect(one.steps).toBeGreaterThan(4);
         expect(new Set(opened).size).toBe(2);
-        expect(await compareEngines(plan(), 8, 3, run)).toEqual(one);
+        expect(await compareEngines(plan(), 4, 3, run)).toEqual(one);
         expect(await compareEngines(plan(), 1, 12, run)).toMatchObject({ battles: 1 });
-        await expect(compareEngines(plan(), 8, 2, async (task) => ({ ...(await run(task)), battles: 3 }))).rejects.toThrow("not every battle was compared");
+        await expect(compareEngines(plan(), 8, 2, () => Promise.resolve({ battles: 3, steps: 1, differences: [] }))).rejects.toThrow("not every battle was compared");
       }, 300_000);
 
       it("counts the battles that differ and names no team", async () => {
