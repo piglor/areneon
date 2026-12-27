@@ -215,6 +215,26 @@ describe("pulling a run", () => {
     expect((await pull(store, { toGoOn: true })).left_out?.files).toBeGreaterThan(8);
   });
 
+  it.each([
+    ["only that generation is stored", 1, {}],
+    ["only that generation is pulled", 2, { toGeneration: 0, readOnly: true }],
+  ])("keeps the rule when a run's first generation, which has no games, is all there is: %s", async (_, generations, asked) => {
+    const { store } = await pushed(generations, (at) => {
+      noteWithoutGames(at);
+      removeDir(join(at, "generations/g000000"));
+      commit(at, 0, { games: false });
+    });
+    expect((await pull(store, asked)).left_out).toEqual({ files: 0, bytes: 0 });
+    expect(isWithoutGames(out)).toBe(true);
+    expect(JSON.parse(readFileSync(leftOutFile(out), "utf8"))).toMatchObject({ generations: { 0: { files: {} } } });
+    if (generations > 1) return;
+    commit(out, 1);
+    await push(store, out);
+    const index = readRunArchiveIndex(JSON.parse(Buffer.from((await store.get(indexKey(RUN_KEY, 1))) as Uint8Array).toString()));
+    expect(index.files.filter(({ path }) => /episodes|stream/.test(path))).toEqual([]);
+    expect(index.left_out?.files).toHaveLength(2);
+  });
+
   it("does not store a file without the games when it is not known what it holds", async () => {
     const strange = (at: string): void => {
       noteWithoutGames(at);

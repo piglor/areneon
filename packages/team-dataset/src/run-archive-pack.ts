@@ -152,7 +152,8 @@ async function pack(run: ArchivedRun, generation: number, known: Known, reading:
     codec: { name: "zstd", level: ZSTD_LEVEL, library: process.versions.zstd as string },
     files,
     parts,
-    ...(left.length === 0 ? {} : { left_out: { files: left as NonNullable<RunArchiveIndex["left_out"]>["files"], refused_games: countRefused(join(run.dir, "generations", generationName(generation))) } }),
+    // Also when it had none: whoever goes on from this generation alone must learn the rule.
+    ...(!isWithoutGames(run.dir) ? {} : { left_out: { files: left as NonNullable<RunArchiveIndex["left_out"]>["files"], refused_games: countRefused(join(run.dir, "generations", generationName(generation))) } }),
   };
 }
 

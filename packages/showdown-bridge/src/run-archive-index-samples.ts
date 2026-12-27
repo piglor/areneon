@@ -62,7 +62,8 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     };
   });
   const without = (edit: (left: Rec) => void): Rec => mutated(withoutGames, (copy) => edit(copy.left_out as Rec));
-  const valid: Cases = { "run-archive-index/without-games": withoutGames, "run-archive-index/records-not-kept": late, "run-archive-index/first-generation": first, "run-archive-index/later-generation": second };
+  const noGames: Rec = mutated(first, (copy) => (copy.left_out = { files: [], refused_games: { refused_choice: 0, wrong_list: 0 } }));
+  const valid: Cases = { "run-archive-index/without-games": withoutGames, "run-archive-index/without-games-first": noGames, "run-archive-index/records-not-kept": late, "run-archive-index/first-generation": first, "run-archive-index/later-generation": second };
   const invalid: Cases = {
     "run-archive-index/extra-field": change((copy) => (copy.note = "x")),
     "run-archive-index/next-version": change((copy) => (copy.schema_version = 2)),
@@ -76,7 +77,6 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     "run-archive-index/negative-generation": change((copy) => (copy.generation = -1)),
     "run-archive-index/records-unsaid": change((copy) => delete copy.run_records_kept),
     "run-archive-index/left-out-uncounted": without((left) => delete left.refused_games),
-    "run-archive-index/left-out-nothing": without((left) => (left.files = [])),
     "run-archive-index/no-parts": change((copy) => (copy.parts = [])),
   };
   const readerInvalid: Cases = {

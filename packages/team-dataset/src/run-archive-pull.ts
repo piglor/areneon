@@ -266,7 +266,8 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   if (watch === null && input.readOnly !== true) throw new RunArchiveError("watch_missing");
   const count = wanted(chain.indexes, input);
   const [indexes, hashes] = [chain.indexes.slice(0, count), chain.hashes.slice(0, count)];
-  const withoutGames = indexes.some((index) => index.left_out !== undefined);
+  // A rule of the run, so also when the generations asked for do not say it.
+  const withoutGames = chain.indexes.some((index) => index.left_out !== undefined);
   const scratch = onDisk(() => {
     mkdirSync(dirname(out), { recursive: true });
     return mkdtempSync(join(dirname(out), `.${basename(out)}.partial-`));

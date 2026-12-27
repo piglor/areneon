@@ -79,7 +79,7 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   generation_gap: "the generations are not without a gap from 0",
   games_needed: "a run with search distillation reads the games of earlier generations again, so it cannot be stored without them",
   games_file_unknown: "a generation holds a file that is not on the list of those without games, so it may hold some; nothing of it was stored",
-  games_rule_changed: "generations of this run are stored with their games already; give the push without --without-games",
+  games_rule_changed: "generations of this run are stored with their games already, so this run goes on being stored with them: push without --without-games, or start a new run",
   run_busy: "the run's records were changing while they were read; try again",
   run_going: "the run or its watchdog is still going: end it first",
   push_running: "another push of this run is going on on this machine",

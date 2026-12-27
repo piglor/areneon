@@ -1,5 +1,5 @@
 // Storing a run without its games: the decisions, the Episodes and the records of refused games stay on the machine
-// (`holdsGames`). The index of each generation names them with their hashes, and the pull writes that list beside the rebuilt run, where the
+// (`holdsGames`). The index of each generation names them with their hashes, of one without games too, and the pull writes that list beside the rebuilt run, where the
 // loop reads which files may be missing (`areneon_ml.loop.left_out`). Nothing else may be.
 //
 // It is a rule of the run and not of one command: the note `<run-dir>.push/without-games.json` says so to every later push from this

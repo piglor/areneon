@@ -476,8 +476,8 @@ machine yet; try it on a trial run.
 These notes are for a run started with the steps above "With one command". A watchdog that dies is not started again then. To have that done for you, start the same line as a systemd service or, in a
 container, in a loop: "Run it under a supervisor" in `docs/run-watchdog.md`.
 
-To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only what the results bucket has
-(`docs/run-watchdog.md`).
+To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only from generations that
+the results bucket has. Of a run pushed `--without-games` the bucket has no games, so their only copy goes (`docs/run-watchdog.md`).
 
 ## 6. Watch it
 

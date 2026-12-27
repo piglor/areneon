@@ -106,7 +106,7 @@ export interface ArchivePart {
   raw_size: number;
 }
 /**
- * Optional (a minor change within v1): the generation's files that hold games and were not archived, because the machine pushed without them. A run rebuilt from such an archive goes on without them. Absent when the archive is whole, and then every byte and hash stays.
+ * Optional (a minor change within v1): the generation's files that hold games and were not archived, because the machine pushed without them. A run rebuilt from such an archive goes on without them, and is stored without them again. Present in every generation of such a run, with no file for one that had no games. Absent when the archive is whole, and then every byte and hash stays.
  *
  * This interface was referenced by `RunArchiveIndex`'s JSON-Schema
  * via the `definition` "LeftOut".
@@ -115,10 +115,9 @@ export interface LeftOut {
   /**
    * The files, sorted by path, each once, with the hash the generation's manifest states (reader-checked: only files that hold games, none of them also archived).
    *
-   * @minItems 1
    * @maxItems 262144
    */
-  files: [ArchivedFile, ...ArchivedFile[]];
+  files: ArchivedFile[];
   refused_games: RefusedGameCounts;
 }
 /**

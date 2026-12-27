@@ -11,6 +11,7 @@ learner's state, is still refused.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +44,8 @@ def holds_games(name: str) -> bool:
 
 
 def left_out_file(run_dir: Path) -> Path:
-    return run_dir.with_name(f"{run_dir.name}.left-out.json")
+    own = Path(os.path.abspath(run_dir))  # ``.`` has no name
+    return own.with_name(f"{own.name}.left-out.json")
 
 
 def left_out(run_dir: Path, generation: int) -> LeftOut:

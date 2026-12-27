@@ -112,6 +112,14 @@ def test_a_generation_the_list_does_not_name_is_whole(tmp_path: Path) -> None:
     assert left_out(run_dir, 1).files == {}
 
 
+def test_the_list_is_found_from_inside_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "run").mkdir()
+    monkeypatch.chdir(tmp_path / "run")
+    assert left_out_file(Path()) == tmp_path / "run.left-out.json"
+
+
 def test_the_files_that_hold_games() -> None:
     assert all(holds_games(name) for name in GAMES)
     for name in ("learner-0.safetensors", "plan.json", "labels.jsonl", "x/stream.jsonl"):
