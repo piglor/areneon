@@ -109,28 +109,30 @@ fn a_worker_plays_with_the_rows_of_its_configuration() {
 }
 
 #[test]
-fn services_that_do_not_answer_cost_games_within_the_cap_and_then_the_attempt() {
+fn services_that_do_not_answer_name_every_game_and_fail_an_attempt_that_may_not_skip() {
     let Some(inputs) = common::inputs() else {
         return;
     };
     let mut broken = member_of(&inputs.dex_path, None, 1);
     broken["legality"] = json!({"program": "false", "args": []});
-    let mut host = setup(&inputs, "probe-damage/4", Some(broken))
-        .build()
-        .unwrap()
-        .skipping();
-    // every game asks the validator: the first is skipped with its cause, the next is one too many
-    let failed = run_with_policy(&mut host, &mut NullPolicy).unwrap_err();
-    assert!(
-        failed.to_string().contains("games were skipped"),
-        "{failed}"
-    );
-    let skipped = host.skipped();
+    let host = || {
+        setup(&inputs, "probe-damage/4", Some(broken.clone()))
+            .build()
+            .unwrap()
+    };
+    // every game asks the validator: each is named with its cause, and none has a record. The caller stops when they are too many
+    let mut skipping = host().skipping();
+    let records = run_with_policy(&mut skipping, &mut NullPolicy).unwrap();
+    assert!(records.is_empty());
+    let skipped = skipping.skipped();
+    assert_eq!(skipped.len(), 3);
     assert!(
         skipped
             .iter()
-            .all(|s| matches!(s.cause, SkipCause::FeatureRows(_)))
+            .all(|s| matches!(&s.cause, SkipCause::FeatureRows(why) if !why.is_empty()))
     );
+    let failed = run_with_policy(&mut host(), &mut NullPolicy).unwrap_err();
+    assert!(failed.to_string().contains("features"), "{failed}");
 }
 
 #[test]

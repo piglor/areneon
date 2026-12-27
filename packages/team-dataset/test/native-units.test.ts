@@ -134,13 +134,15 @@ describe("play units on one machine", () => {
     await expect(generation(start(1, [], { command: ["/nonexistent/program"] }))).rejects.toThrow("a share was lost 5 times in one attempt");
   }, 600_000);
 
-  it.each([
-    ["host_failure", "crash"],
-    ["canary_failure", "wrong"],
-  ] as const)("complete the generation on Showdown, in new processes, after a %s in one of them", async (cause, fault) => {
-    const started = start(2, [{ share: 0, fault }]);
+  it("stop the generation when the native host of one of them fails, and the next start plays it natively", async () => {
+    await expect(generation(start(2, [{ share: 0, fault: "crash" }]))).rejects.toThrow("the native host failed: the host of one share crashed");
+    same(await generation(start(2, [])), whole);
+  }, 600_000);
+
+  it("complete the generation on Showdown, in new processes, after a canary_failure in one of them", async () => {
+    const started = start(2, [{ share: 0, fault: "wrong" }]);
     const run = await generation(started);
-    expect(causes(run.summary.events)).toEqual([["mode", cause, 1]]);
+    expect(causes(run.summary.events)).toEqual([["mode", "canary_failure", 1]]);
     expect(run.summary.committed_attempt).toBe(2);
     const { games } = JSON.parse(readFileSync(join(run.out, "generation.json"), "utf8")) as { games: { engine: string }[] };
     expect(new Set(games.map(({ engine }) => engine))).toEqual(new Set(["showdown"]));

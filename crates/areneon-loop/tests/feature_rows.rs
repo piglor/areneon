@@ -27,7 +27,7 @@ use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullPolicy};
 use areneon_loop::row_probe::{NativeOutcome, NativePool, PooledNative};
 use areneon_loop::sampler::Player;
-use areneon_loop::wave::{Config, RecordMode, SamplingMode, SkipCause};
+use areneon_loop::wave::{Config, RecordMode, SamplingMode, SkipCause, skip_cap};
 use areneon_loop::wire::{Transport, TransportError, query_value};
 use areneon_observe::cache::{Key, LegalityError, Limits, Outcome, Source};
 use areneon_observe::encoder_driver::decision_kind;
@@ -503,10 +503,10 @@ fn a_game_that_cannot_have_its_rows_says_so_and_ends_nothing_else() {
     let error = got.last().unwrap().1.as_ref().unwrap_err();
     assert!(matches!(error, FeatureError::Failed(_)), "{error}");
     assert!(error.to_string().contains("no recorded answer"));
-    // an own cosmetic forme the exported table lacks
+    // an own species the exported table lacks
     let whole = serving(file, Ledger::Full, &answers(file));
     let got = play_team(file, &whole, |team| {
-        team[0]["species"] = json!("Florges-Blue");
+        team[0]["species"] = json!("Nosuchmon");
     });
     let error = got.last().unwrap().1.as_ref().unwrap_err().to_string();
     assert!(error.contains("not in the exported table"), "{error}");
@@ -861,6 +861,21 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
         .collect();
     assert_eq!(records.unwrap(), others);
     assert!(play(unserved(), false).0.is_err());
+
+    // services that answer for no game: every game is named with its cause, however many they are, and the caller holds them to its own cap
+    let only: Vec<&Value> = pairs[flagged].iter().copied().collect();
+    let none = merged(&only);
+    let serving = Arc::new(serving(&none, Ledger::Empty, &answers(&none)));
+    let (records, forfeits, skipped) = play(load().with_features(serving).unwrap(), true);
+    assert!(records.unwrap().is_empty());
+    assert_eq!(forfeits.len(), 1);
+    assert_eq!(skipped.len(), count - 1);
+    assert!(skipped.len() > skip_cap(count));
+    assert!(
+        skipped
+            .iter()
+            .all(|skip| matches!(&skip.cause, SkipCause::FeatureRows(why) if !why.is_empty()))
+    );
 }
 
 /// How many of a seat's requests ask for a move.

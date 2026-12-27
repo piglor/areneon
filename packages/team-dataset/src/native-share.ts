@@ -13,7 +13,7 @@
 //   - `refused-games/`              the records of its games that may not count as the native engine played them (`refused-games.ts`), when there are any;
 //   - `features/`                   the play-time rows, for a run whose pair reads candidate features or an opponent sheet.
 // A share that fails leaves nothing. A tensor that differs is a `NativeAuditError`, which ends native play for the run; a native host that fails is a
-// `NativeHostFailure`, which moves the run to Showdown. `shareFailure` says it in the record that the machine stores.
+// `NativeHostFailure`, which stops the generation. `shareFailure` says it in the record that the machine stores.
 //
 // A game in which the native engine offered a wrong list is Showdown's: the share is played again without it, and the record in `refused-games/` is what
 // tells the gatherer that another engine than the routing's played it.
@@ -51,7 +51,7 @@ import type { ShareManifest } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { type AuditDigest, nativeRouting, nativeSeam, type RoutingInput } from "./native-seam.ts";
 import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
-import { OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
+import { countedGames, OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { checkOrder, type OwnOrder } from "./share-checks.ts";
 
 /** The files of a share beside its Episodes. */
@@ -271,9 +271,9 @@ async function withoutRerouted<T extends object>({ dir, order, backend }: Native
     } catch (error) {
       if (!(error instanceof RerouteError)) throw error;
       // A share alone may use up the generation's cap, not more; the gatherer counts all of them together.
-      if (rerouted.size + error.games.size + error.skipped > skipCap(order.games)) throw new WaveSkipCapError("the share skipped games and sent games to Showdown: together more than the generation's cap allows");
       for (const game of error.games) rerouted.add(game);
       for (const [game, why] of error.unfeatured) unfeatured.set(game, why);
+      if (rerouted.size + error.skipped > skipCap(order.games)) throw new WaveSkipCapError(`the share skipped games and sent games to Showdown: together more than the generation's cap allows: ${countedGames(rerouted.size, unfeatured, error.skipped)}`);
       backend.forget();
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(join(dir, "episodes"), { recursive: true });

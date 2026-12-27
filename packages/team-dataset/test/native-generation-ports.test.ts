@@ -165,7 +165,7 @@ describe("the defaults and error paths of a native generation", () => {
     const rows = (r: typeof run) => r.result.games.map(({ game, engine, winner, turns }) => ({ game, engine, winner, turns }));
     expect(rows(run)[2]?.engine).toBe("showdown");
     expect(rows(run).filter((r) => r.game !== 2)).toEqual(rows(reference).filter((r) => r.game !== 2));
-    await expect(playNativeGeneration(input(fresh("rows-defect"), newStanding(ledger), cannot([0, 2])))).rejects.toThrow(/together more than the cap allows/);
+    await expect(playNativeGeneration(input(fresh("rows-defect"), newStanding(ledger), cannot([0, 2])))).rejects.toThrow("together more than the cap allows: 2 without feature rows (a table is missing), 0 with a wrong list, 0 skipped");
   }, 300_000);
 
   it("lets a defect of the backend through whole, neither as an abort nor as a canary", async () => {

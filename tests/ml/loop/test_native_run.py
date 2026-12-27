@@ -187,7 +187,7 @@ def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
     assert len(read_run_log(tmp_path)) == 1
 
 
-def test_a_move_to_showdown_is_said_with_the_hosts_own_words(
+def test_a_move_to_showdown_is_said_once_with_its_cause(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class Halted(NativePlayer):
@@ -199,9 +199,8 @@ def test_a_move_to_showdown_is_said_with_the_hosts_own_words(
             summary["events"] = []
             if request.generation == 2:
                 before = self.states[-1]["events"]
-                mode = {"kind": "mode", "cause": "host_failure", "backend_mode": "showdown"}
+                mode = {"kind": "mode", "cause": "canary_failure", "backend_mode": "showdown"}
                 summary["events"] = [next_event(before, 2, **mode)]
-                summary["host_failures"] = [{"attempt": 1, "message": "the service ended"}]
             layout.write_json(native.summary_path, summary)
 
     loop(tmp_path, Halted()).run(3)
@@ -209,8 +208,7 @@ def test_a_move_to_showdown_is_said_with_the_hosts_own_words(
     assert len([line for line in said if "the run plays on Showdown" in line]) == 1
     at = next(i for i, line in enumerate(said) if "the run plays on Showdown" in line)
     assert "since generation 2" in said[at]
-    assert "the native engine's host crashed, hung or answered something invalid" in said[at]
-    assert said[at + 1] == "the service ended"
+    assert "WARNING" in said[at]
 
 
 @pytest.mark.parametrize(

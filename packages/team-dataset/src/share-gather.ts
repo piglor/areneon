@@ -16,7 +16,7 @@ import { type GameEvidence, joinEvidence, readShadowEvidence, type ShadowGame, t
 import { type GamePlan, type NativeAttemptResult, type NativeGameRecord, type PlayedEntry, readShardFile, readShareFailure, readShareOrder, type ShareFailure, type ShareManifest, type ShareOrder, shareOrderHash, skipCap, type WrittenSeat } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { DIGESTS, EVIDENCE, type NativeOrderInput, ownOrder, PRIORS, ROWS, SEATS, type ShadowReplay } from "./native-share.ts";
-import { REFUSED_GAMES } from "./refused-games.ts";
+import { countedGames, REFUSED_GAMES } from "./refused-games.ts";
 import { checkOrder, checkShare, filesUnder, type OwnOrder, reroutedGames, ShareRefusedError, unfeaturedGames } from "./share-checks.ts";
 import { ShareStopError } from "./share-issues.ts";
 
@@ -228,7 +228,8 @@ function merge(input: GatherInput, order: ShareOrder, shares: readonly { manifes
   if (natives.map(({ game }) => game).join() !== asked.join()) throw new ShareStopError("a game was played by another engine than its routing gives");
   // Each share held its own skips to the cap of the whole generation; only here are they counted together.
   if (natives.filter(({ row }) => row.outcome === "skipped").length > skipCap(asked.length)) throw new ShareStopError("the shares together skipped more native games than the attempt's cap allows");
-  if (rerouted.size > 0 && rerouted.size + entries.filter(({ row }) => row.outcome === "skipped").length > skipCap(plan.length)) throw new ShareStopError("the shares skipped games and sent games to Showdown: together more than the attempt's cap allows");
+  const skipped = entries.filter(({ row }) => row.outcome === "skipped").length;
+  if (rerouted.size > 0 && rerouted.size + skipped > skipCap(plan.length)) throw new ShareStopError(`the shares skipped games and sent games to Showdown: together more than the attempt's cap allows: ${countedGames(rerouted.size, unfeatured, skipped)}`);
   if (order.play.kind !== "native" || asked.length === 0) return { entries, rerouted, unfeatured, native: null, order };
   const written = natives.filter(({ row }) => row.outcome === "played").map(({ game, stored }) => {
     const kept = seats.get(game);

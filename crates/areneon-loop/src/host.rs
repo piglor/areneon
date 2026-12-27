@@ -287,8 +287,9 @@ impl<E: Engine> Host<E> {
     }
 
     /// Let the attempt skip a game whose reader refuses a line for capacity, whose engine refuses a candidate it listed as
-    /// legal, or whose feature rows cannot be built: the game has no record and no rows, the next game of the plan takes its slot and [`Host::skipped`] names it. The skips are held to [`skip_cap`] of the
-    /// plan's games; one more fails the attempt, and any other reader refusal still does. Call it before the first
+    /// legal, or whose feature rows cannot be built: the game has no record and no rows, the next game of the plan takes its slot and [`Host::skipped`] names it. The games that are lost by it are held to [`skip_cap`] of the
+    /// plan's games; one more fails the attempt, and any other reader refusal still does. A game without feature rows is not lost: the caller
+    /// has it played elsewhere and holds the number of them, over all its hosts, to its own cap. Call it before the first
     /// `advance`.
     #[must_use]
     pub fn skipping(mut self) -> Self {
@@ -429,9 +430,12 @@ impl<E: Engine> Host<E> {
         self.skipped.extend(done.take_skipped());
         self.refused_games.extend(done.take_refused_games());
         self.forfeits.extend(done.take_forfeits());
-        if self.skipped.len() > self.skip_cap {
+        // A game without feature rows is not lost, the caller has it played elsewhere: it holds those of all its hosts to one cap.
+        let lost = self.skipped.iter().filter(|s| s.cause.counter().is_some());
+        let skipped = lost.count();
+        if skipped > self.skip_cap {
             return Err(AttemptError::SkipCap {
-                skipped: self.skipped.len(),
+                skipped,
                 cap: self.skip_cap,
             }
             .into());

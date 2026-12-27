@@ -107,8 +107,8 @@ export class WaveStartError extends WaveHostError {
 }
 
 /**
- * Whether an attempt ended because a host that had started crashed, hung or answered something invalid: it is played again on Showdown. Not so for too many
- * skipped games, a rule of its own, and for a host that never started, which must not turn into a slow run.
+ * Whether an attempt ended because a host that had started crashed, hung or answered something invalid. Not so for too many skipped games, a rule of its own,
+ * and for a host that never started.
  */
 export const isHostFailure = (error: unknown): error is WaveHostError => error instanceof WaveHostError && !(error instanceof WaveSkipCapError) && !(error instanceof WaveStartError);
 

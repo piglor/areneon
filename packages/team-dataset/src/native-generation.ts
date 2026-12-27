@@ -46,7 +46,7 @@ import { jcs, type Json, phased, phasedAsync, type SheetBuild, startPhase, start
 import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
-import { OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
+import { countedGames, OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
@@ -147,10 +147,15 @@ function sheetBlocksOf(written: NativeAttemptResult | undefined, floorMs: number
   return { decisions, recomputed: written.sheets.recomputed, ms: written.sheets.ms + Math.round(floorMs) };
 }
 
-/** An attempt that its native host did not survive. The message is the host's, with the end of its stderr. */
-export interface HostFailureSeen {
-  attempt: number;
-  message: string;
+/**
+ * The native host crashed, hung or answered something invalid. The run ends here and nothing of the generation is kept, so a new start plays it natively again: a
+ * dead host never moves a run to Showdown, which would make it slow for good.
+ */
+export class NativeHostStopError extends Error {
+  override name = "NativeHostStopError";
+  constructor(why: string, cause?: unknown) {
+    super(`the native host failed: ${why}. The generation stops here; a new start of the run plays it natively again`, { cause });
+  }
 }
 /** An attempt that a recomputed input ended: which comparison, game, seat and decisions. */
 export type AuditFailureSeen = { attempt: number } & (AuditDifference | OfferedListError["seen"]);
@@ -182,8 +187,6 @@ export interface NativeSummary {
   unfeatured?: { games: number[]; by_cause: Record<string, number> };
   /** What the committed attempt's batch-1 re-score saw (decisions, sampled, differing, tolerated, mismatches, ms); null when it ran none. Outside every hash. */
   rescore: RescoreSeen | null;
-  /** The attempts whose native host crashed, hung or answered something invalid, with its own words; absent when none did. */
-  host_failures?: HostFailureSeen[];
   /** The attempts that ended because a decision's recomputed input differs from the played one: the first seat found, by its place in the plan; absent when none did. */
   audit_failures?: AuditFailureSeen[];
   /** The games Showdown played because the native engine offered a wrong list in them, by their place in the plan; absent when there was none. Each has its record in `refused-games/`. */
@@ -257,10 +260,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     input.on_probe_rows?.(seen);
     return seen;
   };
-  /** What a failed share asks for: native play ends for the run and the generation is played on Showdown, or it stops here. */
+  /** What a failed share asks for: native play ends for the run and the generation is played on Showdown, or it stops here, as for a dead host. */
   const followUp = (asked: "canary" | "rows" | "host" | "stop"): AttemptPlay => {
     if (asked === "stop") throw new ShareStopError("a share failed in a way that somebody has to look at first");
-    return { ...attemptPlay([]), ...(asked === "host" ? { host_failed: true } : { canary_failed: true, rows_differ: asked === "rows" }) };
+    if (asked === "host") throw new NativeHostStopError("the host of one share crashed, hung or answered something invalid");
+    return { ...attemptPlay([]), canary_failed: true, rows_differ: asked === "rows" };
   };
   const attemptPlay = (games: AttemptPlay["games"]): AttemptPlay => ({ plan_hash: sha(plan), games, classes: input.classes, replay: (id) => backend.replay(id), recorded: (id) => backend.steps(id), backend_commit: backend.backend_commit });
   const shadowOf = async (shadowInput: ShadowInput): Promise<ShadowReport | null> => {
@@ -275,15 +279,14 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   /** The shadow check of the running attempt, when it was started beside the re-score (`parallel_checks`). */
   let early: { attempt: number; answer: Promise<Settled<ShadowReport | null>> } | undefined;
   let settleEnded = (): void => undefined;
-  const hostFailures: HostFailureSeen[] = [];
   const auditFailures: AuditFailureSeen[] = [];
   /** Games in which the native engine offered a wrong list, and games whose feature rows its host could not build: Showdown plays them from then on, in every attempt. */
   const rerouted = new Set<number>();
   /** Those of them without feature rows, each with the rule that failed. */
   const unfeatured = new Map<number, string>();
   /** Together the games sent to Showdown and the skipped ones are held to the cap of skipped games: more is a defect, not a rare game. */
-  const checkCap = (games: number): void => {
-    if (games > skipCap(plan.length)) throw new WaveSkipCapError("the attempt skipped games and sent games to Showdown: together more than the cap allows");
+  const checkCap = (skipped: number): void => {
+    if (rerouted.size + skipped > skipCap(plan.length)) throw new WaveSkipCapError(`the attempt skipped games and sent games to Showdown: together more than the cap allows: ${countedGames(rerouted.size, unfeatured, skipped)}`);
   };
   const ports: GenerationPorts = {
     now: input.now,
@@ -358,23 +361,22 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           auditFailures.push({ attempt, ...error.seen });
           return { ...attemptPlay([]), canary_failed: true };
         }
-        // The host crashed, hung or answered something invalid: nothing of the attempt is kept, and it is played again on Showdown (a `mode` event says so).
         if (isHostFailure(error)) {
-          hostFailures.push({ attempt, message: error.message });
-          return { ...attemptPlay([]), host_failed: true };
+          rmSync(dir, { recursive: true, force: true });
+          throw new NativeHostStopError(error.message, error);
         }
         // The same attempt again without the games that are Showdown's. What a game is does not depend on the others, so no other game changes.
         if (error instanceof RerouteError) {
-          checkCap(rerouted.size + error.games.size + error.skipped);
           for (const game of error.games) rerouted.add(game);
           for (const [game, why] of error.unfeatured) unfeatured.set(game, why);
+          checkCap(error.skipped);
           backend.forget();
           rmSync(dir, { recursive: true, force: true });
           return ports.play({ generation, attempt, standing });
         }
         throw error;
       }
-      if (rerouted.size > 0) checkCap(rerouted.size + result.games.filter((row) => row.outcome === "skipped").length);
+      if (rerouted.size > 0) checkCap(result.games.filter((row) => row.outcome === "skipped").length);
       try {
         // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
         const shadowed = natives.filter((g) => ended(g.id));
@@ -509,7 +511,6 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       shadow: shadowSeen,
       probe_rows: rowsSeen,
       rescore: kept.rescore,
-      ...(hostFailures.length === 0 ? {} : { host_failures: hostFailures }),
       ...(auditFailures.length === 0 ? {} : { audit_failures: auditFailures }),
       ...(unfeatured.size === 0 ? {} : { unfeatured: unfeaturedCounts(unfeatured) }),
       ...(rerouted.size === unfeatured.size ? {} : { rerouted: [...rerouted].filter((game) => !unfeatured.has(game)).sort((a, b) => a - b) }),

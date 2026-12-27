@@ -386,24 +386,18 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     sameRun(orphans);
   }, 1_800_000);
 
-  it("completes the generation on Showdown when the inference service of one unit dies in its share, says so and goes on", async () => {
+  it("stops when the inference service of one unit dies in its share, and a new start of the run goes on natively", async () => {
     const failed = join(dir, "failed-unit");
     const { ended, seen, units } = await intoSharesOfTwo(failed);
     const hosts = below((units[0] as Seen).pid).filter(isService);
     expect(hosts.length).toBeGreaterThan(0);
     for (const { pid } of hosts) process.kill(pid, "SIGKILL");
     const { code, stderr } = await ended;
-    expect(code, stderr).toBe(0);
-    const found = summaryOf(failed, 2);
-    expect(found.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
-    expect(found.committed_attempt).toBe(2);
-    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(failed, "generations", gen(g), "league-run.json").native.native_games);
-    expect(nativeGames[0]).toBeGreaterThan(0);
-    expect(nativeGames.slice(1)).toEqual([0, 0]);
-    // The generation before it is the one of the run that nothing happened to.
-    const [ours, theirs] = [persistent, failed].map((runDir) => filesOf(join(runDir, "generations", gen(1)))) as [Map<string, Buffer>, Map<string, Buffer>];
-    for (const [name, bytes] of ours) if (!SERVICE_FILES.includes(name)) expect(theirs.get(name)?.equals(bytes), name).toBe(true);
+    expect(code, stderr).toBe(4);
+    expect(stderr).toContain("the native host failed: ");
     await goneSoon(seen);
+    await run(failed, "--native-units", "2");
+    sameRun(failed);
   }, 1_800_000);
 
   it("plays nothing with a program that is not the worker, and leaves no process behind", async () => {
@@ -497,7 +491,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(new Set(gateEvents(read).map((event) => event.pid)).size).toBe(1);
   }, 1_800_000);
 
-  it("moves to Showdown when the run's own service dies in play: the generation completes, the run says so and goes on", async () => {
+  it("stops when the run's own service dies in play, and a new start of the run goes on natively", async () => {
     const broken = join(dir, "broken");
     const { child, ended, seen } = await intoGenerationTwo(broken);
     // From here on the service is asked for games: before, its end is a failed reload, which ends the run.
@@ -515,15 +509,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(found.length).toBeGreaterThan(0);
     for (const { pid } of found) process.kill(pid, "SIGKILL");
     const { code, stderr } = await ended;
-    expect(code, stderr).toBe(0);
-    expect(stderr).toMatch(/WARNING: the run plays on Showdown, which is slow, since generation 2 .*: the native engine's host crashed, hung or answered something invalid/);
-    const summary = json<{ committed_attempt: number; events: { kind: string; cause: string; attempt: number }[]; host_failures: { attempt: number; message: string }[] }>(broken, "native", `${gen(2)}.json`);
-    expect(summary.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
-    expect(summary.committed_attempt).toBe(2);
-    expect(summary.host_failures).toEqual([{ attempt: 1, message: expect.stringMatching(/the inference service|a worker/) }]);
-    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(broken, "generations", gen(g), "league-run.json").native.native_games);
-    expect(nativeGames[0]).toBeGreaterThan(0);
-    expect(nativeGames.slice(1)).toEqual([0, 0]);
+    expect(code, stderr).toBe(4);
+    expect(stderr).toMatch(/the native host failed: .*(the inference service|a worker)/);
+    expect(stderr).not.toContain("the run plays on Showdown");
     await goneSoon(seen);
+    await run(broken);
+    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(broken, "generations", gen(g), "league-run.json").native.native_games);
+    expect(Math.min(...nativeGames)).toBeGreaterThan(0);
+    expect(json<{ events: unknown[] }>(broken, "native", `${gen(2)}.json`).events).toEqual([]);
   }, 1_800_000);
 });

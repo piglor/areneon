@@ -417,19 +417,21 @@ describe("a share that found a shadow difference", () => {
 });
 
 describe("a share that failed", () => {
-  it.each([
-    ["a wrong tensor", { wrong: [2] }, "canary_failure"],
-    ["a crashed host", { crash: true }, "host_failure"],
-  ] as const)("is final: %s sends the generation to Showdown, also when a clean second copy is there", async (_name, change, cause) => {
+  it("is final: a crashed host stops the generation, also when a clean second copy is there", async () => {
+    const stopped = await failureOf(generation("failed-host", { shares: 3, second_copy: true, engine: ({ share }) => (share === 2 ? { crash: true } : {}) }, { audit: FULL }));
+    expect(stopped.message).toContain("the native host failed: the host of one share crashed");
+    expect(stopped.summary.events).toEqual([]);
+  }, 600_000);
+
+  it("is final: a wrong tensor sends the generation to Showdown, also when a clean second copy is there", async () => {
     const shown = await generation("failed-showdown", null, { standing: { ...newStanding(ledger), mode: "showdown" }, audit: FULL });
-    const run = await generation("failed", { shares: 3, second_copy: true, engine: ({ share }) => (share === 2 ? change : {}) }, { audit: FULL });
-    expect(causes(run.summary.events)).toEqual([["mode", cause, 1]]);
+    const run = await generation("failed", { shares: 3, second_copy: true, engine: ({ share }) => (share === 2 ? { wrong: [2] } : {}) }, { audit: FULL });
+    expect(causes(run.summary.events)).toEqual([["mode", "canary_failure", 1]]);
     expect(run.summary.committed_attempt).toBe(2);
     expect(run.source?.orders.map(({ play }) => play.kind)).toEqual(["native", "showdown"]);
     expect(filesOf(join(run.out, "episodes"))).toEqual(filesOf(join(shown.out, "episodes")));
     expect(run.standing.mode).toBe("showdown");
-    // The native host's failure is the only one that puts nothing played before in doubt and is no failed safety check.
-    expect(run.summary.attempts[0]).toMatchObject({ canary_failed: cause === "canary_failure" });
+    expect(run.summary.attempts[0]).toMatchObject({ canary_failed: true });
   }, 600_000);
 
   it("stops the generation when its rule is none of these, keeping what is known of the attempt", async () => {

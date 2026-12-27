@@ -92,6 +92,13 @@ export class RerouteError extends Error {
   }
 }
 
+/** The games of an attempt that the cap on skipped games counts, by what happened to them: the end of the error that stops the generation. */
+export function countedGames(rerouted: number, unfeatured: ReadonlyMap<number, string>, skipped: number): string {
+  const rules = [...new Set(unfeatured.values())];
+  const without = unfeatured.size === 0 ? "" : ` (${rules.slice(0, 3).join("; ")}${rules.length > 3 ? "; ..." : ""})`;
+  return `${unfeatured.size} without feature rows${without}, ${rerouted - unfeatured.size} with a wrong list, ${skipped} skipped`;
+}
+
 /** A list that differs from the pinned enumerator's in a way no rule explains: native play ends, as for a tensor that differs. */
 export class OfferedListError extends Error {
   override name = "OfferedListError";

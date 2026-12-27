@@ -54,7 +54,7 @@ A `ShareFailure` says that a share failed and by which `rule`; it names no value
 | `shadow_difference` | Showdown's replay of a game differs. | The attempt is void. The next one is played natively under the revised ledger, or on Showdown after differences in two generations in a row. |
 | `tensor_difference`, `canary_failure` | A recomputed tensor, a privacy canary or an invariance check failed. | The attempt is void and native play ends for the run (`canary_failure` in the event log). The generation is played on Showdown. |
 | `rows_difference` | A damage row is not the pinned probe's. | The same, and the earlier generations with native games are tainted. |
-| `host_failure` | The native host crashed, hung or answered something invalid. | The attempt is void and the run moves to Showdown (`host_failure` in the event log). Nothing is tainted. |
+| `host_failure` | The native host crashed, hung or answered something invalid. | The generation stops and nothing of it is kept. The next start of the run plays it natively again. |
 | `other` | Anything else. | The generation stops: somebody looks first. |
 
 A failure counts whenever it arrives, also after its attempt was voided. A shadow difference is settled by whatever voided its attempt: the revised ledger, or a halt that came first.
