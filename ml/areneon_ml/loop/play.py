@@ -30,11 +30,13 @@ from areneon_ml.loop import memory_guard as guard
 from areneon_ml.loop.native_run import SUMMARY_DIR, NativeRequest
 from areneon_ml.loop.native_service import (
     PlayFiles,
+    features_file,
     native_environment,
     native_flags,
     service_command,
     sheet_flags,
 )
+from areneon_ml.node_flags import NODE_FLAGS
 
 if TYPE_CHECKING:  # play_session imports this module; it is imported where it is used
     from areneon_ml.loop.play_session import PlaySession, SessionGeneration
@@ -42,6 +44,8 @@ if TYPE_CHECKING:  # play_session imports this module; it is imported where it i
 
 #: The sheet belief of the run's inference service, in the run's ``native/``.
 SHEET_CONFIG = "sheet-config.json"
+#: The damage rows of the run's inference service, in ``<run-dir>.play/``.
+FEATURES_CONFIG = "features-config.json"
 
 
 class PlayError(RuntimeError):
@@ -160,6 +164,8 @@ class NodePlayer:
     #: team pool peaks at about 860 MB without it and about 590 MB with 640 (#1069). Operational:
     #: the generation's files do not depend on it. ``None`` leaves Node's default.
     node_heap_mb: int | None = None
+    #: What every Node process of the run is started with, before the script. Operational.
+    node_flags: tuple[str, ...] = NODE_FLAGS
     #: Bound on policy-worker start-ups in flight across all game processes
     #: (``--max-concurrent-starts``, #1394); ``None`` leaves the play script's own default (2).
     #: Operational: the generation's files do not depend on it.
@@ -231,7 +237,7 @@ class NodePlayer:
         env: Mapping[str, str] | None = None,
     ) -> str:
         cap = () if heap_mb is None else (f"--max-old-space-size={heap_mb}",)
-        command = [self.node, *cap, str(self.repo / script), *args]
+        command = [self.node, *self.node_flags, *cap, str(self.repo / script), *args]
         try:
             # Same process group as the driver, so killing the driver's group still ends it.
             child = subprocess.Popen(
@@ -277,6 +283,7 @@ class NodePlayer:
             native.units,
             0 if native.units == 1 else self.policy_workers,
             up,
+            native.check_processes,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
@@ -421,7 +428,8 @@ class NodePlayer:
 
     def _environment(self, native: NativeRequest | None) -> dict[str, str] | None:
         sheet = self._sheet(native)
-        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet)
+        features = self._features(native)
+        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet, features)
         return native_environment(native, files, os.environ)
 
     def _sheet(self, native: NativeRequest | None) -> dict[str, str]:
@@ -440,6 +448,25 @@ class NodePlayer:
                 *("--out", str(out)),
             )
         return flags
+
+    def _features(self, native: NativeRequest | None) -> Mapping[str, str]:
+        """The damage rows' argument of a run on the inference service, with the file it names. It
+        holds this machine's paths, so it lies beside the run directory, which is archived."""
+        if native is None or native.workers is None:
+            return {}
+        out = self.run_dir.with_name(f"{self.run_dir.name}.play") / FEATURES_CONFIG
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        wanted = features_file(config, service_command(os.environ, native.slots), out)
+        if wanted is None:
+            return {}
+        out.parent.mkdir(exist_ok=True)
+        self._run(
+            "packages/team-dataset/scripts/native-features-config.ts",
+            *("--config", str(self.config_path)),
+            *("--ninjask-data", str(wanted.exports)),
+            *("--out", str(out)),
+        )
+        return wanted.flags
 
     def _note(self, out: str) -> None:
         """Keep what the play script reported about its processes (never an input to a file)."""
@@ -478,6 +505,7 @@ class NodePlayer:
         cap = () if self.node_heap_mb is None else (f"--max-old-space-size={self.node_heap_mb}",)
         return [
             self.node,
+            *self.node_flags,
             *cap,
             str(self.repo / self.play_script),
             "--session",
@@ -492,6 +520,12 @@ class NodePlayer:
             *(("--batch-seam",) if self.batch_seam else ()),
             *self._starts(),
         ]
+
+    def reload(self, generation: int, preview: str, battle: str) -> None:
+        """Ask the run's play session, if one is up, to make its service ready for the next
+        generation (``PlaySession.reload``)."""
+        if self.slot.session is not None:
+            self.slot.session.reload(generation, preview, battle)
 
     def close(self) -> None:
         """End the run's play session, if one was started (the driver calls it when the run

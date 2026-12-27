@@ -67,6 +67,8 @@ const FILES: readonly [RegExp, Part["kind"], string][] = [
   [/^tensor-digests\.jsonl$/, "games", "tensor-digests/1"],
   [/^written-seats\.jsonl$/, "games", "written-seats/1"],
   [/^shadow-evidence\.jsonl$/, "games", "shadow-evidence/1"],
+  [/^unfeatured-games\.jsonl$/, "games", "unfeatured-games/1"],
+  [/^refused-games\/[^/]+\.json$/, "games", "refused-game/1"],
   [/^rescore-priors\/[^/]+\.jsonl$/, "report", "native-priors/1"],
   [/^features\//, "report", "play-rows/1"],
 ];

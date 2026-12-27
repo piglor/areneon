@@ -6,7 +6,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from areneon_ml.loop.state_rows import StateRows, StateRowsError, read_state_rows, total
+from areneon_ml.loop.state_rows import (
+    StateRows,
+    StateRowsError,
+    older_set_words,
+    read_state_rows,
+    total,
+)
+from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.report.model import GenerationFacts, state_rows_of
 from areneon_ml.report.render import _state_rows_section
 
@@ -69,3 +76,35 @@ def test_the_report_shows_every_cause_in_every_generation() -> None:
     assert "g3" not in html
     none: Any = SimpleNamespace(generations=[generation(1, None)])
     assert _state_rows_section(none) == ""
+
+
+def naming(feature_set: str | None, format_id: str = ACTIVE_FORMAT) -> dict[str, Any]:
+    options = {} if feature_set is None else {"candidate_features": {"feature_set": feature_set}}
+    return {"format_id": format_id, "model": {"encoder": {"options": options}}}
+
+
+@pytest.mark.parametrize(
+    "older",
+    [
+        "probe-damage/1",
+        "probe-damage/2",
+        "probe-damage/3",
+        "probe-damage-belief/1",
+        "probe-outcome/1",
+    ],
+)
+def test_a_run_on_an_older_damage_set_is_told_its_fault_and_what_replaces_it(older: str) -> None:
+    words = older_set_words(naming(older))
+    assert words is not None
+    assert older in words
+    assert "terrain" in words
+    assert "probe-damage/4" in words
+    assert "probe-damage-sheet/1" in words
+    # A run of another format keeps the set it was made with.
+    assert older_set_words(naming(older, "gen9championsvgc2026regmc")) is None
+
+
+def test_a_run_without_damage_rows_or_on_the_current_sets_is_told_nothing() -> None:
+    for name in (None, "probe-damage/4", "probe-damage-sheet/1"):
+        assert older_set_words(naming(name)) is None
+    assert older_set_words({"format_id": ACTIVE_FORMAT, "model": {"encoder": {}}}) is None

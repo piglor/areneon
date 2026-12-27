@@ -45,6 +45,7 @@ Then make a folder `areneon-preview-practice` in your own Google Drive and uploa
 
 | parameter | default | what it does |
 | --- | --- | --- |
+| `DESIGN` | `"preview-practice"` | what is played: `"preview-practice-schedule"` is the shorter version that drops weak choices early (`docs/preview-practice-schedule-plan.md`, 28,800 games). It needs a link whose `COMMIT` line has that file |
 | `SMOKE_ONLY` | `False` | only check the setup |
 | `MAX_HOURS` | `10.0` | this session plays no longer than this |
 | `UNITS_PER_HOUR` | `5.0` | counts the units; the default is cautious |

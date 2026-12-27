@@ -1,0 +1,150 @@
+# Your own teams
+
+How to check your own teams and make a fixed copy of them. Then a run can train on them. You do all this yourself, in your own terminal. The command
+refuses to run for an AI agent.
+
+It uses no network and no password. It prints only counts, file numbers, Pokemon numbers, line numbers and a fixed sentence for each
+problem, so the output is safe to show to others. Everything it writes stays in `private-data/`, which git ignores.
+
+## 1. Put one team in each file
+
+```bash
+mkdir -p private-data/teams
+chmod 700 private-data
+```
+
+Save each team as a `.txt` file in `private-data/teams/`, in the form Showdown exports it. An example of a whole
+file is `fixtures/teams/gen9championsvgc2026regmd/legal-synthetic.txt`.
+
+- Leave one empty line between two Pokemon, and no title line above the team.
+- Write the Stat Points on the line that starts with `EVs:`. Give every Pokemon all of its points: fewer than 64 counts as unfinished.
+- Any file name will do. It is never printed.
+
+## 2. Check them
+
+```bash
+node packages/private-team-store/scripts/own-teams.ts check
+```
+
+For example:
+
+```text
+Checked 150 files: 148 ready, 2 to fix.
+  File 12, Pokemon 3: a move is not allowed, or there are too many moves.
+  File 40, line 4: write the Stat Points on a line that starts with EVs:.
+Different line-ups among the ready teams: 141.
+  Files 7, 88 are alike (5 or more of the same Pokemon); they count as one line-up.
+```
+
+Teams that are alike are allowed. They only add less than different ones.
+
+Files are numbered in name order. To see which file is number 12:
+
+```bash
+(cd private-data/teams && LC_ALL=C ls *.txt | sed -n 12p)
+```
+
+For the exact words of the rule a team breaks, run `node packages/showdown-bridge/scripts/team-inventory.ts`. Its output **does** show your
+teams, on your screen only. Do not share it.
+
+## 3. Make the snapshot
+
+**Wait with this step until the project has settled where these teams are stored.** The private storage bucket is the place of record, and this
+command makes a copy on this computer alone. Steps 1 and 2 can be done now.
+
+A run names a snapshot, a fixed copy, so that the teams cannot change under it. This step needs the DuckDB tool, once:
+
+```bash
+pin=packages/team-dataset/scripts/duckdb-pin.json
+mkdir -p .tmp/duckdb
+curl --fail --location --output .tmp/duckdb/duckdb.zip "$(jq -r '.assets["linux-amd64"].url' $pin)"
+echo "$(jq -r '.assets["linux-amd64"].zip_sha256' $pin)  .tmp/duckdb/duckdb.zip" | sha256sum --check --strict && unzip -o -q .tmp/duckdb/duckdb.zip -d .tmp/duckdb
+```
+
+Then:
+
+```bash
+DUCKDB_BIN=$PWD/.tmp/duckdb/duckdb node packages/private-team-store/scripts/own-teams.ts snapshot
+```
+
+It checks the files again and makes nothing unless every one is ready. The last lines say how the teams are used:
+
+```text
+Snapshot made: 150 new, 0 changed or back again, 0 taken out.
+Teams in it: 150. For training: 117. Kept back for testing: 30. Too much like a test team to train on: 3.
+Snapshot hash: <64 characters>
+Pool commitment: <64 characters>
+```
+
+About one team in five is kept back for testing, by chance. No run may train on those, nor on a team with five or more of the same Pokemon.
+Give the snapshot hash and the pool commitment to whoever sets up the run. They do not show your teams. The commitment is made with a secret
+number in `private-data/pool-salt`: do not share or delete that file.
+
+## 4. Train with them
+
+You start such a run yourself, in your own terminal. An assistant can write the run config but is refused when it tries to start the run.
+
+The run config needs a `lineage_id` that starts with `private-`, a generated dataset (`team_dataset`) and the two values of step 3:
+
+```json
+"private_pool": {
+  "data_class": "private",
+  "snapshot_hash": "<snapshot hash>",
+  "pool_commitment": "<pool commitment>",
+  "share_permille": 150
+}
+```
+
+`share_permille` is the share of seats that play one of your teams. [Public teams](public-teams.md) can be named beside it. The run directory
+must be inside `private-data/` and open to you only:
+
+```bash
+mkdir -m 700 -p private-data/runs && mkdir -m 700 private-data/runs/my-run
+uv run python -m areneon_ml.loop run --config CONFIG.json --run-dir private-data/runs/my-run --engine-data ENGINE_DATA.json --generations 10
+```
+
+Run the same command again to go on after a stop.
+
+If the run uses the native battle engine, compare the engines on its teams first. Put the config into the run directory (`chmod 700`), then:
+
+```bash
+node packages/private-team-store/scripts/compare-engines.ts --config private-data/runs/my-run/CONFIG.json --ledger LEDGER.jsonl --processes 12
+```
+
+It prints counts and no team. When it exits with 1, a battle differed: do not start the run.
+
+To play the run on another computer of yours without your test teams, write its training teams into one file. Do this on your own computer, in your own
+terminal:
+
+```bash
+node packages/private-team-store/scripts/training-teams.ts --config private-data/runs/my-run/CONFIG.json
+```
+
+It writes `private-data/training-teams/<key>.json` and prints its place, its SHA-256 and counts. With this file at the same place on the other
+computer, the run needs no snapshot there and plays with the same teams, yours and the public ones. Teams near a test team were left out when the
+file was made. Once a run has played with the file, it goes on with this file only.
+
+The file holds real teams. Do not put it on a rented or shared machine, and do not upload it. Delete it when the run has ended.
+
+- A team that is nearly a test team is left out, whether that test team is yours or a public one. A public team that you have too counts as yours.
+- Everything the run makes is private: do not publish its checkpoints or games.
+- When it stops with an error, the reason is in `last-error.txt` in the run directory. It can quote a team, so do not paste it anywhere.
+- It can use the native battle engine, but not split into shares.
+- Test its networks only on the test teams of the snapshot it trained with. A test team of a later snapshot can be nearly a team it trained on.
+
+### See how it goes
+
+`progress` and `report` show it, on generated teams: [Follow such a run](public-teams.md#follow-such-a-run). For a run with your own teams they
+run in your own terminal only. If one of them stops, the reason is in `last-error.txt` beside the reports. Do not paste it anywhere.
+
+## Later changes
+
+Add, change or remove files and run step 3 again. The new snapshot goes on from the last one, so a team stays on its side, training or testing.
+
+- A changed team counts as a new team. The old one stays in the snapshot.
+- A team whose file is gone stays too. To take such teams out, add `--retire-missing`.
+
+The snapshot is on this computer only. Keep a backup of `private-data/` in a place of your own.
+
+Do not delete the latest snapshot in `private-data/snapshots/`. Without it, the next one draws the test teams anew, and a team a network has
+trained on could become a test team.

@@ -5,9 +5,10 @@ plain numbers. It never reads Episode content: an Episode is only counted, throu
 ``generation.json``. Every committed generation's ``manifest.json`` is checked against its files
 before anything in it is used; the loop's files are read with closed key sets (an unknown or
 missing key is a :class:`ReportError`), the contract readers the loop and the progress command use
-check the records, and a run whose lineage is private, or whose checkpoint records or progress
-records are not synthetic, is refused. A progress record is tied to the generation it names by the
-SHA-256 of that generation's manifest.
+check the records, and a run whose checkpoint records or progress records are not of the class its
+run config gives is refused. A run with real teams is ``private``; what is read of it holds no
+team. A progress record is tied to the generation it names by the SHA-256 of that generation's
+manifest.
 
 The page's numbers are these integers (and the training diagnostics' floats, shown as they are
 stored); nothing is estimated. A fact the files do not hold (a generation's wall-clock time and
@@ -45,6 +46,11 @@ from areneon_ml.inspector.readers import (
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import EVENT_LOG, OnShowdown, known_events, on_showdown
+from areneon_ml.loop.environment_change import (
+    ENVIRONMENT_CHANGE,
+    EnvironmentChange,
+    read_change,
+)
 from areneon_ml.loop.league import (
     LeagueRecordError,
     LeagueRunRecord,
@@ -346,6 +352,10 @@ class ReportModel:
     progress_members: dict[int, str] = field(default_factory=dict)
     #: A run with a native engine that plays on Showdown: since when and why; None otherwise.
     on_showdown: OnShowdown | None = None
+    #: The generations that were the first in another inference environment; empty for most runs.
+    environment_changes: dict[int, EnvironmentChange] = field(default_factory=dict)
+    #: ``private`` for a run with real teams: its page is never published.
+    data_class: str = "synthetic"
     #: What is wrong with the run's backend event log; None when nothing is.
     event_log_warning: str | None = None
 
@@ -623,8 +633,11 @@ def _played_generation(
     )
 
 
-def _check_synthetic(path: Path, number: int) -> None:
+def _check_class(path: Path, number: int, config: RunConfig) -> None:
+    """Every checkpoint record is of the run's class; the pair a run starts from is a public one."""
+    warm = frozenset(config.warm_start or ()) if number == 0 else frozenset()
     for role in ROLES:
+        data_class = "synthetic" if role in warm else config.data_class
         found = path / "records" / f"{role}.json"
         if not found.exists():
             continue
@@ -632,8 +645,10 @@ def _check_synthetic(path: Path, number: int) -> None:
             record = read_record(layout.read_json(found))
         except (RecordError, layout.RunDirError, OSError, json.JSONDecodeError) as exc:
             raise ReportError(f"g{number:06d}: records/{role}.json: {exc}") from exc
-        if record.data_class != "synthetic":
-            raise ReportError("only synthetic, public-lineage runs are reported")
+        if record.data_class != data_class:
+            raise ReportError(
+                f"g{number:06d}: records/{role}.json is not {data_class}, as the run config says"
+            )
 
 
 def _seat_counts(
@@ -864,7 +879,8 @@ def read_report_model(
     """Read ``run_dir`` (and ``progress_dir`` if given) read-only; refuse anything inconsistent.
 
     ``allow_pruned`` (``report --allow-pruned``) lets a generation older than the newest lack its
-    bulk files (``layout.prunable``); the newest is always verified whole.
+    bulk files (``layout.prunable``). A run rebuilt without its games may lack those that the list
+    beside it names; the report reads none of them. Every other file is verified.
 
     A population run (ADR-021) is read by ``report.population``: the ladder view. A progress root
     (``progress`` on the ladder top or a named member) is accepted for it when each generation's
@@ -873,7 +889,8 @@ def read_report_model(
     if progress_dir is not None and not progress_dir.is_dir():
         raise ReportError("the progress directory does not exist")
     config = read_run_dir_config(run_dir, allow_population=True)
-    refuse_non_public(config)
+    if config.data_class == "synthetic":
+        refuse_non_public(config)  # its lineage may still be named a private one
     population = isinstance(config.raw.get("population"), dict)
     inputs: dict[str, str] = {layout.CONFIG: sha256_hex((run_dir / layout.CONFIG).read_bytes())}
     generations = []
@@ -883,15 +900,15 @@ def read_report_model(
     for number in numbers:
         path = layout.generation_dir(run_dir, number)
         try:
-            verified = layout.verify_generation(
-                path, number, allow_pruned=allow_pruned and number < numbers[-1]
+            verified = layout.verify_without_games(
+                run_dir, number, allow_pruned=allow_pruned and number < numbers[-1]
             )
         except (layout.RunDirError, OSError, json.JSONDecodeError) as exc:
             raise ReportError(str(exc)) from exc
         if tie is not None:
             tie.manifests[number] = verified
         if not population:
-            _check_synthetic(path, number)
+            _check_class(path, number, config)
         shas[number] = sha256_hex((path / layout.MANIFEST).read_bytes())
         inputs[f"generations/g{number:06d}/{layout.MANIFEST}"] = shas[number]
         if number == 0:
@@ -909,6 +926,7 @@ def read_report_model(
         built, facts = read_population_model(run_dir, config, numbers, shas, inputs)
         generations = list(built)
     metrics = read_metrics(run_dir, config, sorted(shas), inputs, population=population)
+    environment_changes = _environment_changes(run_dir, numbers, inputs)
     progress = (
         {} if progress_dir is None else read_progress_root(progress_dir, config, shas, inputs, tie)
     )
@@ -929,7 +947,27 @@ def read_report_model(
         progress_members=tie.found if tie is not None else {},
         on_showdown=halted,
         event_log_warning=log_warning,
+        environment_changes=environment_changes,
+        data_class=config.data_class,
     )
+
+
+def _environment_changes(
+    run_dir: Path, numbers: list[int], inputs: dict[str, str]
+) -> dict[int, EnvironmentChange]:
+    """The generations that were the first in another inference environment."""
+    found = {}
+    for number in numbers:
+        path = layout.generation_dir(run_dir, number)
+        try:
+            change = read_change(path)
+        except ValueError as exc:
+            raise ReportError(f"generation {number}: {exc}") from exc
+        if change is not None:
+            data = (path / ENVIRONMENT_CHANGE).read_bytes()
+            inputs[f"generations/g{number:06d}/{ENVIRONMENT_CHANGE}"] = sha256_hex(data)
+            found[number] = change
+    return found
 
 
 def _on_showdown(run_dir: Path, inputs: dict[str, str]) -> tuple[OnShowdown | None, str | None]:

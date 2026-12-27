@@ -48,6 +48,10 @@ from areneon_ml.report.move_use import CLASS_ORDER, share_ppm
 from areneon_ml.report.move_use import LABEL as MOVE_USE_LABEL
 from areneon_ml.report.page import document
 
+PRIVATE_BANNER = (
+    "Private: this run trains on real teams. Do not publish this page or send it to anybody."
+)
+PRIVATE_NOTE = "It was evaluated on generated teams. This page holds no team and no game."
 BANNER = "Progress view on validation teams. Not the Training gate. Loss is not skill."
 CLAIM = (
     "Allowed claim: the frozen pair of generation G scored s against opponent O on these "
@@ -1266,12 +1270,17 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
     head = (
         f"<h1>Run report: {esc(model.run_key)}</h1>"
         f'<p class="banner">{esc(BANNER)}</p>'
-        '<div class="grid">'
+        + (
+            ""
+            if model.data_class == "synthetic"
+            else f'<p class="banner">{esc(PRIVATE_BANNER)}</p>'
+        )
+        + '<div class="grid">'
         f'<div class="stat"><b>{len(model.generations)}</b>generations committed</div>'
         f'<div class="stat"><b>{evaluated if model.progress_root else NOT_EVALUATED}</b>generations with a progress evaluation</div>'
         f'<div class="stat"><b>{esc(model.format_id)}</b>format</div>'
         f'<div class="stat"><b>{esc(model.lineage_id)}</b>lineage</div></div>'
-        f'<p class="note">Run config hash <code>{esc(model.config_hash)}</code>. Synthetic, public-lineage runs only.</p>'
+        f'<p class="note">Run config hash <code>{esc(model.config_hash)}</code>. {"Synthetic, public-lineage runs only." if model.data_class == "synthetic" else esc(PRIVATE_NOTE)}</p>'
         + (
             ""
             if model.family is None
@@ -1279,6 +1288,7 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
             "a comparison with damage-aware@v1 is between two users of the same probe.</p>"
         )
         + showdown_banner(model)
+        + environment_banner(model)
     )
     body = "".join(
         [
@@ -1314,6 +1324,25 @@ def showdown_banner(model: ReportModel) -> str:
     halted = None if model.on_showdown is None else model.on_showdown.text()
     said = [text for text in (halted, model.event_log_warning) if text is not None]
     return "".join(f'<p class="banner"><b>Warning:</b> {esc(text)}.</p>' for text in said)
+
+
+def environment_banner(model: ReportModel) -> str:
+    """Where the run went on in another inference environment, and which generations equal bytes
+    are claimed among; empty for a run that kept one."""
+    changes = sorted(model.environment_changes.items())
+    if not changes:
+        return ""
+    said = "; ".join(f"at generation {g}: {', '.join(c.fields)}" for g, c in changes)
+    starts = [1, *(g for g, _ in changes)]
+    ends = [*(g - 1 for g, _ in changes), model.generations[-1].number]
+    spans = ", ".join(
+        str(a) if a == b else f"{a} to {b}" for a, b in zip(starts, ends, strict=True)
+    )
+    return (
+        f'<p class="banner"><b>The environment changed</b> {esc(said)}. A generation played again '
+        "gives equal bytes only in the environment it was played in. Generations of one "
+        f"environment: {spans}.</p>"
+    )
 
 
 def signed_pct(ppm: int, *, up: bool = False, down: bool = False) -> str:

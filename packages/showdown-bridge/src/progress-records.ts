@@ -11,9 +11,13 @@ import { createHash } from "node:crypto";
 import { ajvFor } from "@areneon/schema/ajv";
 import evaluationSchema from "@areneon/schema/contracts/v1/progress-evaluation-record.schema.json" with { type: "json" };
 import evaluationSchemaV2 from "@areneon/schema/contracts/v1/progress-evaluation-record-2.schema.json" with { type: "json" };
+import evaluationSchemaV3 from "@areneon/schema/contracts/v1/progress-evaluation-record-3.schema.json" with { type: "json" };
+import gameSchemaV2 from "@areneon/schema/contracts/v1/progress-game-record-2.schema.json" with { type: "json" };
 import gameSchema from "@areneon/schema/contracts/v1/progress-game-record.schema.json" with { type: "json" };
 import type { ProgressEvaluationRecord } from "@areneon/schema/types/v1/progress-evaluation-record.ts";
 import type { ProgressEvaluationRecordV2 } from "@areneon/schema/types/v1/progress-evaluation-record-2.ts";
+import type { ProgressEvaluationRecordV3 } from "@areneon/schema/types/v1/progress-evaluation-record-3.ts";
+import type { ProgressGameRecordV2 } from "@areneon/schema/types/v1/progress-game-record-2.ts";
 import type { BaselineCounts, ProgressGameRecord, SearchCounts, SolveCounts } from "@areneon/schema/types/v1/progress-game-record.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import { sheetCountsProblem, sumSheetCounts } from "./sheet-counts.ts";
@@ -22,7 +26,11 @@ import { progressGameStreams } from "./progress-seed.ts";
 import { teamHash } from "./team-class.ts";
 import type { PokemonSet } from "./engine.ts";
 
-export type { BaselineCounts, ProgressEvaluationRecord, ProgressEvaluationRecordV2, ProgressGameRecord, SearchCounts, SolveCounts };
+export type { BaselineCounts, ProgressEvaluationRecord, ProgressEvaluationRecordV2, ProgressEvaluationRecordV3, ProgressGameRecord, ProgressGameRecordV2, SearchCounts, SolveCounts };
+/** An evaluation that plays every pair from both seats: version 2 of a public run, version 3 of a run with real teams. */
+export type PairedEvaluationRecord = ProgressEvaluationRecordV2 | ProgressEvaluationRecordV3;
+/** A stored game: version 1 of a public run, version 2 of a run with real teams. */
+export type StoredGameRecord = ProgressGameRecord | ProgressGameRecordV2;
 
 /** The counts a damage-aware baseline seat reports per game (ADR-018 section 4), in the record's order. */
 export const BASELINE_COUNT_KEYS = ["decisions", "preview_decisions", "scored_decisions", "queries", "probe_runs", "unsupported_queries", "reader_fallbacks", "assumed_set_fallbacks", "epsilon_plays"] as const;
@@ -146,10 +154,12 @@ export class ProgressRecordError extends Error {
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 const validEvaluation = ajvFor("contract").compile(evaluationSchema);
 const validEvaluationV2 = ajvFor("contract").compile(evaluationSchemaV2);
+const validEvaluationV3 = ajvFor("contract").compile(evaluationSchemaV3);
 const validGame = ajvFor("contract").compile(gameSchema);
+const validGameV2 = ajvFor("contract").compile(gameSchemaV2);
 
 /** SHA-256 of a record's JCS bytes: the hash a record is named by. */
-export const progressRecordHash = (record: ProgressEvaluationRecord | ProgressEvaluationRecordV2 | ProgressGameRecord): string => sha256(jcs(record as unknown as Json));
+export const progressRecordHash = (record: ProgressEvaluationRecord | PairedEvaluationRecord | StoredGameRecord): string => sha256(jcs(record as unknown as Json));
 
 /** SHA-256 of the JCS bytes of the omniscient log's lines, as a JSON array of strings. */
 export const omniscientLogHash = (lines: readonly string[]): string => sha256(jcs(lines as unknown as Json));
@@ -244,6 +254,19 @@ type RowV2 = ProgressEvaluationRecordV2["games"][number];
 export function readProgressEvaluationRecordV2(value: unknown): ProgressEvaluationRecordV2 {
   if (!validEvaluationV2(value)) throw new ProgressRecordError(`invalid ProgressEvaluationRecordV2: ${JSON.stringify(validEvaluationV2.errors)}`);
   const record = structuredClone(value) as unknown as ProgressEvaluationRecordV2;
+  checkPairedEvaluation(record);
+  return record;
+}
+
+/** Read a ProgressEvaluationRecordV3: version 2 of a run that trains on real teams. Its rules are the same; no reader of public records accepts it. */
+export function readProgressEvaluationRecordV3(value: unknown): ProgressEvaluationRecordV3 {
+  if (!validEvaluationV3(value)) throw new ProgressRecordError(`invalid ProgressEvaluationRecordV3: ${JSON.stringify(validEvaluationV3.errors)}`);
+  const record = structuredClone(value) as unknown as ProgressEvaluationRecordV3;
+  checkPairedEvaluation(record);
+  return record;
+}
+
+function checkPairedEvaluation(record: PairedEvaluationRecord): void {
   const { plan, matches, games } = record;
   const anchored = matches.some((match) => match.opponent.kind === "anchor");
   const anchorGames = plan.anchor_games_per_match;
@@ -329,7 +352,6 @@ export function readProgressEvaluationRecordV2(value: unknown): ProgressEvaluati
   if (identities.size > 1) fail("every damage-aware match of a record must carry one baseline identity hash");
   if (searchIdentities.size > 1) fail("every search match of a record must carry one search identity hash");
   if (solveIdentities.size > 1) fail("every solver match of a record must carry one solver identity hash");
-  return record;
 }
 
 type MatchV2 = ProgressEvaluationRecordV2["matches"][number];
@@ -383,7 +405,7 @@ function checkSheetSourceOfMatch(match: MatchV2, open: boolean): void {
  * games in `game_manifests` (exactly the closed one and the open format's, sorted by JCS bytes, one commit and regulation); a
  * record without open matches has none.
  */
-function checkGameManifests(record: ProgressEvaluationRecordV2): void {
+function checkGameManifests(record: PairedEvaluationRecord): void {
   const given = record.game_manifests;
   const opened = record.matches.some((match) => match.team_sheets === "open");
   if (opened !== (given !== undefined)) fail("game_manifests is present exactly when the record has open-sheet matches");
@@ -500,6 +522,19 @@ type Outcome = ProgressGameRecord["outcome"];
 export function readProgressGameRecord(value: unknown): ProgressGameRecord {
   if (!validGame(value)) throw new ProgressRecordError(`invalid ProgressGameRecord: ${JSON.stringify(validGame.errors)}`);
   const record = structuredClone(value) as unknown as ProgressGameRecord;
+  checkStoredGame(record);
+  return record;
+}
+
+/** Read a ProgressGameRecordV2: version 1 of a run that trains on real teams, under the same rules. */
+export function readProgressGameRecordV2(value: unknown): ProgressGameRecordV2 {
+  if (!validGameV2(value)) throw new ProgressRecordError(`invalid ProgressGameRecordV2: ${JSON.stringify(validGameV2.errors)}`);
+  const record = structuredClone(value) as unknown as ProgressGameRecordV2;
+  checkStoredGame(record);
+  return record;
+}
+
+function checkStoredGame(record: StoredGameRecord): void {
   for (const decision of record.decisions) {
     if (!decision.candidates.some((candidate) => candidate.choice === decision.chosen)) {
       fail(`the choice of ${decision.player} at request ${decision.request_seq} is not among its candidates`);
@@ -526,7 +561,6 @@ export function readProgressGameRecord(value: unknown): ProgressGameRecord {
   // A declared evaluation key (#1177) replaces the run key in the seed; it belongs to a both-seats game and never equals the run key.
   if (record.evaluation_key !== undefined && (record.pair === undefined || record.evaluation_key === record.run_id)) fail("evaluation_key belongs to a both-seats game and must differ from run_id");
   if (progressGameStreams(record.evaluation_key ?? record.run_id, record.pair ?? record.game).seed !== record.seed) fail("the seed is not the one progress-seed/1 gives this game's pair (or game index)");
-  return record;
 }
 
 /**
@@ -534,7 +568,7 @@ export function readProgressGameRecord(value: unknown): ProgressGameRecord {
  * the search seat's policy id carries the `search` member (not checkable here: the id is a hash), the control's counts are the
  * control's; the decisions count is the seat's recorded decisions (a forfeit can stop it on one it never answered).
  */
-function checkSearchOfGame(record: ProgressGameRecord): void {
+function checkSearchOfGame(record: StoredGameRecord): void {
   const { search, opponent_search: control } = record;
   if (search === undefined) {
     if (control !== undefined) fail("opponent_search belongs to a game that carries search");
@@ -553,7 +587,7 @@ function checkSearchOfGame(record: ProgressGameRecord): void {
 }
 
 /** A stored game's solver fields (ADR-029 section 8): as the search's, one identity hash on two seats, the control's counts the control's. */
-function checkSolveOfGame(record: ProgressGameRecord): void {
+function checkSolveOfGame(record: StoredGameRecord): void {
   const { solve, opponent_solve: control } = record;
   if (solve === undefined) {
     if (control !== undefined) fail("opponent_solve belongs to a game that carries solve");

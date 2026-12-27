@@ -1,0 +1,64 @@
+{
+ "id": "waiting-switch-commander",
+ "format": "gen9championsvgc2026regmd",
+ "provenance": "synthetic: teams and choices written by hand (CC0). One side switches Tatsugiri and its partner in one turn; the faster partner brings Dondozo in first, Commander cancels Tatsugiri's own switch, and the foes knock Dondozo out in the same turn. `accepted` is what the pinned engine takes, asked on a copy of the battle.",
+ "seed": "sodium,00000000000000000000000000000001",
+ "seats": {
+  "p1": {
+   "teams": {
+    "p1": "Tatsugiri|||Commander|Protect,MuddyWater|Hardy|||||50|]Jolteon|||VoltAbsorb|Protect,Thunderbolt|Hardy|||||50|]Dondozo|||Unaware|Protect,WaveCrash|Hardy|||||50|]Snorlax|||ThickFat|Protect,BodySlam|Hardy|||||50|]Garchomp|||RoughSkin|Protect,DragonClaw|Hardy|||||50|]Clefable|||Unaware|Protect,Moonblast|Hardy|||||50|",
+    "p2": "Gardevoir|||Trace|Protect,Moonblast|Hardy|,,,32,,||||50|]Meowscarada|||Overgrow|Protect,FlowerTrick|Hardy|,32,,,,||||50|]Garchomp|||RoughSkin|Protect,DragonClaw|Hardy|||||50|]Clefable|||Unaware|Protect,Moonblast|Hardy|||||50|]Snorlax|||ThickFat|Protect,BodySlam|Hardy|||||50|]Jolteon|||VoltAbsorb|Protect,Thunderbolt|Hardy|||||50|"
+   },
+   "choices": [
+    {
+     "player": "p1",
+     "choice": "team 1234"
+    },
+    {
+     "player": "p2",
+     "choice": "team 1234"
+    },
+    {
+     "player": "p1",
+     "choice": "switch 4, switch 3"
+    },
+    {
+     "player": "p2",
+     "choice": "move 2 2, move 2 2"
+    }
+   ],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  },
+  "p2": {
+   "teams": {
+    "p1": "Gardevoir|||Trace|Protect,Moonblast|Hardy|,,,32,,||||50|]Meowscarada|||Overgrow|Protect,FlowerTrick|Hardy|,32,,,,||||50|]Garchomp|||RoughSkin|Protect,DragonClaw|Hardy|||||50|]Clefable|||Unaware|Protect,Moonblast|Hardy|||||50|]Snorlax|||ThickFat|Protect,BodySlam|Hardy|||||50|]Jolteon|||VoltAbsorb|Protect,Thunderbolt|Hardy|||||50|",
+    "p2": "Tatsugiri|||Commander|Protect,MuddyWater|Hardy|||||50|]Jolteon|||VoltAbsorb|Protect,Thunderbolt|Hardy|||||50|]Dondozo|||Unaware|Protect,WaveCrash|Hardy|||||50|]Snorlax|||ThickFat|Protect,BodySlam|Hardy|||||50|]Garchomp|||RoughSkin|Protect,DragonClaw|Hardy|||||50|]Clefable|||Unaware|Protect,Moonblast|Hardy|||||50|"
+   },
+   "choices": [
+    {
+     "player": "p2",
+     "choice": "team 1234"
+    },
+    {
+     "player": "p1",
+     "choice": "team 1234"
+    },
+    {
+     "player": "p2",
+     "choice": "switch 4, switch 3"
+    },
+    {
+     "player": "p1",
+     "choice": "move 2 2, move 2 2"
+    }
+   ],
+   "accepted": [
+    "pass, switch 3",
+    "pass, switch 4"
+   ]
+  }
+ }
+}

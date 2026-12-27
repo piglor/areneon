@@ -11,7 +11,7 @@
 //          corpus (natural-seed), and a counts report with the f estimate (in-sample). With --targeted-shards T.jsonl,... --targeted-battles M the
 //          targeted battles are one more regression corpus; a scripted corpus of 20,000 battles or more is refused without them. A
 //          combination reached fewer than five times is in the report with its count, and with its reason if the engine or the reviewed file has one.
-//   shard --targeted ... the same command for the targeted battles: battle i is made for combination i mod N of config/differential/targeted-interactions.v1.json.
+//   shard --targeted ... the same command for the targeted battles: battle i is made for combination i mod N of config/differential/targeted-interactions.v6.json.
 //          Shard K/S holds the combinations K, K+S, ...; each is played until five of its battles reached it, or its battles below --battles run out.
 //   coverage --fork-commit SHA --shards T.jsonl,... --battles M --out COVERAGE.json
 //          the targeted battles alone: their differences, and per combination how many battles were drawn, reached it, and saw the reactor act between two hits.
@@ -38,10 +38,10 @@ import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, s
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
-import { assertTargetedEnough, loadTargetedReasons, megaNeeds, nextTry, type Reached, readReached, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
+import { assertTargetedEnough, loadTargetedReasons, nextTry, type Reached, reachedOf, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
 import { loadTargetedList, targetedListHash } from "./differential-targeted-list.ts";
 import { openFormatOfPair, PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
-import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, QUEUED_SWITCH_OFFERED, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
 
 const FORMAT = ACTIVE_FORMAT;
@@ -150,12 +150,12 @@ function assertUnplayableShape(line: UnplayableBattle, at: number): void {
     claim === null ||
     !Object.keys(c).every((k) => ["phase", "engine_error", "forfeit", "turn", "request_seq"].includes(k)) ||
     c.phase !== "record" ||
-    ![UNPLAYABLE_ENGINE_ERROR, QUEUED_SWITCH_OFFERED, PAIR_ACTOR_FORFEIT].includes(c.engine_error as string) ||
+    ![UNPLAYABLE_ENGINE_ERROR, PAIR_ACTOR_FORFEIT].includes(c.engine_error as string) ||
     (c.engine_error === PAIR_ACTOR_FORFEIT ? !forfeitOk(c.forfeit) : c.forfeit !== undefined) ||
     !ok(c.turn) ||
     !ok(c.request_seq)
   )
-    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR} or ${QUEUED_SWITCH_OFFERED}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
+    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
 }
 
 export interface ShardPorts {
@@ -321,7 +321,7 @@ function targetedOf(engine: Engine, fresh: CampaignSource, pool: GenerationTeamP
     const t0 = performance.now();
     const { spec, combination, seat } = targetedSpec(engine, seed, drawn, index, maxTurns);
     const trace = await traceOf(engine, spec, { onProgress: (p) => void (last = p) });
-    return { trace, ms: performance.now() - t0, targeted: readReached(trace, combination, seat, megaNeeds(drawn, spec, combination, seat)) };
+    return { trace, ms: performance.now() - t0, targeted: reachedOf(engine, drawn, spec, trace, combination, seat) };
   };
   const expected = (index: number): ExpectedBattle => {
     const { spec } = targetedSpec(engine, seed, drawn, index, maxTurns);
@@ -502,9 +502,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     if (mode === "ledger") assertTargetedEnough(coverage, wanted);
     const reRecorded = await reRecordAll(lines, wanted, targeted.record);
     const { corpus } = targetedCorpus({ fork_commit: fork, pool_hash: source.pool_hash, list_sha256: (targeted.source.targeted as { list_sha256: string }).list_sha256, reasons_sha256, lines, classes, verify: battleVerifier(targeted.source, pool, targeted.expected), verifyUnplayable: unplayableVerifier(targeted.source, reRecorded) });
-    const { rows, impossible, short, ...counts } = coverage;
-    const summary = { ...(targeted.source.targeted as object), battles: corpus.battles, steps: corpus.steps, differences: corpus.differences.length, first_differences: corpus.differences.slice(0, 20), unplayable_battles: unplayableBattles(lines, wanted), ...counts, short: short.length, short_without_reason: short.filter((s) => s.reason === undefined).length, reasons_sha256, impossible: impossible.length, coverage_sha256: sha256Jcs(coverage as unknown as Json) };
-    return { corpus, coverage: { ...counts, short, impossible, rows }, summary };
+    const { rows, impossible, not_shown, short, ...counts } = coverage;
+    const summary = { ...(targeted.source.targeted as object), battles: corpus.battles, steps: corpus.steps, differences: corpus.differences.length, first_differences: corpus.differences.slice(0, 20), unplayable_battles: unplayableBattles(lines, wanted), ...counts, short: short.length, short_without_reason: short.filter((s) => s.reason === undefined).length, reasons_sha256, impossible: impossible.length, not_shown: not_shown.length, coverage_sha256: sha256Jcs(coverage as unknown as Json) };
+    return { corpus, coverage: { ...counts, short, impossible, not_shown, rows }, summary };
   };
   if (mode === "coverage") {
     const { coverage, summary } = await targetedFrom(values.shards as string, battles);
@@ -651,11 +651,11 @@ export async function pairWorker(engine: Engine, runDir: string, python: string,
 }
 
 /**
- * The committed battles (random, unavailable, singles, search-fidelity) recorded on the pin and compared natural-seed: debugging evidence, never admission.
+ * The committed battles (random, unavailable, singles, search-fidelity, scripted) recorded on the pin and compared natural-seed: debugging evidence, never admission.
  * A battle with a team the native engine refuses is left out and counted (`refused`), as the fresh corpus's pool leaves such teams out.
  */
 async function regressionCorpus(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, classes: ReturnType<typeof loadInteractionClasses>): Promise<{ corpus: BattleCorpus; refused: number }> {
-  const specs = committedBattles(["random", "unavailable", "singles", "search-fidelity"]).slice(0, seams.regression_limit);
+  const specs = committedBattles(["random", "unavailable", "singles", "search-fidelity", "scripted"]).slice(0, seams.regression_limit);
   const backend = nativeOf(engine, values, repoRoot, seams, "natural");
   try {
     const all: BattleTrace[] = [];

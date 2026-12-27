@@ -8,7 +8,7 @@
 //!
 //! Fail closed (ADR-010 erratum A10): any host or policy error, or an answer that is not a probability row, fails the
 //! attempt as a whole and nothing is committed. The one exception is a game whose reader refuses a line for capacity
-//! (`CapacityOverflow`): a host that skips such games ([`Host::skipping`]) drops that game alone, within its cap, and the
+//! (`CapacityOverflow`): a host that skips such games ([`Host::skipping`]) drops that game alone, and the
 //! attempt reports it. The loop reads no candidate text, channel or seed: only the rows'
 //! counts and ids and the encoder's buffers of the players' own views.
 
@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use areneon_loop::engine::Engine;
 use areneon_loop::host::{Host, HostError, RowInfo, Waited};
-use areneon_loop::record::{Forfeit, NativeGameRecord};
+use areneon_loop::record::{Forfeit, NativeGameRecord, RefusedGame};
 use areneon_loop::wave::Skip;
 
 use super::policy::{Batch, PolicyPort, PortError};
@@ -75,6 +75,8 @@ pub struct Played {
 pub struct HostPlayed {
     /// The games the host skipped, by plan index (none unless the host skips them).
     pub skipped: Vec<Skip>,
+    /// What is left of those skipped for a refused choice, by plan index.
+    pub refused_games: Vec<RefusedGame>,
     /// The games a seat forfeited to a refusal of the feature builder, in plan order.
     pub forfeits: Vec<Forfeit>,
     /// Policy rows answered.
@@ -255,6 +257,7 @@ pub fn play<E: Engine>(
         hand_over(place, host.take_records())?;
         each.push(HostPlayed {
             skipped: host.skipped(),
+            refused_games: host.refused_games(),
             forfeits: host.forfeits(),
             rows,
         });

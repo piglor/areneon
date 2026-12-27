@@ -1,7 +1,7 @@
 # Keeping the results of a rented run
 
 A rented machine can disappear, so every committed generation of a run is copied to a private results bucket as soon as
-it exists. Public runs only: a run with a private pool or a `private-` lineage is refused.
+it exists. Public runs only: a run that names public or own teams (`public_teams`, `private_pool`), or whose lineage starts with `private-`, is refused.
 
 ## The machine's credential
 
@@ -42,6 +42,33 @@ committed now and ends. It can be stopped and started at any time; a second one 
 it were read back from the bucket with the right hashes. If a confirmed index later is gone from the bucket or is
 another one, the push says `confirmed_lost`, removes the file and ends: nothing counts as confirmed any more.
 
+## Without the games
+
+`push --without-games` stores everything a run needs to go on, and none of the games it trained on: the decisions (`stream.jsonl`), the
+Episodes (`episodes/`) and the records of refused games (`refused-games/`) stay on the machine and are lost with it. Say
+it at the first push. It then holds for the run: every later `push` and `release` from this directory, and from every
+directory the run is pulled to, does the same without being told (`<run-dir>.push/without-games.json`).
+
+The index of each generation names the files left out, with their hashes, and says how many games had been refused. `pull`
+writes that list to `<out>.left-out.json`. Keep it beside the run: the loop accepts that exactly these files are missing, and goes on counting
+the refused games against their limit. Any other missing or changed file is still refused.
+
+| Refusal | Meaning |
+| --- | --- |
+| `games_needed` | The run has `ppo.search_distill`, which reads the games of earlier generations again |
+| `games_rule_changed` | Generations of this run are stored with their games already |
+| `games_file_unknown` | A generation holds a file that is not known to be free of games. Nothing of that generation is stored |
+
+The rule must be there from the start. If a first push with the games was broken off before it said that generation 0 is in
+the bucket, some parts of it can lie there all the same: give such a run a new `seeds.run_key`.
+
+Two things are not covered. The games of an evaluation are stored as always by `push-evaluations` and `release`. And
+`--prune-keep` (`docs/run-watchdog.md`) deletes the older decisions and Episodes from the machine, where such a run has the
+only copy: copy them first if you want to keep them.
+
+What needs the games cannot be done with such a copy: replaying or inspecting them, and deleting the bucket's copy
+(`copy_changed`).
+
 ## Two machines
 
 A run belongs to the machine that claimed it last. A claim is a small numbered file in the bucket, written once. The first `push`
@@ -76,6 +103,7 @@ Under `results/<run_key>/`, every object written once:
   shows.
 - `stops/000003.json`: the first record with a stop, a second time. When both were read back, the push says so in
   `<run-dir>.push/stop-stored.json`.
+- `stops/<sha256>.json`: the file of an accepted stop that holds the output of a check made by hand.
 - `evaluations/progress-000000.json`: the results of the run's evaluations, see below.
 - `claims/000002.json`: which machine goes on with the run, see "Two machines".
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
@@ -178,7 +206,9 @@ names the one that is in the way. Beside it, `<out>.pull/` holds
 the provenance export and `receipt.json`, which names every object that was checked.
 
 `<out>.watch/` holds what the watchdog knew: the hours used so far go on, and a run that was stopped is refused here as
-well until the stop is accepted (`docs/run-watchdog.md`). When those records are missing, or do not hold together, the
+well until the stop is accepted (`docs/run-watchdog.md`). The accepted stops come back with their causes, and with the output of
+a check made by hand if its stored file still has the right hash; otherwise without it, and `scripts.sheet_experiment report`
+then asks for that check again: make it by hand once more (`docs/checkpoint-health.md`), and the report reads its file. When those records are missing, or do not hold together, the
 pull is refused (`watch_missing`, `watch_invalid`).
 
 | Option | Meaning |

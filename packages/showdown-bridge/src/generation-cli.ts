@@ -32,7 +32,8 @@ import { concurrentStarts } from "./start-slots.ts";
 import { largest, ownPeakRss } from "./process-usage.ts";
 import { combineUsage, featuresDirOf, optionalFlag, ownShard, parallelCount, POOL_FILE, readShardFile, type ResourceUsage, SHARD_FILE, type ShardProcess, startShard, USAGE_FILE, usageOf, writeShardFile } from "./shard-process.ts";
 import { readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
-import { runSession } from "./generation-session.ts";
+import { type ReloadRequest, runSession } from "./generation-session.ts";
+import { phased, phasedAsync, startPhase, startWhole } from "./phase-log.ts";
 import { SheetClock } from "./sheet-clock.ts";
 import { servedWeights, writeServedWeights } from "./served-weights.ts";
 
@@ -115,6 +116,8 @@ export interface NativeRunSetup {
 export interface NativeRunHost {
   warm?(first: { preview: string; battle: string }): void;
   begin(next: { generation: number; preview: string; battle: string }): Promise<{ handle: unknown; /** Absent for a host that loads no weights itself. */ served?: { preview: string; battle: string } }>;
+  /** Throws what ended the host since its last reload. A host without it is not reloaded ahead of a generation: nobody would know that it had ended before the first game. */
+  check?(): void;
   close(): Promise<void>;
 }
 
@@ -359,6 +362,8 @@ export class GenerationRun {
   #early: NativeEarlyStart | undefined;
   #earlyStarted = false;
   #runHost: NativeRunHost | undefined;
+  /** The reload that was asked for before its generation (`reloadAhead`), until that generation takes it. */
+  #ahead: { request: ReloadRequest; answer: ReturnType<NativeRunHost["begin"]>; check: () => void } | undefined;
   #setupHandedOut = false;
 
   constructor(parts: { values: FlagValues; config: TrainingRunConfig; engine: Engine; dataFile: string; dataHash: string; ports: GenerationRunPorts; generation: number; calibrating: boolean; session: boolean; single: SingleSetup | undefined }) {
@@ -432,6 +437,35 @@ export class GenerationRun {
       this.#runHost.warm?.(first); // its start-up runs beside the pool read and the policy workers' start
     }
     return this.#runHost;
+  }
+
+  /** Reloads the run's host to the next generation's pair before that generation is asked for. A failure is kept and is that generation's. */
+  reloadAhead(request: ReloadRequest): void {
+    this.assertOpen();
+    const { nativeWave, runLifetime = false } = this.single ?? {};
+    if (nativeWave === undefined || !runLifetime) throw new UsageError("a reload request is for a run whose inference service lives for the run");
+    if (this.#ahead !== undefined) throw new UsageError("a reload is asked for once before its generation");
+    const host = this.runHost(nativeWave, request);
+    const check = host.check?.bind(host);
+    if (check === undefined) throw new UsageError("a reload ahead of its generation needs a host that says whether it still serves");
+    const answer = phasedAsync("play", "reload_ahead", () => host.begin(request));
+    answer.catch(() => undefined); // the generation that takes it fails with it
+    this.#ahead = { request, answer, check };
+  }
+
+  /**
+   * The run's host with this generation's pair, reloaded now or ahead of it. A reload made for another generation or pair is never played with, nor is a host that
+   * has ended since: that is a failed reload of this generation, as without the reload ahead, and not a service lost in play.
+   */
+  async reloaded(host: NativeRunHost, next: ReloadRequest): ReturnType<NativeRunHost["begin"]> {
+    const ahead = this.#ahead;
+    this.#ahead = undefined;
+    if (ahead === undefined) return host.begin(next);
+    const { generation, preview, battle } = ahead.request;
+    if (generation !== next.generation || preview !== next.preview || battle !== next.battle) throw new UsageError("the host was reloaded ahead for another generation or pair");
+    const answer = await ahead.answer;
+    ahead.check();
+    return answer;
   }
 
   /** End what the native runner started early, once; safe to call again and when nothing was started. */
@@ -604,6 +638,7 @@ function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<
   return runSession({
     input,
     print: run.ports.print,
+    reload: (request) => run.reloadAhead(request),
     play: async (request) => {
       try {
         // Fail closed: the native flags are the run's, so a request that is not native must not play with them silently ignored.
@@ -723,6 +758,11 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   const { print, nativeRunner, beliefWorlds, shardScript } = run.ports;
   const { max_line_bytes, n_parallel, handshake_timeout_ms } = config.generation;
   const { inferenceFlags, workerCount, processes, own, nativeWave, nativeProbe, runLifetime } = single;
+  // The whole of a native generation in this process, from its request to its last file; the phases inside divide it.
+  const generationEnded = request.native_state === undefined ? undefined : startWhole("play", "generation");
+  // It is written once the standing file has said that this is a whole generation, not a play unit's share: one that fails before that writes none.
+  let wholeEnded: (() => void) | undefined;
+  const setupEnded = startPhase("play", "setup");
   let setup: ReturnType<GenerationRun["setupForGeneration"]>;
   try {
     setup = run.setupForGeneration();
@@ -821,6 +861,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
         children.push(startShard(shardScript as string, [...rest, "--out", out, "--shard", `${index}/${processes}`, "--episodes-dir", episodesDir, ...optionalFlag("--pool-file", poolFile), ...optionalFlag("--features-dir", featuresDir), ...optionalFlag("--labels-dir", labelsDir), ...optionalFlag("--profile-dir", profileDir)], out, index));
       }
     }
+    setupEnded();
     // A further game process reads the pool its starter loaded, once the starter has sent the digest of the file, while its own workers start;
     // the starter sends it as soon as the file is written. A worker that fails to start ends the wait.
     const [pool] = await Promise.all([
@@ -848,14 +889,18 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     mkdirSync(request.out, { recursive: true });
     // The weights this generation is played with, read from the checkpoints it names (both arms; the generation's hashed tree carries it).
     // The run's host is reloaded to this generation's pair now (nothing is in play), and what it says it serves is what the record names.
-    const began = runHost === undefined ? undefined : await runHost.begin({ generation, preview, battle });
+    const began = runHost === undefined ? undefined : await phasedAsync("play", "reload", async () => run.reloaded(runHost, { generation, preview, battle }));
     if (began !== undefined) early = { handle: began.handle, cancel: () => Promise.resolve() };
-    writeServedWeights(request.out, servedWeights(need("run-dir"), preview, battle, began?.served));
+    phased("play", "served_weights", () => writeServedWeights(request.out, servedWeights(need("run-dir"), preview, battle, began?.served)));
     if (request.native_state !== undefined) {
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       const summaryPath = request.native_summary;
-      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const statePath = request.native_state;
+      const state = phased("play", "read_standing", () => JSON.parse(readFileSync(statePath, "utf8")) as unknown);
+      // A play unit is asked for one share: the generation is the asking process's.
+      if ((state as { unit?: unknown }).unit === undefined) wholeEnded = generationEnded;
+      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {
@@ -867,7 +912,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
         }
         throw error;
       });
-      writeFileSync(request.native_summary, `${jcs(ran.summary as Json)}\n`);
+      phased("play", "write_summary", () => writeFileSync(summaryPath, `${jcs(ran.summary as Json)}\n`));
       sheetArgs.report();
       seam.report();
       print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
@@ -902,10 +947,11 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   } finally {
     await run.endEarly();
     for (const child of children) child.stop();
-    if (!closed) await Promise.all(clients.map((client) => client.close()));
+    if (!closed) await phasedAsync("play", "close_workers", () => Promise.all(clients.map((client) => client.close())));
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
     if (ownLabels !== undefined) rmSync(ownLabels, { recursive: true, force: true });
     stopProfile(profile);
+    wholeEnded?.();
   }
 }
 

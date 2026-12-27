@@ -9,10 +9,13 @@ import hashlib
 import io
 import json
 import re
+import socket
 import subprocess
 import sys
 import tarfile
+import threading
 import time
+import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -189,6 +192,23 @@ def test_only_https_or_file_urls_are_read_and_within_a_limit(tmp_path: Path) -> 
     for bad in ("http://example.invalid/x", "ftp://x/y", "/tmp/x", "https://"):
         with pytest.raises(np.Refused, match="https or file URL"):
             np.read_url(bad, 10)
+
+
+def test_a_download_that_breaks_off_is_an_error_and_not_a_short_file() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def answer() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(1 << 16)
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc")
+
+        thread = threading.Thread(target=answer)
+        thread.start()
+        here = f"http://127.0.0.1:{server.getsockname()[1]}/"
+        with pytest.raises(ConnectionError, match="broke off"):
+            np.read_url("https://x/y", 100, lambda _: urllib.request.urlopen(here, timeout=30))
+        thread.join()
 
 
 def test_the_torch_pin_is_the_shipped_closures() -> None:

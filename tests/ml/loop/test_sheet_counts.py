@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from areneon_ml.loop.sheet_counts import (
     MAX_REFUSED_PPM,
+    REFUSAL_CODES,
     SheetCounts,
     SheetCountsError,
     read_sheet_counts,
@@ -15,6 +18,8 @@ from areneon_ml.loop.sheet_counts import (
 )
 from areneon_ml.report.model import GenerationFacts
 from areneon_ml.report.render import _progress_sheet_section, _sheet_section
+
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def counts(requests: int, refused: int, *refusals: tuple[str, int]) -> SheetCounts:
@@ -36,13 +41,13 @@ def test_validity_is_exact_not_the_floored_ppm() -> None:
 
 
 def test_counts_are_summed_with_the_refusals_by_code() -> None:
-    a = counts(10, 2, ("a", 1), ("b", 1))
-    b = counts(5, 1, ("b", 1))
-    assert total([a, b]) == counts(15, 3, ("a", 1), ("b", 2))
+    a = counts(10, 2, ("reader_flagged", 1), ("team_size", 1))
+    b = counts(5, 1, ("team_size", 1))
+    assert total([a, b]) == counts(15, 3, ("reader_flagged", 1), ("team_size", 2))
     assert a.as_dict() == {
         "requests": 10,
         "refused": 2,
-        "refusals": [{"code": "a", "count": 1}, {"code": "b", "count": 1}],
+        "refusals": [{"code": "reader_flagged", "count": 1}, {"code": "team_size", "count": 1}],
     }
     assert read_sheet_counts(a.as_dict()) == a
 
@@ -55,14 +60,23 @@ def test_counts_are_summed_with_the_refusals_by_code() -> None:
         ({"requests": 1.5, "refused": 0, "refusals": []}, "requests"),
         ({"requests": 1, "refused": 0, "refusals": {}}, "not a list"),
         ({"requests": 1, "refused": 0, "refusals": [3]}, "code and count"),
-        ({"requests": 1, "refused": 1, "refusals": [{"code": "", "count": 1}]}, "not text"),
-        ({"requests": 1, "refused": 2, "refusals": [{"code": "a", "count": 2}]}, "more than"),
-        ({"requests": 3, "refused": 2, "refusals": [{"code": "a", "count": 1}]}, "add up"),
+        ({"requests": 1, "refused": 1, "refusals": [{"code": 1, "count": 1}]}, "not a known"),
+        (
+            {"requests": 1, "refused": 2, "refusals": [{"code": "reader_flagged", "count": 2}]},
+            "more than",
+        ),
+        (
+            {"requests": 3, "refused": 2, "refusals": [{"code": "reader_flagged", "count": 1}]},
+            "add up",
+        ),
         (
             {
                 "requests": 3,
                 "refused": 2,
-                "refusals": [{"code": "b", "count": 1}, {"code": "a", "count": 1}],
+                "refusals": [
+                    {"code": "team_size", "count": 1},
+                    {"code": "reader_flagged", "count": 1},
+                ],
             },
             "sorted",
         ),
@@ -71,6 +85,16 @@ def test_counts_are_summed_with_the_refusals_by_code() -> None:
 def test_a_sheet_object_must_follow_its_rules(raw: Any, message: str) -> None:
     with pytest.raises(SheetCountsError, match=message):
         read_sheet_counts(raw)
+
+
+def test_only_the_codes_of_the_writer_are_read_and_another_text_is_not_repeated() -> None:
+    source = (ROOT / "packages/opponent-model/src/sheet.ts").read_text(encoding="utf-8")
+    listed = source.split("export const SHEET_REFUSAL_CODES = [")[1].split("]")[0]
+    assert set(re.findall(r'"([a-z_]+)"', listed)) == REFUSAL_CODES
+    raw = {"requests": 1, "refused": 1, "refusals": [{"code": "a nickname", "count": 1}]}
+    with pytest.raises(SheetCountsError, match="not a known one") as refused:
+        read_sheet_counts(raw)
+    assert "nickname" not in str(refused.value)
 
 
 def generation(number: int, sheet: SheetCounts | None) -> GenerationFacts:

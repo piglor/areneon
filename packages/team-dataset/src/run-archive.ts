@@ -4,8 +4,10 @@
 //   parts/<sha256>              one piece of a generation, compressed with zstd, named by its stored bytes
 //   generations/g000012.json    the generation's RunArchiveIndex, written last
 //   watch/000003.json           a RunWatchRecord: the hours used and the stop, if any
+//                               A run may be stored without its games: the index then names them (`run-archive-without-games.ts`).
 //   evaluations/progress-000000.json   what an evaluation of the run left beside it, in parts as well
 //   stops/000003.json           the same record a second time, when it is the first with its stop
+//   stops/<sha256>.json         the file of an accepted stop that holds the output of a check made by hand
 //
 // This module holds what the machine that writes and the one that reads share:
 // the keys, the layout given to the object store client (these keys and nothing
@@ -30,6 +32,9 @@ export const RUN_ARCHIVE_REFUSALS = [
   "generation_invalid",
   "generation_changed",
   "generation_gap",
+  "games_needed",
+  "games_file_unknown",
+  "games_rule_changed",
   "run_busy",
   "run_going",
   "push_running",
@@ -72,6 +77,9 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   generation_invalid: "a committed generation is incomplete or holds something other than plain files",
   generation_changed: "a committed generation's files are not the ones its manifest or a checkpoint's name states",
   generation_gap: "the generations are not without a gap from 0",
+  games_needed: "a run with search distillation reads the games of earlier generations again, so it cannot be stored without them",
+  games_file_unknown: "a generation holds a file that is not on the list of those without games, so it may hold some; nothing of it was stored",
+  games_rule_changed: "generations of this run are stored with their games already, so this run goes on being stored with them: push without --without-games, or start a new run",
   run_busy: "the run's records were changing while they were read; try again",
   run_going: "the run or its watchdog is still going: end it first",
   push_running: "another push of this run is going on on this machine",
@@ -124,6 +132,8 @@ const HASH = /^[0-9a-f]{64}$/;
 const WATCH_NAME = /^[0-9]{6}\.json$/;
 /** The roots beside a run whose evaluations are kept: `<run>.progress`, `<run>.progress-<word>`, `<run>.plateau` and `<run>.campaign`. */
 export const EVALUATION_ROOT = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)$/;
+/** An accepted stop's own file, beside the records of the stops. */
+const ACCEPTED_NAME = /^[0-9a-f]{64}\.json$/;
 const EVALUATION_NAME = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)-[0-9]{6}\.json$/;
 const INDEX_NAME = /^g[0-9]{6}\.json$/;
 
@@ -139,6 +149,7 @@ export const evaluationsPrefix = (runKey: string): string => `${resultsPrefix(ru
 export const evaluationKey = (runKey: string, root: string, sequence: number): string => `${evaluationsPrefix(runKey)}${root}-${String(sequence).padStart(6, "0")}.json`;
 export const stopsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}stops/`;
 export const stopKey = (runKey: string, sequence: number): string => `${stopsPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
+export const acceptedStopKey = (runKey: string, hash: string): string => `${stopsPrefix(runKey)}${hash}.json`;
 export const partKey = (runKey: string, hash: string): string => `${partsPrefix(runKey)}${hash}`;
 export const indexKey = (runKey: string, generation: number): string => `${indexesPrefix(runKey)}${generationName(generation)}.json`;
 export const claimsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}claims/`;
@@ -157,6 +168,7 @@ export function runArchiveLayout(runKey: string): ObjectLayout {
   return {
     allowsKey: (key) =>
       [watch, stops, claims].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
+      (key.startsWith(stops) && ACCEPTED_NAME.test(key.slice(stops.length))) ||
       (key.startsWith(evaluations) && EVALUATION_NAME.test(key.slice(evaluations.length))) ||
       (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
     allowsListPrefix: (prefix) => [parts, indexes, watch, stops, claims, evaluations].includes(prefix),
@@ -185,8 +197,8 @@ export async function openRun(dir: string): Promise<ArchivedRun> {
   } catch {
     throw new RunArchiveError("run_invalid");
   }
-  // Read before the contract's reader, so that a private run is always named as one.
-  if (/"private_pool"\s*:/.test(JSON.stringify(raw)) || String((raw as { lineage_id?: unknown } | null)?.lineage_id).startsWith("private-")) throw new RunArchiveError("run_private");
+  // Read before the contract's reader, so that a private run is always named as one. A run with public teams is one too: they are other people's.
+  if (/"(?:private_pool|public_teams)"\s*:/.test(JSON.stringify(raw)) || String((raw as { lineage_id?: unknown } | null)?.lineage_id).startsWith("private-")) throw new RunArchiveError("run_private");
   let config: TrainingRunConfig;
   try {
     config = readTrainingRunConfig(raw);

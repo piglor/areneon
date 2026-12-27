@@ -46,14 +46,14 @@ Refused = base.Refused
 FORMAT = "speed-test/1"
 LABEL = "a measurement on this rented machine, not a window verdict, and not comparable with any other machine"
 #: The one run config of both arms, the smoke and the training loop. What the network reads is its encoder options.
-CONFIG = "config/training/colab-speed-test-inputs.json"
+CONFIG = "config/training/colab-speed-test-inputs-2.json"
 PLAN = "config/throughput/colab-speed-test-inputs-2.json"
 
 #: What the native module is built from: a checkout may use the module of another commit exactly when these are equal.
 MODULE_SOURCES = ("crates", "vendor/ninjask")
 #: The damage-aware seat's admission record: a public Release asset held to its SHA-256.
-SEAT_TAG = "native-seat-admission-f125d1307fba"
-SEAT_SHA256 = "a5c211570a35f64481c6f829ae55e20244b214483752fb3a73c47af010bc1674"
+SEAT_TAG = "native-seat-admission-2644900082e5"
+SEAT_SHA256 = "fae8503d27cf8ad9555bf11ea51b9eae6323b1eb576a41cfb96d06c76e558001"
 
 NATIVE, SHOWDOWN = "native-wave", "showdown"
 ARMS = (NATIVE, SHOWDOWN)
@@ -66,9 +66,9 @@ REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
 #: A worker process as the kernel names it: the first 15 letters of its program.
 WORKER_COMM = "areneon-wave-worker"[:15]
 #: The settings of the native arm and of the training loop: one named file, which both read themselves.
-NATIVE_PROFILE = "config/native-play/colab-l4-v3.json"
+NATIVE_PROFILE = "config/native-play/colab-l4-v4.json"
 #: The settings of the extra native run: the same with more engine threads for each worker.
-MORE_THREADS_PROFILE = "config/native-play/colab-l4-6-threads-v3.json"
+MORE_THREADS_PROFILE = "config/native-play/colab-l4-6-threads-v4.json"
 #: The Showdown arm's setting in the pairs: the one that makes more decisions per core-hour.
 SHOWDOWN_PROCESSES = 4
 #: The setting of the extra Showdown run: more games per hour, for more processor time per decision.
@@ -219,6 +219,12 @@ def cpu_ticks(stat: str) -> tuple[int, int]:
     """(stolen, total) ticks of the machine from the first line of /proc/stat."""
     values = [int(v) for v in stat.splitlines()[0].split()[1:9]]
     return values[7], sum(values)
+
+
+def idle_ticks(stat: str) -> tuple[int, int]:
+    """(idle or waiting for a disk, total) ticks of the machine from the first line of /proc/stat."""
+    values = [int(v) for v in stat.splitlines()[0].split()[1:9]]
+    return values[3] + values[4], sum(values)
 
 
 # ---- the results directory ----
@@ -385,7 +391,7 @@ def gpu_memory(csv: Path) -> dict[str, int]:
 
 
 def loop_reached(log: Path) -> dict[str, Any]:
-    """How far a training loop came, from its phase log: the generation it was in and the last phase it wrote. A phase
+    """How far a training loop came, from its phase log: the generation it was in and the last step it wrote. A step
     that fails is written too, so after a failure in a phase this is the one."""
     try:
         text = log.read_text()
@@ -395,7 +401,8 @@ def loop_reached(log: Path) -> dict[str, Any]:
     for line in text.splitlines():
         with suppress(ValueError, KeyError, TypeError):
             row = json.loads(line)
-            phases += [row["phase"]] if row["process"] == "loop" else []
+            step = row["process"] == "loop" and row["phase"] in LOOP_STEPS
+            phases += [row["phase"]] if step else []
     whole = phases.count("seal")
     return {
         "generation": whole + (phases[-1:] != ["seal"]),
@@ -705,9 +712,12 @@ GPU_SAMPLER = (
     *("--format=csv,noheader,nounits", "-lms", "500"),
 )
 PHASE_LOG_ENV = "ARENEON_PHASE_LOG"
-#: The processes whose phases are read, and the phase that ends a generation of each.
-PLAY_PHASES = ("play", "native_generation")
-LOOP_PHASES = ("loop", "seal")
+#: The processes whose phases are read, and the last line each writes for a generation: the whole of it. The line before,
+#: `generation_unnamed`, is the part of it in which none of its phases ran.
+PLAY_PHASES = ("play", "generation")
+LOOP_PHASES = ("loop", "generation")
+#: The phases of the training loop a run's metrics have too; its other lines are parts of these or stand between them.
+LOOP_STEPS = ("play", "load", "train", "learn", "write", "seal")
 #: The parts of the training loop's load phase: seconds added up over its worker processes, not time on the clock.
 LOAD_PARTS = ("load", "encode")
 
@@ -721,7 +731,8 @@ class Span:
 
 
 class PhaseWatch:
-    """Reads a phase log while a run writes it, and beside it the GPU's use and the workers' highest memory.
+    """Reads a phase log while a run writes it, and beside it the use of the GPU and of the machine's processors, and the
+    workers' highest memory.
 
     The log's lines hold durations only. The time a line appears is the end of its phase, to `POLL_SECONDS`, so its start
     is that less its duration. Nothing of this reaches a record of the run.
@@ -744,6 +755,9 @@ class PhaseWatch:
         #: Lines of the log that could not be read. They are left out: a lost line ends no measurement.
         self.bad_lines = 0
         self.gpu: list[tuple[float, int]] = []
+        #: The time and the use in percent of all processors together since the sample before.
+        self.cpu: list[tuple[float, int]] = []
+        self._ticks: tuple[int, int] | None = None
 
     def __enter__(self) -> PhaseWatch:
         self._log.unlink(missing_ok=True)
@@ -767,6 +781,17 @@ class PhaseWatch:
         while not self._ended.wait(POLL_SECONDS):
             self._take()
             self._peaks |= worker_peaks(self._proc)
+            self._take_processors()
+
+    def _take_processors(self) -> None:
+        try:
+            idle, total = idle_ticks((self._proc / "stat").read_text())
+        except (OSError, IndexError, ValueError):
+            return
+        before, self._ticks = self._ticks, (idle, total)
+        if before is not None and total > before[1]:
+            waited = (idle - before[0]) / (total - before[1])
+            self.cpu.append((time.time(), round(100 * (1 - waited))))
 
     @property
     def workers_peak_mib(self) -> int | None:
@@ -795,7 +820,7 @@ class PhaseWatch:
             self.spans.append(span)
 
     def generations(self, of: tuple[str, str]) -> list[dict[str, dict[str, Any]]]:
-        return phases_by_generation(self.spans, self.gpu, of)
+        return phases_by_generation(self.spans, self.gpu, of, self.cpu)
 
 
 def worker_peaks(proc: Path) -> dict[str, int]:
@@ -830,10 +855,13 @@ def gpu_samples(text: str) -> list[tuple[float, int]]:
 
 
 def phases_by_generation(
-    spans: Sequence[Span], gpu: Sequence[tuple[float, int]], of: tuple[str, str]
+    spans: Sequence[Span],
+    gpu: Sequence[tuple[float, int]],
+    of: tuple[str, str],
+    cpu: Sequence[tuple[float, int]] = (),
 ) -> list[dict[str, dict[str, Any]]]:
     """Per generation of one process: the seconds of each phase and the GPU's mean use while it lasted (None without a
-    sample). Phases may overlap. `waiting_for_slowest_worker` is the part of the wave after the first worker was done."""
+    sample), and that of the machine's processors when they were watched. Phases may overlap. `waiting_for_slowest_worker` is the part of the wave after the first worker was done."""
     process, last = of
     out: list[dict[str, dict[str, Any]]] = []
     found: dict[str, list[Span]] = {}
@@ -850,16 +878,22 @@ def phases_by_generation(
             found.setdefault(waited.phase, []).append(waited)
             first_done = None
         if span.phase == last:
-            out.append({name: _cost(parts, gpu) for name, parts in found.items()})
+            out.append({name: _cost(parts, gpu, cpu) for name, parts in found.items()})
             found = {}
     return out
 
 
-def _cost(parts: Sequence[Span], gpu: Sequence[tuple[float, int]]) -> dict[str, Any]:
-    used = [use for at, use in gpu if any(part.start <= at <= part.end for part in parts)]
+def _cost(
+    parts: Sequence[Span], gpu: Sequence[tuple[float, int]], cpu: Sequence[tuple[float, int]]
+) -> dict[str, Any]:
+    def mean(samples: Sequence[tuple[float, int]]) -> int | None:
+        used = [use for at, use in samples if any(p.start <= at <= p.end for p in parts)]
+        return round(statistics.fmean(used)) if used else None
+
     return {
         "seconds": round(sum(part.end - part.start for part in parts), 1),
-        "gpu_percent": round(statistics.fmean(used)) if used else None,
+        "gpu_percent": mean(gpu),
+        **({"cpu_percent": mean(cpu)} if cpu else {}),
     }
 
 
@@ -891,6 +925,8 @@ class Stage:
     #: The training loop runs a generation's check against Showdown and its re-score at the same time (`checks` in
     #: `play_phases`), not one after the other. The arms of the pairs are played by the launcher and do not know it.
     parallel_checks: bool = False
+    #: How many parts each of the two checks is divided into in the training loop.
+    check_processes: int = 1
 
 
 def make_stage(
@@ -902,6 +938,7 @@ def make_stage(
     *,
     cpu: bool = False,
     parallel_checks: bool = False,
+    check_processes: int = 1,
     run: Callable[..., str] = base.shell,
 ) -> Stage:
     """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
@@ -939,7 +976,13 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan, held=not cpu, parallel_checks=parallel_checks)
+    return Stage(
+        ctx,
+        plan,
+        held=not cpu,
+        parallel_checks=parallel_checks,
+        check_processes=check_processes,
+    )
 
 
 def checkpoint_step(stage: Stage) -> base.Step:
@@ -957,6 +1000,8 @@ def checkpoint_step(stage: Stage) -> base.Step:
     if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
     extra += ["--parallel-checks"] if stage.parallel_checks else []
+    if stage.check_processes > 1:
+        extra += ["--check-processes", str(stage.check_processes)]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
     # both flags together.
     argv = [argument for argument in step.argv if argument != "--unaudited-experiment"]
@@ -1028,6 +1073,7 @@ def train(
             "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
             "play_phases": watch.generations(PLAY_PHASES),
             "parallel_checks": stage.parallel_checks,
+            "check_processes": stage.check_processes,
             "load_seconds": [
                 {part: cost["seconds"] for part, cost in parts.items()}
                 for parts in watch.generations(LOAD_PARTS)
@@ -1065,6 +1111,7 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 "audit": metrics.get("tensor_audit"),
                 "sheet_blocks": metrics.get("sheet_blocks"),
                 "sheet_cost": metrics.get("sheet_cost"),
+                "rescore": rescore_figures(run_dir / "native" / path.name),
                 "passes": metrics.get("learner_passes"),
                 "early_load": metrics.get("early_load"),
                 "shared_parts": metrics.get("learner_shared_parts", False),
@@ -1153,12 +1200,58 @@ def stop_leftovers(
 
 def games_by_sheet(work: Path) -> list[dict[str, int]]:
     """How many games of each generation were played with open and with closed team sheets, from its own record."""
-    return [read_json(path)["regimes"] for path in sorted(work.glob("play/g*/league-run.json"))]
+    records = work.glob("play/g*/league-run.json")
+    played = sorted(records, key=lambda path: int(path.parent.name.removeprefix("g")))
+    return [read_json(path)["regimes"] for path in played]
+
+
+def native_summaries(work: Path) -> list[Path]:
+    """The summary file of each native generation a launcher call left, in the order they were played."""
+    return sorted(
+        work.glob("play/summary-g*.json"), key=lambda path: int(path.stem.removeprefix("summary-g"))
+    )
+
+
+def rescore_figures(summary: Path) -> dict[str, int] | None:
+    """What the re-score of a native generation saw, from its summary: how many decisions there were and were scored
+    again (`sampled`), how many took another action (`differing`), the largest difference of a probability and its
+    bound in parts per million, and the milliseconds. Whole numbers only; None when it was not re-scored."""
+    seen = (read_json(summary).get("rescore") if summary.is_file() else None) or {}
+    return {key: value for key, value in seen.items() if type(value) is int} or None
+
+
+def attempts_seen(summary: Path) -> dict[str, Any]:
+    """Why a native generation was not committed at its first attempt, from its summary: the attempts that failed and by
+    which check, and why the run left native play (`left_native`). Names of rules and counts only: what the host said of
+    a failure and which games differed are left out."""
+    try:
+        read = read_json(summary)
+        shadow = {seen["attempt"]: len(seen["differences"]) for seen in read.get("shadow") or []}
+        return {
+            "generation": summary.stem.removeprefix("summary-"),
+            "aborted": read.get("aborted") is True,
+            "attempts": [
+                {
+                    "attempt": one["attempt"],
+                    "then": one["decision"]["kind"],
+                    "canary_failed": one["canary_failed"],
+                    "host_failed": one.get("host_failed", False),
+                    "shadow_differences": shadow.get(one["attempt"], 0),
+                }
+                for one in read.get("attempts") or []
+            ],
+            "left_native": [e["cause"] for e in read.get("events") or [] if e["kind"] == "mode"],
+        }
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+        return {
+            "generation": summary.stem.removeprefix("summary-"),
+            "unreadable": type(error).__name__,
+        }
 
 
 def policy_requests(work: Path) -> list[int]:
     """How many batches of rows the workers sent to the inference service in each native generation."""
-    waves = [read_json(path).get("wave", {}) for path in sorted(work.glob("play/summary-g*.json"))]
+    waves = [read_json(path).get("wave", {}) for path in native_summaries(work)]
     return [wave["host_stats"]["replays"] for wave in waves if "host_stats" in wave]
 
 
@@ -1203,6 +1296,8 @@ def run_arm(
         )
     stolen1, total1 = cpu_ticks(Path("/proc/stat").read_text())
     sheets, requests = games_by_sheet(work), policy_requests(work)
+    rescored = [rescore_figures(path) for path in native_summaries(work)]
+    attempts = [attempts_seen(path) for path in native_summaries(work)]
     with suppress(OSError):  # only a run that left none has nothing to keep
         shutil.copyfile(work / "phases.jsonl", out / "phases.jsonl")
     shutil.rmtree(work, ignore_errors=True)
@@ -1212,6 +1307,7 @@ def run_arm(
         "phases": watch.generations(PLAY_PHASES),
         "bad_phase_lines": watch.bad_lines,
         "policy_requests": requests,
+        "rescore": rescored,
         "workers_peak_mib": watch.workers_peak_mib,
         "steal_permille": round((stolen1 - stolen0) * 1000 / max(1, total1 - total0)),
     }
@@ -1227,6 +1323,8 @@ def run_arm(
         reason = read_json(void)["reason"] if void.is_file() else "the launcher left no record"
         result["void"] = str(reason)[:600]
         result["tail"] = log.read_text(errors="replace")[-1500:]
+    if "void" in result:
+        result["attempts"] = attempts
     return result
 
 
@@ -1669,9 +1767,11 @@ def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
 
 
 def native_phases(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """The mean seconds and GPU use of each phase of a warm native generation, and what no phase of the play covers."""
+    """The mean seconds, GPU use and (where it was noted) processor load of each phase of a warm native generation, and
+    what no phase of the play covers."""
     seconds: dict[str, list[float]] = {}
     used: dict[str, list[float]] = {}
+    busy: dict[str, list[float]] = {}
     count = 0
     for run in runs:
         generations, found = run["record"]["generations"], run.get("phases", [])
@@ -1684,12 +1784,15 @@ def native_phases(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
                 seconds.setdefault(name, []).append(cost["seconds"])
                 if cost.get("gpu_percent") is not None:
                     used.setdefault(name, []).append(cost["gpu_percent"])
+                if cost.get("cpu_percent") is not None:
+                    busy.setdefault(name, []).append(cost["cpu_percent"])
     if not count:
         return None
     return {
         name: {
             "seconds": round(sum(values) / count, 1),
             "gpu_percent": round(statistics.fmean(used[name])) if name in used else None,
+            **({"cpu_percent": round(statistics.fmean(busy[name]))} if name in busy else {}),
         }
         for name, values in seconds.items()
     }
@@ -1752,6 +1855,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "arms": {arm: arm_figures(runs) for arm, runs in by_arm.items() if runs},
         "clock": clock_figures(store, plan),
         "native_threads": thread_figures(store),
+        "more_threads_rescore": (extra_run(store, THREADS_RUN) or {}).get("rescore", []),
         "both_regimes_together": together_figures(store, plan),
         "native_timers": native_timers(by_arm[NATIVE]),
         "native_phases": native_phases(by_arm[NATIVE]),
@@ -1766,6 +1870,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
                 "sheets": run["sheets"],
                 "regimes": regimes_used(run),
                 "policy_requests": run.get("policy_requests", []),
+                "rescore": run.get("rescore", []),
                 "generations": [
                     [g.get(field) for field in GENERATION_FIELDS]
                     for g in run["record"]["generations"]
@@ -1777,6 +1882,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "machines": {n.removeprefix("machine-"): store.load(n) for n in saved["machine"]},
         "learner": {n.removeprefix("learner-"): store.load(n) for n in saved["learner"]},
         "void": {n: (store.load(n) or {}).get("void") for n in saved["void"]},
+        "void_attempts": {n: (store.load(n) or {}).get("attempts", []) for n in saved["void"]},
     }
 
 

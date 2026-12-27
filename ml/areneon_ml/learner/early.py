@@ -43,7 +43,7 @@ from areneon_contracts.training import (
     stream_episodes,
 )
 
-from areneon_ml import stopwatch
+from areneon_ml import phase_log, stopwatch
 from areneon_ml.learner import parallel
 from areneon_ml.learner.data import LearnerDataError, Trajectory, _Collector
 from areneon_ml.learner.parallel import _Piece
@@ -59,6 +59,11 @@ SPOOL_FORMAT = "training-spool/2"
 LOOK_SECONDS = 1.0
 #: A worker that has not answered after this long is ended and its Episodes are read as before.
 ANSWER_SECONDS = 60.0
+#: How long the workers may go on with finished Episodes when the stream is read ahead of the load
+#: phase, before they hand over: well below ``ANSWER_SECONDS``.
+FINISH_SECONDS = 30.0
+#: How often the driver looks whether the play side has written a stream.
+MARKER_SECONDS = 0.1
 #: The workers give way to the games that are still played.
 NICENESS = 10
 MIB = 1 << 20
@@ -186,11 +191,13 @@ class EarlyReport:
     workers: int = 0
     #: Processor time the workers used beside the play.
     cpu_ms: int = 0
+    #: The stream was read while the generation's checks ran (``EarlyLoad.follow``).
+    beside: bool = False
 
     def record(self) -> dict[str, Any]:
         """The ``early_load`` value of the run metrics: every reason, also those nothing met."""
         found = asdict(self)
-        del found["errors"]
+        del found["errors"], found["beside"]
         return {**found, "loaded": {reason: self.loaded.get(reason, 0) for reason in REASONS}}
 
     def words(self) -> str:
@@ -199,6 +206,7 @@ class EarlyReport:
         kinds = ", ".join(f"{count} {name}" for name, count in self.errors.items())
         return (
             f"early load: {self.used} of {self.episodes} Episodes were ready"
+            + (", loaded beside the checks" if self.beside else "")
             + (f"; read as before: {reasons}" if reasons else "")
             + (f" (refused by {kinds})" if kinds else "")
         )
@@ -362,6 +370,9 @@ def _serve(keeper: _Keeper, connection: Connection, parent: int) -> None:
             if ask is None:
                 connection.send_bytes(json.dumps(asdict(keeper.held())).encode())
                 continue
+            finish = _now() + ask["finish_s"]
+            while _now() < finish and keeper.turn():
+                pass
             _hand_over(keeper, connection, ask["path"], ask["episodes"])
             return
     except Exception as error:
@@ -387,6 +398,90 @@ def _hand_over(keeper: _Keeper, connection: Connection, path: str, asked: list[A
         connection.send_bytes(keeper.kept.pop(key)[1])  # its memory goes as it is sent
 
 
+@dataclass
+class _Read:
+    """A stream whose early results are here."""
+
+    spans: list[EpisodeSpan]
+    report: EarlyReport
+    #: The early results by Episode; None: its Episodes are not listed together.
+    early: dict[str | None, _Piece] | None
+    #: The trajectories, when nothing was left to read and they are joined already.
+    joined: list[Trajectory] | None = None
+
+
+class _Ahead:
+    """Reads the stream while the generation's checks still run, in a thread of the driver.
+
+    The play side leaves word in ``marker`` once an attempt's stream is written. A link keeps that
+    file while the attempt is moved or voided. What was read counts only if the load phase asks for
+    the same file and the same TrainingSet; it asks only after every check has passed. The thread
+    starts no process. Whatever goes wrong here costs time and nothing else.
+    """
+
+    def __init__(self, load: EarlyLoad, marker: Path, link: Path) -> None:
+        self._load = load
+        self._marker = marker
+        self._link = link
+        self._stop = threading.Event()
+        self._found: tuple[os.stat_result, dict[str, Any], _Read] | None = None
+        self._clear()
+        self._thread = threading.Thread(target=self._run, name="load-beside", daemon=True)
+        self._thread.start()
+
+    def _clear(self) -> None:
+        self._marker.unlink(missing_ok=True)
+        self._link.unlink(missing_ok=True)
+
+    def _run(self) -> None:
+        while not self._marker.exists():
+            if self._stop.wait(MARKER_SECONDS):
+                return
+        began, cpu = time.monotonic_ns(), time.thread_time_ns()
+        try:
+            played = json.loads(self._marker.read_bytes())
+            os.link(played["stream_path"], self._link)
+            seen = self._link.stat()
+            manifest = played["training_set"]
+            read = self._load._read(self._link, manifest, FINISH_SECONDS)
+            if read.early is not None and len(read.early) == len(read.spans):
+                read.joined = self._load._join(read, [], manifest)
+            read.report.beside = True
+            self._found = (seen, manifest, read)
+        except Exception as error:
+            # Only the class: a message may hold a value of the Episode. The load phase reads the
+            # stream itself and says what is wrong with it.
+            sys.stderr.write(f"loading beside the checks ended: {type(error).__name__}\n")
+            sys.stderr.flush()
+        phase_log.record(
+            "loop",
+            "load_beside",
+            stopwatch.ms(time.thread_time_ns() - cpu),
+            stopwatch.ms(time.monotonic_ns() - began),
+        )
+
+    def take(self, path: Path, manifest: dict[str, Any]) -> _Read | None:
+        """What was read, if it was this file and this TrainingSet; waits for a read under way."""
+        self._stop.set()
+        self._thread.join()
+        found, self._found = self._found, None
+        if found is None:
+            return None
+        then, read_manifest, read = found
+        now = path.stat()
+        same = all(
+            getattr(then, name) == getattr(now, name)
+            for name in ("st_dev", "st_ino", "st_size", "st_mtime_ns")
+        )
+        return read if same and read_manifest == manifest else None
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join()
+        self._found = None
+        self._clear()
+
+
 class EarlyLoad:
     """The early results of one generation: ``start`` before its games, ``trajectories`` after."""
 
@@ -397,6 +492,7 @@ class EarlyLoad:
         self.report: EarlyReport | None = None
         self._limit = limit
         self._connections: list[Connection] = []
+        self._ahead: _Ahead | None = None
 
     @classmethod
     def start(  # noqa: PLR0913
@@ -441,10 +537,18 @@ class EarlyLoad:
             raise
         return load
 
+    def follow(self, marker: Path, link: Path) -> None:
+        """Read the stream as soon as the play side names it in ``marker``, beside the checks that
+        follow the games. ``link`` is a name on the stream's file system that is free to use. Call
+        it once, after ``start``."""
+        self._ahead = _Ahead(self, marker, link)
+
     def close(self) -> None:
         """End and reap every worker, with what it holds; safe at any time, and twice."""
         for process in self.processes:
             process.kill()
+        if self._ahead is not None:
+            self._ahead.close()  # it may wait for a worker's answer: they have ended
         for process in self.processes:
             process.join()
         for connection in self._connections:
@@ -481,6 +585,41 @@ class EarlyLoad:
     def _trajectories(
         self, path: Path, manifest: dict[str, Any], processes: int
     ) -> list[Trajectory] | None:
+        read = None if self._ahead is None else self._ahead.take(path, manifest)
+        if read is None:
+            read = self._read(path, manifest, 0.0)
+        self.report = read.report
+        if read.joined is not None or read.early is None:
+            return read.joined
+        early = read.early
+        rest = _pieces([s for s in read.spans if s.episode not in early], processes)
+        pieces: list[tuple[int, _Piece]] = []
+        if rest:
+            found = parallel.run_pieces(
+                rest,
+                max(1, min(processes, os.cpu_count() or 1)),
+                manifest=manifest,
+                encoders=self.encoders,
+                path=str(path),
+                **vars(self.options),
+            )
+            pieces = [(start, piece) for (start, _, _), piece in zip(rest, found, strict=True)]
+        return self._join(read, pieces, manifest)
+
+    def _join(
+        self, read: _Read, pieces: list[tuple[int, _Piece]], manifest: dict[str, Any]
+    ) -> list[Trajectory] | None:
+        """The early results and the ``pieces`` read beside them (by first byte), in file order."""
+        early = read.early or {}
+        pieces = pieces + [(s.start, early[s.episode]) for s in read.spans if s.episode in early]
+        pieces.sort(key=lambda entry: entry[0])
+        return parallel.join_pieces(
+            [piece for _, piece in pieces], manifest, self.options.private_pool
+        )
+
+    def _read(self, path: Path, manifest: dict[str, Any], finish_s: float) -> _Read:
+        """Check the file and take over the early results; the workers may go on with finished
+        Episodes for ``finish_s`` first."""
         mark = stopwatch.begin()
         try:
             spans = stream_episodes(path, manifest, self.options.private_pool)
@@ -489,31 +628,15 @@ class EarlyLoad:
         stopwatch.end("validate", mark)
         names = [span.episode for span in spans]
         report = EarlyReport(len(set(names)), limit_bytes=self._limit, workers=len(self.processes))
-        self.report = report
         if len(set(names)) != len(names):
             report.loaded = {"apart": report.episodes}
-            return None
+            return _Read(spans, report, None)
         known = set(manifest["episode_hashes"])
-        early = self._collect(path, [s for s in spans if s.episode in known], report)
-        rest = _pieces([s for s in spans if s.episode not in early], processes)
-        pieces = [(s.start, early[s.episode]) for s in spans if s.episode in early]
-        if rest:
-            read = parallel.run_pieces(
-                rest,
-                max(1, min(processes, os.cpu_count() or 1)),
-                manifest=manifest,
-                encoders=self.encoders,
-                path=str(path),
-                **vars(self.options),
-            )
-            pieces += [(start, piece) for (start, _, _), piece in zip(rest, read, strict=True)]
-        pieces.sort(key=lambda entry: entry[0])
-        return parallel.join_pieces(
-            [piece for _, piece in pieces], manifest, self.options.private_pool
-        )
+        asked = [s for s in spans if s.episode in known]
+        return _Read(spans, report, self._collect(path, asked, report, finish_s))
 
     def _collect(
-        self, path: Path, spans: list[EpisodeSpan], report: EarlyReport
+        self, path: Path, spans: list[EpisodeSpan], report: EarlyReport, finish_s: float
     ) -> dict[str | None, _Piece]:
         """The early results the workers still hold for these Episodes, counted in ``report``."""
         workers = len(self._connections)
@@ -522,7 +645,11 @@ class EarlyLoad:
             assert span.episode is not None  # it is one of the manifest's
             asked[worker_of(span.episode, workers)].append((span.episode, span.start, span.end))
         sent = [
-            _send(worker, connection, {"path": str(path), "episodes": episodes})
+            _send(
+                worker,
+                connection,
+                {"path": str(path), "episodes": episodes, "finish_s": finish_s},
+            )
             for worker, connection, episodes in zip(
                 self.processes, self._connections, asked, strict=True
             )

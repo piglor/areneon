@@ -26,6 +26,7 @@ from areneon_contracts.contracts import ContractError, jcs, sha256_hex, validate
 from areneon_ml.model.network import ConfigError, ModelConfig
 from areneon_ml.model.options import AUX_MOVE_HEAD, AUX_OPPONENT_HEADS, SHARED_TRUNK, is_set
 
+PERMILLE = 1000
 MICRO = 1_000_000
 NANO = 1_000_000_000
 
@@ -303,6 +304,13 @@ class RunConfig:
     #: ``learner.cuda_graphs``: the learner replays its steps and scoring passes as CUDA graphs
     #: (bit-identical to the eager path); absent is ``False``, the eager path.
     cuda_graphs: bool = False
+
+    @property
+    def data_class(self) -> str:
+        """The class of what the run makes: ``private`` as a whole once it trains on public or
+        own teams, because its networks learned from them; else ``synthetic``."""
+        named = "private_pool" in self.raw or "public_teams" in self.raw
+        return "private" if named else "synthetic"
 
 
 def _schedule(ppo: dict[str, Any]) -> LinearSchedule | None:
@@ -590,6 +598,32 @@ def _sheet_regimes(raw: dict[str, Any]) -> SheetRegimes | None:
     )
 
 
+def _check_private_teams(raw: dict[str, Any]) -> None:
+    """The rules of ``private_pool`` and ``public_teams`` (TS ``checkPrivateTeams``)."""
+
+    def fail(message: str) -> None:
+        raise RunConfigError(f"training-run-config: {message}")
+
+    if "private_pool" in raw and not raw["lineage_id"].startswith("private-"):
+        fail("private_pool: the lineage_id of such a run starts with private-")
+    for field in ("private_pool", "public_teams"):
+        if field not in raw:
+            continue
+        if "team_dataset" not in raw:
+            fail(f"{field}: needs a team_dataset: the teams are drawn beside generated ones")
+        if "population" in raw:
+            fail(f"{field}: cannot be combined with a population")
+        if "search_labels" in raw["generation"]:
+            fail(f"{field}: cannot be combined with generation.search_labels")
+    public = raw.get("public_teams", {})
+    owner = raw.get("private_pool", {})
+    if owner.get("share_permille", 0) + public.get("share_permille", 0) > PERMILLE:
+        fail("private_pool and public_teams: the shares together are above 1000")
+    sources = [entry["source_id"] for entry in public.get("source_weights", [])]
+    if sources != sorted(set(sources)):
+        fail("public_teams: source_weights must be sorted by source_id and unique")
+
+
 _START_FIELDS = (
     "learning_rate_micro",
     "entropy_coef_micro",
@@ -736,6 +770,7 @@ def read_run_config(raw: object) -> RunConfig:
     _check_inference(raw)
     _check_learner(raw)
     sheet_regimes = _sheet_regimes(raw)
+    _check_private_teams(raw)
     _check_backends(raw)
     gen, ppo, seeds = raw["generation"], raw["ppo"], raw["seeds"]
     play = gen.get("play")

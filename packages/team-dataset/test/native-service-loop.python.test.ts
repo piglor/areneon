@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, loadEngine, PHASE_LOG_ENV, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -22,6 +22,7 @@ import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
+import { splitGames } from "../src/run-archive-without-games.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const FORMAT = ACTIVE_FORMAT;
@@ -88,7 +89,15 @@ const alive = (seen: readonly Seen[]): Seen[] => seen.filter(({ pid, command }) 
 const isService = (seen: Seen): boolean => seen.command.includes("areneon_ml.native_play.service");
 /** A play process that another one started. */
 const isUnit = (seen: Seen): boolean => seen.command.includes("play-generation.ts") && !seen.command.includes("--native-units");
+/** A policy worker on the CPU: the one of the routed games, or one that scores a sample of the decisions again. */
+const isPolicyWorker = (seen: Seen): boolean => seen.command.includes("areneon_ml.worker ");
+/** A native engine that plays the shadow check's games again: one for the play process, or one for each of its replay threads. */
+const isReplayEngine = (seen: Seen): boolean => seen.command.includes("battle_server.py");
 const isPlayWorker = (seen: Seen): boolean => seen.command.startsWith(worker as string);
+interface CheckProcesses {
+  policyWorkers: number;
+  replayEngines: number;
+}
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 describe.skipIf(!available)("the training loop on one inference service for the run", () => {
@@ -96,18 +105,20 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   let config: string;
   let persistent: string;
   let service: string;
+  /** The most processes of its two checks the persistent run had at one time. */
+  let wholeChecks: CheckProcesses;
 
-  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config, guard: readonly string[] = ["--no-memory-guard"], env: NodeJS.ProcessEnv = {}): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
       python as string,
       [
         "-I", "-m", "areneon_ml.loop", "run", "--config", from, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(generations), "--node", process.execPath,
         "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2",
         // The guard counts with a real network on a GPU, 4 GiB for its service alone. This one is tiny and on the CPU, and a runner's free memory is just at that sum.
-        "--no-memory-guard", ...extra,
+        ...guard, ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
-      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
+      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache`, ...env }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
     );
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => (stderr = `${stderr}${chunk.toString()}`.slice(-8000)));
@@ -116,6 +127,21 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   const run = async (runDir: string, ...extra: string[]): Promise<void> => {
     const { code, stderr } = await start(runDir, extra).ended;
     expect(code, stderr).toBe(0);
+  };
+  /** Waits for a started run to end well; the most policy workers and replay engines it had at one time. */
+  const mostOfChecks = async ({ child, ended }: ReturnType<typeof start>): Promise<CheckProcesses> => {
+    let over = false;
+    void ended.then(() => (over = true));
+    const most: CheckProcesses = { policyWorkers: 0, replayEngines: 0 };
+    while (!over) {
+      const seen = below(child.pid as number);
+      most.policyWorkers = Math.max(most.policyWorkers, seen.filter(isPolicyWorker).length);
+      most.replayEngines = Math.max(most.replayEngines, seen.filter(isReplayEngine).length);
+      await pause(50);
+    }
+    const { code, stderr } = await ended;
+    expect(code, stderr).toBe(0);
+    return most;
   };
   /** Starts a run and waits until its second generation is in play on the service; the processes of the driver then. */
   const intoGenerationTwo = async (runDir: string, ...extra: string[]): Promise<ReturnType<typeof start> & { seen: Seen[] }> => {
@@ -133,23 +159,27 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(alive(seen)).toEqual([]);
   };
   /** The reload gates of a run, in order: `<generation> <kind>`. */
-  const gateEvents = (runDir: string): { generation: number; gate: string; passed: boolean; pid: number }[] =>
+  const gateEvents = (runDir: string): { generation: number; gate: string; start_checks?: string; passed: boolean; pid: number }[] =>
     [...filesOf(`${runDir}-cache`).values()]
       .flatMap((file) => file.toString("utf8").split("\n"))
       .filter((line) => line.includes('"reload_gate"'))
-      .map((line) => JSON.parse(line) as { generation: number; gate: string; passed: boolean; pid: number });
+      .map((line) => JSON.parse(line) as { generation: number; gate: string; start_checks?: string; passed: boolean; pid: number });
   /** The service processes of a run, in order: each one records once that its environment was checked. */
   const serviceStarts = (runDir: string): number[] =>
     [...filesOf(`${runDir}-cache`).values()]
       .flatMap((file) => file.toString("utf8").split("\n"))
       .filter((line) => line.includes('"kind":"rinv_cache"'))
       .map((line) => (JSON.parse(line) as { pid: number }).pid);
+  /** What the first gate after each start of a service said of the start's own checks: they stand, or why they do not. */
+  const startChecks = (runDir: string): string[] => gateEvents(runDir).flatMap(({ generation, start_checks }) => (start_checks === undefined ? [] : [`${generation} ${start_checks}`]));
+  /** A service that finds the results of an earlier one in the run's cache takes them over and measures nothing in full. */
+  const NOT_MEASURED = "the start did not measure and pass both";
   const gates = (runDir: string): string[] =>
     gateEvents(runDir)
       .map((event) => `${event.generation} ${event.gate}${event.passed ? "" : " failed"}`);
 
-  /** Holds a run to the persistent one, but for the three files that say which service played. */
-  const sameRun = (other: string): void => {
+  /** Holds a run to the persistent one, but for the three files that say which service played; `workers`: its game workers, which the environment names. */
+  const sameRun = (other: string, workers = WORKERS): void => {
     const checkpoints = (runDir: string): Map<string, Buffer> => filesOf(join(runDir, "checkpoints"));
     expect([...checkpoints(other).keys()]).toEqual([...checkpoints(persistent).keys()]);
     for (const [name, bytes] of checkpoints(persistent)) expect(checkpoints(other).get(name)?.equals(bytes), name).toBe(true);
@@ -168,7 +198,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
         const found = json<{ r_inv: object }>(directory, "inference-env.json");
         return { ...found, r_inv: { ...found.r_inv, report_sha256: "" } };
       };
-      expect(environment(b), `${gen(g)} environment`).toEqual(environment(a));
+      expect(environment(b), `${gen(g)} environment`).toEqual({ ...(environment(a) as object), workers });
       const served = (directory: string): unknown => {
         const { preview, battle } = json<{ preview: { id: string }; battle: { id: string } }>(directory, "served-weights.json");
         return { preview: preview.id, battle: battle.id };
@@ -202,7 +232,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
     ]);
     persistent = join(dir, "persistent");
-    await run(persistent);
+    wholeChecks = await mostOfChecks(start(persistent));
   }, 1_800_000);
   afterAll(() => {
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -219,11 +249,21 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       expect(native.divergences).toBe(0);
     }
     expect(new Set(served.map((found) => found.battle.id)).size).toBe(GENERATIONS); // the learner moved the weights each time
-    expect(gates(persistent)).toEqual(["1 full", "2 probe", "3 probe"]);
+    // This service measured both checks in full at its start, on the weights of the first generation: they are not made twice.
+    expect(gates(persistent)).toEqual(["1 probe", "2 probe", "3 probe"]);
+    expect(startChecks(persistent)).toEqual(["1 stand"]);
     // One process gave all three: the service outlived the learner's phases between them.
     expect(new Set(gateEvents(persistent).map((event) => event.pid)).size).toBe(1);
     expect(serviceStarts(persistent)).toHaveLength(1);
     expect(json(persistent, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service" }] });
+  });
+
+  it("holds no file that storing the run without its games would not know", () => {
+    for (let g = 0; g <= GENERATIONS; g++) {
+      const { stored, games } = splitGames([...filesOf(join(persistent, "generations", gen(g))).keys()]);
+      expect(stored).toContain("manifest.json");
+      expect(games.includes("stream.jsonl"), gen(g)).toBe(g > 0);
+    }
   });
 
   it("gives the bytes of the run that starts a play process and a service for each generation", async () => {
@@ -234,6 +274,57 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(json(fresh, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service-per-generation" }] });
     expect(new Set(serviceStarts(fresh)).size).toBe(GENERATIONS);
     expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
+  }, 1_800_000);
+
+  it("gives the bytes of the run with the workers and engine threads of either settings file for an L4", async () => {
+    // By their numbers: a service held to a settings file plays on a GPU only.
+    const threads: number[] = [];
+    for (const name of ["colab-l4-6-writers-v3", "colab-l4-6-writers-6-threads-v3"]) {
+      const { native_workers, native_threads } = json<{ native_workers: number; native_threads: number }>(ROOT, "config/native-play", `${name}.json`);
+      const played = join(dir, name);
+      await run(played, "--native-workers", String(native_workers), "--native-threads", String(native_threads));
+      sameRun(played, native_workers);
+      threads.push(json<{ wave: { threads: { rust: number } } }>(played, "native", `${gen(1)}.json`).wave.threads.rust);
+    }
+    expect(threads).toEqual([2, 6]);
+  }, 1_800_000);
+
+  it("runs the two checks after the games at once, each in two parts, to the same bytes, with the memory guard on", async () => {
+    const split = join(dir, "split-checks");
+    // One game worker and two parts: with more of either the guard's sum is above the free memory of the smaller of CI's runners. A runner it does not fit fails here, in the guard's words.
+    const most = await mostOfChecks(start(split, ["--native-workers", "1", "--parallel-checks", "--check-processes", "2"], service, GENERATIONS, config, []));
+    sameRun(split, 1);
+    expect(serviceStarts(split)).toHaveLength(1);
+    // Both checks had two parts beside each other: one more worker that scores and one more engine that replays than in the run whose checks are whole.
+    expect(wholeChecks.policyWorkers).toBeGreaterThan(0);
+    expect(wholeChecks.replayEngines).toBeGreaterThan(0);
+    expect(most).toEqual({ policyWorkers: wholeChecks.policyWorkers + 1, replayEngines: wholeChecks.replayEngines + 1 });
+    for (const g of [1, 2, 3]) {
+      const { native } = json<{ native: { shadow_games: number; divergences: number } }>(split, "generations", gen(g), "league-run.json");
+      expect(native.shadow_games, gen(g)).toBeGreaterThan(1); // each of the two threads had a game to replay
+      expect(native.divergences, gen(g)).toBe(0);
+    }
+  }, 1_800_000);
+
+  it("loads beside the two checks after the games and checks the next pair early, to the same bytes, with the memory guard on", async () => {
+    const beside = join(dir, "load-beside");
+    // Whole checks, not the parts of the case above: with both, the guard's sum is above the free memory of the smaller of CI's runners.
+    // One early load worker with a small budget of its own reads the training data while the checks run; the guard counts it too.
+    const early = ["--early-load-workers", "1", "--early-load-mb", "64", "--load-beside-checks"];
+    const { code, stderr } = await start(beside, ["--native-workers", "1", "--parallel-checks", "--early-start-check", ...early], service, GENERATIONS, config, [], { [PHASE_LOG_ENV]: `${beside}-phases` }).ended;
+    expect(code, stderr).toBe(0);
+    sameRun(beside, 1);
+    expect(serviceStarts(beside)).toHaveLength(1);
+    // The pair of every generation but the first was loaded and checked ahead of it, once, on the one service; nothing is sent after the last.
+    const phases = readFileSync(`${beside}-phases`, "utf8").split("\n").filter((line) => line !== "").map((line) => (JSON.parse(line) as { phase: string }).phase);
+    expect(phases.filter((phase) => phase === "reload_ahead")).toHaveLength(GENERATIONS - 1);
+    expect(gates(beside)).toEqual(gates(persistent));
+    for (const g of [1, 2, 3]) {
+      // Episodes were ready before the load began, and the stream was read while the checks ran.
+      const { early_load } = json<{ early_load: { used: number } }>(beside, "metrics", `${gen(g)}.json`);
+      expect(early_load.used, gen(g)).toBeGreaterThan(0);
+      expect(stderr).toMatch(new RegExp(`generation ${g}: early load: .*loaded beside the checks`));
+    }
   }, 1_800_000);
 
   it("gives the same bytes after a kill in the second generation and a new start, which takes the full gate; nothing outlives the kill", async () => {
@@ -249,6 +340,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     await run(killed);
     sameRun(killed);
     expect(gates(killed).slice(before)).toEqual(["2 full", "3 probe"]);
+    expect(startChecks(killed)).toEqual(["1 stand", `2 ${NOT_MEASURED}`]);
   }, 1_800_000);
 
   /** Waits until both shares of the second generation are in play, each unit's service reloaded; the units of the driver then. */
@@ -316,24 +408,18 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     sameRun(orphans);
   }, 1_800_000);
 
-  it("completes the generation on Showdown when the inference service of one unit dies in its share, says so and goes on", async () => {
+  it("stops when the inference service of one unit dies in its share, and a new start of the run goes on natively", async () => {
     const failed = join(dir, "failed-unit");
     const { ended, seen, units } = await intoSharesOfTwo(failed);
     const hosts = below((units[0] as Seen).pid).filter(isService);
     expect(hosts.length).toBeGreaterThan(0);
     for (const { pid } of hosts) process.kill(pid, "SIGKILL");
     const { code, stderr } = await ended;
-    expect(code, stderr).toBe(0);
-    const found = summaryOf(failed, 2);
-    expect(found.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
-    expect(found.committed_attempt).toBe(2);
-    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(failed, "generations", gen(g), "league-run.json").native.native_games);
-    expect(nativeGames[0]).toBeGreaterThan(0);
-    expect(nativeGames.slice(1)).toEqual([0, 0]);
-    // The generation before it is the one of the run that nothing happened to.
-    const [ours, theirs] = [persistent, failed].map((runDir) => filesOf(join(runDir, "generations", gen(1)))) as [Map<string, Buffer>, Map<string, Buffer>];
-    for (const [name, bytes] of ours) if (!SERVICE_FILES.includes(name)) expect(theirs.get(name)?.equals(bytes), name).toBe(true);
+    expect(code, stderr).toBe(4);
+    expect(stderr).toContain("the native host failed: ");
     await goneSoon(seen);
+    await run(failed, "--native-units", "2");
+    sameRun(failed);
   }, 1_800_000);
 
   it("plays nothing with a program that is not the worker, and leaves no process behind", async () => {
@@ -375,7 +461,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(moved, "generations", gen(g), "league-run.json").native.native_games);
     expect(nativeGames[0]).toBeGreaterThan(0);
     expect(nativeGames.slice(1)).toEqual([0, 0]);
-    expect(gates(moved)).toEqual(["1 full", "2 full", "3 probe"]); // the service is there, reloaded each time, and asked nothing
+    expect(gates(moved)).toEqual(["1 probe", "2 full", "3 probe"]); // the service is there, reloaded each time, and asked nothing
+    expect(startChecks(moved)).toEqual(["1 stand", `2 ${NOT_MEASURED}`]);
     expect(json<{ training_set_hash: string | null }>(moved, "generations", gen(3), "manifest.json").training_set_hash).not.toBeNull();
   }, 1_800_000);
 
@@ -432,7 +519,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(new Set(gateEvents(read).map((event) => event.pid)).size).toBe(1);
   }, 1_800_000);
 
-  it("moves to Showdown when the run's own service dies in play: the generation completes, the run says so and goes on", async () => {
+  it("stops when the run's own service dies in play, and a new start of the run goes on natively", async () => {
     const broken = join(dir, "broken");
     const { child, ended, seen } = await intoGenerationTwo(broken);
     // From here on the service is asked for games: before, its end is a failed reload, which ends the run.
@@ -450,15 +537,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(found.length).toBeGreaterThan(0);
     for (const { pid } of found) process.kill(pid, "SIGKILL");
     const { code, stderr } = await ended;
-    expect(code, stderr).toBe(0);
-    expect(stderr).toMatch(/WARNING: the run plays on Showdown, which is slow, since generation 2 .*: the native engine's host crashed, hung or answered something invalid/);
-    const summary = json<{ committed_attempt: number; events: { kind: string; cause: string; attempt: number }[]; host_failures: { attempt: number; message: string }[] }>(broken, "native", `${gen(2)}.json`);
-    expect(summary.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
-    expect(summary.committed_attempt).toBe(2);
-    expect(summary.host_failures).toEqual([{ attempt: 1, message: expect.stringMatching(/the inference service|a worker/) }]);
-    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(broken, "generations", gen(g), "league-run.json").native.native_games);
-    expect(nativeGames[0]).toBeGreaterThan(0);
-    expect(nativeGames.slice(1)).toEqual([0, 0]);
+    expect(code, stderr).toBe(4);
+    expect(stderr).toMatch(/the native host failed: .*(the inference service|a worker)/);
+    expect(stderr).not.toContain("the run plays on Showdown");
     await goneSoon(seen);
+    await run(broken);
+    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(broken, "generations", gen(g), "league-run.json").native.native_games);
+    expect(Math.min(...nativeGames)).toBeGreaterThan(0);
+    expect(json<{ events: unknown[] }>(broken, "native", `${gen(2)}.json`).events).toEqual([]);
   }, 1_800_000);
 });

@@ -93,6 +93,9 @@ interface Machines {
   /** Share 1 is given out so many times to a machine that vanishes with everything on it. */
   losses?: { times: number; records: IssueStore };
   priors?: boolean;
+  /** Games in which the engine offers a wrong list; the records go to `records_in`, or to a directory of the share's machine. */
+  wrong_list?: readonly number[];
+  records_in?: string;
   seat?: (side: string) => boolean;
 }
 interface Seen {
@@ -107,11 +110,13 @@ function machines(name: string, standing: () => Standing, m: Machines): ShareSou
   const stored: ShareFailure[] = [];
   const inputOf = (order: ShareOrder, share: number, to: string, change?: StandIn): NativeShareInput => {
     const priors_dir = `${to}-priors`;
-    const base = common(standIn(change));
+    const kept = new Set<string>();
+    const wrong_list = m.wrong_list === undefined ? {} : { wrong_list: { games: m.wrong_list, dir: m.records_in ?? `${to}-kept`, kept: (file: string) => void kept.add(file) } };
+    const base = common(standIn({ ...change, ...wrong_list }));
     const made = m.priors === true ? withPriors((m.worker ?? client)(), base.backend, priors_dir) : { worker: (m.worker ?? client)(), backend: base.backend };
     return {
       ...base, standing: standing(), backend: made.backend, options: { ...base.options, ...m.options, client: made.worker }, attempt: order.attempt, pair, code_commit, order, share, dir: to,
-      audit: { digest, ...(m.seat === undefined ? {} : { seat: m.seat }) }, ...(m.priors === true ? { priors_dir } : {}),
+      audit: { digest, ...(m.seat === undefined ? {} : { seat: m.seat }) }, ...(m.priors === true ? { priors_dir } : {}), ...(m.wrong_list === undefined ? {} : { refused_games: () => [...kept] }),
     };
   };
   const playShare = async (order: ShareOrder, share: number, to: string, change?: StandIn): Promise<{ manifest: ShareManifest; dir: string } | undefined> => {
@@ -170,15 +175,16 @@ interface Run {
   modes: string[];
 }
 /** One generation, in shares or (without `m`) in this process on the engine `alone`. */
-async function generation(name: string, m: Machines | null, change: Partial<NativeGenerationInput> & { alone?: StandIn; priors?: boolean } = {}): Promise<Run> {
+async function generation(name: string, m: Machines | null, change: Partial<NativeGenerationInput> & { alone?: StandIn; priors?: boolean; wrong_list?: readonly number[] } = {}): Promise<Run> {
   const out = fresh(name);
-  const { alone, priors = false, ...more } = change;
+  const { alone: engineChange, priors = false, wrong_list, ...more } = change;
+  const alone = wrong_list === undefined ? engineChange : { ...engineChange, wrong_list: { games: wrong_list, dir: join(out, "refused-games") } };
   let standing = change.standing ?? newStanding(ledger);
   const modes: string[] = [];
   const asked: string[] = [];
   const base = common(standIn(alone));
   const made = m === null && priors ? withPriors(client(), base.backend, priorsDir(out, 1)) : { worker: client(), backend: base.backend };
-  const source = m === null ? null : machines(name, () => standing, { ...m, priors });
+  const source = m === null ? null : machines(name, () => standing, { ...m, priors, ...(m.records_in === undefined ? {} : { records_in: join(out, m.records_in) }) });
   const run = await playNativeGeneration({
     ...base, backend: made.backend, options: { ...base.options, client: made.worker, ...m?.options }, out, now: () => 1_800_000_000, audit: SAMPLED,
     ...(priors ? { rescore: { worker: batch1(asked) } } : {}), ...more,
@@ -276,6 +282,82 @@ describe("a generation put together from shares", () => {
   }, 600_000);
 });
 
+describe("a share with a game whose list was wrong", () => {
+  it("has Showdown play it, and the generation and its kept record are those of one process, also when the machine had put the record there before", async () => {
+    const whole = await generation("wrong-whole", null, { wrong_list: [4], priors: true });
+    expect(whole.summary).toMatchObject({ rerouted: [4], native: { native_games: 2 } });
+    expect([...filesOf(join(whole.out, "refused-games")).keys()]).toEqual([expect.stringMatching(/^game-4-[0-9a-f]{12}\.json$/)]);
+    for (const shares of [1, 3]) {
+      const split = await generation(`wrong-${shares}`, { shares, wrong_list: [4], ...(shares === 1 ? { records_in: "refused-games" } : {}) }, { priors: true });
+      same(split, whole);
+      // The order still asks for the game's shadow: nobody can replay it natively.
+      expect((split.source?.orders[0]?.play as { shadow_games: number[] }).shadow_games).toContain(4);
+      expect(split.source?.stored).toEqual([]);
+    }
+  }, 600_000);
+
+  it("stops the generation when the shares together are over the cap, and when one share is alone", async () => {
+    const together = await failureOf(generation("wrong-together", { shares: 3, wrong_list: [2, 4] }));
+    expect(together.message).toContain("together more than the attempt's cap allows");
+    const alone = generation("wrong-alone", { shares: 1, wrong_list: [2, 4] });
+    await expect(alone).rejects.toThrow();
+  }, 600_000);
+
+  it("is refused when the record is not one of this play of its games", async () => {
+    let at = 0;
+    const tampering = async (change: (record: Record<string, unknown>) => unknown): Promise<string> => {
+      const tamper: NonNullable<Machines["tamper"]> = ({ share, dir: from, manifest }) => {
+        const part = manifest.parts.find(({ format }) => format === "refused-game/1");
+        if (share !== 1 || part === undefined) return manifest;
+        const text = `${jcs(change(JSON.parse(readFileSync(join(from, part.path), "utf8"))) as Json)}\n`;
+        writeFileSync(join(from, part.path), text);
+        return { ...manifest, parts: manifest.parts.map((one) => (one === part ? { ...one, size: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex") } : one)) as ShareManifest["parts"] };
+      };
+      return (await failureOf(generation(`foreign-${at++}`, { shares: 3, wrong_list: [4], tamper }))).message;
+    };
+    for (const change of [{ run_key: "another" }, { generation: 2 }, { attempt: 2 }, { backend_commit: "0" }, { game: 1 }, { game: 2 }, { cause: "refused_choice" }, { cause: "other_list" }, { extra: 1 }]) {
+      expect(await tampering((record) => ({ ...record, ...change })), JSON.stringify(change)).toContain("refused-game-foreign");
+    }
+    // A game with others' teams is never played in a share.
+    expect(await tampering((record) => ({ ...record, data_class: "private" }))).toContain("record-not-synthetic");
+  }, 600_000);
+});
+
+describe("a share with a game whose feature rows the host cannot build", () => {
+  it("has Showdown play it and says so, and the generation is that of one process", async () => {
+    const whole = await generation("bare-whole", null, { alone: { unfeatured: [4] }, priors: true });
+    expect(whole.summary).toMatchObject({ unfeatured: { games: [4], by_cause: { "a table is missing": 1 } }, native: { native_games: 2 } });
+    expect(whole.summary).not.toHaveProperty("rerouted");
+    for (const shares of [1, 3]) {
+      const split = await generation(`bare-${shares}`, { shares, engine: () => ({ unfeatured: [4] }) }, { priors: true });
+      same(split, whole);
+      expect(split.summary.unfeatured).toEqual(whole.summary.unfeatured);
+      expect(split.source?.stored).toEqual([]);
+    }
+  }, 600_000);
+
+  it("counts together with the games with a wrong list and the skipped ones", async () => {
+    for (const [name, wrong_list, change] of [["list", [2], { unfeatured: [4] }], ["skip", undefined, { unfeatured: [4], skip: [2] }], ["two", undefined, { unfeatured: [2, 4] }]] as const) {
+      const over = await failureOf(generation(`bare-${name}`, { shares: 3, engine: () => change, ...(wrong_list === undefined ? {} : { wrong_list }) }));
+      expect(over.message, name).toContain("together more than the attempt's cap allows");
+    }
+  }, 600_000);
+
+  it("is refused when the list names a game that is not a native one of the share, or says anything else", async () => {
+    let at = 0;
+    for (const text of ['{"game":1,"why":"x"}', '{"game":2,"why":"x"}', '{"game":4}', '{"game":"4","why":"x"}', '{"game":4,"why":"x","more":1}', '{"game":4,"why":"x"}\n{"game":4,"why":"x"}']) {
+      const tamper: NonNullable<Machines["tamper"]> = ({ dir: from, manifest }) => {
+        const part = manifest.parts.find(({ format }) => format === "unfeatured-games/1");
+        if (part === undefined) return manifest;
+        const bytes = `${text}\n`;
+        writeFileSync(join(from, part.path), bytes);
+        return { ...manifest, parts: manifest.parts.map((one) => (one === part ? { ...one, size: Buffer.byteLength(bytes), sha256: createHash("sha256").update(bytes).digest("hex") } : one)) as ShareManifest["parts"] };
+      };
+      expect((await failureOf(generation(`bare-foreign-${at++}`, { shares: 3, engine: () => ({ unfeatured: [4] }), tamper }))).message, text).toContain("unfeatured-game-foreign");
+    }
+  }, 600_000);
+});
+
 describe("a share that found a shadow difference", () => {
   it("voids the attempt for all shares, with the same revised ledger for every number of shares", async () => {
     const whole = await generation("differs-whole", null, { alone: { differs: [2] }, max_attempts: 1 }).catch((error: unknown) => error as NativeGenerationAborted);
@@ -337,19 +419,21 @@ describe("a share that found a shadow difference", () => {
 });
 
 describe("a share that failed", () => {
-  it.each([
-    ["a wrong tensor", { wrong: [2] }, "canary_failure"],
-    ["a crashed host", { crash: true }, "host_failure"],
-  ] as const)("is final: %s sends the generation to Showdown, also when a clean second copy is there", async (_name, change, cause) => {
+  it("is final: a crashed host stops the generation, also when a clean second copy is there", async () => {
+    const stopped = await failureOf(generation("failed-host", { shares: 3, second_copy: true, engine: ({ share }) => (share === 2 ? { crash: true } : {}) }, { audit: FULL }));
+    expect(stopped.message).toContain("the native host failed: the host of one share crashed");
+    expect(stopped.summary.events).toEqual([]);
+  }, 600_000);
+
+  it("is final: a wrong tensor sends the generation to Showdown, also when a clean second copy is there", async () => {
     const shown = await generation("failed-showdown", null, { standing: { ...newStanding(ledger), mode: "showdown" }, audit: FULL });
-    const run = await generation("failed", { shares: 3, second_copy: true, engine: ({ share }) => (share === 2 ? change : {}) }, { audit: FULL });
-    expect(causes(run.summary.events)).toEqual([["mode", cause, 1]]);
+    const run = await generation("failed", { shares: 3, second_copy: true, engine: ({ share }) => (share === 2 ? { wrong: [2] } : {}) }, { audit: FULL });
+    expect(causes(run.summary.events)).toEqual([["mode", "canary_failure", 1]]);
     expect(run.summary.committed_attempt).toBe(2);
     expect(run.source?.orders.map(({ play }) => play.kind)).toEqual(["native", "showdown"]);
     expect(filesOf(join(run.out, "episodes"))).toEqual(filesOf(join(shown.out, "episodes")));
     expect(run.standing.mode).toBe("showdown");
-    // The native host's failure is the only one that puts nothing played before in doubt and is no failed safety check.
-    expect(run.summary.attempts[0]).toMatchObject({ canary_failed: cause === "canary_failure" });
+    expect(run.summary.attempts[0]).toMatchObject({ canary_failed: true });
   }, 600_000);
 
   it("stops the generation when its rule is none of these, keeping what is known of the attempt", async () => {

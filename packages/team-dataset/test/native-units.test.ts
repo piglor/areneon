@@ -70,8 +70,7 @@ function start(units: number, faults: UnitFault[] = [], more: { command?: string
 type Started = ReturnType<typeof start>;
 
 type Change = Partial<NativeGenerationInput> & { alone?: Parameters<typeof standIn>[0]; stored?: (order: ShareOrder) => ShareOrder; keep?: boolean };
-async function generation(started: Started | null, { alone, stored, keep = false, ...more }: Change = {}) {
-  const out = fresh("generation");
+async function generation(started: Started | null, { alone, stored, keep = false, out = fresh("generation"), ...more }: Change = {}) {
   const shares = started?.host.generation({ generation: 1, out, pair, policy_id: POLICY, routed_policy_id: ROUTED, code_commit, state: { last_committed: 0 } });
   const orders: ShareOrder[] = [];
   if (shares !== undefined) {
@@ -134,13 +133,15 @@ describe("play units on one machine", () => {
     await expect(generation(start(1, [], { command: ["/nonexistent/program"] }))).rejects.toThrow("a share was lost 5 times in one attempt");
   }, 600_000);
 
-  it.each([
-    ["host_failure", "crash"],
-    ["canary_failure", "wrong"],
-  ] as const)("complete the generation on Showdown, in new processes, after a %s in one of them", async (cause, fault) => {
-    const started = start(2, [{ share: 0, fault }]);
+  it("stop the generation when the native host of one of them fails, and the next start plays it natively", async () => {
+    await expect(generation(start(2, [{ share: 0, fault: "crash" }]))).rejects.toThrow("the native host failed: the host of one share crashed");
+    same(await generation(start(2, [])), whole);
+  }, 600_000);
+
+  it("complete the generation on Showdown, in new processes, after a canary_failure in one of them", async () => {
+    const started = start(2, [{ share: 0, fault: "wrong" }]);
     const run = await generation(started);
-    expect(causes(run.summary.events)).toEqual([["mode", cause, 1]]);
+    expect(causes(run.summary.events)).toEqual([["mode", "canary_failure", 1]]);
     expect(run.summary.committed_attempt).toBe(2);
     const { games } = JSON.parse(readFileSync(join(run.out, "generation.json"), "utf8")) as { games: { engine: string }[] };
     expect(new Set(games.map(({ engine }) => engine))).toEqual(new Set(["showdown"]));
@@ -199,8 +200,9 @@ describe("play units on one machine", () => {
   it("leave no secret of the environment in any file or log, and run on the processors they are given", async () => {
     const [first] = allowedProcessors() as [number];
     const started = start(2, [{ share: 0, fault: "crash" }], { processors: [[first], [first]] });
-    const run = await generation(started, { keep: true });
-    const written = filesOf(run.out);
+    const out = fresh("crashed");
+    await expect(generation(started, { keep: true, out })).rejects.toThrow("the native host failed");
+    const written = filesOf(out);
     expect([...written.keys()].filter((name) => /exchange\/(orders|issues|shares|failed)\//.test(name)).length).toBeGreaterThan(5);
     for (const [name, text] of written) expect(text.includes(CANARY), name).toBe(false);
     expect(started.errors()).toContain("the wave host exited");

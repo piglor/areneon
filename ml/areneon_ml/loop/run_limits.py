@@ -1,7 +1,8 @@
 """The declared limits of a rented run, and what must hold before it starts.
 
 The limits are one JSON file, written before the run and never changed during it: every number the
-watchdog (``areneon_ml.loop.watchdog``) stops a run on is in it, none is in code. The file is
+watchdog (``areneon_ml.loop.watchdog``) stops a run on is in it, none is in code. (One rule is the
+same for every run and has its own reviewed file: :mod:`areneon_ml.loop.refused_games`.) The file is
 closed (an unknown or missing key is refused), holds integers only and is named by its hash.
 
 :func:`preflight` refuses a start whose inputs are not what the owner declared. Each refusal has a
@@ -37,8 +38,10 @@ REFUSALS = {
     "limits_generations": "--generations is above the limits file's max_generations",
     "config_unreadable": "the run config cannot be read",
     "run_key_placeholder": "the run config's run_key is still the CHANGE-ME placeholder",
+    "learning_rate_collapsed": "a new network of this format and size collapsed at this learning"
+    " rate or a lower one (config/experiments/collapsed-learning-rates.json)",
     "population_run": "a population run is not supported",
-    "private_run": "a private lineage does not run here",
+    "private_run": "a private lineage, or a run on teams that are not generated, does not run here",
     "dataset_missing": "the run config names no readable team dataset",
     "dataset_not_synthetic": "the team dataset is not labelled synthetic",
     "credentials_on_command_line": "a credential option or variable is on the command line",
@@ -98,6 +101,8 @@ class RunLimits:
     forfeit_ppm: int
     #: The generations whose networks are checked for a collapse.
     collapse_generations: tuple[int, ...]
+    #: In how many of them in a row a network has an alarm before the run is stopped.
+    collapse_alarms_in_a_row: int
     disk_used_permille: int
     #: Committed generations that may wait for their copy in the results bucket.
     max_unpushed_generations: int
@@ -128,6 +133,10 @@ _NUMBERS = (
 )
 
 
+#: May be left out, which is 1: the first alarm stops the run.
+IN_A_ROW = "collapse_alarms_in_a_row"
+
+
 def _whole(value: object, least: int = 1) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
@@ -141,7 +150,7 @@ def read_limits(path: Path) -> RunLimits:
     keys = {"format", "run_key", "collapse_generations", *_NUMBERS}
     if (
         not isinstance(raw, dict)
-        or set(raw) != keys
+        or set(raw) - {IN_A_ROW} != keys
         or raw["format"] != FORMAT
         or not isinstance(raw["run_key"], str)
         or not all(_whole(raw[name]) for name in _NUMBERS)
@@ -149,11 +158,16 @@ def read_limits(path: Path) -> RunLimits:
         or not raw["collapse_generations"]
         or not all(_whole(g) for g in raw["collapse_generations"])
         or raw["plateau_games"] % 2  # every team pair is played from both seats
+        or not _whole(raw.get(IN_A_ROW, 1))
     ):
         raise PreflightError(["limits_invalid"])
+    checked, in_a_row = raw["collapse_generations"], raw.get(IN_A_ROW, 1)
+    if in_a_row > 1 and checked != list(range(checked[0], checked[0] + len(checked))):
+        raise PreflightError(["limits_invalid"])  # "in a row" needs every generation between
     return RunLimits(
         run_key=raw["run_key"],
-        collapse_generations=tuple(raw["collapse_generations"]),
+        collapse_generations=tuple(checked),
+        collapse_alarms_in_a_row=in_a_row,
         hash=sha256_hex(jcs(raw)),
         **{name: raw[name] for name in _NUMBERS},
     )
@@ -185,6 +199,25 @@ class Start:
 INSTALLED = ".tmp/run-host/installed.json"
 
 
+#: The learning rates at which the new networks of a format collapsed.
+COLLAPSED_RATES = (
+    Path(__file__).resolve().parents[3] / "config/experiments/collapsed-learning-rates.json"
+)
+
+
+def _collapsed_rate(raw: Mapping[str, Any]) -> bool:
+    """Whether the run learns at a rate at which networks of its format and size collapsed, or
+    does not say at which rate it learns."""
+    rates_known = json.loads(COLLAPSED_RATES.read_text(encoding="utf-8"))["rates"]
+    known = next((one for one in rates_known if raw.get("format_id") in one["formats"]), None)
+    if known is None or raw.get("model", {}).get("d_model", 0) < known["d_model"]:
+        return False
+    ppo = raw.get("ppo", {})
+    rates = [ppo.get("learning_rate_micro")]
+    rates.append(ppo.get("learning_rate_schedule", {}).get("final_micro", 0))
+    return any(rate is None or rate >= known["learning_rate_micro"] for rate in rates)
+
+
 def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     codes = []
     run_key = str(raw.get("seeds", {}).get("run_key", ""))
@@ -192,9 +225,12 @@ def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
         codes.append("run_key_placeholder")
     if run_key != start.limits.run_key:
         codes.append("limits_other_run")
+    if _collapsed_rate(raw):
+        codes.append("learning_rate_collapsed")
     if raw.get("population") is not None:
         codes.append("population_run")
-    if str(raw.get("lineage_id", "")).startswith(PRIVATE_LINEAGE):
+    real_teams = raw.get("public_teams") is not None or raw.get("private_pool") is not None
+    if real_teams or str(raw.get("lineage_id", "")).startswith(PRIVATE_LINEAGE):
         codes.append("private_run")
     try:
         folder = start.repo / raw["team_dataset"]["path"]

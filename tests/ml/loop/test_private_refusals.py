@@ -24,11 +24,15 @@ def counts(requests: int, refused: int, **codes: int) -> SheetCounts:
 
 def test_a_game_row_splits_into_the_two_classes() -> None:
     raw = {
-        "private": {"requests": 6, "refused": 2, "refusals": [{"code": "a", "count": 2}]},
+        "private": {
+            "requests": 6,
+            "refused": 2,
+            "refusals": [{"code": "reader_flagged", "count": 2}],
+        },
         "synthetic": {"requests": 5, "refused": 0, "refusals": []},
     }
     found = read_by_opponent(raw, "game 0")
-    assert found == {"private": counts(6, 2, a=2), "synthetic": counts(5, 0)}
+    assert found == {"private": counts(6, 2, reader_flagged=2), "synthetic": counts(5, 0)}
 
 
 def test_one_class_alone_is_fine_and_none_is_not() -> None:

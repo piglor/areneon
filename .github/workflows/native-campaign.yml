@@ -1,7 +1,7 @@
 name: Native campaign
 
 # The shards of a native-ledger campaign, on Actions (Redmine #1636, parent #1539; docs/architecture/native-battle.md "Ledgers at the
-# #1636 pin"). Manual only. One of four campaigns per dispatch, on the commit it is dispatched on (the vendored pins are that commit's):
+# #1636 pin"). Manual only. One of five campaigns per dispatch, on the commit it is dispatched on (the vendored pins are that commit's):
 #
 #   battle  the native-battle campaign: shards K/S of the fresh corpus (`native-campaign.ts shard`) on the verified dataset train-md-v1
 #           (a Release asset, synthetic, CC0). The corpus has the learned-pair mix, battle i taking the mix i mod 4, so a shard K/S
@@ -485,7 +485,7 @@ jobs:
     needs: [plan, native, shard]
     if: ${{ !cancelled() && (needs.shard.result == 'success' || inputs.campaign == 'targeted') && inputs.campaign != 'classes' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 300
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

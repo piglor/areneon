@@ -13,13 +13,15 @@ import sys
 import textwrap
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from areneon_ml.checkpoint.rebind import REPO
+from areneon_ml.inspector import collapse_check
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
-from areneon_ml.loop import layout, prune, watchdog
+from areneon_ml.loop import layout, prune, refused_games, watchdog
 from areneon_ml.loop.left_behind import Started
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Plateau
@@ -30,6 +32,12 @@ from tests.ml.inspector.test_checkpoint_health import write_run
 from tests.ml.loop.test_run_limits import CONFIG, limits, write
 
 GOOD = {"battle": {"clip_fraction": 0.1, "approx_kl": 0.01}, "preview": {"clip_fraction": 0.9}}
+
+
+def alarmed(*found: str) -> Report:
+    """A fresh run's report with these alarms, each as ``role: check``."""
+    named = [Alarm(role, check, "collapsed") for role, check in (a.split(": ") for a in found)]
+    return Report(1, 0, False, (RoleReport("both", 2, 0.1, None, 0.1, None, None, tuple(named)),))
 
 
 def report_of(*, alarm: bool = False, warm: bool = False) -> Report:
@@ -151,6 +159,64 @@ def test_a_collapsed_fresh_run_stops_at_generation_one(tmp_path: Path) -> None:
     commit(tmp_path / "run", 2)
     found.judge()
     assert seen == [1]
+
+
+FLAT, VALUE, BATTLE = "preview: state_spread", "preview: value_sd", "battle: value_sd"
+#: The learning-rate pilot's rule, for a run whose last checked generation is the fourth.
+TWICE = {"collapse_generations": [1, 2, 3, 4], "collapse_alarms_in_a_row": 2}
+
+
+@pytest.mark.parametrize(
+    ("said", "stopped"),
+    [
+        ([[FLAT], [], [], []], None),  # one alarm at generation 1 only: the run goes on
+        ([[FLAT], [FLAT]], 2),
+        ([[FLAT], [VALUE]], 2),  # any of the same network's alarms
+        ([[BATTLE], [BATTLE]], 2),  # both networks are looked at
+        ([[FLAT], [BATTLE], [FLAT], []], None),  # not the same network
+        ([[FLAT], [], [FLAT], []], None),  # not in a row
+        ([[], [], [], [FLAT]], 4),  # at the last one, one is enough
+        ([[], [], [], [BATTLE]], 4),
+        ([["battle: non_finite"]], 1),
+    ],
+)
+@pytest.mark.parametrize("restarted", [False, True])
+def test_two_alarms_in_a_row_or_one_at_the_end_stop_the_run(
+    tmp_path: Path, said: list[list[str]], stopped: int | None, restarted: bool
+) -> None:
+    def check(run: Path, generation: int) -> Report:
+        return alarmed(*said[generation - 1])
+
+    found = judge(tmp_path, check, **TWICE)
+    for generation in range(1, len(said) + 1):
+        if restarted:  # a new watchdog knows no more than which generation was judged
+            found = replace(judge(tmp_path, check, **TWICE), done=generation - 1)
+        commit(tmp_path / "run", generation)
+        stop = found.judge()
+        want = watchdog.Stop("collapse", generation) if generation == stopped else None
+        assert stop == want, generation
+        reported = any(f"generation {generation}: " in note for note in found.notes)
+        assert reported is bool(said[generation - 1])
+
+
+def test_the_generations_to_check_may_stand_in_any_order(tmp_path: Path) -> None:
+    found = judge(tmp_path, lambda run, g: alarmed(FLAT), collapse_generations=[3, 1])
+    commit(tmp_path / "run", 1)
+    assert found.judge() == watchdog.Stop("collapse", 1)
+
+
+def test_an_alarm_whose_generation_before_cannot_be_checked_any_more_is_a_stop(
+    tmp_path: Path,
+) -> None:
+    def check(run: Path, generation: int) -> Report:
+        if generation == 1:
+            raise HealthError("its stream was pruned")
+        return alarmed(FLAT)
+
+    found = replace(judge(tmp_path, check, **TWICE), done=1)
+    commit(tmp_path / "run", 1)
+    commit(tmp_path / "run", 2)
+    assert found.judge() == watchdog.Stop("collapse_unchecked", 2)
 
 
 @pytest.mark.parametrize("collapsed", [True, False])
@@ -440,6 +506,32 @@ def test_a_stop_says_the_command_that_accepts_it(tmp_path: Path) -> None:
         said: list[str] = []
         watchdog.say_stopped(run, watchdog.Stop(cause, 1), "the command", said.append)
         assert any("the command" in line for line in said) == wanted
+        assert not any("collapse_check" in line for line in said)
+    said = []
+    watchdog.say_stopped(run, watchdog.Stop("collapse_unchecked", 7), "the command", said.append)
+    words = collapse_check.command(run, 7)
+    assert said[1] == f"watchdog: make the check by hand first: {words}"
+    assert "the command" in said[2]
+
+
+def test_the_watchdog_says_once_when_the_budget_is_nearly_used_and_once_when_it_is(
+    tmp_path: Path,
+) -> None:
+    words = {"since_unix": 0, "before_hours": 10, "hours": 20, "warn_permille": 900}
+    found, said = watch(tmp_path, FakeChild(), budget=words)
+    for hours, count in ((7.9, 0), (8.1, 1), (9, 1), (10.1, 2), (15, 2)):
+        found.tell_budget(hours * 3600)
+        assert len(said) == count
+    assert "WARNING: BUDGET: 90% used. " in said[0]
+    assert "THE BUDGET IS USED UP" in said[1]
+    assert all("nothing here ends the rental" in line for line in said)
+
+
+def test_a_run_with_a_budget_reports_it_in_the_log(host: Path) -> None:
+    budget = {"since_unix": 0, "before_hours": 0, "hours": 1, "warn_permille": 900}
+    environ = {"PATH": os.environ["PATH"], watchdog.BUDGET: json.dumps(budget)}
+    assert start(host, "--forfeit-at", "0", environ=environ) == 0
+    assert watched(host)[0].count("THE BUDGET IS USED UP") == 1
 
 
 def test_the_disk_share_is_read(tmp_path: Path) -> None:
@@ -740,6 +832,9 @@ def test_old_bulk_files_go_only_once_the_bucket_holds_them(tmp_path: Path) -> No
     push_state(tmp_path, 4)
     # The match of generation 3 is on, against generation 2; nothing it reads changes meanwhile.
     assert left(limits=many | {"plateau_every": 1}, matches=2) == [2, 3, 4]
+    metrics_path(run, 4).unlink()  # the newest is not judged yet: an alarm there looks back at 3
+    twice = {"collapse_generations": [1, 2, 3, 4], "collapse_alarms_in_a_row": 2}
+    assert left(limits=many | twice) == [3, 4]
     assert left(limits=many) == [4]  # the newest stays
 
 
@@ -1274,3 +1369,107 @@ def test_an_end_from_outside_says_that_the_rent_goes_on(
         start(host)
     assert ended.value.code == 143
     assert (host / "run.watch" / watchdog.LOG).read_text().strip().endswith(watchdog.RENT)
+
+
+def refused(run: Path, generation: int, native: int, games: dict[int, str]) -> None:
+    """Commit a generation with records of refused games, the first of them from two tries."""
+    commit(run, generation)
+    folder = run / f"generations/g{generation:06d}"
+    write(folder / "league-run.json", {"native": {"native_games": native}})
+    for at, (game, cause) in enumerate([*games.items(), *list(games.items())[:1]]):
+        write(folder / f"refused-games/game-{game}-{at}.json", {"cause": cause, "game": game})
+
+
+LIST, CHOICE = "candidate_list", "refused_choice"
+
+
+def test_wrong_lists_stop_a_run_from_three_games_and_one_in_ten_thousand_on(tmp_path: Path) -> None:
+    found, run = judge(tmp_path), tmp_path / "run"
+    refused(run, 1, 1_000, {3: LIST, 5: CHOICE, 6: CHOICE, 7: CHOICE})
+    assert found.judge() is None
+    assert found.notes[:1] == [
+        "ALERT: generation 1: games with a wrong list from the native engine: 1, with a refused "
+        "choice from its own list: 3. Their records are in refused-games/"
+    ]
+    refused(run, 2, 1_000, {3: LIST})
+    assert found.judge() is None
+    refused(run, 3, 27_997, {8: LIST})  # three in 30,000: not more than the limit
+    assert found.judge() is None
+    refused(run, 4, 9_998, {1: LIST, 2: LIST})
+    assert found.judge() == watchdog.Stop("wrong_lists", 4)
+    # A new start knows none of the counts and comes to the same.
+    again = judge(tmp_path)
+    again.done, again.calibrated = 3, True
+    assert again.judge() == watchdog.Stop("wrong_lists", 4)
+    assert again.count_refused(4) == refused_games.Counted(5, 3)
+    # Accepted, the count starts again.
+    write(tmp_path / "run.watch/accepted-stop-1.json", {"cause": "backlog", "generation": 1})
+    write(tmp_path / "run.watch/accepted-stop-2.json", {"cause": "wrong_lists", "generation": 4})
+    refused(run, 5, 10, {1: LIST, 2: LIST})
+    assert again.judge() is None
+    whole = {"refused_choice": 3, "wrong_list": 7, "wrong_list_since_accepted": 2}
+    assert again.refused_state() == whole
+    refused(run, 6, 10, {1: LIST})
+    assert again.judge() == watchdog.Stop("wrong_lists", 6)
+
+
+def test_a_run_on_showdown_is_not_stopped_for_wrong_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watchdog, "on_showdown", lambda events: object())
+    refused(tmp_path / "run", 1, 10, {1: LIST, 2: LIST, 3: LIST})
+    assert judge(tmp_path).judge() is None
+
+
+def test_a_record_that_cannot_be_read_stops_its_generation_and_is_noted_later(
+    tmp_path: Path,
+) -> None:
+    refused(tmp_path / "run", 1, 10, {})
+    write(tmp_path / "run/generations/g000001/refused-games/x.json", [])
+    assert judge(tmp_path).judge() == watchdog.Stop("unreadable_generation", 1)
+    later = judge(tmp_path)
+    assert later.count_refused(1) == refused_games.Counted()
+    assert later.notes == ["generation 1: its refused games: ValueError"]
+    refused(tmp_path / "run", 2, 10, {1: LIST})
+    later.done = 2
+    (tmp_path / "run.watch").mkdir()
+    (tmp_path / "run.watch/accepted-stop-1.json").write_text("{")
+    state = later.refused_state()
+    assert state is not None
+    assert (state["wrong_list"], state["wrong_list_since_accepted"]) == (1, 1)
+
+
+def test_only_a_person_starts_the_count_of_wrong_lists_again(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(refused_games, "count", lambda folder: refused_games.Counted(3, 0))
+    monkeypatch.setattr(refused_games, "native_games", lambda folder: 10)
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    stop = host / "run.watch/stop.json"
+    before = stop.read_bytes()
+    assert json.loads(before)["cause"] == "wrong_lists"
+    # However often a supervisor starts it again, the run stays stopped.
+    for _ in range(3):
+        assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
+    assert stop.read_bytes() == before
+    assert not list((host / "run.watch").glob("accepted-stop-*"))
+    assert json.loads(before)["generation"] == 1
+    stop.rename(host / "run.watch/accepted-stop-1.json")
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads(stop.read_text())["generation"] == 2
+    found = watched(host)[1]["refused_games"]
+    assert (found["wrong_list"], found["wrong_list_since_accepted"]) == (6, 3)
+
+
+def test_the_state_counts_the_refused_games_only_when_there_are_any(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1)
+    found, _ = watch(tmp_path, FakeChild(0))
+    found.run()
+    state = tmp_path / "run.watch/watch.json"
+    assert "refused_games" not in json.loads(state.read_text())
+    refused(tmp_path / "run", 2, 10, {1: LIST})
+    found, said = watch(tmp_path, FakeChild(0))
+    found.run()
+    counted = {"wrong_list": 1, "refused_choice": 0, "wrong_list_since_accepted": 1}
+    assert json.loads(state.read_text())["refused_games"] == counted
+    assert any("ALERT: generation 2" in line for line in said)

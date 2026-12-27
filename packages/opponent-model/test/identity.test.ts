@@ -12,17 +12,17 @@ const parts: BeliefIdentityParts = {
 
 describe("belief_identity_hash (ADR-025 section 5)", () => {
   it("is the SHA-256 of the JCS of {prior_hash, belief_config_hash, belief_format, vocabulary_hash, reader_sha256, version_manifest} (a vector made with Python)", () => {
-    expect(BELIEF_FORMAT).toBe("belief/6");
-    expect(beliefIdentityHash(parts)).toBe("f2c532bc495506ef8be9888c9c7e9f1f8d522cc8d896b36e7efafe058ccc7d30");
+    expect(BELIEF_FORMAT).toBe("belief/8");
+    expect(beliefIdentityHash(parts)).toBe("77addbb4e2724742377f76c963999694bb67f2b0c2b2bb7e5d76904509eb3e53");
   });
 
   it("adds damage_check_format to the preimage only when it is given (a vector made with Python); absent keeps the vector above", () => {
-    expect(beliefIdentityHash({ ...parts, damage_check_format: 2 })).toBe("301e7abd5a790eab64b704688537c5aaa71655372219257fe22b9dd1c0379a86");
+    expect(beliefIdentityHash({ ...parts, damage_check_format: 2 })).toBe("c97387cbe5aaa42c43d0a69a25f8019015bca850c093ceca074ee788830fce9d");
     expect(beliefIdentityHash({ ...parts, damage_check_format: 3 })).not.toBe(beliefIdentityHash({ ...parts, damage_check_format: 2 }));
   });
 
   it("adds speed_check_format likewise (a vector made with Python)", () => {
-    expect(beliefIdentityHash({ ...parts, speed_check_format: 1 })).toBe("5463fda5166caadba1d2259229c771b6518677aa389e2fa5ca5168c77ceb0f9e");
+    expect(beliefIdentityHash({ ...parts, speed_check_format: 1 })).toBe("12beaa0c4b174bd941ff8969c296b204164a23182a74061b61f69e6b7b3f07c0");
     expect(beliefIdentityHash({ ...parts, speed_check_format: 2 })).not.toBe(beliefIdentityHash({ ...parts, speed_check_format: 1 }));
   });
 

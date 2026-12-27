@@ -59,13 +59,25 @@ In `--json` output a non-finite number is `null`.
 A run whose encoder has the `opponent_sheet` option stores a sheet with each decision (the
 closed-regime belief, or the engine's sheet in an open game; a run can mix both). The two alarms
 need no change: the decisions are scored as stored. For the Preview swaps the opponent's six and
-their sheet move together, so every swapped row is one the encoder reads as a real decision: the
-decision takes the donor's six and the donor's sheet, whatever regime the donor was in. The donor
-must also agree on whether a sheet is stored. A decision that has no such donor, or whose swapped
-row the encoder refuses, is left out of the swap measure and counted in the report
-(`swap_left_out`); a row that does not fit is never scored. This assumes the stored sheet of a
+their sheet move together, the stored one and, in an open game, the one the engine shows in the log,
+so every swapped row is one the encoder reads as a real decision. The donor must also agree on
+whether a sheet is stored and on whether the game is open. A decision that has no such donor, or
+whose swapped row is refused, is left out of the swap measure and counted in the report
+(`swap_left_out`); a row that does not fit is never scored. If more than one in 100 swapped rows is
+refused, or no open game of several has a pair, there is no verdict: the command ends with exit code
+2, and the watchdog stops the run with `collapse_unchecked`. This assumes the stored sheet of a
 Preview decision depends on the opponent's six and the public evidence, not on the player's own
 six.
+
+## By hand after `collapse_unchecked`
+
+    .venv/bin/python -m areneon_ml.inspector.collapse_check --run-dir <run> --generation <n>
+
+makes this check where the watchdog could not, and after an alarm the one of the generation before as well. It writes the figures
+and the SHA-256 of both checkpoints to `<run>.watch/collapse-check-g<n>.json`, with exit code `0` also when there is an alarm, and
+`2` when the check cannot be made. `scripts/start_run.py --accept-stop` reads that file. Where the stored decisions of a
+generation are missing, for example on a new machine, give the command on a full copy of the run and put the file beside the run
+here: it is held to the run's key and to the checkpoints.
 
 ## Thresholds
 

@@ -406,7 +406,7 @@ def read_stored_games(target: Path, record: dict[str, Any]) -> Iterator[StoredGa
     rows = {(r["match_id"], r["game"]): r for r in record["games"]}
     for path in sorted((target / "games").glob("*.json")):
         try:
-            game = read_game_record(layout.read_json(path))
+            game = read_game_record(layout.read_json(path), record["data_class"])
         except (ProgressRecordError, layout.RunDirError, OSError, ValueError) as exc:
             raise MoveUseError(f"games/{path.name}: {exc}") from exc
         match = matches.get(game["match_id"])

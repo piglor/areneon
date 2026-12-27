@@ -35,7 +35,9 @@ export function runWatchRecordSamples(): { valid: Cases; invalid: Cases; readerI
     edit(copy);
     return copy;
   };
-  const valid: Cases = { "run-watch-record/going-on": going, "run-watch-record/stopped": stopped };
+  const { stop: _stop, ...goesOn } = stopped;
+  const accepted: Rec = { ...goesOn, stops_accepted: 1, accepted_stop_sha256: "d".repeat(64) };
+  const valid: Cases = { "run-watch-record/going-on": going, "run-watch-record/stopped": stopped, "run-watch-record/accepted-with-a-check": accepted };
   const invalid: Cases = {
     "run-watch-record/extra-field": change((copy) => (copy.pid = 1)),
     "run-watch-record/next-version": change((copy) => (copy.schema_version = 2)),
@@ -46,6 +48,7 @@ export function runWatchRecordSamples(): { valid: Cases; invalid: Cases; readerI
     "run-watch-record/score-above-one": change((copy) => (copy.plateau.results[0].score_ppm = 1_000_001)),
     "run-watch-record/stop-with-words": change((copy) => (copy.stop.cause = "it was too slow")),
     "run-watch-record/accepted-unsaid": change((copy) => delete copy.stops_accepted),
+    "run-watch-record/accepted-file-unhashed": { ...accepted, accepted_stop_sha256: "accepted-stop-1.json" },
     "run-watch-record/stop-null": change((copy) => (copy.stop = null)),
   };
   const readerInvalid: Cases = {
@@ -54,6 +57,7 @@ export function runWatchRecordSamples(): { valid: Cases; invalid: Cases; readerI
     "run-watch-record/result-after-the-last-match": change((copy) => (copy.plateau.done = 25)),
     "run-watch-record/first-with-previous": { ...going, previous_record_hash: "c".repeat(64) },
     "run-watch-record/later-without-previous": change((copy) => delete copy.previous_record_hash),
+    "run-watch-record/file-of-no-accepted-stop": { ...accepted, stops_accepted: 0 },
     "run-watch-record/stop-after-the-record": change((copy) => (copy.stop.used_seconds = 90_001)),
   };
   return { valid, invalid, readerInvalid };
@@ -106,6 +110,8 @@ export async function runWatchRecordSets(hash: (record: Rec) => Promise<string>)
     "stop-exchanged": set(await chain({ stop }, { stop: { ...stop, cause: "disk" } }), "a stop leaves only when it has been accepted"),
     "accepted-and-still-there": set(await chain({ stop }, { stops_accepted: 1 }), "an accepted stop is no longer in force"),
     "accepted-and-another-stop": set(await chain({ stop }, { stops_accepted: 1, stop: { ...stop, cause: "disk" } }), null),
+    "accepted-with-its-file": set(await chain({ stop }, { stop: null, stops_accepted: 1, accepted_stop_sha256: "d".repeat(64) }), null),
+    "file-of-a-stop-accepted-before": set(await chain({ stop }, { stop: null, stops_accepted: 1 }, { accepted_stop_sha256: "d".repeat(64) }), "only a record that accepts a stop names its file"),
     "accepted-without-a-stop": set(await chain({ stops_accepted: 1 }), "only a stop that is there can be accepted, once"),
   };
 }

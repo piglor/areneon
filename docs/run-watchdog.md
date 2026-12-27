@@ -42,15 +42,29 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `clip_fraction`, `approx_kl` | The Battle network's value is above the limit in three generations in a row |
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
-| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
-| `collapse_unchecked` | That check could not be made |
+| `wrong_lists` | The native engine offered a wrong list of switches in at least 3 games of the run, and in more than 1 in 10,000 of the games it was given (below) |
+| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
+| `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
 | `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
 | `plateau_unchecked` | Two of those matches in a row gave no score |
 
+**Wrong lists.** A game in which the native engine offers a wrong list is played on Showdown instead, so its fault does not reach the training
+("A game with a wrong list of switches" in `docs/architecture/native-loop.md`). One such game is only reported: a line with `ALERT` in `watchdog.log`, and the count of the whole run
+in `watch.json` and in the output of `scripts.run_status`. The numbers of the stop are the same for every run and stand in
+`config/run-host/refused-games-limit.json`, not in the limits file. The stop comes after the commit of the generation that goes over them. Before you accept it, play a kept record
+again with `packages/team-dataset/scripts/compare-refused-game.ts` to see where the engine is wrong. Only a person can accept it: neither the watchdog nor a new start does. After that the count starts again from
+that generation; `watch.json` and `scripts.run_status` go on showing the total of the whole run beside it. A run that plays on
+Showdown is not stopped for this.
+
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+
+The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
+Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of
+`collapse_generations`. Any other alarm is only reported: it stands in `watchdog.log` as "an alarm, no stop". Numbers that are not
+finite still stop the run at once. With this entry `collapse_generations` lists every generation from its first to its last.
 
 `clip_ppm` and `kl_ppm` are in parts per million: 600000 is a clip fraction of 60%, 200000 an approximate KL of 0.2. They are there
 to stop a run whose updates have got out of hand, not to judge a learning rate. A run that learned well for hundreds of
@@ -72,9 +86,15 @@ native module, the inference service's command and `--native-profile config/nati
 variable from your shell. `--config`, `--limits` and `--run-dir` are read from the directory you call it in. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
 is refused: its seat record is not part of the setup.
 
+**A declared run needs no settings on this line.** For a run of the sheet experiment, and for one of a declaration in `config/production/`,
+`start_run` takes the native engine's settings file, the learner's settings and the way the checks run from the field `start_settings` of
+the declaration. What you type all the same has to say the same. Any other option than `--generations`, `--prune-keep`, `--check-only` and `--profile` is
+refused, so runs that are compared, and one run before and after a stop, cannot differ in them.
+
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
 
 - the limits file is incomplete, names another run, changed since the first start, or allows fewer generations;
+- the run learns at a rate at which new networks of its format and size collapsed;
 - the run key is still the placeholder, the lineage is private, the run is a population run, or the team dataset is not
   labelled `synthetic`;
 - a credential is on the command line or in the environment: a variable with `SECRET`, `TOKEN`, `PASSWORD`,
@@ -145,7 +165,8 @@ find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the h
 
 When the run command fails (a helper that hangs, a dead inference service, a kill), nothing of the generation in flight is
 committed. The watchdog says so in its log with the fault, the generation and the try, and starts the run again after 30
-seconds. It does so in every way of starting it.
+seconds. It does so in every way of starting it. A native host that dies in play is such a failure: the generation is played
+natively again, never on Showdown.
 
 - **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
   supervisor or a reboot. Every new generation gives three
@@ -166,8 +187,10 @@ ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
 ```
 
 It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
-Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 0.53 USD an hour (`--price 0.69`, or the name of a
-machine in `config/run-host/prices.json`, for another price).
+Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 1.03 USD an hour, one L4 on demand (`--price 0.69`, or the name of a
+machine in `config/run-host/prices.json`, for another price). On a machine of the sheet experiment a line says which share of the
+experiment's budget is used, with `WARNING` from 90% on. The watchdog says the same in its log at 90% and again when the budget is
+used up. It does not stop the run for it, and nothing here ends the rental.
 Exit code 1 means that nothing plays, so the machine costs money for nothing.
 
 ### Run it under a supervisor
@@ -241,7 +264,8 @@ the run goes on.
 
 A pruned run on the machine still plays, resumes and is pushed. What verifies every generation whole refuses it there:
 `provenance`, adopting its checkpoints, and the delete from the bucket. For those, pull the run: `run-archive.ts pull`
-brings everything back.
+brings everything back. It does not for a run pushed `--without-games`: the bucket never had its `stream.jsonl` and
+`episodes/`, so what is pruned is gone.
 
 The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
 

@@ -22,7 +22,7 @@ DECLARED = wc.declaration(ROOT)
 def test_the_steps_play_the_same_games_and_differ_only_in_the_writers() -> None:
     assert sorted(DECLARED["order"]) == sorted(DECLARED["steps"])
     assert DECLARED["order"][0] == wc.FIRST
-    first = st.read_json(ROOT / st.NATIVE_PROFILE)
+    first = st.read_json(ROOT / tu.PROFILE)
     steps = dict(DECLARED["steps"])
     [large] = steps.pop(wc.LARGER)["units"]
     assert DECLARED["order"][-1] == wc.LARGER and large["games"] == 1536 and "profile" not in large
@@ -35,7 +35,7 @@ def test_the_steps_play_the_same_games_and_differ_only_in_the_writers() -> None:
         same = {"name": first["name"], "basis": first["basis"], "writers": first["writers"]}
         assert profile | same == first
     small = wc.smoke(DECLARED)["steps"][wc.FIRST]["units"][0]
-    assert small["games"] == 96 and small["profile"] == st.NATIVE_PROFILE
+    assert small["games"] == 96 and small["profile"] == tu.PROFILE
 
 
 def _run(waits: tuple[float, ...], wall: float, cpu: float = 380.0, **more: Any) -> dict[str, Any]:
@@ -170,8 +170,8 @@ def test_without_the_first_number_the_larger_generation_is_left_out(
     ("steps", "profile"),
     [
         ({"writers_4": _run((2.0, 2.0), 189.0)}, "config/native-play/colab-l4-4-writers-v3.json"),
-        ({"writers_4": _run((14.0, 16.0), 202.0)}, st.NATIVE_PROFILE),  # none is taken
-        ({}, st.NATIVE_PROFILE),  # nothing to compare
+        ({"writers_4": _run((14.0, 16.0), 202.0)}, tu.PROFILE),  # none is taken
+        ({}, tu.PROFILE),  # nothing to compare
     ],
 )
 def test_the_larger_generation_plays_with_the_number_that_was_taken(

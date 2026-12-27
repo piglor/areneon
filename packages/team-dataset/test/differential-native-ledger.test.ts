@@ -77,7 +77,7 @@ describe("the ledger step over small shards", () => {
     expect(step(harness(isKick), { files: [...files].reverse() }).lines).toBe(lines);
     // A change of these bytes changes every ledger built from now on: it is meant, or it is a defect.
     expect(createHash("sha256").update(lines).digest("hex")).toBe("de2603bb543d53fe653969562e0044bba08d062b7c570ecbabfaaf7a36a085ad");
-    expect(createHash("sha256").update(jcs({ by_sheets: report.by_sheets, classes: report.classes, entities: report.entities, pairs: report.pairs } as never)).digest("hex")).toBe("66552e5cb549fb5b12cae00ec570adee9c122444cb915cf3f74441780afc9ca4");
+    expect(createHash("sha256").update(jcs({ by_sheets: report.by_sheets, classes: report.classes, entities: report.entities, pairs: report.pairs } as never)).digest("hex")).toBe("8eb45e5dda775581c5adc252ae6260770b4f410114edde71dea6bdac792a14b1");
   }, 120_000);
 
   it("reports a query that differs with the query itself, in the batch it was compared in, and revokes its entities", () => {

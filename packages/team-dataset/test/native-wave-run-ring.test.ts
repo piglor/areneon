@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
+import { startWhole } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WaveEvent, WaveHostError, type WaveRequest } from "../src/native-wave-host.ts";
 import { ringWaveHost } from "../src/native-wave-ring.ts";
@@ -157,6 +158,24 @@ describe("runRingHost", () => {
     expect(phases[1]?.wall_ms as number).toBeGreaterThanOrEqual(phases[0]?.wall_ms as number);
   });
 
+  it("ends its phases when the wave fails, so that what comes after it counts as unnamed", async () => {
+    const path = join(scratch(), "phases.jsonl");
+    vi.stubEnv("ARENEON_PHASE_LOG", path);
+    try {
+      const m = made("die-at-1");
+      await m.host.begin({ generation: 1, ...pair(1) });
+      const generationEnded = startWhole("play", "generation");
+      await expect(events(m.host, request(4))).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      generationEnded();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const phases = lines(path).map((line) => JSON.parse(line) as { phase: string; wall_ms: number });
+    expect(phases.map((p) => p.phase).sort()).toEqual(["generation", "generation_unnamed", "wave", "wave_first_worker"]);
+    expect(phases.find((p) => p.phase === "generation_unnamed")?.wall_ms).toBeGreaterThanOrEqual(390);
+  });
+
   it("hands on a record while its worker still plays, and says done last", async () => {
     const m = made("slow-tail");
     await m.host.begin({ generation: 1, ...pair(1) });
@@ -278,6 +297,18 @@ describe("runRingHost", () => {
     await gone(died);
   });
 
+  it("says that its service ended after a reload it had passed, before a wave is asked for: nothing was in play", async () => {
+    const m = made("");
+    expect(() => m.host.check()).not.toThrow(); // it has not started one yet
+    await m.host.begin({ generation: 1, ...pair(1) });
+    expect(() => m.host.check()).not.toThrow();
+    process.kill(m.pids[0] as number, "SIGKILL");
+    await vi.waitFor(() => expect(() => m.host.check()).toThrow(RunHostError));
+    expect(m.host.lost_in_play).toBe(false);
+    expect((await codeOf(Promise.resolve().then(() => m.host.check()))).code).toMatch(/service_died|worker_died/);
+    await gone(m);
+  });
+
   it("carries the service's stderr tail in the error when the service writes a traceback and exits 1", async () => {
     // The service writes its traceback a moment after its control channel ends. The drain is long, so the test waits for stderr to close, not for a margin of time.
     const m = made("traceback-die-at-1", 3, { stderr_drain_ms: 60_000 });
@@ -294,6 +325,46 @@ describe("runRingHost", () => {
     expect(error.code).toBe("service_died");
     expect(error.message).toContain("RuntimeError: CUDA out of memory");
     await gone(m);
+  });
+
+  it("still quotes, without any setting, a service that writes its last words most of a second after its end", async () => {
+    const m = made("late-traceback-die-at-1", 3, { env: { LATE_S: "0.8" } });
+    const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
+    expect(error.code).toBe("service_died");
+    expect(error.message).toContain("RuntimeError: CUDA out of memory");
+    await gone(m);
+  });
+
+  it("does not wait longer than the limit for a stderr that never closes", async () => {
+    const m = made("held-stderr-die-at-1", 1, { stderr_drain_ms: 300 });
+    const began = performance.now();
+    const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
+    const waited = performance.now() - began;
+    const holder = m.pids.at(-1) as number;
+    expect(() => process.kill(holder, 0)).not.toThrow(); // it still holds stderr
+    process.kill(holder, "SIGKILL");
+    expect(error.code).toBe("service_died");
+    expect(waited).toBeGreaterThan(290);
+    expect(waited).toBeLessThan(30_000); // far below the 600 s the holder lives, far above a slow start
+    await gone(m);
+  });
+
+  it("leaves no timer behind when the service ends as it was told to: the wait would keep the process alive", async () => {
+    const limit = 54_321;
+    const set = vi.spyOn(globalThis, "setTimeout");
+    const cleared = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      const m = made("ok", 1, { stderr_drain_ms: limit });
+      await m.host.begin({ generation: 1, ...pair(1) });
+      await m.host.close();
+      await gone(m);
+      const waits = (): unknown[] => set.mock.results.filter((_, index) => set.mock.calls[index]?.[1] === limit).map((result) => result.value as unknown);
+      await vi.waitFor(() => expect(waits().length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(cleared.mock.calls.map(([timer]) => timer as unknown)).toEqual(expect.arrayContaining(waits())));
+    } finally {
+      set.mockRestore();
+      cleared.mockRestore();
+    }
   });
 
   it("refuses a call at once while it waits for the rest of what a dead service wrote", async () => {

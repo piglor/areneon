@@ -9,12 +9,13 @@ import type { Json } from "./canonical-json.ts";
 import type { PokemonSet } from "./engine.ts";
 import type { Episode } from "./episode.ts";
 import { episodeFromRecord, type EpisodeSource } from "./episode-io.ts";
-import type { TrainingPool } from "./league-generation.ts";
+import type { StateRowCounts, TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
 import { decodeRequestShared } from "./request-shared.ts";
-import { type CANDIDATE_RULE } from "./waiting-switches.ts";
+import { CANDIDATE_RULE } from "./waiting-switches.ts";
 import type { ForfeitCause, Player } from "./runner.ts";
+import { classFloor } from "./private-component.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
 
@@ -45,6 +46,8 @@ export interface NativeGameRecord {
   decisions: NativeDecisionRecord[];
   winner: Player | null;
   turns: number;
+  /** The state counts of the pair's feature rows in this game (`GameRow.feature_state`), when its feature set counts them. */
+  feature_state?: StateRowCounts;
 }
 
 /** A native game whose seat forfeited (evaluation protocol D2): no record and no Episode, a scored loss with its cause, as `playOne` records it. */
@@ -56,6 +59,8 @@ export interface NativeForfeit {
   request_seq: number;
   detail: string;
   turns: number;
+  /** As in a played game's record. */
+  feature_state?: StateRowCounts;
 }
 
 /** Why a game was skipped: the player-view reader or the encoder had no place for what a Pokemon had shown (on Showdown: the worker's `encoder_capacity`). */
@@ -109,7 +114,7 @@ const MESSAGES: Record<NativeRecordCode, string> = {
  * The candidate rule the pinned native engine's own lists apply, or `null` for none. A game in which the rule matters, played by an engine
  * without it, was chosen from a longer list than its Episode would name, so it is refused. It changes with the pin (the pin's test says so).
  */
-export const NATIVE_CANDIDATE_RULE: typeof CANDIDATE_RULE | null = null;
+export const NATIVE_CANDIDATE_RULE: typeof CANDIDATE_RULE | null = CANDIDATE_RULE;
 
 export class NativeRecordError extends Error {
   override name = "NativeRecordError";
@@ -195,7 +200,7 @@ export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool):
  * One Episode per seat of a natively played game: `seatEpisodes`' definition (a league collection record with `run_id`, the
  * battle seed and the other seat's policy id, each seat classified by BOTH teams, which are stamped from the pool the plan
  * drew from) applied to the `EpisodeSource` of the record, so there is one Episode definition (ADR-032 section 6).
- * A game whose lists need a candidate rule the engine that played it does not apply (`candidate_rule`) is refused.
+ * A game whose lists need a candidate rule the engine that played it does not apply (`candidate_rule`; null: it applies none) is refused.
  * `sides` names each seat's behaviour policy. A team outside `pool.known_synthetic` is stamped private.
  */
 export async function nativeSeatEpisodes(
@@ -219,6 +224,7 @@ export async function nativeSeatEpisodes(
         known_synthetic: pool.known_synthetic,
         behaviour_policy_id: sides[player],
         collection: { kind: "league", run_id, seed: record.seed, opponent_policy_id: sides[rival] },
+        ...classFloor(pool),
       },
       { verify },
     );

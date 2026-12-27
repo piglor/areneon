@@ -6,17 +6,29 @@ import json
 import re
 import shlex
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.inspector.checkpoint_health import Thresholds
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout, run_limits
 from areneon_ml.model.encoder import ENCODER_FORMAT
 from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
-from scripts import native_profile, run_host, start_run, trial
+from scripts import (
+    learning_rate_pilot,
+    native_profile,
+    run_budget,
+    run_host,
+    start_run,
+    start_settings,
+    trial,
+)
 from scripts import sheet_experiment as se
+from tests.ml.inspector.test_collapse_check import committed, output
+from tests.scripts.test_run_budget import LIMITS
 from tests.scripts.test_trial import ledger_form
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +41,10 @@ CHOICE: dict[str, Any] = {
 WORDS = ["--games", "768", "--generations", "40", "--seeds", "1", "11", "--learning-rate", "rising"]
 TIMED: dict[str, Any] = {
     "learning_rate": "rising",
+    "price": 0.5,
+    "hours_on_top": 12,
+    "machine": {"id": 7, "hours": 3.5, "price": 0.5},
+    "start_settings": start_settings.on_record(ROOT, start_settings.L4),
     "runs": {
         "trial-sheet": {"seconds": 780, "games": 2304},
         "trial-control": {"seconds": 520, "games": 2304},
@@ -49,6 +65,9 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "config").symlink_to(ROOT / "config")
     monkeypatch.setattr(se, "versions", lambda *_: dict(se.VERSIONS))
     (tmp_path / "result.json").write_text(json.dumps(TIMED))
+    limits = tmp_path / run_budget.BUDGET
+    limits.parent.mkdir(parents=True)
+    limits.write_text(json.dumps(LIMITS))
     return tmp_path
 
 
@@ -122,6 +141,24 @@ def test_every_run_starts_from_nothing_on_synthetic_teams_with_the_fixed_inputs(
     ]
 
 
+def test_the_later_rounds_of_the_trial_count_for_the_hours_and_not_for_the_speed_stop(
+    root: Path,
+) -> None:
+    _, before = written(root, games=2304)
+    (root / se.FILES).rename(root / "before")
+    runs = {key: dict(run) for key, run in TIMED["runs"].items()}
+    runs[trial.SHEET]["later_seconds"], runs[trial.CONTROL]["later_seconds"] = 680, 420
+    (root / "result.json").write_text(json.dumps(TIMED | {"runs": runs}))
+    _, after = written(root, games=2304)
+    key = "sheet-experiment-sheet-a"
+    assert after["limits"] == before["limits"]
+    assert after["limits"][key]["calibration_seconds"] == 780
+    assert after["max_hours"] == before["max_hours"]
+    # Of each of the two seeds 35 rounds, 200 s shorter in the two runs together.
+    saved = before["budget"]["expected_hours"] - after["budget"]["expected_hours"]
+    assert saved == pytest.approx(2 * 35 * 200 / 3600, abs=0.11)
+
+
 def test_one_seed_gives_the_two_runs_of_that_seed(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -139,16 +176,48 @@ def test_one_seed_gives_the_two_runs_of_that_seed(
     assert "every match may be played" in capsys.readouterr().out
 
 
-def test_no_run_starts_while_the_collapse_rule_is_provisional(
+def test_the_collapse_rule_is_the_pilots_and_stands_in_the_declaration(root: Path) -> None:
+    configs, said = written(root)
+    rule = said["collapse_rule"]
+    pilot = json.loads((ROOT / learning_rate_pilot.DECLARATION).read_text())["stops"]
+    assert (rule["status"], rule["source"]) == (start_run.DECIDED, learning_rate_pilot.DECLARATION)
+    assert (rule["alarms_in_a_row"], rule["last_generation"]) == (pilot["alarms_in_a_row"], 40)
+    assert rule["thresholds"] == asdict(Thresholds())
+    for key in configs:
+        found = json.loads((root / se.FILES / f"limits-{key}.json").read_text())
+        assert found["collapse_generations"] == list(range(1, 41))
+        assert found["collapse_alarms_in_a_row"] == pilot["alarms_in_a_row"]
+        assert (found["clip_ppm"], found["kl_ppm"]) == (pilot["clip_ppm"], pilot["kl_ppm"])
+
+
+def test_the_settings_of_the_trial_are_declared_for_every_run(root: Path) -> None:
+    _, declaration = written(root)
+    assert declaration["start_settings"] == TIMED["start_settings"]
+    for key in declaration["run_config_hashes"]:
+        file = root / se.FILES / f"limits-{key}.json"
+        assert declaration["limits"][key] == json.loads(file.read_text())
+        assert start_settings.of_run(root, key, experiment=True) == TIMED["start_settings"]
+
+
+@pytest.mark.parametrize("settings", [None, {}, {"--native-play": "x", "--generations": "9"}])
+def test_a_trial_result_without_sound_start_settings_is_refused(
+    root: Path, settings: object
+) -> None:
+    (root / "result.json").write_text(json.dumps(TIMED | {"start_settings": settings}))
+    with pytest.raises(se.Refused, match="--trial-result"):
+        written(root)
+    assert not (root / se.FILES).exists()
+
+
+def test_a_run_starts_only_as_declared_and_under_a_decided_rule(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    configs, said = written(root)
-    assert said["collapse_rule"]["status"] == "provisional"
-    assert "before the experiment's first game" in said["collapse_rule"]["open_until"]
-    assert not set(said["collapse_rule"]["causes"]) & set(said["stop_rule"]["causes"])
+    configs, _ = written(root)
     for config in configs.values():
-        with pytest.raises(start_run.Refused, match="collapse rule is provisional"):
-            start_run.check_experiment(root, config)
+        start_run.check_experiment(root, config)
+        other = config | {"ppo": config["ppo"] | {"epochs": 3}}
+        with pytest.raises(start_run.Refused, match="not the one the declaration records"):
+            start_run.check_experiment(root, other)
     for free in (*trial.RUNS, "rehearsal"):
         start_run.check_experiment(root, {"seeds": {"run_key": free}})
     with pytest.raises(start_run.Refused, match="without this run"):
@@ -156,18 +225,13 @@ def test_no_run_starts_while_the_collapse_rule_is_provisional(
     (root / se.FILES).rename(root / "elsewhere")
     with pytest.raises(start_run.Refused, match="needs its declaration"):
         start_run.check_experiment(root, configs["sheet-experiment-control-a"])
-    monkeypatch.setitem(se.COLLAPSE_RULE, "status", start_run.DECIDED)
+    monkeypatch.setitem(se.COLLAPSE_RULE, "status", "provisional")
     for config in written(root)[0].values():
-        start_run.check_experiment(root, config)
-        other = config | {"ppo": config["ppo"] | {"epochs": 3}}
-        with pytest.raises(start_run.Refused, match="not the one the declaration records"):
-            start_run.check_experiment(root, other)
+        with pytest.raises(start_run.Refused, match="collapse rule is provisional"):
+            start_run.check_experiment(root, config)
 
 
-def test_the_start_check_accepts_every_run_once_the_collapse_rule_is_set(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(se.COLLAPSE_RULE, "status", start_run.DECIDED)
+def test_the_start_check_accepts_every_run(root: Path) -> None:
     configs, _ = written(root)
     form, header = ledger_form()
     probe = run_host.check_probe_ledger(ROOT, form, header).relative_to(ROOT)
@@ -184,7 +248,10 @@ def test_the_start_check_accepts_every_run_once_the_collapse_rule_is_set(
         (dataset / "manifest.json").write_text('{"data_class": "synthetic"}')
         path = root / se.FILES / f"{key}.json"
         limits = root / se.FILES / f"limits-{key}.json"
-        started = start_run.command(root, path, trial.NATIVE_PLAY, [])
+        settings = start_settings.of_run(root, key, experiment=True)
+        assert settings is not None
+        play, rest = start_settings.fill(settings, None, [])
+        started = start_run.command(root, path, play, rest)
         run_limits.preflight(
             run_limits.Start(
                 limits=run_limits.read_limits(limits),
@@ -212,6 +279,7 @@ def test_the_start_check_accepts_every_run_once_the_collapse_rule_is_set(
         ({"seeds": (1, 3)}, "3 apart"),
         ({"seeds": (4, 4)}, "3 apart"),
         ({"seeds": (1, 11, 21)}, "one seed or two"),
+        ({"agreed": (45.0, "note")}, "is only for a cost above"),
         ({"learning_rate": "steady"}, "a trial at the learning rate rising"),
     ],
 )
@@ -295,10 +363,23 @@ def played(root: Path, key: str, generation: int, *causes: str, accepted: bool =
             ("collapse",),
             False,
             1,
-            "STOPPED, TO BE JUDGED: sheet-experiment-control-b (collapse)",
+            "THE COMPARISON IS OVER: sheet-experiment-control-b (collapse)",
         ),
-        (40, ("collapse_unchecked",), True, 1, "JUDGED: sheet-experiment-control-b (collapse_unch"),
-        (40, ("collapse", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
+        (40, ("collapse",), True, 1, "OVER: sheet-experiment-control-b (collapse)"),
+        (
+            3,
+            ("collapse_unchecked",),
+            False,
+            1,
+            "NOT CHECKED: sheet-experiment-control-b (no output of the check).",
+        ),
+        (
+            40,
+            ("collapse_unchecked",),
+            True,
+            1,
+            "NOT CHECKED: sheet-experiment-control-b (no output of the check).",
+        ),
         (40, ("disk", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
     ],
 )
@@ -316,10 +397,65 @@ def test_the_report_says_whether_the_comparison_holds(  # noqa: PLR0913, PLR0917
     assert all(cause in said for cause in causes)
 
 
+def test_a_check_made_by_hand_lets_the_comparison_go_on(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    keys = list(written(root)[1]["run_config_hashes"])
+    for key in keys[1:]:
+        played(root, key, 40)
+    run = root / f".tmp/runs/{keys[0]}"
+    run.parent.mkdir(parents=True, exist_ok=True)
+    committed(root / "x", 40).rename(run)
+    (run / layout.CONFIG).unlink()
+    layout.write_json(run / layout.CONFIG, {"seeds": {"run_key": keys[0]}})
+    folder = run.with_name(f"{keys[0]}.watch")
+    folder.mkdir()
+    record = {"cause": "collapse_unchecked", "generation": 40, "collapse_check": output(run, 40)}
+    stop = folder / "accepted-stop-1.json"
+    stop.write_text(json.dumps(record))
+    assert se.main(["report"], root=root) == 0
+    # The same after a collapse at the last generation, or without any output.
+    record["collapse_check"] = output(run, 40, {40: ("battle", "value_sd")})
+    for bad in (record, {k: v for k, v in record.items() if k != "collapse_check"}):
+        stop.write_text(json.dumps(bad))
+        assert se.main(["report"], root=root) == 1
+        assert f"NOT CHECKED: {keys[0]} (" in capsys.readouterr().out.splitlines()[-1]
+    # The output was lost on the way to this machine: made again beside the run, it counts.
+    kept = folder / "collapse-check-g000040.json"
+    kept.write_text(json.dumps(output(run, 40)))
+    assert se.main(["report"], root=root) == 0
+    kept.write_text(json.dumps(output(run, 40, {40: ("battle", "value_sd")})))
+    assert se.main(["report"], root=root) == 1
+    capsys.readouterr()
+    # Not accepted: the report says what the check found.
+    stop.rename(folder / "stop.json")
+    for alarms, why in (
+        ({40: ("battle", "value_sd")}, "collapse at the last"),
+        ({}, "not accepted"),
+    ):
+        kept.write_text(json.dumps(output(run, 40, alarms)))
+        assert se.main(["report"], root=root) == 1
+        assert f"NOT CHECKED: {keys[0]} ({why}" in capsys.readouterr().out.replace(
+            "the stop is ", ""
+        )
+
+
+def test_a_stop_accepted_on_another_machine_is_not_taken_for_a_harmless_one(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    keys = list(written(root)[1]["run_config_hashes"])
+    for key in keys:
+        played(root, key, 40)
+    stop = root / f".tmp/runs/{keys[2]}.watch/accepted-stop-1.json"
+    stop.write_text('{"accepted": true}')
+    assert se.main(["report"], root=root) == 1
+    assert f"CAUSE NOT KNOWN: {keys[2]}." in capsys.readouterr().out.splitlines()[-1]
+
+
 def test_every_cause_that_ends_the_comparison_is_one_the_watchdog_knows() -> None:
     loop = ROOT / "ml/areneon_ml/loop"
     known = "".join((loop / name).read_text() for name in ("watchdog.py", "health.py"))
-    assert all(f'"{cause}"' in known for cause in (*se.UNSOUND, *se.COLLAPSE_RULE["causes"]))
+    assert all(f'"{cause}"' in known for cause in (*se.UNSOUND, start_run.UNCHECKED))
 
 
 def test_a_repeated_experiment_has_other_names_and_so_other_games(root: Path) -> None:
@@ -346,9 +482,10 @@ def test_a_write_that_fails_leaves_nothing_and_can_be_repeated(root: Path) -> No
 
     with pytest.raises(native_profile.Refused, match="no engine"):
         written(root, run=fail)
-    assert list((root / se.FILES).parent.iterdir()) == []
+    assert [path.name for path in (root / se.FILES).parent.iterdir()] == ["ops"]
     assert len(written(root)[0]) == 4
-    assert [path.name for path in (root / se.FILES).parent.iterdir()] == [Path(se.FILES).name]
+    names = {path.name for path in (root / se.FILES).parent.iterdir()}
+    assert names == {"ops", Path(se.FILES).name}
 
 
 def test_the_documented_command_is_one_the_parser_takes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -428,9 +565,6 @@ def test_one_run_goes_first_until_the_rate_is_at_its_height(
     assert "never its strength" in said["order"]["rule"]
     # The rate's last value is used from the update after `generations` on.
     assert configs[first]["ppo"]["learning_rate_schedule"]["generations"] + 1 < alone
-    for key in configs:
-        limits = json.loads((root / se.FILES / f"limits-{key}.json").read_text())
-        assert limits["collapse_generations"] == [1, 12]
     played(root, first, 11)
     assert se.main(["report"], root=root) == 1
     wait = f"Start no other run before {first} has reached generation 12."
@@ -441,6 +575,75 @@ def test_one_run_goes_first_until_the_rate_is_at_its_height(
     assert "holds so far" in capsys.readouterr().out.splitlines()[-1]
 
 
-def test_a_run_shorter_than_that_is_checked_at_its_end() -> None:
-    assert se.limits("k", 1, 8)["collapse_generations"] == [1, 8]
-    assert se.limits("k", 1, 1)["collapse_generations"] == [1]
+def priced(root: Path, price: float, **more: Any) -> None:
+    (root / "result.json").write_text(json.dumps(TIMED | {"price": price} | more))
+
+
+# Two seeds of 40 x 500 s are 11.1 hours, with 12 on top 23.1. The trial's 3.5 hours cost 1.75 USD.
+@pytest.mark.parametrize(
+    ("price", "agreed", "rule"),
+    [
+        (
+            1.85,
+            None,
+            "44.51 USD: above the sum.*asked again.*--owner-agreed",
+        ),  # 42.76 without the trial
+        (2.2, None, "52.59 USD: above the sum.*asked again.*--owner-agreed"),
+        (2.2, (52.0, "note 12"), "more than the owner agreed to"),
+        (4.4, (200.0, "note 12"), "103.44 USD: over the budget"),
+        (2.2, (53.0, " "), "where the owner's yes is written down"),
+    ],
+)
+def test_a_result_above_the_owners_mark_needs_the_owners_recorded_yes(
+    root: Path, price: float, agreed: tuple[float, str] | None, rule: str
+) -> None:
+    priced(root, price)
+    with pytest.raises(se.Refused, match=rule):
+        written(root, agreed=agreed)
+
+
+def test_the_owners_yes_stands_in_the_declaration(root: Path) -> None:
+    assert written(root)[1]["budget"]["owner_agreed"] is None
+    (root / se.FILES).rename(root / "before")
+    priced(root, 2.2)
+    budget = written(root, agreed=(54.0, "note 12"))[1]["budget"]
+    assert budget["owner_agreed"] == {"where": "note 12"}
+    assert (budget["expected_usd"], budget["price"]) == (52.59, 2.2)
+    # The limits themselves are not in it: a declaration is published.
+    assert budget["limits_hash"] == run_budget.read_budget(root).hash
+    assert not {"usd", "hours", "ask_above_usd"} & set(budget)
+    assert budget["trial_machine"] == TIMED["machine"]
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ({"hours_on_top": 200}, "214.6 h.*over the hours of the budget"),
+        ({"machine": None}, "does not say how long the trial's machine"),
+        ({"machine": {"id": 7, "hours": 3.5}}, "is not what"),
+        ({"price": None}, "is not what"),
+        ({"hours_on_top": "x"}, "is not what"),
+    ],
+)
+def test_a_result_over_the_hours_or_without_its_machine_is_refused(
+    root: Path, change: dict[str, Any], rule: str
+) -> None:
+    (root / "result.json").write_text(json.dumps(TIMED | change))
+    with pytest.raises(se.Refused, match=rule):
+        written(root)
+
+
+def test_the_hours_of_other_machines_are_written_down(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    written(root)
+    assert se.main(["elsewhere", "--hours", "41.5"], root=root) == 0
+    assert json.loads((root / run_budget.ELSEWHERE).read_text()) == {"hours": 41.5}
+    assert "41.5 h" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        se.main(["elsewhere", "--hours", "-1"], root=root)
+
+
+def test_every_generation_is_checked_also_in_a_shorter_run() -> None:
+    assert se.limits("k", 1, 3, 2)["collapse_generations"] == [1, 2, 3]
+    assert se.limits("k", 1, 1, 2)["collapse_generations"] == [1]

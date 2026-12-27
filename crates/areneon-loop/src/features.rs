@@ -7,7 +7,8 @@
 //! * **Player perspective only.** The inputs are the seat's own channel, its own team and the candidates of its own request.
 //! * **An error is of the game, never of the run.** [`FeatureError`] says that this game can't have its rows here: the caller sends
 //!   the game to Showdown. No row is ever guessed or left out.
-//! * The opposing sets are the assumed ones, in every game. Another source is another feature set.
+//! * The opposing sets are the assumed ones, but for `probe-damage-sheet/1` in an open-sheet game: there they are the opponent's sheet,
+//!   read from the seat's own channel.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,10 +17,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use areneon_observe::cache::{LegalityCache, Limits, Source, Verdict};
 use areneon_observe::rows_driver::{
-    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SET_1, SeatRows, Sets,
+    AssumedSets, Built, Exporter, Game, Kept, ReaderTables, RowsEnv, SET_1, SET_4, SET_SHEET,
+    SeatRows, Sets,
 };
+use areneon_observe::sheet_sets::SheetSets;
 use areneon_observe_core::assumed::Data;
-use areneon_observe_core::public::PublicData;
 use serde_json::{Value, json};
 
 use crate::damage_seat::{SharedSource, SharedTransport};
@@ -50,7 +52,9 @@ impl std::error::Error for FeatureError {}
 /// The exported tables as the builder reads them, for the life of the process.
 struct Tables {
     env: RowsEnv,
-    public: &'static PublicData<'static>,
+    /// The readers' tables of the sets that take each Pokemon as it is on the field now, and of the others.
+    corrected: ReaderTables<'static>,
+    plain: ReaderTables<'static>,
     assumed: &'static Data<'static>,
 }
 
@@ -62,10 +66,11 @@ fn tables(root: &Path) -> Result<&'static Tables, FeatureError> {
         return Ok(tables);
     }
     let env = RowsEnv::load(root).map_err(|e| FeatureError::Failed(e.to_string()))?;
-    let (public, assumed) = (env.public.leaked(), env.tables.leaked());
+    let assumed = env.tables.leaked();
     Ok(TABLES.get_or_init(|| Tables {
+        corrected: env.leaked_readers(Sets::Four),
+        plain: env.leaked_readers(Sets::One),
         env,
-        public,
         assumed,
     }))
 }
@@ -105,16 +110,21 @@ impl FeatureServing {
         feature_set_hash: String,
         services: RowServices,
     ) -> Result<Self, FeatureError> {
-        if feature_set != SET_1 {
-            return Err(FeatureError::Failed(
-                "no native builder makes this feature set".to_owned(),
-            ));
-        }
+        let sets = match feature_set {
+            SET_1 => Sets::One,
+            SET_4 => Sets::Four,
+            SET_SHEET => Sets::Sheet,
+            _ => {
+                return Err(FeatureError::Failed(
+                    "no native builder makes this feature set".to_owned(),
+                ));
+            }
+        };
         Ok(Self {
             tables: tables(root)?,
             services,
             set: feature_set.to_owned(),
-            sets: Sets::One,
+            sets,
             hashes: BTreeMap::from([(feature_set.to_owned(), feature_set_hash)]),
             counts: Mutex::new(RouteCounts::default()),
         })
@@ -142,6 +152,12 @@ impl FeatureServing {
     #[must_use]
     pub fn names(&self) -> (&str, Option<&str>) {
         (&self.set, self.hashes.get(&self.set).map(String::as_str))
+    }
+
+    /// Whether the set reads the state on the field, so its seats count their rows ([`SeatFeatures::state_rows`]).
+    #[must_use]
+    pub const fn counts_state(&self) -> bool {
+        self.sets.corrected()
     }
 
     fn cache(&self) -> Result<LegalityCache, FeatureError> {
@@ -191,8 +207,12 @@ impl SeatFeatures {
     /// The seat is not one the reader takes.
     pub fn open(serving: &FeatureServing, seat: &str) -> Result<Self, FeatureError> {
         // the public reader is a large value before it is boxed, and a worker of the loop has a small stack
-        let public = serving.tables.public;
-        let rows = on_big_stack(|| SeatRows::new(seat, public))
+        let tables = if serving.sets.corrected() {
+            serving.tables.corrected
+        } else {
+            serving.tables.plain
+        };
+        let rows = on_big_stack(|| SeatRows::new(seat, tables))
             .map_err(FeatureError::Failed)?
             .map_err(|e| FeatureError::Failed(e.to_string()))?;
         Ok(Self {
@@ -202,6 +222,13 @@ impl SeatFeatures {
             assumed: serving.cache()?,
             own: serving.cache()?,
         })
+    }
+
+    /// The rows the seat was given so far under a set of the state on the field, and how many of them have no number, by cause: a game's
+    /// `feature_state`. Nothing is counted under another set.
+    #[must_use]
+    pub fn state_rows(&self) -> (usize, &BTreeMap<&'static str, usize>) {
+        (self.kept.state_rows, &self.kept.unpriced)
     }
 
     /// The features of the request `lines` (the seat's whole channel so far) end in. A request that does not ask for a move has
@@ -247,10 +274,13 @@ impl SeatFeatures {
             &mut Game {
                 env: &serving.tables.env,
                 sets: serving.sets,
-                foe_sets: &mut AssumedSets {
-                    data: serving.tables.assumed,
-                    cache: &mut self.assumed,
-                    source: &mut foes,
+                foe_sets: &mut SheetSets {
+                    assumed: AssumedSets {
+                        data: serving.tables.assumed,
+                        cache: &mut self.assumed,
+                        source: &mut foes,
+                    },
+                    env: &serving.tables.env,
                 },
                 probe: &mut probe,
                 exporter: &mut Pastes {

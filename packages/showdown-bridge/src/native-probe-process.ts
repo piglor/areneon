@@ -27,6 +27,8 @@ export interface NativeProbeCommand {
    * inherits the environment, as the probe binary and its tests do.
    */
   env?: Readonly<Record<string, string>>;
+  /** What the child writes to stderr is dropped: for a caller whose input nobody may read in a message. Without it, it goes to this process's. */
+  quiet?: boolean;
 }
 
 /** The variables of this process a child with a named `env` still gets: where to find programs and temporary files, and the locale. */
@@ -71,7 +73,7 @@ export class NativeProbeProcess {
     const outPath = join(this.#dir, "out");
     try {
       execFileSync("mkfifo", [inPath, outPath]);
-      const child = spawn(command.bin, [...(command.prefix ?? []), "--dex", command.dex, "--in", inPath, "--out", outPath, ...(command.suffix ?? [])], { stdio: ["ignore", "ignore", "inherit"], ...(command.env === undefined ? {} : { env: minimalEnv(process.env, command.env) }) });
+      const child = spawn(command.bin, [...(command.prefix ?? []), "--dex", command.dex, "--in", inPath, "--out", outPath, ...(command.suffix ?? [])], { stdio: ["ignore", "ignore", command.quiet === true ? "ignore" : "inherit"], ...(command.env === undefined ? {} : { env: minimalEnv(process.env, command.env) }) });
       this.#child = child;
       this.#exited = new Promise<void>((resolve) => {
         child.once("exit", () => resolve());

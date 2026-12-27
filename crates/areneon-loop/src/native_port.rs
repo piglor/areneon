@@ -61,6 +61,8 @@ pub struct Fighter {
     /// The stages: atk, def, spa, spd, spe.
     pub boosts: [i64; 5],
     pub mega: bool,
+    /// The ability in force (an engine id), where the set does not give it; a damage query's alone.
+    pub ability: Option<String>,
 }
 
 /// The declared field, the attacker's side first. `sides[n]` holds aurora veil, light screen, reflect and tailwind.
@@ -82,6 +84,8 @@ pub enum ProbeQuery {
         defender: Fighter,
         mv: String,
         field: Field,
+        /// The damage after the steps the engine's hit loop runs before it: the corrected feature sets ask so, the baseline never.
+        hit_steps: bool,
     },
     /// The own action against the foe's threat: sides `[[own], [foe]]`, actions on position 0 of each.
     Speed {
@@ -455,6 +459,7 @@ impl<'a, V: View, A: Assumer, P: Probe> NativePort<'a, V, A, P> {
             status: None,
             boosts: mon.boosts,
             mega: set.mega,
+            ability: None,
         };
         let defender = Fighter {
             status: mon.status.clone(),
@@ -465,6 +470,7 @@ impl<'a, V: View, A: Assumer, P: Probe> NativePort<'a, V, A, P> {
             defender,
             mv: set.first_move.clone(),
             field: self.view.field(false),
+            hit_steps: false,
         };
         matches!(
             self.session.counted(&query),
@@ -515,6 +521,7 @@ impl<'a, V: View, A: Assumer, P: Probe> NativePort<'a, V, A, P> {
                     status: mon.status.clone(),
                     boosts: mon.boosts,
                     mega: assumed.mega,
+                    ability: None,
                 },
             ));
             out.push(Foe {
@@ -550,6 +557,7 @@ impl<V: View, A: Assumer, P: Probe> Port for NativePort<'_, V, A, P> {
             defender,
             mv: query.mv.to_string(),
             field: self.view.field(matches!(query.attacker, Who::Own(_))),
+            hit_steps: false,
         };
         let resolved = self.session.resolve(&probe);
         let reply = match resolved.kept? {
@@ -613,6 +621,7 @@ mod tests {
             status: None,
             boosts: [0; 5],
             mega: false,
+            ability: None,
         }
     }
 
@@ -955,10 +964,12 @@ mod tests {
             defender,
             mv,
             field,
+            hit_steps,
         } = first
         else {
             panic!("the status check is a damage query");
         };
+        assert!(!hit_steps, "the baseline asks no hit steps");
         assert_eq!(attacker.status, None);
         assert_eq!(defender.status.as_deref(), Some("par"));
         assert_eq!(attacker.boosts, [0, 1, 0, 0, 0]);
@@ -1200,6 +1211,7 @@ mod tests {
             defender: fighter("f"),
             mv: "m".to_string(),
             field: field(),
+            hit_steps: false,
         };
         assert_eq!(session.resolve(&speed).kept, Ok(Kept::Limit));
         assert_eq!(
@@ -1255,6 +1267,7 @@ mod tests {
             defender: fighter("f"),
             mv: mv.to_string(),
             field: field(),
+            hit_steps: false,
         };
         let computed = ProbeResult::Computed(ProbeAnswer::Stats { hp: 5 });
         // the default reason of an admission that gives none

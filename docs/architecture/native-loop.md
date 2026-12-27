@@ -170,6 +170,8 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   backstop: a game that reaches it unguaranteed fails the attempt with `EncodeError::Unrouted`, never started natively and never dropped. A request whose block still
   cannot be served (a probe that cannot model the own side, or a sheet the builder does not serve) is `EncodeError::Sheet`, which fails the
   attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
+- **Damage feature rows.** An encoder with the `candidate_features` option needs the configuration's `features` member (`features_config.rs`): the probe ledger, the form table and the mechanics config, each with the SHA-256 of its bytes; the pins; the closed format's export; and the pinned probe's and the validator's services. `packages/team-dataset/scripts/native-features-config.ts` writes it and the service takes it as `--features-config FILE`. A process builds the serving once per configuration, so its services and what they answered last for the run. A request the builder refuses is the seat's forfeit, as in TypeScript. Rows that can't be built (a service, a table or the reader failed) end that game alone: the worker names it in a `skipped` line with the cause `feature_rows` and the rule, and the generation plays it on Showdown. A worker sees only its own share, so it doesn't stop because of such games, however many they are. The generation counts them over all workers against its cap (one game in a hundred, at least one) and stops with the rules that failed when there are more.
+  The sets that take each Pokemon as it is on the field now (`probe-damage/4`, `probe-damage-sheet/1`) read the terrain, what each opposing Pokemon holds and the ability in force on it with the readers that the TypeScript side uses (`HeldFacts`, the terrain table of the active format). `probe-damage/1` and `/2` keep the reading their stored rows were made with. Every set reads a cosmetic form as its base species (`cosmetic-forms.json`).
 - **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
   the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
   `ms` (milliseconds spent building them again, without the hash comparison, summed over the threads that build them).
@@ -266,7 +268,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   (a `NativeProbe`) drives the fork's `ninjask-probe` over named pipes (sets registered by number, a watchdog per request, a death
   budget of three restarts, every start failure or timeout an abstention, never a guess); `LedgerAdmission` reads the committed
   native-probe ledger for the vendored fork's commit and `Routed` sends a query to the process only where it admits every entity of
-  the query (a declared Mega is named by the engine's forme table, `LedgerAdmission::with_form_table`, config key `form_table`, and admitted when the ledger admits its entities; with no table, or a stone or species the table lacks, it stays with the pinned probe). Everything else goes to the pinned TypeScript probe,
+  the query (a declared Mega is named by the engine's forme table, `LedgerAdmission::with_form_table`, config key `form_table`, which a run must set, and admitted when the ledger admits its entities; with a stone or species the table lacks, it stays with the pinned probe). Everything else goes to the pinned TypeScript probe,
   `packages/showdown-bridge/scripts/probe-service.ts` behind `wire::LineTransport` (one JSON line in, one out). The seat with the
   real probe equals the TypeScript actor's choices, nine counts and per-decision `probe_keys` on the committed games and on a fresh
   smoke (`tests/damage_aware_native.rs`, the `ninjask` CI job). `ShadowedSeat` is the ADR-031 shadow hook: a deterministic sample of
@@ -344,12 +346,12 @@ drops in later. `packages/team-dataset/src`:
   holds the cases both languages must agree on.
 
 Tests: `test/native-wave-*.test.ts`, on a fake host (`test/support/fake-wave-host.ts`), a fake host process, and one generation through
-`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host moves the generation to Showdown).
+`playNativeGeneration` with the pinned Showdown as the host's engine (voided attempt rerun; a crashed host stops the generation).
 
-**A host that fails in play** (it had started, and dies or answers something invalid) voids the attempt: none of its files stay, a `mode` event with cause
-`host_failure` goes into the run's event log, and the generation is played again on Showdown at once. The run stays on Showdown, which is slow, until the owner moves it back
-(`areneon_ml.loop switch-backend`), and a service that was lost is not asked again. The training loop says it on stderr, the report and the watchdog show it, and `native/g<N>.json` keeps
-the host's own words in `host_failures`. These end the run instead, with the reason:
+**A host that fails in play** (it had started, and dies or answers something invalid) stops the run command, with the host's own words on stderr. Nothing of
+the generation is kept and no event is written, so the next start plays the same generation natively again: a dead host never makes a run slow. The watchdog makes that start by itself after 30 seconds, and
+three starts without a new generation stop the run (`no_progress`, see `docs/run-watchdog.md`). A run plays on Showdown only when somebody sets that mode (`areneon_ml.loop switch-backend`), or after a safety
+check failed. An event log of an earlier version may still hold a `mode` event with cause `host_failure`. These end the run in the same way:
 a host that never started (no such program, a missing module, another ABI, a check of its start that fails), the run's one service failing at a reload between two generations, and too many
 skipped games. A host has started when it answered something or wrote its `inference-env.json`, which hosts and game workers do after the checks of their start and before the first game; the run's
 one service also when it has played a wave or answered a second reload. A new start of the run starts the service again, also when the run is on Showdown.
@@ -450,6 +452,9 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
   choices again on the native engine in natural mode, with the plan entry's seed, the pool's two teams and the same guarded loop (`playBackendGame`) that the
   non-wave native host uses. Its start output and merged step outputs are the game's steps. An unsampled game is never replayed; asking for the steps of a game that was
   not replayed is a `WaveHostError`.
+- With `check_processes` above 1 the replays of the sampled games run in that many worker threads (`native-wave-pool.ts`), each with its own copy of the pinned Showdown and its own native
+  server; `playNativeGeneration` names the games ahead (`NativeBackend.ahead`), and the shadow awaits and compares them in the sample's order in the play process, as without threads. A thread
+  that fails or ends fails every game that waits, so the attempt fails. The re-score's sample is dealt out to as many batch-1 workers, and the number of decisions they scored must be the sample's.
 - The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
   `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).
@@ -478,7 +483,8 @@ On the wave path it is always on; the other native paths record no digest (`tens
   observation with another key, so even a caller that tried could not hand it an opponent's team. An error names a rule, never a value of the query.
 - **Comparison and fail closed.** The comparison is `auditNativeTensors` (unchanged): each audited decision's recorded digest against the recomputed one. A mismatch is a
   `NativeAuditError`: the attempt's files are removed, nothing of it reaches a stream, and the generation takes the existing canary path (backend mode `showdown`, replayed on
-  Showdown). A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
+  Showdown). The error names the comparison (`tensor_digest` or `sheet_block_hash`), the game's place in the plan, the seat and the decisions that differ, never a value;
+  `native/g<N>.json` keeps it in `audit_failures` and the training loop says it on stderr. It is the first seat found, not a count of all. A run with several play units (`--native-units` above 1) and a generation that ends without a summary do not fill `audit_failures`. A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
   the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt. The run metrics carry it when the audit was on, with `checked` 0 when every game went to Showdown.
 - **A full audit that checks nothing fails closed.** If native games were played in `full` mode and no decision was compared (no seat accepted, no decision recorded),
   `NativeAuditEmptyError` ends the generation and the attempt's files are removed. `auditNativeTensors` also refuses a record holding a decision the Episode has no observation
@@ -526,12 +532,50 @@ For both causes:
   `{"kind":"skipped","skipped":{"cause":"reader_capacity","plan_index":N}}` (or `"refused_choice"`). The `done` line's `games` counts records plus skips, and its `stats` carry
   `reader_capacity_skips` and `refused_choice_skips`, each when there is at least one.
 - Skipping is an opt-in of the host (`Host::skipping`); the worker opts in, the Python binding does not, so the legacy Python wave path still fails closed.
-- The cap, shared by the two causes and by both engines, is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skip_cap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
+- The cap, shared by the two causes and by both engines, is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skipCap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
   One game is the smallest skip that can matter at any size; beyond one in a hundred the refusals are no longer an outlier and the attempt fails closed as before
-  (`N games were skipped, over the cap of M`). The TypeScript host and `playNative` hold the same cap.
+  with the number of games of each cause. Only the generation (`native-wave-host.ts`, `playNative`) counts, over all its workers. A worker has no limit of its own: it holds a share of the plan,
+  so its share alone could stop a run that is far below the cap.
 - Any other refusal class of the reader (an unknown id, an unknown line, a malformed field) still voids the attempt.
 - In the generation's files the skipped game keeps its row in `generation.json` with `outcome: "skipped"`, no winner, 0 turns and no Episode, and for a
   refused choice `skip_cause: "refused_choice"` (a skipped row without it met the capacity of the reader or the encoder). The
   `league-run.json` record gains the optional `reader_capacity_skips` and `refused_choice_skips` (each at least 1, written only when a game was skipped for it, so every other record keeps its bytes). The
   counts then read `played + forfeits + reader_capacity_skips + refused_choice_skips = games`, and `refused_choice_skips` cannot exceed `native.native_games`. The inspector and the progress
   report list a skipped game as neither played nor forfeited.
+
+## A game with a wrong list of switches: kept, and played on Showdown
+
+After a wave has ended, the host compares the list the native engine offered at every forced switch with the list the pinned enumerator makes from the same
+player's own channel and own choices. The cause of a difference decides what happens:
+
+| Cause | What differs | What the generation does |
+|---|---|---|
+| `candidate_list` | the native list also offers a Pokemon that the partner's own waiting switch brings in | the same attempt is played again without the game; Showdown plays it, for the rest of the generation too |
+| `refused_choice` | the engine refused a choice of its own list | the game is skipped, as described above |
+| `other_list` | anything else, also a forced switch whose list the worker did not hand over | native play ends as it does when an audited tensor differs, and the generation is played on Showdown |
+
+The games sent to Showdown this way, the games sent there because a worker could not build their damage rows and the skipped games count together against the cap of skipped games; more of them end the generation. The native summary names
+the games in the optional field `rerouted`; `generation.json` shows them as Showdown's. A generation without such a game has the same bytes as before.
+
+When the generation is played in shares or by several play units, each share does this for its own games and carries their records; the cap is held over all shares together
+(`shared-generation.md`).
+
+**The kept record.** In a run on teams that are not generated it is `private`, and only the project owner plays it again, in their own terminal. Every such game is written to `refused-games/game-<n>-<hash>.json` in the generation's folder before anything is played again. If it cannot be
+written, the attempt stops. The record holds what playing the game again needs: the Showdown pin, the native engine's commit and the SHA-256 of its worker program (null when
+the engine runs in the host's process), the format, the seed, both teams and seats, all choices up to the refusal, the turn and the request, both engines' lists, the networks'
+hashes, the generation and the attempt. Showdown's list is null when Showdown does not come to that request.
+
+- It is committed with the generation, is in its manifest, and goes to the results bucket and to a new machine with it. An interrupted try hands its records to the next one, and
+  pruning never removes them.
+- It has `data_class: "synthetic"`, and a game is only kept when both teams are known to be synthetic. It holds both teams, so nothing that a policy reads may read it. Messages name the
+  cause and the place, never a value.
+- After the commit of the generation the run writes one line that starts with `ALERT native play:` to its log for each record.
+
+**Playing one again.** With the environment of a native run (`ARENEON_NINJASK_PYTHON`, `ARENEON_NINJASK_PYTHONPATH`, `ARENEON_NINJASK_DATA`):
+
+```bash
+node packages/team-dataset/scripts/compare-refused-game.ts <run>/generations/g000012/refused-games/game-7-0123456789ab.json
+```
+
+It prints the cause, what only one of the two lists holds, and the first difference between the two engines, or that there is none. It refuses a record of another Showdown pin or
+another native engine. The run itself needs neither the script nor the record.

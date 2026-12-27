@@ -9,7 +9,7 @@ import { decisionObservations } from "../src/episode-io.ts";
 import { readFeatureRows } from "../src/feature-recompute.ts";
 import { type Engine, loadEngine, NativeRecordError, type NativeGameRecord, nativeSeatEpisodes, teamHash, syntheticTeamHashes } from "../src/index.ts";
 import { featureSetup, type TrainingPool as GenerationTeamPool } from "../src/league-generation.ts";
-import { type AuditExtras, auditNativeTensors, nativePlayRows, writeNativeRows } from "../src/native-rows.ts";
+import { type AuditExtras, type AuditSheet, auditNativeTensors, differingSheets, nativePlayRows, writeNativeRows } from "../src/native-rows.ts";
 import { nodeSha256 } from "../src/player-channel.ts";
 import { loadRandomCorpus, playRandomBattle } from "../src/random-corpus.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
@@ -160,5 +160,22 @@ describe("the tensor audit of a game played with feature rows", () => {
     const bare = structuredClone(played);
     for (const decision of bare.decisions) decision.rows = null;
     expect((await auditNativeTensors(bare, "p1", episode, digestWith)).mismatched).toEqual(seqs);
+  });
+});
+
+describe("the played opponent sheet blocks", () => {
+  it("names the decisions whose recomputed block is another, is missing, or has no recorded hash, and refuses more blocks than decisions", async () => {
+    const observations = await decisionObservations(episode);
+    const blocks = observations.map((_, index) => ({ index }) as unknown as AuditSheet);
+    const hashes = await Promise.all(observations.map((_, index) => nodeSha256(new TextEncoder().encode(`{"index":${String(index)}}`))));
+    const all = observations.map((o) => o.identity.request_seq);
+    const record = { ...native, decisions: all.map((request_seq, index) => ({ player: episode.player, request_seq, rows: null, tensor_sha256: "0".repeat(64), sheet_sha256: hashes[index] as string })) } as NativeGameRecord;
+    const last = all.length - 1;
+    expect(last).toBeGreaterThan(1);
+    expect(await differingSheets(record, episode.player, observations, blocks)).toEqual([]);
+    expect(await differingSheets(record, episode.player, observations, [blocks[1] as AuditSheet, ...blocks.slice(1)])).toEqual([all[0]]);
+    expect(await differingSheets(record, episode.player, observations, blocks.slice(0, last))).toEqual([all[last]]);
+    expect(await differingSheets({ ...record, decisions: record.decisions.slice(1) }, episode.player, observations, blocks)).toEqual([all[0]]);
+    await expect(differingSheets(record, episode.player, observations, [...blocks, blocks[0] as AuditSheet])).rejects.toBeInstanceOf(NativeRecordError);
   });
 });

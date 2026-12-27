@@ -4,7 +4,8 @@
 // private snapshot writer and reader (snapshot-writer.ts, snapshot-reader.ts),
 // the object store layout over the shared `@areneon/object-store` client
 // (object-store.ts, memory-store.ts, r2-client.ts, r2-settings.ts) and the
-// publish sequence (publish.ts). The import and export commands are not built.
+// publish sequence (publish.ts), and the owner's local command (own-teams-command.ts,
+// run as scripts/own-teams.ts). The import and export commands of the bucket are not built.
 // package.json keeps its own exact `aws4fetch` pin although only @areneon/object-store imports it: test/packaging.test.ts requires the pin here.
 export const PRIVATE_TEAM_STORE_PACKAGE = "@areneon/private-team-store";
 export { IMPORT_REFUSALS, ImportPlanError, type ImportRefusal, type RefusalPosition } from "./import-error.ts";
@@ -41,4 +42,7 @@ export { type Published, type PublishInput, publishSnapshot } from "./publish.ts
 export { type ExpectedVersion, INSPECT_ONLY } from "./snapshot-reader.ts";
 export { type FetchedSnapshot, type FetchSnapshotInput, fetchSnapshot, listSnapshotHashes, readCurrent } from "./snapshot-store.ts";
 export { checkLocalCopyTarget, ensurePrivateDirectory, writeLocalCopy } from "./local-copy.ts";
+export { ensurePoolSalt, poolCommitment, readPoolSalt } from "./pool-commitment.ts";
+export { privateRunSource, type PrivateRunPorts } from "./private-run-source.ts";
+export { privateRunPool, type PrivateRunPoolInput } from "./private-run-pool.ts";
 export { loadPrivatePool, type LoadPrivatePoolInput, PRIVATE_POOL_REFUSALS, PrivatePoolRefusal, type PrivatePoolRefusalCode, type PrivatePool, withPrivatePool } from "./private-pool.ts";

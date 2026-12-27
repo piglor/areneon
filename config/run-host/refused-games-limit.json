@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "what": "How many games with a wrong list from the native engine a run may have before the watchdog stops it: at least `games` of them, and more than `ppm` parts per million of the games the native engine was given.",
+  "games": 3,
+  "ppm": 100
+}
