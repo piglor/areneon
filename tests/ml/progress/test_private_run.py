@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.contracts import jcs
 from areneon_ml.inspector.progress_replay import read_progress_games
 from areneon_ml.inspector.readers import InspectError
 from areneon_ml.learner.config import read_run_config
@@ -189,7 +190,7 @@ def with_canary(text: str, way: tuple[Any, ...]) -> str:
         holder[way[-1]] = CANARY
     else:
         holder[CANARY] = holder.pop(way[-1])
-    return json.dumps(value)
+    return jcs(value).decode() + "\n"
 
 
 def test_every_shape_of_a_file_gets_the_canary() -> None:
@@ -210,7 +211,7 @@ def with_every_fact(run: Path, copy: Path) -> Path:
     changed = {"after_generation": 0, "fields": ["gpu_name"]}
     layout.write_json(path / "environment-change.json", changed)
     summary = layout.read_json(path / "generation.json")
-    sheet = {"requests": 2, "refused": 1, "refusals": [{"code": "roster_mismatch", "count": 1}]}
+    sheet = {"requests": 2, "refused": 1, "refusals": [{"code": "reader_flagged", "count": 1}]}
     summary["games"][0] |= {"sheet": sheet}
     layout.write_json(path / "generation.json", summary)
     reseal(copy, 1)
@@ -241,7 +242,7 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
     # The control: both searches find a text that is shown.
     assert CONFIG.run_key in page.read_text(encoding="utf-8")
     assert str(page) in capsys.readouterr().out
-    codes = set()
+    codes, quoted = set(), 0
     read = (path, copy / "metrics", out / "g000001")
     found = {file.name: file for place in read for file in place.rglob("*.json")}
     # The learner's state is not read. The stored games are alike, so one stands for all of them.
@@ -269,10 +270,16 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
             if file.is_relative_to(out) or file.parent.name == "records":
                 codes.add(progress(copy, out, monkeypatch))
             assert "Choice Scarf" not in "".join(capsys.readouterr()), f"{file.name} {way}"
+            kept = (reports / ERROR_FILE).read_text() if (reports / ERROR_FILE).exists() else ""
+            (reports / ERROR_FILE).unlink(missing_ok=True)
+            # A file refused for its form would never be read as far as the text.
+            assert "(JCS) form" not in kept, file.name
+            quoted += "Choice Scarf" in kept
             if page.exists():
                 assert "Choice Scarf" not in page.read_text(encoding="utf-8"), file.name
         file.write_text(before, encoding="utf-8")
     assert codes == {0, EXIT_REFUSED}  # most places are refused, a few are read by nobody
+    assert quoted > 100  # the control: the errors do quote the text, and only the file has it
 
 
 def test_the_words_of_a_failed_game_are_kept_back(
