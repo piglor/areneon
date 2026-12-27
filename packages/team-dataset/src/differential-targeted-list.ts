@@ -28,6 +28,9 @@ export interface ChangedSourceLists {
   retyping_abilities: string[];
   start_moves: string[];
   start_fields: Record<string, string>;
+  /** Of these, the ones that work only as the first move after their user came in, and the ones that need a target about to attack, each with such attacks. */
+  first_moves: string[];
+  answering_moves: Record<string, string[]>;
   /** Abilities that take the one of an ally that faints, the moves that strike their user's ally too, and the abilities that can be taken and act for the user's own move. */
   inheriting_abilities: string[];
   ally_moves: string[];
@@ -224,6 +227,14 @@ function changedSources(dex: RawDex, items: string[], moves: string[], own: stri
     start_shields: moves.filter((m) => (move(m).sideCondition !== undefined || move(m).terrain !== undefined) && /\.(priority|target)\b\W/.test(condition(m, /^onTryHit$/))),
     retyping_abilities: own.filter((a) => calls(ability(a), /^onPrepareHit$/, /setType\(/) && !has(ability(a), "failskillswap")),
     start_moves,
+    first_moves: start_moves.filter((m) => text(move(m).onTry).includes("activeMoveActions")),
+    answering_moves: Object.fromEntries(start_moves.flatMap((m) => {
+      const asks = text(move(m).onTry);
+      if (!asks.includes("willMove(")) return [];
+      // The target must not have moved yet, and one of these moves asks for a target whose own move comes early.
+      const early = asks.includes("priority");
+      return [[m, damaging.filter((other) => move(other).target === "normal" && (early ? move(other).priority > 0 && move(other).priority < move(m).priority && move(other).onTry === undefined : move(other).priority === 0 && strikes.includes(other)))]];
+    })),
     start_fields: Object.fromEntries(start_moves.flatMap((m) => {
       const asks = /isTerrain\(["'](\w+)["']\)/.exec(functions(move(m), /^on(ModifyPriority|ModifyMove)$/).map(([, f]) => text(f)).join())?.[1];
       const by = asks === undefined ? undefined : fields.get(asks);

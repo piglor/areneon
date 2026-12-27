@@ -17,7 +17,10 @@ const PRIORITY = "grassyglide > refreshed ability:protean > from type:Flying > q
 const TAKEN = "sparklingaria > received ability:receiver > gains ability:sheerforce";
 const STONE = "magician > gained item:delphoxite";
 const BOUNCED = "outrage > bounced ability:magicbounce > wideguard";
-const KNOWN = [GUARD, PRIORITY, TAKEN, STONE, BOUNCED];
+// Moves that work only as the first one after coming in, or only at a target that is about to attack.
+const ENTERING = "fakeout > retyped ability:protean > from type:Dark > psychicterrain";
+const ANSWERING = "suckerpunch > refreshed ability:libero > from type:Fighting > wideguard";
+const KNOWN = [GUARD, PRIORITY, TAKEN, STONE, BOUNCED, ENTERING, ANSWERING];
 const INSTRUCTED = "ragingfury > repeated > protect";
 
 let pool: TargetedPool;
@@ -39,6 +42,15 @@ describe("the lists for a changed source", () => {
     expect([lists.retyping_abilities, lists.inheriting_abilities, lists.status_items]).toEqual([["libero", "protean"], ["receiver"], ["flameorb", "toxicorb"]]);
     expect(lists.inherited_abilities).toContain("sheerforce");
     expect(lists.ally_moves).toContain("sparklingaria");
+  });
+
+  it("hold the moves that work only as the first one, and those that need a target about to attack, with such attacks", () => {
+    expect(lists.first_moves).toEqual(["fakeout", "firstimpression"]);
+    expect(Object.keys(lists.answering_moves)).toEqual(["suckerpunch", "upperhand"]);
+    expect(lists.answering_moves.suckerpunch).toContain("bodyslam");
+    expect(lists.answering_moves.suckerpunch).not.toContain("quickattack");
+    expect(lists.answering_moves.upperhand).toContain("quickattack");
+    expect(lists.answering_moves.upperhand).not.toEqual(expect.arrayContaining(["bodyslam", "suckerpunch"]));
   });
 
   it("hold what gives an item, and the items that change a choice or a later turn", () => {
@@ -175,6 +187,16 @@ describe("whether a battle reached its way", () => {
     const again: SourceChange = { ...jet, by: "refreshed" };
     expect(reached(again, guard, ...use)).toBe(false);
     expect(reached(again, TO_USER, TO_USER, guard, ...use)).toBe(true);
+  });
+
+  it("retyped by a move that works only as the first one: the user comes in before the ability, not after it", () => {
+    const own = "|-activate|p1b: A|Skill Swap|||[of] p1a: U";
+    const comes = "|switch|p1a: U|U, L50|100/100";
+    const claws: SourceChange = { by: "retyped", ability: "protean", move: "fakeout", type: "Dark", shield: "quickguard" };
+    const use = ["|-singleturn|p2a: S|Quick Guard", "|move|p1a: U|Fake Out|p2a: S", "|-start|p1a: U|typechange|Normal|[from] ability: Protean"];
+    expect(reached(claws, comes, own, ...use)).toBe(true);
+    expect(reached(claws, own, comes, ...use)).toBe(false);
+    expect(reached({ ...claws, move: "quickattack" }, comes, own, ...use.map((l) => l.replace("Fake Out", "Quick Attack")))).toBe(false);
   });
 
   it("received: with the ability of the ally taken in the use of the move", () => {

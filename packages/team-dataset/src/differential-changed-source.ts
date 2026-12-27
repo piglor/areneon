@@ -212,10 +212,22 @@ function markedNeeds(dex: SourceDex, lists: ChangedSourceLists, change: Marked):
       needs.user = need({ hp: 32, spe: 32 }, { ability: change.ability, moves: [change.move], pick: [lists.striking_moves.filter((m) => m !== change.move && dex.moves.get(m).type === change.type)] });
       needs.partner = need(BULKY, { moves: [change.shield] });
     } else needs.swapper.moves = [change.shield];
+    const answered = change.by === "given" ? undefined : lists.answering_moves[change.move];
+    if (answered !== undefined) needs[attacker(change)].pick.push(answered);
+    // A guard of the same priority has to come before the move, so its user is the faster one.
+    if (change.by !== "given" && dex.moves.get(change.shield).priority === move.priority) {
+      needs.user.evs = BULKY;
+      needs[change.by === "retyped" ? "swapper" : "partner"].evs = { hp: 32, spe: 32 };
+    }
     if (move.stallingMove === true) for (const role of ["swapper", "partner"] as const) needs[role].pick.push(lists.contact_moves);
   }
   return needs;
 }
+
+/** The foe with free hands in the turn of the move: it attacks the user when the move asks for a target that is about to. */
+const attacker = (change: SourceChange): Role => (change.by === "retyped" ? "partner" : "swapper");
+/** Whether the user has to come in as it gets the ability: its move works only as the first one. */
+const entering = (lists: ChangedSourceLists, change: SourceChange): boolean => change.by === "retyped" && lists.first_moves.includes(change.move);
 
 /** The species of the vocabulary a set can be built of: a forme that only a battle brings has no set of its own. */
 export const buildable = (dex: SourceDex, roster: readonly Roster[]): Roster[] => roster.filter((s) => dex.species.get(s.id).isMega !== true && dex.species.get(s.id).battleOnly === undefined);
@@ -239,6 +251,8 @@ export function sourceSet(dex: SourceDex, parts: SourceParts, role: Role, draw: 
 
 /** What a role plays in a turn, and whom it aims at. */
 interface Wish {
+  /** Comes in for the one in its place. */
+  enters?: true;
   move: (id: string) => boolean;
   at?: Role;
 }
@@ -265,22 +279,24 @@ function wishes(dex: SourceDex, lists: ChangedSourceLists, change: SourceChange,
     if (turn % 2 === 1) return {};
     return { user: play(change.move), swapper: { move: (m) => lists.bounced_moves.includes(m) }, partner: play(change.guard) };
   }
+  const answered = "type" in change ? lists.answering_moves[change.move] : undefined;
+  const use = answered === undefined ? { user: play(change.move) } : { user: play(change.move, attacker(change)), [attacker(change)]: { move: (m: string) => answered.includes(m), at: "user" as const } };
   if (change.by === "refreshed") {
     // The first pass starts at the first move; after it the ability is spent, and two exchanges come before the first move too.
     const phase = (turn + 1) % 6;
     const field = lists.start_fields[change.move];
     const standing = dex.moves.get(change.shield).terrain !== undefined;
     if (phase === 2) return { user: { move: (m) => m !== change.move && lists.striking_moves.includes(m) && dex.moves.get(m).type === change.type } };
-    if (phase === 5) return { user: play(change.move), ...(standing ? {} : { partner: play(change.shield) }) };
+    if (phase === 5) return { ...use, ...(standing ? {} : { partner: play(change.shield) }) };
     return { swapper: swap("user"), ...(phase === 4 && field !== undefined ? { ally: play(field) } : {}), ...(phase === 4 && standing ? { partner: play(change.shield) } : {}) };
   }
   if (change.by === "retyped") {
     const field = lists.start_fields[change.move];
     const brief = oneTurn(dex, lists, change);
     // The user waits in the turn of the exchange, before it: any move after it would spend the ability.
-    if (turn === 2) return { ally: swap("user") };
+    if (turn === 2) return { ally: swap("user"), ...(entering(lists, change) ? { user: { move: () => false, enters: true } } : {}) };
     if (turn === 1) return { ...(brief ? {} : { swapper: play(change.shield) }), ...(field === undefined ? {} : { partner: play(field) }) };
-    return { user: play(change.move), ...(brief ? { swapper: play(change.shield) } : {}) };
+    return { ...use, ...(brief ? { swapper: play(change.shield) } : {}) };
   }
   if (turn === 1) return { swapper: swap("partner") };
   if (turn === 2) return { swapper: swap("user") };
@@ -311,17 +327,19 @@ export function sourceActor(dex: SourceDex, lists: ChangedSourceLists, change: S
     const all = legal.choices.length > 0 ? legal.choices : legal.pending;
     const pick = (of: readonly string[]): string => of[draw(of.length)] as string;
     const body = request.request as unknown as { teamPreview?: boolean; active?: ({ moves: { id: string }[] } | null)[]; side: { pokemon: { ident: string }[] } };
-    if (body.teamPreview === true) return pick(all.filter((c) => c.startsWith("team 12")));
+    if (body.teamPreview === true) return pick(all.filter((c) => c.startsWith(moving && entering(lists, change) ? "team 321" : "team 12")));
     if (body.active === undefined) return pick(all);
     turn += 1;
     if (turn > free.after && draw(free.turns) === 0) return pick(all);
     const plan = wishes(dex, lists, change, turn);
     const points = (action: string, slot: number): number => {
       const [verb, nth, target = ""] = action.split(" ");
+      const wanted = plan[ROLES.find((r) => PLACES[r].slot === slot && PLACES[r].moving === moving) as Role];
+      if (verb === "switch" && wanted?.enters === true && body.side.pokemon[Number(nth) - 1]?.ident.endsWith(`: ${species[slot]}`) === true) return 19;
       const id = verb === "move" ? body.active?.[slot]?.moves[Number(nth) - 1]?.id : undefined;
       if (id === undefined) return 0;
       const here = body.side.pokemon[slot]?.ident.endsWith(`: ${species[slot]}`) === true;
-      const wish = here ? plan[ROLES.find((r) => PLACES[r].slot === slot && PLACES[r].moving === moving) as Role] : undefined;
+      const wish = here ? wanted : undefined;
       const aim = wish?.at === undefined ? undefined : PLACES[wish.at];
       const ally = target.startsWith("-");
       const right = aim === undefined ? !ally : target === "" || target === `${aim.moving === moving ? "-" : ""}${aim.slot + 1}`;
@@ -362,7 +380,7 @@ export function readSourceReached(dex: SourceDex, lists: ChangedSourceLists, tra
     const what = toId(raw.replace(/^move: /, ""));
     if (kind === "switch" || kind === "drag") {
       // Who comes in later brings an ability of its own.
-      if (seen.has(place(ident)) && (place(ident) === bearer || place(ident) === user)) return false;
+      if (seen.has(place(ident)) && (place(ident) === bearer || (place(ident) === user && (passed || !entering(lists, change))))) return false;
       seen.add(place(ident));
     } else if (kind === "turn") {
       using = false;
