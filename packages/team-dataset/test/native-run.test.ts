@@ -404,12 +404,13 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     writeFileSync(python, `#!/bin/sh\ncat <<'END'\n${JSON.stringify(environment)}\nEND\n`, { mode: 0o755 });
     const base = wave(withBackend, home);
     const standing = resumeStanding(base.state as never);
-    const { play, ...own } = await ownNativeOrder({
-      options: { engine, config: withBackend, generation: 1, policy_id: base.policy_id, client, pool: base.pool }, standing, backend: { backend_commit: battleBackendOf(withBackend)?.backend_commit } as never, forms: { forms: [] } as never,
+    const orderOf = (config: typeof withBackend) => ownNativeOrder({
+      options: { engine, config, generation: 1, policy_id: base.policy_id, client, pool: base.pool }, standing, backend: { backend_commit: battleBackendOf(withBackend)?.backend_commit } as never, forms: { forms: [] } as never,
       attempt: 1, pair: { of_generation: 0, preview: PAIR.preview, battle: PAIR.battle }, code_commit: execFileSync("git", ["-C", root("."), "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
       route: () => new Set(), entities: () => [],
     });
-    const ask = async (name: string, kind: "native" | "showdown", context: object = base): Promise<{ order: ShareOrder; found: ReturnType<ReturnType<typeof localExchange>["finished"]>; ran: unknown }> => {
+    const mine = await orderOf(withBackend);
+    const ask = async (name: string, kind: "native" | "showdown", context: object = base, { play, ...own } = mine): Promise<{ order: ShareOrder; found: ReturnType<ReturnType<typeof localExchange>["finished"]>; ran: unknown }> => {
       const { native_games: _none, ...native } = play;
       const order = { schema_version: 1, data_class: "synthetic", ...own, shares: 2, play: kind === "showdown" ? { kind } : { ...native, audit: { kind: "full" }, shadow_games: [] } } as ShareOrder;
       const exchange = join(home, name);
@@ -422,6 +423,11 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     expect(showdown.ran).toEqual({ training_set_hash: "", examples: 0, summary: {} });
     expect([...showdown.found.keys()]).toEqual([1]);
     expect(showdown.found.get(1)?.manifest).toMatchObject({ play: { kind: "showdown" }, games: { played: [1, 3, 5] } });
+    // A config that names a native probe changes nothing here: the share on Showdown asks the pinned one.
+    const probe = { kind: "probe-native", backend_format: 1, backend_commit: "0".repeat(40), admission_hash: "0".repeat(64) };
+    const named = { ...withBackend, generation: { ...withBackend.generation, backends: [...(withBackend.generation.backends ?? []), probe] } } as unknown as typeof withBackend;
+    const beside = await ask("beside-a-probe", "showdown", { native_wave: undefined, config: named }, await orderOf(named));
+    expect(beside.found.get(1)?.manifest).toMatchObject({ play: { kind: "showdown" }, games: { played: [1, 3, 5] } });
     // No game of the share is played natively, so the host wrote nothing down: it is asked.
     const native = await ask("native", "native");
     expect(native.found.get(1)?.manifest).toMatchObject({ play: { kind: "native", audit: { checked: 0 } }, environment: { r_inv: { queries: expect.any(Number) } } });
