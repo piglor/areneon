@@ -27,7 +27,7 @@ use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullPolicy};
 use areneon_loop::row_probe::{NativeOutcome, NativePool, PooledNative};
 use areneon_loop::sampler::Player;
-use areneon_loop::wave::{Config, RecordMode, SamplingMode, SkipCause, skip_cap};
+use areneon_loop::wave::{Config, RecordMode, SamplingMode, SkipCause};
 use areneon_loop::wire::{Transport, TransportError, query_value};
 use areneon_observe::cache::{Key, LegalityError, Limits, Outcome, Source};
 use areneon_observe::encoder_driver::decision_kind;
@@ -870,7 +870,6 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
     assert!(records.unwrap().is_empty());
     assert_eq!(forfeits.len(), 1);
     assert_eq!(skipped.len(), count - 1);
-    assert!(skipped.len() > skip_cap(count));
     assert!(
         skipped
             .iter()

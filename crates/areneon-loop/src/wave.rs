@@ -154,20 +154,6 @@ pub enum AttemptError {
     Forfeited(Forfeit),
     /// The played-priors file could not be written: the re-score would find none (fail closed).
     Priors(PriorsError),
-    /// More games were skipped ([`SkipCause`]) than the attempt's cap allows (fail closed: a defect that
-    /// refuses many games is not a rare game).
-    SkipCap {
-        skipped: usize,
-        cap: usize,
-    },
-}
-
-/// The most games an attempt of `planned` games may skip, whatever the cause: one in a hundred, rounded up,
-/// and at least one. A reader that refuses more than that has a defect, not an unusual game, and the attempt fails.
-#[must_use]
-pub const fn skip_cap(planned: usize) -> usize {
-    let cap = planned.div_ceil(100);
-    if cap == 0 { 1 } else { cap }
 }
 
 impl fmt::Display for AttemptError {
@@ -191,9 +177,6 @@ impl fmt::Display for AttemptError {
                 write!(f, "a seat forfeits: no candidate features: {}", lost.code)
             }
             Self::Priors(e) => e.fmt(f),
-            Self::SkipCap { skipped, cap } => {
-                write!(f, "{skipped} games were skipped, over the cap of {cap}")
-            }
         }
     }
 }
@@ -609,7 +592,7 @@ impl<E: Engine> Half<E> {
     /// From now on a game that cannot go on for a [`SkipCause`] is
     /// dropped from its slot, with no record and no rows, and is kept as skipped ([`Half::take_skipped`]); the slot is free for
     /// the next game. Any other refusal still fails the attempt. Off by default, so a half fails closed on every refusal; the
-    /// caller holds the number of skips to a cap ([`skip_cap`]).
+    /// caller holds the number of skips to a cap.
     pub const fn allow_skips(&mut self) {
         self.skips = true;
     }

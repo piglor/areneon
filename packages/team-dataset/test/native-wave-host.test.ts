@@ -270,7 +270,7 @@ describe("a game the host skipped for a reader capacity refusal", () => {
   });
 
   it("is held to the cap of the attempt: one game in a hundred, at least one", async () => {
-    await expect(collect(scriptedHost([played(0), skipped(plan[1] as GamePlan), skipped(plan[2] as GamePlan), done(3)]), plan)).rejects.toThrow(/more games than the attempt's cap/);
+    await expect(collect(scriptedHost([played(0), skipped(plan[1] as GamePlan), skipped(plan[2] as GamePlan), done(3)]), plan)).rejects.toThrow(/more games than the attempt's cap allows: .*2 reader_capacity/);
     const many = Array.from({ length: 200 }, (_, game) => selfEntry(game + 10));
     const events: WaveEvent[] = [...many.slice(2).map((e) => record(e)), skipped(many[0] as GamePlan), skipped(many[1] as GamePlan), done(200)];
     const { items } = await collect(scriptedHost(events), many);
