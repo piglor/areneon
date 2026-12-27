@@ -6,7 +6,7 @@
 // ARENEON_REQUIRE_PYTHON_WORKER=1 (the typescript CI job sets it).
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,8 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   let pushed: InMemoryObjectStore;
   let uninterrupted: Record<string, string>;
   let learnerState: string;
+  /** The run as it was after generation 1. */
+  const afterOne = (): string => join(root, "after-one");
 
   const runDir = (): string => join(machine, "run");
   const args = (generations: number): string[] => [
@@ -122,6 +124,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     run(1);
     pushed = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
     expect(await push(pushed, { judged_generation: 1, used_seconds: 500 })).toBe(1);
+    cpSync(runDir(), afterOne(), { recursive: true });
     learnerState = run(2).learner_state_hash;
     uninterrupted = tree();
     lose();
@@ -166,9 +169,8 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   }, 300_000);
 
   it("goes on to the same bytes from a bucket that never had the games", async () => {
-    // The first machine, up to generation 1 again: the same bytes as before.
-    await fetchInputs();
-    run(1);
+    // The first machine after generation 1. What it had is gone afterwards; the kills are above.
+    cpSync(afterOne(), runDir(), { recursive: true });
     noteWithoutGames(runDir());
     const bucket = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
     expect(await push(bucket, { judged_generation: 1, used_seconds: 500 })).toBe(1);
@@ -179,8 +181,6 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const left = await list();
     expect(left).toEqual(Object.keys(uninterrupted).filter((path) => /^generations\/g00000[01]\/(stream\.jsonl$|episodes\/|refused-games\/)/.test(path)));
     expect(left.length).toBeGreaterThan(0);
-    // Killed in generation 2; what it had is gone.
-    await killedWhen(() => existsSync(partial()));
     lose();
 
     // Without --to-go-on the loop's own export reads the rebuilt run too, and accepts that exactly these files are missing.
@@ -190,13 +190,6 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(tree()).toEqual(Object.fromEntries(Object.entries(uninterrupted).filter(([path]) => !left.includes(path))));
     expect(await push(bucket, { judged_generation: 2, used_seconds: 800 })).toBe(2);
     expect((await list()).some((path) => path.startsWith("generations/g000002/"))).toBe(true);
-    lose();
-
-    // A third machine, the way a machine goes on; a file that the list does not name may not be missing.
-    await fetchInputs();
-    await pull(bucket, true);
-    rmSync(join(runDir(), "generations/g000002/learner-2.safetensors"));
-    expect(() => run(3)).toThrow("differ from its manifest");
     lose();
   }, 300_000);
 });

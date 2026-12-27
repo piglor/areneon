@@ -1,9 +1,10 @@
 // A run on real teams that loses its machine. A real tiny run on CPU (the Python driver, Node and the policy worker) plays with the training teams
 // file and no snapshot. Its driver's process group is killed in generation 2 and everything the machine had is deleted. The next machine gets what a
-// store without games keeps (`splitGames`), the list of what is missing and the same file, and must end byte for byte where an uninterrupted run
-// ends. Generated teams stand in for the real ones. How such a run is stored, encrypted, is not part of this: the public archive refuses it.
+// store without games keeps (`splitGames`), the list of what is missing and the same file, and must end byte for byte where the first machine
+// ends when it goes on with all it had (run-archive-resume.python.test.ts holds that to an uninterrupted run). Generated teams stand in for the
+// real ones. How such a run is stored, encrypted, is not part of this: the public archive refuses it.
 // It needs the project's Python environment; without it the file is skipped, unless ARENEON_REQUIRE_PYTHON_WORKER=1.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -64,8 +65,6 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
 
   let snapshot_hash: string;
   let file: string;
-  let uninterrupted: Record<string, string>;
-  let learnerState: string;
 
   beforeAll(() => {
     const built = buildPublicTeams({
@@ -87,29 +86,18 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     writePublicTeams(snapshots, built);
     const raw = configFor(SOURCE, (c) => (c.public_teams = { path: snapshots, snapshot_hash, share_permille: 700 }));
     writeFileSync(config, configText(raw));
-    // At home, where the snapshot is: the file, then a first generation from the snapshot itself.
+    // At home, where the snapshot is: the file.
     execFileSync(process.execPath, [join(ROOT, "packages/team-dataset/scripts/training-teams.ts"), "--config", config], { env: { ...process.env, ...env }, stdio: "pipe" });
     file = trainingTeamsPath(snapshots, readTrainingRunConfig(raw));
     cpSync(snapshots, join(home, "public"), { recursive: true });
     rmSync(dirname(file), { recursive: true });
-    play(1);
-    const atHome = ["stream.jsonl", "plan.json", "training-set.json"].map((name) => sha256Of(readFileSync(generation(1, name))));
-    expect(existsSync(generation(1, "training-teams.json"))).toBe(false);
+  }, 300_000);
 
-    // On the machine: the file, no snapshot, and the same games.
+  it("goes on elsewhere to the same bytes from what is stored without games, with the same file", async () => {
+    // The machine: the file and no snapshot (that both give the same teams is loop-pool.test.ts's to show). Killed in generation 2.
     newMachine();
     giveFile();
     expect(existsSync(join(snapshots, snapshot_hash))).toBe(false);
-    learnerState = play(2).learner_state_hash;
-    expect(["stream.jsonl", "plan.json", "training-set.json"].map((name) => sha256Of(readFileSync(generation(1, name))))).toEqual(atHome);
-    uninterrupted = tree();
-  }, 300_000);
-
-  it("goes on elsewhere to the same bytes from what is stored without games, and only with the same file", async () => {
-    // The first machine again, killed in generation 2.
-    newMachine();
-    giveFile();
-    play(1);
     const child = spawn(PYTHON, args(2), { env, detached: true, stdio: "ignore" });
     const ended = new Promise<void>((resolve) => child.once("close", () => resolve()));
     for (const deadline = Date.now() + 240_000; !existsSync(join(run, "generations", `.${generationName(2)}.partial`)); ) {
@@ -141,23 +129,17 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(real.filter(({ hash }) => kept.includes(hash))).toEqual([]);
     expect(words.some((word) => games.includes(word))).toBe(true);
 
+    // Had it only stopped, it would go on with all it has.
+    const learnerState = play(2).learner_state_hash;
+    const whole = tree();
+
     // The next machine.
     newMachine();
     cpSync(store, run, { recursive: true });
     writeFileSync(leftOutFile(run), `${JSON.stringify({ format: "run-left-out/1", generations: Object.fromEntries(missing) })}\n`);
-    const refused = (): string => {
-      const { status, stderr } = spawnSync(PYTHON, args(2), { encoding: "utf8", env });
-      expect(status).not.toBe(0);
-      expect(existsSync(generation(2))).toBe(false);
-      return stderr;
-    };
-    expect(refused()).toContain("the training teams file this run has played with is not there");
+    // Refused without the file or with another one: tests/ml/loop/test_training_teams.py.
     giveFile();
-    const text = readFileSync(file, "utf8");
-    writeFileSync(file, `${text}\n`);
-    expect(refused()).toContain("the training teams file is not the one this run has played with");
-    writeFileSync(file, text);
     expect(play(2)).toMatchObject({ resumed_from: 1, played: [2], learner_state_hash: learnerState });
-    expect(tree()).toEqual(Object.fromEntries(Object.entries(uninterrupted).filter(([path]) => !gone.includes(path))));
+    expect(tree()).toEqual(Object.fromEntries(Object.entries(whole).filter(([path]) => !gone.includes(path))));
   }, 300_000);
 });
