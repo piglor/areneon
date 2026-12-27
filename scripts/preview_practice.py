@@ -685,12 +685,15 @@ def smoke_design(
         {"half": h["half"], "own": teams[2 * k], "foe": teams[2 * k + 1], "seat": f"p{k + 1}"}
         for k, h in enumerate(halves)
     ]
+    games = {**design["games"], "rounds": 2, "scoring": 1, "network_scoring": 2}
+    if "schedule" in games:
+        games["schedule"] = [{"rounds": 1, "choices": 8}, {"rounds": 1, "choices": 4}]
     return {
         **design,
         "key": "preview-practice-smoke/1",
         "pair": dict(pair),
         "halves": halves,
-        "games": {**design["games"], "rounds": 2, "scoring": 1, "network_scoring": 2},
+        "games": games,
         "timed_decisions": 1,
         "fallback_limit": 2,
         "matchups": matchups,
@@ -766,7 +769,7 @@ def smoke_stage(root: Path, code: Path, node_bin: Path, folder: Path, run: base.
 def check_smoke(result: Mapping[str, Any]) -> None:
     """The smoke passed only if every game was played and nothing failed on the way."""
     wanted = {
-        "games": 52,
+        "games": 44 if "schedule" in result else 52,
         "fallbacks": 0,
         "forfeits": 0,
         "incidents": {},
@@ -775,7 +778,9 @@ def check_smoke(result: Mapping[str, Any]) -> None:
     found = {name: result[name] for name in wanted}
     if found != wanted:
         raise Refused(f"the smoke did not pass: {found} instead of {wanted}")
-    print("The smoke passed: 52 games, nothing failed. Its numbers say nothing about the question.")
+    print(
+        f"The smoke passed: {wanted['games']} games, nothing failed. Its numbers say nothing about the question."
+    )
 
 
 # ---- the command on the owner's machine ----

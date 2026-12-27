@@ -397,6 +397,19 @@ def test_the_smoke_passes_only_when_nothing_failed() -> None:
     ):
         with pytest.raises(pp.Refused, match="did not pass"):
             pp.check_smoke({**good, **change})
+    pp.check_smoke({**good, "games": 44, "schedule": []})
+    with pytest.raises(pp.Refused, match="did not pass"):
+        pp.check_smoke({**good, "schedule": []})
+
+
+def test_the_smoke_of_a_design_with_a_schedule_drops_choices_too() -> None:
+    teams, pair = [f"t{k}" for k in range(4)], {"preview": "p"}
+    first = pp.read_json(ROOT / pp.DESIGN)
+    second = pp.read_json(ROOT / "config/experiments/preview-practice-schedule.json")
+    plain, dropping = (pp.smoke_design(d, teams, "hash", pair)["games"] for d in (first, second))
+    stages = dropping.pop("schedule")
+    assert dropping == plain
+    assert stages == [{"rounds": 1, "choices": 8}, {"rounds": 1, "choices": 4}]
 
 
 def test_the_smoke_makes_its_own_network_and_teams(tmp_path: Path) -> None:
