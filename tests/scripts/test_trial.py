@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from areneon_ml.learner.config import read_run_config
+from areneon_ml.loop import metrics
 from areneon_ml.loop.run_limits import read_limits
 
 from scripts import (
@@ -28,6 +29,8 @@ from tests.scripts.test_run_budget import LIMITS, write
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = (run_host.ROOT / "tests/native_ledger_names.py").read_text()
+#: Written by the native play itself (`native-generation.test.ts` keeps it so).
+NATIVE = ROOT / "fixtures/native-loop/native-summary.json"
 STEADY = learning_rate_pilot.rate(ROOT, "steady")
 
 
@@ -187,17 +190,20 @@ def timed(root: Path, key: str, seconds: int, rate: dict[str, Any] = STEADY) -> 
 
 
 def one(root: Path, key: str, seconds: int, games: int, rate: dict[str, Any]) -> None:
+    """A run's records, as the code that writes them makes them: a new shape there fails here."""
+    run = root / ".tmp/runs" / key
+    (run / "native").mkdir(parents=True, exist_ok=True)
+    (run / "native/g000002.json").write_bytes(NATIVE.read_bytes())
+    raw = json.loads((ROOT / tr.TEMPLATE).read_text())
+    sixth = [part | {"games": games // 6} for part in raw["generation"]["baseline_games"]]
+    assert len(sixth) == 2
+    raw["generation"] |= {"games": games * 2 // 3, "baseline_games": sixth}
+    raw["ppo"] |= rate
+    config = read_run_config(raw)
+    (run / "run-config.json").write_text(json.dumps(raw))
     phases = {"play": seconds * 600, "train": seconds * 400}
-    sixth = {"games": games // 6}
-    plan = {"games": games * 2 // 3, "baseline_games": [sixth, sixth]}
-    for name, value in (
-        ("metrics/g000002.json", {"phase_ms": phases, "counts": {"games": 2000}}),
-        ("native/g000002.json", {"routed_games": 3}),
-        ("run-config.json", {"generation": plan, "ppo": {"gamma": 1} | rate}),
-    ):
-        path = root / ".tmp/runs" / key / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(value))
+    counts, peaks = metrics.Counts(games=2000), metrics.Peaks(None)
+    metrics.write_metrics(run, metrics.build_metrics(config, 2, phases, counts, peaks))
 
 
 def answer(root: Path, capsys: pytest.CaptureFixture[str], *words: str) -> tuple[int, Any]:
@@ -231,8 +237,11 @@ def test_the_result_is_the_cost_of_every_size(
     assert found["machine"] is None  # nobody set this one up
     assert found["learning_rate"] == "steady"
     assert found["start_settings"] == start_settings.on_record(ROOT, start_settings.L4)
-    assert found["runs"][tr.SHEET]["phase_seconds"] == {"play": 600, "train": 400}
-    assert found["runs"][tr.SHEET]["routed_games"] == 3
+    assert found["runs"][tr.SHEET]["phase_seconds"] == dict.fromkeys(metrics.PHASES, 0) | {
+        "play": 600,
+        "train": 400,
+    }
+    assert found["runs"][tr.SHEET]["routed_games"] == 3  # as in the sample
 
 
 @pytest.mark.parametrize(
