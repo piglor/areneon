@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { candidateFeaturesOutcome } from "../src/candidate-features-outcome.ts";
 import { createFeatureMemo, type FeatureConfigs } from "../src/candidate-features.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
+import type { SimRuleTable } from "../src/engine.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { withMoveOutcome } from "../src/mechanics-config.ts";
 import { clearProbeCaches, keptScenario, probeCaches, restoreScenario, scenarioCacheStats, scenarioFormatId, startScenario } from "../src/mechanics-scenario.ts";
@@ -117,6 +118,25 @@ describe("the kept scenario", () => {
     expect(formats.get).toBe(original);
     expect(() => restoreScenario(engine, "not json")).toThrow();
     expect(formats.get).toBe(original);
+  });
+
+  it("builds the scenario format's rule table once, equal to the engine's own, and no battle changes it", () => {
+    const formats = engine.sim.Dex.formats;
+    const own = formats.getRuleTable(formats.get(scenarioId));
+    const tableOf = (battle: unknown): SimRuleTable => (battle as { ruleTable: SimRuleTable }).ruleTable;
+    // Every key with its source, and every plain field (the value rules included).
+    const content = (table: SimRuleTable): string => JSON.stringify([[...table], Object.entries(table).map(([key, value]) => [key, value instanceof Map ? [...(value as Map<string, string>)] : value])]);
+    clearProbeCaches(engine);
+    const first = startScenario(engine, scenarioId, teams);
+    expect(content(tableOf(first))).toBe(content(own));
+    for (const side of ["p1", "p2"] as const) first.choose(side, "default");
+    expect(first.turn).toBe(2);
+    const second = startScenario(engine, scenarioId, teams);
+    expect(tableOf(second)).toBe(tableOf(first));
+    expect(content(tableOf(first))).toBe(content(own));
+    // The engine itself keeps no table for a format that repeals rules: that is what the kept one is for.
+    const format = formats.get(scenarioId);
+    expect(formats.getRuleTable(format)).not.toBe(formats.getRuleTable(format));
   });
 
   it("keeps a bounded number of starts: past the limit the table is emptied and later calls still answer", () => {
