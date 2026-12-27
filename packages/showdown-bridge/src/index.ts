@@ -718,7 +718,7 @@ export { PRIVATE_TEST_REFUSALS, PrivateTestRefusal, type PrivateTestRefusalCode,
 export { opponentName, PRIVATE_TEST_LABEL, type PrivateTestMatch, type PrivateTestRecord, PrivateTestRecordError, privateTestAllowed, privateTestRecordHash, readPrivateTestRecord } from "./private-test-record.ts";
 export { checkSalt, PRIVATE_TEST_PAIRING, PRIVATE_TEST_SEED_DERIVATION, privateTestCommitment, privateTestPairs, privateTestStreams } from "./private-test-seed.ts";
 export { pairsAvailable, type PrivateTestOptions, type PrivateTestResult, type PrivateTestTeam, playPrivateTest } from "./private-test.ts";
-export { privateDataRoot } from "./private-team-source.ts";
+export { privateDataRoot, teamFiles } from "./private-team-source.ts";
 export {
   createWorldBuilder,
   type Resample,
