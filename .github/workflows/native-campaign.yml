@@ -92,6 +92,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # ---- Pinned inputs: the verified dataset (a Release asset, checked against this SHA-256 before it is read) and the format. ----
 # Edit here only, with the dataset's own release: no dispatch input can change them.
@@ -263,7 +264,7 @@ jobs:
   shard:
     needs: [plan, native]
     # A skipped native job (kernel) is no failure; a failed one is.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.native.result == 'success' || needs.native.result == 'skipped') }}
+    if: false # THROWAWAY: the shard files come from the finished campaign
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     strategy:
@@ -483,7 +484,7 @@ jobs:
   # Probe and kernel: the ledger from the shards, here (no pair, so nothing needs the owner's machine). A difference stops the run.
   ledger:
     needs: [plan, native, shard]
-    if: ${{ !cancelled() && (needs.shard.result == 'success' || inputs.campaign == 'targeted') && inputs.campaign != 'classes' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
+    if: ${{ !cancelled() && needs.native.result == 'success' && inputs.campaign != 'classes' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -563,12 +564,16 @@ jobs:
           pattern: ${{ inputs.campaign }}-shards-*
           path: shards
           merge-multiple: true
+          run-id: ${{ inputs.campaign == 'battle' && '52040040311' || '52040056896' }}
+          github-token: ${{ github.token }}
       - if: ${{ inputs.targeted_count != '0' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.campaign }}-targeted-*
           path: targeted
           merge-multiple: true
+          run-id: ${{ inputs.campaign == 'battle' && '52040040311' || '52040056896' }}
+          github-token: ${{ github.token }}
       - name: the ledger from the shards
         env:
           CAMPAIGN: ${{ inputs.campaign }}
@@ -659,3 +664,17 @@ jobs:
           path: out
           retention-days: 7
           if-no-files-found: ignore
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.campaign }}-ledger
+          path: first
+          run-id: ${{ inputs.campaign == 'battle' && '52040040311' || '52040056896' }}
+          github-token: ${{ github.token }}
+      - name: the same ledger and report, byte for byte
+        run: |
+          set -euo pipefail
+          sha256sum first/ledger.jsonl out/ledger.jsonl first/report.json out/report.json
+          cmp first/shards.sha256 out/shards.sha256
+          cmp first/ledger.jsonl out/ledger.jsonl
+          cmp first/report.json out/report.json
+          echo "SAME BYTES"
