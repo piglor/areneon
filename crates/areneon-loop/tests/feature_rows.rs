@@ -863,7 +863,7 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
     assert!(play(unserved(), false).0.is_err());
 
     // services that answer for no game: every game is named with its cause, however many they are, and the caller holds them to its own cap
-    let only: Vec<&Value> = pairs[flagged].iter().copied().collect();
+    let only: Vec<&Value> = pairs[flagged].iter().collect();
     let none = merged(&only);
     let serving = Arc::new(serving(&none, Ledger::Empty, &answers(&none)));
     let (records, forfeits, skipped) = play(load().with_features(serving).unwrap(), true);
