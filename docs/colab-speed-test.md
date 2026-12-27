@@ -9,7 +9,7 @@ network reads the opponent's sheet in both, and the baseline games are always cl
 are open. The native arm audits a sample of its decisions, as a long run does.
 
 Besides the opponent's sheet the network reads candidate matchups, recent history and history facts, in both arms and in
-the training loop (`model.encoder.options` of `config/training/colab-speed-test-inputs.json`). Damage features are not
+the training loop (`model.encoder.options` of `config/training/colab-speed-test-inputs-2.json`). Damage features are not
 included, so training with them will be slower than this test shows.
 
 The numbers belong to the machine they were measured on. Compare the two arms of one run; never compare a figure with one
