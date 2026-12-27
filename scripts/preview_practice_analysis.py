@@ -30,6 +30,8 @@ INVALID_FAILED_SHARE = 0.005
 #: The time goal: this share of the timed decisions within this time.
 GOAL_MS = 60_000
 GOAL_SHARE = 0.95
+#: Also reported for a schedule: the planned hard limit, and the time a real game gives.
+LATER_LIMITS_S = (75, 90)
 REPORTED_ROUNDS = (4, 8, 12)
 
 Row = dict[str, Any]
@@ -98,6 +100,41 @@ def top(points: Sequence[float]) -> list[float]:
     return [(p == best) / points.count(best) for p in points]
 
 
+# ---- a schedule that drops weak choices ----
+
+
+def follow(
+    schedule: Sequence[Mapping[str, int]], practice: Sequence[Sequence[int | None]]
+) -> list[list[int | None]]:
+    """The rounds as a driver that follows the schedule plays them: None for a choice dropped by then. Before each stage after the
+    first, the choices with the most points so far stay in, of two equal ones the earlier."""
+    out: list[list[int | None]] = []
+    left = list(range(len(practice[0])))
+    for stage in schedule:
+        if out:
+            points = {c: sum(row[c] or 0 for row in out) for c in left}
+            left = sorted(left, key=lambda c: (-points[c], c))[: stage["choices"]]
+        for row in practice[len(out) : len(out) + stage["rounds"]]:
+            if any(row[c] is None for c in left):
+                raise ValueError(
+                    "a choice that was still in has no result: not what the schedule names"
+                )
+            out.append([score if c in left else None for c, score in enumerate(row)])
+    return out
+
+
+def averages(practice: Sequence[Sequence[int | None]]) -> dict[int, float]:
+    """The average result in points of every choice that played to the last round, over all its rounds."""
+    columns = [
+        [score for score in column if score is not None] for column in zip(*practice, strict=True)
+    ]
+    return {
+        c: 50 * statistics.fmean(columns[c])
+        for c, score in enumerate(practice[-1])
+        if score is not None
+    }
+
+
 # ---- reading the lines ----
 
 
@@ -152,23 +189,36 @@ def scoring_rounds(design: Mapping[str, Any], rows: Mapping[str, Row], m: int) -
 
 
 def gains(
-    design: Mapping[str, Any], rows: Mapping[str, Row], rounds: int, rule: Rule
+    design: Mapping[str, Any],
+    rows: Mapping[str, Row],
+    rounds: int,
+    rule: Rule,
+    schedule: Sequence[Mapping[str, int]] | None = None,
 ) -> dict[str, list[float]]:
-    """Per half, each matchup's gain in points: the rule's choice minus the network's own sampling, both on the scoring games."""
+    """Per half, each matchup's gain in points: the rule's choice minus the network's own sampling, both on the scoring games.
+
+    `schedule` replays one on lines in which every choice played every round. Lines of a design with a schedule of its own must be
+    the games that schedule names, chosen by the practice results alone."""
+    # The first stage drops nothing, whatever its number of choices.
+    everything = [{"rounds": rounds, "choices": 0}]
+    own_schedule = design["games"].get("schedule", everything)
     out: dict[str, list[float]] = {}
     for m, matchup in enumerate(design["matchups"]):
         gain = 0.0  # a decision that falls back plays the network's own choice
         scoring = scoring_rounds(design, rows, m)
         if scoring and not fell_back(design, rows, m):
             practice = [rows[f"practice-{m}-{r}"]["scores"] for r in range(rounds)]
-            weights = rule(
-                [50 * statistics.fmean(column) for column in zip(*practice, strict=True)]
-            )
+            if schedule is not None:
+                practice = follow(schedule, practice)
+            elif follow(own_schedule, practice) != practice:
+                raise ValueError(f"matchup {m} did not play the games its schedule names")
+            points = averages(practice)
+            weights = dict(zip(points, rule(list(points.values())), strict=True))
             choices = [
                 50 * statistics.fmean(c) for c in zip(*(s["scores"] for s in scoring), strict=True)
             ]
             own = 50 * statistics.fmean(game["score"] for s in scoring for game in s["network"])
-            gain = sum(w * c for w, c in zip(weights, choices, strict=True)) - own
+            gain = sum(w * choices[c] for c, w in weights.items()) - own
         out.setdefault(matchup["half"], []).append(gain)
     return out
 
@@ -184,8 +234,9 @@ def verdict(gain: Mapping[str, float], fallback_share: float, failed_share: floa
     return "stop" if gain["lower_bound"] <= 0 else "in between"
 
 
-def speed(rows: Mapping[str, Row], rounds: int) -> list[dict[str, Any]]:
-    """Per machine: how many timed decisions had finished 4, 8, 12 and all rounds within the goal, and the largest number that meets it."""
+def speed(rows: Mapping[str, Row], rounds: int, *, scheduled: bool = False) -> list[dict[str, Any]]:
+    """Per machine: how many timed decisions had finished 4, 8, 12 and all rounds within the goal, and the largest number that meets it.
+    With a schedule only all rounds count, and the later limits are reported too."""
     machines: dict[tuple[str, int], list[Row]] = {}
     for row in rows.values():
         timing = row.get("timing", {})
@@ -195,7 +246,7 @@ def speed(rows: Mapping[str, Row], rounds: int) -> list[dict[str, Any]]:
     for (machine, processes), timed in sorted(machines.items()):
         ends = {
             k: sorted(max(r["round_ms"][:k]) for r in timed)
-            for k in (*(k for k in REPORTED_ROUNDS if k < rounds), rounds)
+            for k in (*(k for k in REPORTED_ROUNDS if k < rounds and not scheduled), rounds)
         }
         within = {k: sum(ms <= GOAL_MS for ms in times) for k, times in ends.items()}
         fitting = [k for k, count in within.items() if count >= GOAL_SHARE * len(timed)]
@@ -210,6 +261,11 @@ def speed(rows: Mapping[str, Row], rounds: int) -> list[dict[str, Any]]:
                 },
                 "slowest_ms": ends[rounds][-1],
                 "largest_rounds_within_goal": max(fitting, default=0),
+            }
+            | {
+                f"within_{limit}_s": sum(ms <= 1000 * limit for ms in ends[rounds])
+                for limit in LATER_LIMITS_S
+                if scheduled
             }
         )
     return out
@@ -246,14 +302,18 @@ def analyse(design: Mapping[str, Any], lines: Iterable[str]) -> dict[str, Any]:
     if gap := missing(design, rows):
         raise Incomplete(f"{len(gap)} parts of the run are still to be played: no result is shown")
     rounds, matchups = design["games"]["rounds"], len(design["matchups"])
-    games = sum(len(r.get("scores", ())) + len(r.get("network", ())) for r in rows.values())
+    games = sum(
+        sum(score is not None for score in r.get("scores", ())) + len(r.get("network", ()))
+        for r in rows.values()
+    )
+    scheduled = "schedule" in design["games"]
     forfeits = sum(len(r.get("forfeits", ())) for r in rows.values())
     incidents = Counter(kind for r in rows.values() for kind in r.get("incidents", ()))
     failed = forfeits + incidents.total()
     fallbacks = sum(fell_back(design, rows, m) for m in range(matchups))
     main = gains(design, rows, rounds, mix)
     gain = bounds(main)
-    shorter = [k for k in REPORTED_ROUNDS if k < rounds]
+    shorter = [k for k in REPORTED_ROUNDS if k < rounds and not scheduled]
     checks = Counter(r["hidden_check"] for name, r in rows.items() if name.startswith("decision-"))
     return {
         "format": FORMAT,
@@ -274,7 +334,8 @@ def analyse(design: Mapping[str, Any], lines: Iterable[str]) -> dict[str, Any]:
         "fallbacks": fallbacks,
         "opponent_draws": draws(rows),
         "hidden_set_check": dict(sorted(checks.items())),
-        "speed_of_this_machine_only": speed(rows, rounds),
+        "speed_of_this_machine_only": speed(rows, rounds, scheduled=scheduled),
+        **({"schedule": design["games"]["schedule"]} if scheduled else {}),
         "notes": [
             "The guessed sets come from the prior that matches our team generators, so the gain is somewhat optimistic for real opponents.",
             "The times are of the rented machine this ran on, not of the machine a real game would use.",

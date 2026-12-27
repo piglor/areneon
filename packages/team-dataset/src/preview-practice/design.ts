@@ -43,11 +43,20 @@ export interface BaseDesign {
   readonly matchups: readonly Matchup[];
 }
 
+/** Some practice rounds in a row, played by so many of the choices. */
+export interface Stage {
+  readonly rounds: number;
+  readonly choices: number;
+}
+
 export interface PracticeDesign extends BaseDesign {
   readonly games: {
     readonly network_choices: number;
     readonly random_choices: number;
     readonly rounds: number;
+    /** Without it every choice plays every round. With it, before each stage after the first, only the choices with the best practice
+     * results so far stay in. The stages' rounds add up to `rounds`. */
+    readonly schedule?: readonly Stage[];
     /** Scoring games of each choice. */
     readonly scoring: number;
     /** Scoring games of the network's own sampling: a multiple of `scoring`. */
@@ -88,11 +97,24 @@ export function readDesign(value: unknown): PracticeDesign {
   const { games, matchups } = design;
   if (![games.network_choices, games.random_choices, games.rounds, games.scoring, games.network_scoring].every((n) => count(n, 1))) fail("the design's numbers of games are positive integers");
   if (games.network_choices + games.random_choices > 90) fail("there are 90 groups of choices");
+  readSchedule(games);
   if (games.network_scoring % games.scoring !== 0) fail("the network's scoring games are a multiple of a choice's");
   if (!count(games.draw_limit, games.rounds)) fail("the draw limit is at least the number of rounds");
   if (!count(design.timed_decisions, 0) || design.timed_decisions > matchups.length) fail("more timed decisions than matchups");
   if (!count(design.fallback_limit, 0)) fail("the design has no limit on fallbacks");
   return design;
+}
+
+const choicesOf = (games: PracticeDesign["games"]): number => games.network_choices + games.random_choices;
+
+/** The stages of every decision: the schedule, or one stage in which every choice plays every round. */
+export const stagesOf = (games: PracticeDesign["games"]): readonly Stage[] => games.schedule ?? [{ rounds: games.rounds, choices: choicesOf(games) }];
+
+function readSchedule(games: PracticeDesign["games"]): void {
+  const stages = stagesOf(games);
+  if (stages.some((s) => !count(s.rounds, 1) || !count(s.choices, 1)) || stages[0]?.choices !== choicesOf(games)) fail("the schedule starts with every choice, and its numbers are positive integers");
+  if (stages.some((s, k) => k > 0 && s.choices >= (stages[k - 1] as Stage).choices)) fail("every stage of the schedule drops a choice");
+  if (stages.reduce((sum, s) => sum + s.rounds, 0) !== games.rounds) fail("the schedule's rounds are not the design's");
 }
 
 export const digest = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
