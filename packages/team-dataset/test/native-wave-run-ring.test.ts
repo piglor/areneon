@@ -327,6 +327,46 @@ describe("runRingHost", () => {
     await gone(m);
   });
 
+  it("still quotes, without any setting, a service that writes its last words most of a second after its end", async () => {
+    const m = made("late-traceback-die-at-1", 3, { env: { LATE_S: "0.8" } });
+    const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
+    expect(error.code).toBe("service_died");
+    expect(error.message).toContain("RuntimeError: CUDA out of memory");
+    await gone(m);
+  });
+
+  it("does not wait longer than the limit for a stderr that never closes", async () => {
+    const m = made("held-stderr-die-at-1", 1, { stderr_drain_ms: 300 });
+    const began = performance.now();
+    const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
+    const waited = performance.now() - began;
+    const holder = m.pids.at(-1) as number;
+    expect(() => process.kill(holder, 0)).not.toThrow(); // it still holds stderr
+    process.kill(holder, "SIGKILL");
+    expect(error.code).toBe("service_died");
+    expect(waited).toBeGreaterThan(290);
+    expect(waited).toBeLessThan(30_000); // far below the 600 s the holder lives, far above a slow start
+    await gone(m);
+  });
+
+  it("leaves no timer behind when the service ends as it was told to: the wait would keep the process alive", async () => {
+    const limit = 54_321;
+    const set = vi.spyOn(globalThis, "setTimeout");
+    const cleared = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      const m = made("ok", 1, { stderr_drain_ms: limit });
+      await m.host.begin({ generation: 1, ...pair(1) });
+      await m.host.close();
+      await gone(m);
+      const waits = (): unknown[] => set.mock.results.filter((_, index) => set.mock.calls[index]?.[1] === limit).map((result) => result.value as unknown);
+      await vi.waitFor(() => expect(waits().length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(cleared.mock.calls.map(([timer]) => timer as unknown)).toEqual(expect.arrayContaining(waits())));
+    } finally {
+      set.mockRestore();
+      cleared.mockRestore();
+    }
+  });
+
   it("refuses a call at once while it waits for the rest of what a dead service wrote", async () => {
     // The drain is long: the host ends it when the left-behind process closes stderr, so the test waits for that event, not for a margin of time.
     const m = made("late-traceback-die-at-1", 3, { stderr_drain_ms: 60_000 });

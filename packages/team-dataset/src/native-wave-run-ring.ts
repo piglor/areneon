@@ -48,7 +48,7 @@ export interface RunRingHostOptions {
   run_id?: () => string;
   /** How long a service gets to end after it was told to, before it is killed. Default 8000. */
   stop_grace_ms?: number;
-  /** The longest, in milliseconds, the host waits for the rest of a finished service's stderr before it words an error (default 200). A test sets it long, so that what it proves does not depend on timing. */
+  /** The longest, in milliseconds, the host waits for the rest of a finished service's stderr before it words an error (default 5000). It ends as soon as stderr closes. A test sets it, so that what it proves does not depend on timing. */
   stderr_drain_ms?: number;
 }
 
@@ -124,11 +124,20 @@ interface Live {
   control: Lines;
   workers: Lines[];
   tail: () => string;
-  settled: () => Promise<unknown>;
+  settled: () => Promise<void>;
 }
 
-/** The longest the host waits, once the service has exited or its control channel has ended, for the rest of what the service wrote to stderr. */
-const STDERR_DRAIN = 200;
+/** The longest the host waits, once the service has exited or its control channel has ended, for the rest of what the service wrote to stderr:
+ * long enough for a Python process with a loaded model to shut down and write its traceback. The wait ends as soon as stderr closes, so only a stderr that something still holds open costs all of it. */
+const STDERR_DRAIN = 5000;
+/** The longest the host waits, once a worker has ended between waves, to see whether its service ends as well. A service that lives on closes nothing, so this one is short. */
+const SERVICE_END = 200;
+/** Wait for `done`, but no longer than `ms`. */
+const within = async (ms: number, done: Promise<unknown>): Promise<void> => {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([done, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer); // a timer left behind would keep the process alive after a normal stop
+};
 const drain = (options: RunRingHostOptions): number => options.stderr_drain_ms ?? STDERR_DRAIN;
 
 export function runRingHost(options: RunRingHostOptions): RunRingHost {
@@ -218,7 +227,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
     const stderrRead = new Promise<void>((resolve) => {
       child.stderr?.once("close", () => resolve());
     });
-    const settled = (): Promise<unknown> => Promise.race([Promise.all([ended, stderrRead]), new Promise((resolve) => setTimeout(resolve, drain(options)))]);
+    const settled = (): Promise<void> => within(drain(options), Promise.all([ended, stderrRead]));
     child.once("error", () => {
       exited = true;
       fail(new RunHostError("start", "the inference service could not be started"));
@@ -240,7 +249,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
           return;
         }
         // Workers end with their service: give the service a moment to be seen ending, so the error names the cause.
-        void settled().then(() => {
+        void within(SERVICE_END, ended).then(() => (exited ? settled() : undefined)).then(() => {
           fail(exited ? new RunHostError("service_died", withTail("the inference service ended while the run was going")) : new RunHostError("worker_died", withTail("a worker ended while nothing was asked of it")));
         });
       };
