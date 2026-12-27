@@ -13,6 +13,8 @@
 import {
   type Engine,
   importPaste,
+  joinPrivateComponent,
+  type JoinRefusal,
   type PokemonSet,
   type PoolSource,
   resolveFormat,
@@ -27,8 +29,9 @@ export const PRIVATE_POOL_REFUSALS = {
   source_empty: "the team source holds no team",
   team_invalid: "a team is not legal in the format",
   share_invalid: "the share is not a whole number of permille from 1 to 1000",
-  pool_has_private_component: "the synthetic pool already has a private component",
+  pool_has_private_component: "the pool already has a component of the owner's teams",
   synthetic_overlap: "a private team is also in the synthetic pool",
+  private_overlap: "a private team is also among the public ones",
 } as const;
 export type PrivatePoolRefusalCode = keyof typeof PRIVATE_POOL_REFUSALS;
 
@@ -106,17 +109,7 @@ export async function loadPrivatePool(input: LoadPrivatePoolInput): Promise<Priv
  */
 export function withPrivatePool(synthetic: PoolSource, pool: PrivatePool, share_permille: number): PoolSource {
   if (!Number.isInteger(share_permille) || share_permille < 1 || share_permille > 1000) throw new PrivatePoolRefusal("share_invalid");
-  return (engine, request) => {
-    const base = synthetic(engine, request);
-    if (base.private !== undefined) throw new PrivatePoolRefusal("pool_has_private_component");
-    pool.hashes.forEach((hash, index) => {
-      if (base.known_synthetic.has(hash)) throw new PrivatePoolRefusal("synthetic_overlap", index + 1);
-    });
-    return {
-      teams: [...base.teams, ...pool.teams],
-      hashes: [...base.hashes, ...pool.hashes],
-      known_synthetic: base.known_synthetic,
-      private: { count: pool.teams.length, share_permille, holdout: pool.holdout },
-    };
-  };
+  // The rules are the bridge's, the same for every private component; the refusals keep this package's own codes.
+  const refuse = (code: JoinRefusal, position?: number): Error => new PrivatePoolRefusal(code, position);
+  return (engine, request) => joinPrivateComponent(synthetic(engine, request), { source: "owner", snapshot_hash: pool.snapshot_hash, teams: pool.teams, hashes: pool.hashes, share_permille, holdout: pool.holdout }, refuse);
 }

@@ -1,6 +1,7 @@
 # Public tournament teams
 
-How a snapshot of whole teams that players published is made and checked. No run reads such a snapshot yet.
+A run can train on whole teams that players published, beside the generated ones. This page says how a snapshot of such teams is made and
+checked.
 
 **A source needs the project owner's decision first.** Until it is recorded, do not download, store or read teams of that source.
 
@@ -77,6 +78,27 @@ team is left out. The Stat Points come from the first of these that has any:
 In the first two, only the sets that share the most moves are asked. A seeded draw decides between the rest, so the same intake gives the same
 snapshot. `sets` in the report counts them, `completed_teams` counts the teams with at least one. Such a team is not the one its player played:
 say how many there are wherever a result with these teams is given.
+
+## Training with a snapshot
+
+Name it in the run config, beside the generated dataset (`team_dataset`), which stays the larger part:
+
+```json
+"public_teams": {
+  "path": ".tmp/public-teams",
+  "snapshot_hash": "<hash>",
+  "share_permille": 300,
+  "source_weights": [{ "source_id": "league-a", "weight": 4 }]
+}
+```
+
+`path` is the directory that holds the snapshot's own one. `share_permille` is the share of seats that play a public team, drawn for each seat
+on its own. `source_weights` is optional: a team of a source listed there is drawn that many times as often as one of a source that is not.
+Sources are sorted and each has a training team in the snapshot. Held-out teams are never drawn, and teams with an ability of `excluded_abilities` are
+left out. The start is refused when the snapshot is not the one named, when a source is past its last day, or when a public team is also in the
+generated dataset. It cannot be combined with a population or with search labels.
+
+**Such a run cannot be trained yet.** Its games are played, but their Episodes are private and the learner does not take them.
 
 ## Teams held out for testing
 

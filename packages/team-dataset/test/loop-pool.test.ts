@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   actorRule,
+  planGeneration,
+  poolShape,
+  privateCount,
   GenerationError,
   playGeneration,
   type PolicyClient,
@@ -25,7 +28,9 @@ import { generate } from "../src/generate.ts";
 import { KnownHashes, referencePoolHash } from "../src/dedupe.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import * as reader from "../src/dataset-reader.ts";
-import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail } from "../src/loop-pool.ts";
+import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail, withPublicTeams } from "../src/loop-pool.ts";
+import { buildPublicTeams, readIntake, writePublicTeams } from "../src/public-teams-build.ts";
+import { publicPool, readPublicTeams } from "../src/public-teams.ts";
 import { engine, FORMAT } from "./support.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
@@ -260,5 +265,104 @@ describe("a teacher run's pool request (no TrainingRunConfig)", () => {
     const request = { format_id: FORMAT, team_dataset: { path: SOURCE, dataset_hash: pinned(SOURCE) }, generation: { excluded_abilities: [] as string[] } };
     expect(datasetTeamPool(engine, request).hashes).toEqual(datasetTeamPool(engine, config).hashes);
     expect(() => datasetTeamPool(engine, { ...request, team_dataset: { path: SOURCE, dataset_hash: "0".repeat(64) } })).toThrow(GenerationError);
+  });
+});
+
+describe("public teams beside the dataset", () => {
+  const TODAY = "2026-12-27";
+  const root = join(scratch, "public");
+  /** Generated teams with another nature on the first set play the published ones: whole, legal and not in the dataset. */
+  const NATURES = ["Bold", "Timid", "Jolly"];
+  const published = pastes(join(SOURCE, "teams-dev.jsonl")).slice(0, 12).map((paste) => {
+    const team = importPaste(engine, paste);
+    const first = team[0] as (typeof team)[number];
+    first.nature = NATURES.find((nature) => nature !== first.nature) as string;
+    return team;
+  });
+  const source = (source_id: string) => ({
+    source_id, url: "https://example.invalid/teams", retrieved_on: TODAY, delete_after: "2027-12-27", content_sha256: "a".repeat(64),
+    terms: { url: "https://example.invalid/terms", sha256: "b".repeat(64) }, grant_ref: "a decision",
+  });
+  const built = buildPublicTeams({
+    engine,
+    intake: readIntake(
+      {
+        format: "public-teams-intake/1", data_class: "private", format_id: FORMAT, sources: [source("league-a"), source("league-b")],
+        split: { shared_species: 5, holdout_ppm: 250_000, seed: "loop/split" }, completion: { seed: "loop/spreads", min_points: 1, usage_table_hash: null },
+        teams: published.map((team, i) => ({
+          source_id: i < 4 ? "league-a" : "league-b", item_id: `t${i}`, result: null,
+          sets: team.map((set) => ({
+            species: set.species, item: set.item === "" ? null : set.item, ability: set.ability, nature: set.nature, gender: set.gender === "" ? null : set.gender,
+            moves: [...set.moves], stat_points: { ...set.evs },
+          })),
+        })),
+      },
+      TODAY,
+    ),
+  });
+  writePublicTeams(root, built);
+  const snapshot = readPublicTeams({ engine, format_id: FORMAT, root, snapshot_hash: built.snapshot_hash, today: TODAY });
+  const named = (change: object = {}) => ({ path: root, snapshot_hash: built.snapshot_hash, share_permille: 300, ...change });
+  const interim = (): never => {
+    throw new Error("the interim pool is not asked");
+  };
+  const poolWith = (change: object = {}, edit: (c: Record<string, unknown>) => void = () => undefined, today = TODAY) => {
+    const config = configFor(generatedDataset(), (c) => {
+      c.public_teams = named(change);
+      edit(c);
+    });
+    return { config, pool: datasetPoolSource(interim, () => today)(engine, config) };
+  };
+
+  it("joins the training side whole, private, after the dataset's teams", () => {
+    const { pool, config } = poolWith();
+    const plain = datasetTeamPool(engine, config);
+    const training = publicPool(snapshot, "training", []);
+    expect(pool.hashes).toEqual([...plain.hashes, ...training.hashes]);
+    expect(pool.teams.slice(plain.teams.length)).toEqual(training.teams);
+    expect(pool.private).toEqual([{ source: "public", snapshot_hash: built.snapshot_hash, count: training.teams.length, share_permille: 300, holdout: training.teams.map(() => false) }]);
+    for (const team of training.teams) expect(stampTeam(team as never, pool.known_synthetic).data_class).toBe("private");
+    expect(stampTeam(pool.teams[0] as never, pool.known_synthetic).data_class).toBe("synthetic");
+  });
+
+  it("never plans a held-out team, and plans about the stated share of the seats", () => {
+    const { pool, config } = poolWith();
+    const held = publicPool(snapshot, "holdout", []).hashes;
+    expect(held.length).toBeGreaterThan(0);
+    const seats = [1, 2, 3].flatMap((generation) =>
+      planGeneration({ ...config, generation: { ...config.generation, games: 1000 } }, generation, poolShape(pool)).flatMap((entry) => [entry.teams.p1, entry.teams.p2]),
+    );
+    expect(seats.map((index) => pool.hashes[index]).filter((hash) => held.includes(hash as string))).toEqual([]);
+    const from = pool.teams.length - privateCount(pool);
+    const drawn = seats.filter((index) => index >= from).length;
+    expect(Math.abs(drawn - seats.length * 0.3)).toBeLessThan(5 * Math.sqrt(seats.length * 0.3 * 0.7));
+  });
+
+  it("weighs the teams of a source, and refuses a source that has no training team", () => {
+    const { pool } = poolWith({ source_weights: [{ source_id: "league-a", weight: 5 }] });
+    expect(pool.private?.[0]?.weights).toEqual(publicPool(snapshot, "training", []).sources.map((one) => (one === "league-a" ? 5 : 1)));
+    expect(new Set(pool.private?.[0]?.weights)).toEqual(new Set([1, 5]));
+    expect(() => poolWith({ source_weights: [{ source_id: "league-c", weight: 5 }] })).toThrow("source_weights names a source without a training team");
+  });
+
+  it("leaves out a team with an excluded ability", () => {
+    const { ability } = (publicPool(snapshot, "training", []).teams[0] as (typeof published)[number])[0] as { ability: string };
+    const { pool } = poolWith({}, (c) => ((c.generation as Record<string, unknown>).excluded_abilities = [ability]));
+    expect(pool.teams.flat().map((set) => set.ability)).not.toContain(ability);
+    expect(pool.private?.[0]?.count).toBeGreaterThan(0);
+  });
+
+  it("refuses another snapshot, one past its last day and a team that is also generated", () => {
+    expect(() => poolWith({ snapshot_hash: "0".repeat(64) })).toThrow("a file of the snapshot");
+    expect(() => poolWith({}, undefined, "2028-01-01")).toThrow("past the day its teams have to be deleted");
+    const { pool, config } = poolWith();
+    const base = { ...datasetTeamPool(engine, config), known_synthetic: new Set(pool.hashes) } as never;
+    expect(() => withPublicTeams(engine, config, base, TODAY)).toThrow("public teams: synthetic_overlap 1");
+    expect(() => withPublicTeams(engine, config, pool, TODAY)).toThrow("public teams: pool_has_private_component");
+  });
+
+  it("is today's by the clock unless told otherwise, and is not asked for without the field", () => {
+    const config = configFor(generatedDataset());
+    expect(datasetPoolSource(interim)(engine, config)).toEqual(datasetTeamPool(engine, config));
   });
 });

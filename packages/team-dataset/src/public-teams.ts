@@ -1,4 +1,4 @@
-// The snapshot of public tournament teams, and its reader. No run reads one yet.
+// The snapshot of public tournament teams a run may train on beside its generated ones, and its reader.
 //
 // These are whole teams other players published: neither synthetic nor the owner's. They are handled as `private` everywhere (every file says so,
 // so the data-class guard refuses to commit one), and a game with one of them is private for both players. Where each came from is recorded: the
@@ -310,6 +310,8 @@ export interface PublicPool {
   snapshot_hash: string;
   teams: readonly PokemonSet[][];
   hashes: readonly string[];
+  /** The source of each team. */
+  sources: readonly string[];
 }
 
 /** The teams of one side of the split without the excluded abilities. There is no way to ask for both: a held-out team never trains. */
@@ -318,7 +320,7 @@ export function publicPool(snapshot: PublicTeams, side: "training" | "holdout", 
     .filter((team) => team.row.holdout === (side === "holdout") && !team.sets.some((set) => excluded_abilities.includes(set.ability)))
     .sort((a, b) => codeUnits(a.hash, b.hash));
   if (kept.length === 0) fail("empty");
-  return { snapshot_hash: snapshot.snapshot_hash, teams: kept.map((team) => team.sets), hashes: kept.map((team) => team.hash) };
+  return { snapshot_hash: snapshot.snapshot_hash, teams: kept.map((team) => team.sets), hashes: kept.map((team) => team.hash), sources: kept.map((team) => team.row.source_id) };
 }
 
 interface SideCounts {

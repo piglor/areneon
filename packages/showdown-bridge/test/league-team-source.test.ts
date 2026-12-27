@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { leagueGameStreams, privateTeamSource } from "../src/index.ts";
-import { type GamePlan, GenerationError, planGames, playEntries, playGeneration, poolShape, refusePrivatePool, syntheticDrawnHashes, type TrainingPool } from "../src/league-generation.ts";
+import { checkPrivateComponents, joinPrivateComponent, privateCount } from "../src/private-component.ts";
+import { type GamePlan, GenerationError, planGames, playEntries, playGeneration, poolShape, type PrivateComponent, syntheticDrawnHashes, type TrainingPool } from "../src/league-generation.ts";
 
 // Computed outside this code base (Python hashlib over json.dumps(sort_keys, compact), first four bytes big-endian):
 // n and n * 1000 / 2^32 for `league-team-source/1`. A seat is private when that position is below the share.
@@ -11,6 +12,8 @@ const VECTORS = [
   { generation: 3, game: 17, seat: "p2", position: 701.6126539092511 },
   { generation: 2, game: 5, seat: "p1", position: 81.03507221676409 },
 ] as const;
+
+const OWNER = { data_class: "private", snapshot_hash: "c".repeat(64), pool_commitment: "d".repeat(64), share_permille: 500 } as const;
 
 const opponents = (n: number): GamePlan["opponent"][] => Array.from({ length: n }, () => "self" as const);
 
@@ -41,8 +44,8 @@ describe("league-team-source/1 (ADR-015 erratum E1 item 3)", () => {
 
 describe("planGames with a private component", () => {
   const synthetic = 37;
-  const privateCount = 11;
-  const shape = (share: number) => ({ size: synthetic + privateCount, private: { count: privateCount, share_permille: share } });
+  const ownCount = 11;
+  const shape = (share: number) => ({ size: synthetic + ownCount, private: [{ count: ownCount, share_permille: share }] });
 
   it("without a private component every byte of the plan is the old one (a number or a shape without it)", () => {
     const old = planGames("run", 2, 48, opponents(300));
@@ -64,7 +67,7 @@ describe("planGames with a private component", () => {
       for (const seat of ["p1", "p2"] as const) {
         const index = entry.teams[seat];
         // The index inside the component is the existing league-seed/1 draw.
-        if (privateTeamSource("run", 3, game, seat, 250)) expect(index).toBe(synthetic + (streams.team_draws[seat] % privateCount));
+        if (privateTeamSource("run", 3, game, seat, 250)) expect(index).toBe(synthetic + (streams.team_draws[seat] % ownCount));
         else expect(index).toBe(streams.team_draws[seat] % synthetic);
       }
     });
@@ -80,7 +83,7 @@ describe("planGames with a private component", () => {
       const sd = Math.sqrt(seats.length * p * (1 - p));
       expect(Math.abs(privateSeats - seats.length * p)).toBeLessThan(5 * sd);
       // Both components are used throughout.
-      expect(new Set(seats.filter((i) => i >= synthetic)).size).toBe(privateCount);
+      expect(new Set(seats.filter((i) => i >= synthetic)).size).toBe(ownCount);
     }
   });
 
@@ -89,14 +92,43 @@ describe("planGames with a private component", () => {
     expect(none.every((entry) => entry.teams.p1 < synthetic && entry.teams.p2 < synthetic)).toBe(true);
     const all = planGames("run", 1, shape(1000), opponents(200));
     expect(all.every((entry) => entry.teams.p1 >= synthetic && entry.teams.p2 >= synthetic)).toBe(true);
-    expect(() => planGames("run", 1, { size: 5, private: { count: 0, share_permille: 5 } }, opponents(1))).toThrow(RangeError);
-    expect(() => planGames("run", 1, { size: 5, private: { count: 5, share_permille: 5 } }, opponents(1))).toThrow(RangeError);
+    expect(() => planGames("run", 1, { size: 5, private: [{ count: 0, share_permille: 5 }] }, opponents(1))).toThrow(RangeError);
+    expect(() => planGames("run", 1, { size: 5, private: [{ count: 5, share_permille: 5 }] }, opponents(1))).toThrow(RangeError);
+  });
+
+  it("draws a team as often as its weight says, and a weight of one everywhere is the plan without weights", () => {
+    const weighted = (weights: number[]) => planGames("w-run", 1, { size: 23, private: [{ count: 3, share_permille: 1000, weights }] }, opponents(6000));
+    const plain = planGames("w-run", 1, { size: 23, private: [{ count: 3, share_permille: 1000 }] }, opponents(6000));
+    expect(weighted([1, 1, 1])).toEqual(plain);
+    const drawn = weighted([1, 6, 3]).flatMap((entry) => [entry.teams.p1 - 20, entry.teams.p2 - 20]);
+    [0.1, 0.6, 0.3].forEach((p, team) => {
+      expect(Math.abs(drawn.filter((index) => index === team).length - 12_000 * p)).toBeLessThan(5 * Math.sqrt(12_000 * p * (1 - p)));
+    });
+    for (const bad of [[1, 1], [1, 0, 1], [1, 1.5, 1]]) expect(() => weighted(bad)).toThrow(RangeError);
+  });
+
+  it("gives each of two components its own share, from one draw a seat, and leaves the first as it is alone", () => {
+    const owner = { count: 5, share_permille: 150 };
+    const publicTeams = { count: 7, share_permille: 200, weights: [1, 1, 1, 1, 1, 1, 4] };
+    const both = planGames("two-run", 1, { size: 42, private: [owner, publicTeams] }, opponents(20000));
+    const alone = planGames("two-run", 1, { size: 35, private: [owner] }, opponents(20000));
+    const seats = both.flatMap((entry) => [entry.teams.p1, entry.teams.p2]);
+    alone.flatMap((entry) => [entry.teams.p1, entry.teams.p2]).forEach((index, seat) => {
+      if (index >= 30) expect(seats[seat]).toBe(index);
+      else expect(seats[seat] as number < 30 ? seats[seat] : index).toBe(index);
+    });
+    const near = (found: number, p: number): void => expect(Math.abs(found - seats.length * p)).toBeLessThan(5 * Math.sqrt(seats.length * p * (1 - p)));
+    near(seats.filter((index) => index >= 30 && index < 35).length, 0.15);
+    near(seats.filter((index) => index >= 35).length, 0.2);
+    near(seats.filter((index) => index === 41).length, 0.08);
+    expect(Math.max(...seats)).toBe(41);
   });
 
   it("poolShape reads the size and the private component of a pool", () => {
     const base = { teams: [[], []], hashes: ["a", "b"], known_synthetic: new Set<string>() } as unknown as TrainingPool;
     expect(poolShape(base)).toEqual({ size: 2 });
-    expect(poolShape({ ...base, private: { count: 1, share_permille: 7, holdout: [true] } })).toEqual({ size: 2, private: { count: 1, share_permille: 7 } });
+    expect(poolShape({ ...base, private: [{ source: "owner", snapshot_hash: "a", count: 1, share_permille: 7, holdout: [true] }] })).toEqual({ size: 2, private: [{ count: 1, share_permille: 7 }] });
+    expect(poolShape({ ...base, private: [{ source: "owner", snapshot_hash: "a", count: 1, share_permille: 7, holdout: [false], weights: [4] }] })).toEqual({ size: 2, private: [{ count: 1, share_permille: 7, weights: [4] }] });
   });
 });
 
@@ -106,15 +138,56 @@ describe("a pool with a private component in a generation", () => {
       teams: [[], [], [], []],
       hashes: ["s0", "s1", "p0", "p1"],
       known_synthetic: new Set(["s0", "s1"]),
-      ...(withPrivate ? { private: { count: 2, share_permille: 500, holdout: [false, false] } } : {}),
+      ...(withPrivate ? { private: [{ source: "owner", snapshot_hash: OWNER.snapshot_hash, count: 2, share_permille: 500, holdout: [false, false] }] } : {}),
     }) as unknown as TrainingPool;
 
-  it("is refused by playGeneration and playEntries with a fixed error, before any Episode is written", async () => {
-    const options = { pool: pool(true) } as never;
+  afterEach(() => void vi.unstubAllEnvs());
+
+  it("is refused by playGeneration and playEntries when the config does not name it, before any Episode is written", async () => {
+    const options = { pool: pool(true), config: {} } as never;
     await expect(playGeneration(options)).rejects.toThrow(GenerationError);
-    await expect(playEntries(options)).rejects.toThrow("a pool with a private component cannot be played by this generation yet");
-    expect(() => refusePrivatePool(pool(true))).toThrow(GenerationError);
-    expect(() => refusePrivatePool(pool(false))).not.toThrow();
+    await expect(playEntries(options)).rejects.toThrow("the team pool holds owner teams, but the run config names none");
+    expect(() => checkPrivateComponents(pool(false), {})).not.toThrow();
+  });
+
+  it("with the owner's teams is refused in an agent's session, whatever else is right", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    await expect(playGeneration({ pool: pool(true), config: { private_pool: OWNER } } as never)).rejects.toThrow("an agent session is running this");
+    expect(() => checkPrivateComponents(pool(true), { private_pool: OWNER }, { AI_AGENT: "1" })).toThrow("an agent session is running this");
+    expect(() => checkPrivateComponents(pool(true), { private_pool: OWNER }, {})).not.toThrow();
+  });
+
+  it("is played only when each component is the snapshot the config names, at its share, without a held-out team", () => {
+    const named = { path: "p", snapshot_hash: "a".repeat(64), share_permille: 300 };
+    const published = { source: "public" as const, snapshot_hash: named.snapshot_hash, count: 1, share_permille: 300, holdout: [false] };
+    const owners = { source: "owner" as const, snapshot_hash: OWNER.snapshot_hash, count: 1, share_permille: 500, holdout: [false] };
+    const check = (held: PrivateComponent[], config: Parameters<typeof checkPrivateComponents>[1]) => () => checkPrivateComponents({ ...pool(true), private: held }, config, {});
+    const both = { private_pool: OWNER, public_teams: named };
+    expect(check([owners, published], both)).not.toThrow();
+    expect(check([published], { public_teams: named })).not.toThrow();
+    // The owner's teams do not come in under the name of the public ones, nor the other way round.
+    expect(check([owners, published], { public_teams: named })).toThrow("holds owner teams, but the run config names none");
+    expect(check([owners, published], { private_pool: OWNER })).toThrow("holds public teams, but the run config names none");
+    expect(check([owners], both)).toThrow("names public teams, but the team pool holds none");
+    expect(check([published], both)).toThrow("names owner teams, but the team pool holds none");
+    const other = "public teams of the pool are not the ones the run config names";
+    expect(check([{ ...published, snapshot_hash: "b".repeat(64) }], { public_teams: named })).toThrow(other);
+    expect(check([{ ...published, share_permille: 299 }], { public_teams: named })).toThrow(other);
+    expect(check([published, published], { public_teams: named })).toThrow(other);
+    expect(check([{ ...owners, holdout: [true] }, published], both)).toThrow("owner teams of the pool hold a held-out team");
+    expect(check([owners, { ...published, holdout: [] }], both)).toThrow("public teams of the pool hold a held-out team");
+  });
+
+  it("refuses to join a second component of a kind, and a team that another part of the pool holds", () => {
+    const refuse = (code: string, position?: number): Error => new Error(`${code} ${String(position)}`);
+    const joined = (source: "owner" | "public", hash: string) => ({ source, snapshot_hash: "e", teams: [[], []], hashes: ["x", hash], share_permille: 1, holdout: [false, false] });
+    expect(() => joinPrivateComponent(pool(true), joined("owner", "y"), refuse)).toThrow("pool_has_private_component undefined");
+    expect(() => joinPrivateComponent(pool(false), joined("owner", "s1"), refuse)).toThrow("synthetic_overlap 2");
+    expect(() => joinPrivateComponent(pool(true), joined("public", "p1"), refuse)).toThrow("private_overlap 2");
+    const two = joinPrivateComponent(pool(true), joined("public", "y"), refuse);
+    expect(two.hashes).toEqual(["s0", "s1", "p0", "p1", "x", "y"]);
+    expect(two.private?.map((component) => [component.source, component.count])).toEqual([["owner", 2], ["public", 2]]);
+    expect(privateCount(two)).toBe(4);
   });
 
   it("names synthetic teams only in the cumulative team set", () => {
