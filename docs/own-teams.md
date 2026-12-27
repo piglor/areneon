@@ -113,6 +113,17 @@ node packages/private-team-store/scripts/compare-engines.ts --config private-dat
 
 It prints counts and no team. When it exits with 1, a battle differed: do not start the run.
 
+To play the run on another machine without your test teams, write its training teams into one file. Do this on your own computer, in your own
+terminal:
+
+```bash
+node packages/private-team-store/scripts/training-teams.ts --config private-data/runs/my-run/CONFIG.json
+```
+
+It writes `private-data/training-teams/<key>.json` and prints its place, its SHA-256 and counts. With this file at the same place on the other
+machine, the run needs no snapshot there and plays with the same teams, yours and the public ones. Teams near a test team were left out when the
+file was made. The file holds real teams: delete it when the run has ended.
+
 - A team that is nearly a test team is left out, whether that test team is yours or a public one. A public team that you have too counts as yours.
 - Everything the run makes is private: do not publish its checkpoints or games.
 - When it stops with an error, the reason is in `last-error.txt` in the run directory. It can quote a team, so do not paste it anywhere.

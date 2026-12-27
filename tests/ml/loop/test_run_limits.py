@@ -183,6 +183,8 @@ def test_each_broken_start_has_its_own_code(
         ({"seeds": {"run_key": "b-run"}}, ("limits_other_run",)),
         ({"population": {"members": 4}}, ("population_run",)),
         ({"lineage_id": "private-main"}, ("private_run",)),
+        ({"public_teams": {"share_permille": 100}}, ("private_run",)),
+        ({"private_pool": {"share_permille": 100}}, ("private_run",)),
         ({"team_dataset": None}, ("dataset_missing",)),
         ({"team_dataset": {"path": "other"}}, ("dataset_missing",)),
         ({"generation": {"backends": [{"admission_hash": "2" * 64}]}}, ("ledger_other",)),

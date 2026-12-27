@@ -1,17 +1,17 @@
 // The team pool of a run on the owner's own teams, on synthetic stand-in teams only: what joins, what is left out, who may ask.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonicalTeamHash, canonicalJson, checkPrivateComponents, exportPaste, holdoutFlag, importPaste, OwnerSessionError, type PokemonSet, type PrivateTeamRecord, readTrainingRunConfig, stampTeam, teamHash, teamVocabularyHash, type TrainingRunConfig, validateTeam } from "@areneon/showdown-bridge";
 import { activeFormatSample } from "@areneon/showdown-bridge";
-import { buildPublicTeams, datasetHash, datasetPoolSource, labelTeam, loadFixtureInputs, readDataset, readIntake, readPublicTeams, writePublicTeams } from "@areneon/team-dataset";
+import { buildPublicTeams, datasetHash, datasetPoolSource, labelTeam, loadFixtureInputs, readDataset, readIntake, readPublicTeams, trainingTeamsMain, trainingTeamsPath, writePublicTeams } from "@areneon/team-dataset";
 import { interimPoolSource } from "@areneon/showdown-bridge";
 import { describe, expect, it, vi } from "vitest";
 import { writeLocalCopy } from "../src/local-copy.ts";
 import { ensurePoolSalt, poolCommitment, readPoolSalt } from "../src/pool-commitment.ts";
 import { PrivatePoolRefusal } from "../src/private-pool.ts";
 import { privateRunPool } from "../src/private-run-pool.ts";
-import { privateRunSource } from "../src/private-run-source.ts";
+import { ownTrainingTeams, privateRunSource } from "../src/private-run-source.ts";
 import { writePrivateSnapshot } from "../src/snapshot-writer.ts";
 import { at, engine, format, FORMAT_ID, HOLDOUT_KEY, hex32, input, labelSet, pastes, ROOT, scratchRoot, standIn } from "./snapshot-support.ts";
 
@@ -246,5 +246,69 @@ describe("the loop script's way to the owner's teams", () => {
     chmodSync(runDir, 0o755);
     await expect(privateRunSource(argv, base, ports)).rejects.toThrow("must have mode 0700");
     expect(dirname(runDir)).toBe(made.privateDir);
+  });
+});
+
+describe("the training teams file", () => {
+  it("gives a machine without the snapshots the same pool, and holds no held-out team", async () => {
+    const made = await world(
+      [record(A, 1), record(B, 2), record(nearly(C), 3), record(C, 4, { holdout: true }), record(D, 5, { status: "retired" })],
+      [{ team: E, holdout: false }, { team: F, holdout: true }],
+      (raw) => (raw.public_teams = { ...(raw.public_teams as object), source_weights: [{ source_id: "league", weight: 4 }] }),
+    );
+    const runDir = join(made.privateDir, "run");
+    mkdirSync(runDir, { mode: 0o700 });
+    const config = join(runDir, "config.json");
+    writeFileSync(config, JSON.stringify(made.config));
+    const ports = { env: {}, engine: () => engine, today: TODAY };
+    const before = (await privateRunSource(["--config", config], base, ports))(engine, made.config);
+    const lines: string[] = [];
+    const asked = { source: ownTrainingTeams, owners: true, engine, today: TODAY, out: (text: string) => void lines.push(text), err: (text: string) => void lines.push(text) };
+    expect(await trainingTeamsMain(["--config", config], asked)).toBe(0);
+    const path = trainingTeamsPath(made.privateDir, made.config);
+    const text = readFileSync(path, "utf8");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(lines[0] as string)).toMatchObject({ file: path, delete_after: "2027-12-27", components: [{ source: "public", training_teams: 1, left_out: 0 }, { source: "owner", training_teams: 2, left_out: 1 }] });
+    // The four that must stay at home, by hash and by the one thing no other team here has: the control finds the teams that train.
+    for (const team of [C, nearly(C), D, F]) expect(text).not.toContain(played(team));
+    for (const team of [A, B, E]) expect(text).toContain(played(team));
+
+    // The other machine: the run directory and this file, no snapshot.
+    rmSync(made.snapshotsDir, { recursive: true });
+    rmSync((made.config.public_teams as { path: string }).path, { recursive: true });
+    const there = (await privateRunSource(["--config", config], base, ports))(engine, made.config);
+    expect(there).toEqual(before);
+    expect(() => checkPrivateComponents(there, made.config, {})).not.toThrow();
+    // Making it again needs the snapshots: it is never made from an earlier file.
+    expect(await trainingTeamsMain(["--config", config], asked)).toBe(2);
+    expect(lines[1]).toBe("training-teams: failed; the reason is withheld because it can name a team");
+  });
+
+  it("has no last day without public teams, and says so on the terminal", async () => {
+    const made = await world([record(A, 1)], []);
+    const config = join(made.privateDir, "config.json");
+    writeFileSync(config, JSON.stringify(made.config));
+    const out = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await trainingTeamsMain(["--config", config], { source: ownTrainingTeams, owners: true })).toBe(0);
+      expect(JSON.parse(out.mock.calls[0]?.[0] as string)).toMatchObject({ delete_after: null, components: [{ source: "owner", training_teams: 1 }] });
+      expect(await trainingTeamsMain([], { source: ownTrainingTeams, owners: true })).toBe(2);
+      expect(err).toHaveBeenCalledWith("training-teams: --config CONFIG.json");
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const there = await privateRunSource(["--config", config], base, { env: {}, engine: () => engine, today: "9999-12-31" });
+    expect(there(engine, made.config).private).toMatchObject([{ source: "owner", count: 1 }]);
+  });
+
+  it("is the owner's to make: the script stops an agent session", async () => {
+    const made = await world([record(A, 1)], []);
+    const config = join(made.privateDir, "config.json");
+    writeFileSync(config, JSON.stringify(made.config));
+    const script = join(ROOT, "packages/private-team-store/scripts/training-teams.ts");
+    const done = spawnSync(process.execPath, [script, "--config", config], { encoding: "utf8", env: { ...process.env, CLAUDECODE: "1" } });
+    expect([done.status, done.stdout]).toEqual([2, ""]);
+    expect(done.stderr).toContain("an agent session is running this");
   });
 });

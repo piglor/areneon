@@ -4,7 +4,8 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { assertGuardedChild, assertPrivateRoot, type Engine, loadEngine, type PoolSource, privateDataRoot, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { assertGuardedChild, assertPrivateRoot, type Engine, interimPoolSource, loadEngine, type PoolSource, privateDataRoot, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { snapshotPoolSource, type TrainingTeamsRequest, trainingTeamsSource } from "@areneon/team-dataset";
 import { PrivatePoolRefusal } from "./private-pool.ts";
 import { privateRunPool } from "./private-run-pool.ts";
 
@@ -23,5 +24,15 @@ export async function privateRunSource(argv: readonly string[], base: PoolSource
   if (config.private_pool === undefined) throw new PrivatePoolRefusal("not_named");
   const runDir = assertPrivateRoot(dirname(resolve(path)));
   const engine = (ports.engine ?? loadEngine)();
-  return privateRunPool({ engine, config, snapshotsDir: join(privateDataRoot(runDir), "snapshots"), base, today: ports.today ?? new Date().toISOString().slice(0, 10) });
+  const root = privateDataRoot(runDir);
+  const today = ports.today ?? new Date().toISOString().slice(0, 10);
+  // A machine without the held-out teams has the training teams in a file of their own, and no snapshot.
+  const stored = trainingTeamsSource(root, config, base, () => today);
+  return stored ?? privateRunPool({ engine, config, snapshotsDir: join(root, "snapshots"), base, today });
+}
+
+/** What the owner's training teams file is made from: both whole snapshots, never an earlier file. The caller has asked for the owner's session. */
+export async function ownTrainingTeams({ config, config_path, engine, today }: TrainingTeamsRequest): Promise<{ pool: PoolSource; root: string }> {
+  const root = privateDataRoot(assertPrivateRoot(dirname(resolve(config_path))));
+  return { pool: await privateRunPool({ engine, config, snapshotsDir: join(root, "snapshots"), base: snapshotPoolSource(interimPoolSource, () => today), today }), root };
 }

@@ -1,10 +1,12 @@
 // The command line of the comparison, shared by the script for public teams and the owner's own one, which brings the pool with their teams.
 
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { Worker } from "node:worker_threads";
-import { type Engine, loadEngine, OwnerSessionError, type PoolSource, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { battleBackendOf, type Engine, loadEngine, OwnerSessionError, PINNED_NINJASK_COMMIT, type PoolSource, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { type ComparisonCounts, ComparisonError, comparisonPlan, type ComparisonTask, compareEngines } from "./engine-comparison.ts";
+import { buildRecordProblem } from "./native-build-record.ts";
 
 export interface ComparisonPorts {
   /** Asked before any other file is read. */
@@ -14,6 +16,7 @@ export interface ComparisonPorts {
   /** The module that plays one part: it gets the task as `workerData` and posts the counts. */
   thread: URL;
   engine?: Engine;
+  env?: NodeJS.ProcessEnv;
   out?: (text: string) => void;
   err?: (text: string) => void;
 }
@@ -30,9 +33,17 @@ export function playInThread(thread: URL, task: ComparisonTask): Promise<Compari
   });
 }
 
+/** The installed module is the clean build of the pinned commit, or nothing it says is about the engine of the run. */
+function checkModule(env: NodeJS.ProcessEnv): void {
+  const module = env.ARENEON_NINJASK_PYTHONPATH;
+  if (module === undefined || module === "") throw new ComparisonError("ARENEON_NINJASK_PYTHONPATH names no native module");
+  const problem = buildRecordProblem(dirname(module), PINNED_NINJASK_COMMIT);
+  if (problem !== null) throw new ComparisonError(`the native module ${problem}`);
+}
+
 /** The exit code: 0 for no difference, 1 for one or more, 2 when nothing can be said. */
 export async function comparisonMain(argv: readonly string[], ports: ComparisonPorts): Promise<number> {
-  const { out = console.log, err = console.error } = ports;
+  const { out = console.log, err = console.error, env = process.env } = ports;
   try {
     const source = await ports.source();
     const { values } = parseArgs({ args: [...argv], options: { config: { type: "string" }, ledger: { type: "string" }, battles: { type: "string", default: "10000" }, processes: { type: "string", default: "4" } } });
@@ -42,6 +53,9 @@ export async function comparisonMain(argv: readonly string[], ports: ComparisonP
     }
     const config = readTrainingRunConfig(JSON.parse(readFileSync(values.config, "utf8")));
     if (!ports.owners && config.private_pool !== undefined) throw new ComparisonError("this config names the owner's teams: they start the comparison with their own command");
+    const backend = battleBackendOf(config);
+    if (backend !== undefined && backend.backend_commit !== PINNED_NINJASK_COMMIT) throw new ComparisonError("the run config names another native engine than the pinned one");
+    checkModule(env);
     const engine = ports.engine ?? loadEngine();
     const plan = comparisonPlan({ config, pool: source(engine, config), ledger: readFileSync(values.ledger, "utf8"), engine });
     const report = await compareEngines(plan, battles, processes, (task) => playInThread(ports.thread, task));

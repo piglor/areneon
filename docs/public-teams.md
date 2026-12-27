@@ -126,10 +126,26 @@ It plays 10,000 battles (`--battles`) between the training teams, half of them w
 plays each again on the native engine. It prints counts, and for the first 20 battles that differ their number, the kind of difference and the
 step. It exits with 1 when any battle differs: do not start the run then. Teams that the ledger does not admit are counted and left out, because
 the run plays them on Showdown. Without a difference, at most about 3 battles in 10,000 differ, at 95% confidence, for battles of this kind. The
-same config plays the same battles again. The native engine is named by the same environment variables as for a run. Do not run it in CI: it
+same config plays the same battles again. The native engine is named by the same environment variables as for a run,
+and must be the pinned build, with its `build.json` beside it. Do not run it in CI: it
 reads real teams.
 
 The project owner's own teams can be added to such a run ([Your own teams](own-teams.md)).
+
+### Play it on another machine
+
+A snapshot holds the held-out teams too. A machine that only trains does not need them. Write the training teams into one file, on the computer
+that has the snapshot:
+
+```bash
+node packages/team-dataset/scripts/training-teams.ts --config CONFIG.json
+```
+
+The file is `training-teams/<key>.json` in the directory that `path` names, which must lie below one called `private-data`. The command prints its
+place, its SHA-256 and how many teams it holds. Copy the file to the same place on the other machine, into directories that only you can read
+(`chmod 700`), and leave the snapshot at home. A run that finds the file reads it and not the snapshot, and plays with the same teams. It is
+refused when a public source is past its last day, and with another Showdown version or other settings for the teams. The file holds real teams:
+delete it when the run has ended.
 
 ## Teams held out for testing
 
