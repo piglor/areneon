@@ -36,7 +36,7 @@ CHOSEN: dict[str, Any] = {
     "teams": "generated",
 }
 #: Of these the committed declaration has its own value.
-DECIDED = {"games", "generations", "experiment_arm", "teams"}
+DECIDED = set(CHOSEN) - {"seconds_per_generation", "start_settings"}
 #: A strength check as a declaration may ask for it.
 CHECK = {
     "every": 10,
@@ -83,8 +83,8 @@ def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: 
     empty = {name for name, value in declared.items() if value is None}
     assert empty == set(CHOSEN) - DECIDED | {"ledger"}
     assert empty <= {one["name"] for one in declared["open"]}
-    assert {one["waits_for"] for one in declared["open"]} == {"E1", "pin", "trial", "owner"}
-    with pytest.raises(pr.Refused, match="still open: arm, ledger"):
+    assert {one["waits_for"] for one in declared["open"]} == {"E1", "trial", "owner"}
+    with pytest.raises(pr.Refused, match="still open: ledger"):
         pr.write(root, FILE, run=fill)
     assert not (root / pr.FILES).exists()
 
@@ -93,6 +93,19 @@ def test_the_run_is_a_million_games_and_may_be_built_on() -> None:
     declared = committed()
     assert declared["games"] * declared["generations"] == 1_002_240
     assert declared["experiment_arm"] is False
+
+
+def test_what_was_filled_in_is_what_write_takes(root: Path) -> None:
+    """The values that are there already, with stand-ins for what is empty or listed as open."""
+    chosen = {name: CHOSEN[name] for name in set(CHOSEN) - DECIDED}
+    ledger = str(ledger_form()[1]["admission_hash"])[:12]
+    declared = committed() | chosen | {"ledger": ledger, "open": []}
+    # The full tier is the ledger's to have; the stand-in ledger is a provisional one.
+    declared |= {"arm": "sheet", "teams": "generated", "experiment_arm": True}
+    config, path = written(root, declared)
+    assert config["sheet_regimes"]["open_only_generations"] == 10
+    limits = read_limits(path.with_name("limits-md-production-1.json"))
+    assert (limits.plateau_every, limits.plateau_games, limits.max_generations) == (50, 1000, 435)
 
 
 def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
@@ -400,7 +413,7 @@ def test_the_command_prints_what_is_open_and_fails(
 ) -> None:
     assert pr.main(["open", str(FILE)], root=root) == 1
     out = capsys.readouterr().out
-    assert "ledger (waits for the pin)" in out
+    assert "ledger (waits for the E1)" in out
     file = root / "declaration.json"
     file.write_text(json.dumps(closed()))
     assert pr.main(["open", str(file)], root=root) == 0
@@ -440,7 +453,7 @@ def test_the_declaration_itself_is_no_run_config(root: Path) -> None:
 
 def test_a_config_under_the_name_of_an_open_declaration_does_not_start(root: Path) -> None:
     config = {"format_id": ACTIVE_FORMAT, "seeds": {"run_key": "md-production-1"}}
-    with pytest.raises(start_run.Refused, match="still open: arm, ledger"):
+    with pytest.raises(start_run.Refused, match="still open: ledger"):
         start(root, config)
     start(root, config | {"seeds": {"run_key": "another"}})
 

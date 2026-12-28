@@ -13,27 +13,28 @@
   "excluded_abilities": ["Illusion"],
   "encoder_format": 5,
   "engine_data": 2,
-  "arm": null,
+  "arm": "experiment",
   "ledger": null,
   "experiment_arm": false,
   "games": 2304,
   "generations": 435,
-  "open_only_generations": null,
-  "seed": null,
+  "open_only_generations": 10,
+  "seed": 7301,
   "seconds_per_generation": null,
   "start_settings": null,
-  "strength_check": null,
+  "strength_check": {
+    "every": 50,
+    "games": 1000,
+    "stop_below_ppm": 510000,
+    "in_a_row": 2,
+    "teams": "config/evaluation/rate-pilot-teams.json"
+  },
   "teams": { "real_permille": 300 },
   "open": [
     {
-      "name": "arm",
-      "waits_for": "E1",
-      "question": "Does the policy read the opponent's sheet (sheet), or are all games closed without it (control)? With the value experiment, its matches decide when the run config is written."
-    },
-    {
       "name": "ledger",
-      "waits_for": "pin",
-      "question": "The first 12 digits of the battle ledger at the new engine pin."
+      "waits_for": "E1",
+      "question": "The first 12 digits of the full battle ledger, made with the last networks of the experiment."
     },
     {
       "name": "seconds_per_generation",
@@ -48,27 +49,22 @@
     {
       "name": "open_only_generations",
       "waits_for": "owner",
-      "question": "How many first generations play open sheets only. E1 declares 10 of 40."
-    },
-    {
-      "name": "seed",
-      "waits_for": "owner",
-      "question": "Any whole number, set once before the first game."
+      "question": "How many first generations play open sheets only. Proposed: 10, as many as in E1."
     },
     {
       "name": "opponents",
       "waits_for": "owner",
-      "question": "The template's two scripted opponents get a third of the games. Keep them, change the share, or add older networks of the run?"
+      "question": "The template's two scripted opponents get a third of the games. Keep them, change the share, or add older networks of the run? Proposed: keep them."
     },
     {
       "name": "opponent_blind_preview",
       "waits_for": "owner",
-      "question": "The trained Team Preview network hardly reads the opponent's six Pokemon. Start with that, or only after a repair?"
+      "question": "The trained Team Preview network hardly reads the opponent's six Pokemon. Start with that, or only after a repair? Proposed: start with it."
     },
     {
       "name": "strength_check",
       "waits_for": "owner",
-      "question": "Every how many generations do the newest networks play their own earlier ones, over how many games, and below which score, how often in a row, does the run stop? Off, as in E1, is possible too."
+      "question": "Every how many generations do the newest networks play their own earlier ones, over how many games, and below which score, how often in a row, does the run stop? Off, as in E1, is possible too. Proposed: the values above."
     }
   ]
 }
