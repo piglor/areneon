@@ -436,6 +436,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player._guard(1, native)
     player._guard(1, replace(native, sheet=False))
     player._guard(1, replace(native, check_processes=3))
+    player._guard(1, replace(native, check_processes=3, rows_threads=3))
     player._guard(1, NativeRequest(tmp_path, tmp_path, "policy:x"))
     player._guard(1, replace(native, units=2))
     player._guard(1)
@@ -446,6 +447,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         guard.NativePlay(3, 4, 4),
         guard.NativePlay(3, 0, 4),
         guard.NativePlay(3, 4, 4, check_processes=3),
+        guard.NativePlay(3, 4, 4, check_processes=3, rows_threads=3),
         guard.NativePlay(),
         guard.NativePlay(3, 4, 4, units=2, unit_policy_workers=1),
         None,
@@ -474,6 +476,16 @@ def test_the_parts_of_the_checks_are_counted_beside_the_one_worker_of_any_run() 
     assert three == {
         "the 3 parts of the checks after the games": 3 * guard.REPLAY_THREAD_BYTES
         + 2 * guard.DEFAULT_POLICY_WORKER_BYTES
+    }
+
+
+def test_the_threads_of_the_damage_row_check_are_counted_when_there_are_any() -> None:
+    one = guard.NativePlay(rows_threads=1).parts
+    assert one == {"1 threads that check the damage rows": guard.ROWS_THREAD_BYTES}
+    rows = guard.NativePlay(check_processes=3, rows_threads=3).parts
+    assert rows == {
+        **guard.NativePlay(check_processes=3).parts,
+        "3 threads that check the damage rows": 3 * guard.ROWS_THREAD_BYTES,
     }
 
 

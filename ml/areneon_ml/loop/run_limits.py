@@ -21,6 +21,7 @@ from typing import Any
 from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.loop import layout
+from areneon_ml.progress.eval_dataset import validation_teams
 
 FORMAT = "run-limits/1"
 PRIVATE_LINEAGE = "private-"
@@ -64,6 +65,11 @@ REFUSALS = {
     " options: the run command refuses the slow path without it",
     "memory_guard_off": "--no-memory-guard switches off the check that the run fits the memory;"
     " leave it out, or add --allow-no-memory-guard to want it so",
+    "plateau_teams_missing": "the limits file names teams for the plateau match, and"
+    " --plateau-teams is no readable dataset of generated teams",
+    "plateau_teams_few": "the teams of --plateau-teams are too few for plateau_games: a team plays"
+    " in two games at most",
+    "plateau_teams_not_declared": "--plateau-teams needs plateau_teams_hash in the limits file",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
     "watch_state_missing": "the run has generations but no state of a watchdog; if no watchdog ever"
     " watched it, say so with --never-watched",
@@ -113,6 +119,8 @@ class RunLimits:
     plateau_score_ppm: int
     plateau_results: int
     hash: str
+    #: The hash of the team dataset that match is played with; None: the run's validation teams.
+    plateau_teams_hash: str | None = None
 
 
 _NUMBERS = (
@@ -135,6 +143,8 @@ _NUMBERS = (
 
 #: May be left out, which is 1: the first alarm stops the run.
 IN_A_ROW = "collapse_alarms_in_a_row"
+#: May be left out: then the plateau match is played with the run's own validation teams.
+TEAMS_HASH = "plateau_teams_hash"
 
 
 def _whole(value: object, least: int = 1) -> bool:
@@ -150,7 +160,7 @@ def read_limits(path: Path) -> RunLimits:
     keys = {"format", "run_key", "collapse_generations", *_NUMBERS}
     if (
         not isinstance(raw, dict)
-        or set(raw) - {IN_A_ROW} != keys
+        or set(raw) - {IN_A_ROW, TEAMS_HASH} != keys
         or raw["format"] != FORMAT
         or not isinstance(raw["run_key"], str)
         or not all(_whole(raw[name]) for name in _NUMBERS)
@@ -159,6 +169,7 @@ def read_limits(path: Path) -> RunLimits:
         or not all(_whole(g) for g in raw["collapse_generations"])
         or raw["plateau_games"] % 2  # every team pair is played from both seats
         or not _whole(raw.get(IN_A_ROW, 1))
+        or (TEAMS_HASH in raw and not re.fullmatch(r"[0-9a-f]{64}", str(raw[TEAMS_HASH])))
     ):
         raise PreflightError(["limits_invalid"])
     checked, in_a_row = raw["collapse_generations"], raw.get(IN_A_ROW, 1)
@@ -169,6 +180,7 @@ def read_limits(path: Path) -> RunLimits:
         collapse_generations=tuple(checked),
         collapse_alarms_in_a_row=in_a_row,
         hash=sha256_hex(jcs(raw)),
+        plateau_teams_hash=raw.get(TEAMS_HASH),
         **{name: raw[name] for name in _NUMBERS},
     )
 
@@ -192,6 +204,8 @@ class Start:
     slow_native: bool = False
     #: The owner wants a run whose memory is not checked (``--allow-no-memory-guard``).
     unguarded_memory: bool = False
+    #: Where the teams of the plateau match are (``--plateau-teams``).
+    plateau_teams: Path | None = None
 
 
 #: Where the run-host setup records what it installed: the commit and, for the native engine, the
@@ -302,6 +316,22 @@ def is_secret(name: str) -> bool:
     return SECRET_NAME.search(name.lstrip("-").replace("-", "_").upper()) is not None
 
 
+def _plateau_codes(start: Start) -> list[str]:
+    """The plateau match's own teams. Node holds them to their hash when the match is played."""
+    if start.limits.plateau_teams_hash is None:
+        return [] if start.plateau_teams is None else ["plateau_teams_not_declared"]
+    try:
+        if start.plateau_teams is None:
+            raise ValueError
+        path = start.plateau_teams / "manifest.json"
+        if json.loads(path.read_text(encoding="utf-8"))["data_class"] != "synthetic":
+            raise ValueError
+        teams = validation_teams(start.plateau_teams)
+    except (OSError, ValueError, KeyError, TypeError):
+        return ["plateau_teams_missing"]
+    return ["plateau_teams_few"] if teams < start.limits.plateau_games else []
+
+
 def preflight(start: Start) -> None:
     """Raise :class:`PreflightError` with every rule the start breaks."""
     codes = ["run_stopped"] if start.stopped else []
@@ -321,6 +351,7 @@ def preflight(start: Start) -> None:
         raise PreflightError([*codes, "config_unreadable"]) from None
     codes += _config_codes(start, raw) + _host_codes(start, raw)
     codes += _native_play_codes(start, raw, names)
+    codes += _plateau_codes(start)
     if _memory_guard_off(names) and not start.unguarded_memory:
         codes.append("memory_guard_off")
     if codes:

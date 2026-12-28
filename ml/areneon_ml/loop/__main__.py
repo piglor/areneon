@@ -355,9 +355,10 @@ def _add_run(commands: Any) -> None:
     run.add_argument(
         "--parallel-checks",
         action="store_true",
-        help="with --native-wave: after each generation's games, run the check against Showdown "
-        "and the re-score of a sample of decisions at the same time, not one after the other "
-        "(operational; both must still pass before anything trains)",
+        help="with --native-wave: after each generation's games, run the check against "
+        "Showdown, the re-score of a sample of decisions and, for a pair that reads damage rows, "
+        "the check of a sample of those rows at the same time, not one after the other "
+        "(operational; all must still pass before anything trains)",
     )
     run.add_argument(
         "--early-start-check",
@@ -371,7 +372,8 @@ def _add_run(commands: Any) -> None:
         type=int,
         default=1,
         help="with --native-wave: how many threads replay the games of the check against Showdown "
-        "beside each other, and how many processes score the sample of decisions again "
+        "beside each other, how many processes score the sample of decisions again and how many "
+        "threads check the sample of damage rows, for a pair that reads them "
         f"(1 to {MAX_CHECK_PROCESSES}; default 1; operational; the same games and decisions are "
         "checked and the same things fail; each further one takes memory)",
     )

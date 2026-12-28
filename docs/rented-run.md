@@ -17,9 +17,6 @@ generations (`GENERATIONS`), the same for every run. The figures on this page ar
 **The encoder inputs** are `candidate_matchup`, `recent_history`, `history_facts` and the damage numbers. Every arm shares every
 input except the one the experiment is about.
 
-**Not built yet**, and needed before these runs can start: the damage numbers among the encoder inputs on the native
-engine. Do not rent before that is done.
-
 ## Before anything is rented
 
 - [ ] `COMMIT` is ready. In a checkout at that commit, on any computer:

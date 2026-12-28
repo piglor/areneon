@@ -1041,7 +1041,8 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   };
   // The native wave and writer start first (the writer clears the episodes directory before any routed game writes to it), and the routed
   // games play beside them: both end before this returns, and a failure of either discards the attempt's Episodes.
-  const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal).catch(fail);
+  const rowsWritten = new Set<string>();
+  const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal, rowsWritten).catch(fail);
   const routedRun = playRouted({ options: withRecords, original: options, mine, planned: options.skips_of?.planned ?? shardGames.length, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
   const settled = await Promise.allSettled([nativeRun, routedRun]);
   // The caller's signal outlives this generation (a run reuses one for every generation): nothing of this one stays attached to it.
@@ -1059,9 +1060,10 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
     throw error;
   }
   if (options.features_dir !== undefined && options.features !== undefined && options.episodes_dir !== undefined) {
-    const dir = options.episodes_dir;
-    const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
-    await writeFeatureRows({ engine: options.engine, configs: options.features, known_synthetic: pool.known_synthetic }, own.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) })), options.features_dir, () => options.signal?.aborted === true);
+    const { episodes_dir: dir, features: configs, features_dir } = options;
+    // The native writer has just made the rows files of these Episodes from their verified bytes: reading them all again would only find them good. Whoever reads one later checks it.
+    const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id) && !rowsWritten.has(ref.hash));
+    await phasedAsync("play", "rows_missing", () => writeFeatureRows({ engine: options.engine, configs, known_synthetic: pool.known_synthetic }, own.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) })), features_dir, () => options.signal?.aborted === true));
   }
   if (labelsActive(options) && options.labels_dir !== undefined && options.episodes_dir !== undefined) {
     const dir = options.episodes_dir;
@@ -1382,7 +1384,7 @@ function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: G
 }
 
 /** Play the routed games natively and write their Episodes; returns their entries by game. */
-async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[], signal: AbortSignal): Promise<PlayedEntry[]> {
+async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[], signal: AbortSignal, rowsWritten: Set<string>): Promise<PlayedEntry[]> {
   const { config, policy_id, pool, episodes_dir } = options;
   checkNativeEpisodesDir(episodes_dir);
   const byGame = new Map(plan.map((entry) => [entry.game, entry]));
@@ -1427,7 +1429,7 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   }
   // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
   const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
-  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: manifestOf, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
+  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: manifestOf, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir, written: rowsWritten }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
     ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...formatsOf(config), seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), hashed: native.sheet_hashes === true, ...(native.sheet_build === undefined ? {} : { build: native.sheet_build }) } }),
     ...(native.spool === undefined ? {} : { train: { setup: { known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...trainSetupParts(options, config, options.engine) }, spool_dir: native.spool, seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), limits: options.stream_limits ?? {}, memory: { into: spooledInMemory.set(native, new Map()).get(native) as Map<string, Spooled>, max_chars: native.spool_memory_chars ?? SPOOL_MEMORY_CHARS } } }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);

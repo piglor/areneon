@@ -73,6 +73,31 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
 ```
 
+*Which policy.* `arm` is `sheet` or `control`, or `experiment`: then the matches of the sheet experiment decide it when the config is
+written. Give `write` the experiment's declaration and what `loop progress` printed of each declared match. The sheet policy is
+taken only when the lower end of its 95% interval is above one half in every match. A match that does not count, or a missing one, is
+refused. The record keeps the hashes of these files.
+
+```bash
+.venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json \
+  --experiment declaration.json --match match-1.json --match match-2.json
+```
+
+*The strength check.* `strength_check` is `"off"`, or an object. The numbers here only show the form:
+
+```json
+{"every": 20, "games": 600, "stop_below_ppm": 505000, "in_a_row": 3, "teams": "config/evaluation/rate-pilot-teams.json"}
+```
+
+Every 20 generations the newest networks then play those of 20 generations before. Three scores in a row below 50.5% stop the run
+(`plateau` in `docs/run-watchdog.md`). The teams are generated ones that the run does not train on. Make them on the
+machine of the run before it starts; `start_run` finds them there and refuses a start without them:
+
+```bash
+node packages/team-dataset/scripts/evaluation-teams.ts --config config/evaluation/rate-pilot-teams.json \
+  --training .tmp/inputs/md-production-1/dataset --out .tmp/inputs/md-production-1/strength-teams
+```
+
 **The damage-aware baseline as a training opponent.** `generation.baseline_games`
 may list `{"actor": "damage-aware", "policy_id": "damage-aware@v1", "games": N}`
 beside `random-legal` and `actor-rule` (ADR-018); `"policy_id": "damage-aware@v3"` plays the corrected
@@ -1505,8 +1530,21 @@ deadline, that both engines still agree when its own model plays. Experiment arm
      --campaign-commit COMMIT --team-dataset-hash HASH
    ```
 
-2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
-3. Stop the driver, record the campaign's result file, and start the driver again:
+   `COMMIT` is the commit of the checkout that plays the battles, and `HASH` the `dataset_hash` of the run's team dataset.
+
+2. Play those battles from that checkout, which must have no changed files:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop.own_model_campaign --run-dir RUN --generation 30 --engine-data TABLE.json --max-hours 12
+   ```
+
+   `TABLE.json` is the engine data the run was trained with. The command only reads the run directory, so the driver may go on.
+   It plays every declared battle with that generation's model, half of them with open sheets if the model reads the sheet, and
+   adds battles when too few steps were compared, up to the rule's limit. `--processes` is how many battles are played at once
+   (half the processors by default). Everything goes to `RUN.check-400000/`, next to the run directory. After a stop, the same
+   command goes on. It ends with exit code 0 (a pass), 1 (a difference, or too few steps), 2 (a wrong request, nothing was
+   played) or 3 (not finished). It names a difference as soon as it sees one, and still plays the other battles.
+3. Stop the driver, record the result file (`RUN.check-400000/result.json`), also when it is no pass, and start the driver again:
 
    ```bash
    .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json
@@ -1600,21 +1638,22 @@ a resume included, is the full one.
 - **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
   `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
   `--switch-native-profile`.
-- **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
-  a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
+- **The checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
+  a sample of the decisions is scored again. For networks that read damage rows, the rows of a
+  sample of games are also computed again and compared. With this flag these checks run at the same time. All must still pass before
   anything of the generation is kept or trained on, and the result is the same. It is refused together with
   `--native-units` above 1, where each unit checks its own games. It is off by default. On an L4 with
   12 CPUs, together with `--check-processes 3`, it saved about 37 s of a generation of 1,536 games (318 s, not 355). To measure it elsewhere, name a file in `ARENEON_PHASE_LOG` and compare the
-  phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
-  and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+  phase `checks` (all together) with `rescore` plus `shadow`, and `rows_shadow` with damage rows, of a run without the flag. The CPU of
+  each of these phases is that of the whole play process, so with the flag the same CPU time is counted in all of them.
 - **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
-  Showdown beside each other, and N processes share the sampled decisions that are scored again. The same games and
-  decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  Showdown beside each other, and N processes share the sampled decisions that are scored again. With damage rows,
+  N more threads compare them; with N = 1 the play process does that itself, or one thread with `--parallel-checks`. The same games and decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
   fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
-  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
+  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once, three times N with damage rows.
   It is 1 by default. Only 3 was measured on an L4, together with `--parallel-checks` (above); for others compare the phases
   `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
-  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
+  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, and with damage rows another 0.5 GB for each of their N threads, from the end of the games until the checks are over.
   The memory guard counts it.
 - **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
   generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
