@@ -56,6 +56,10 @@ AUDIT_PROCESS_BYTES = GIB // 4
 #: pinned engine and a native battle server. An estimate: such threads took 0.2 to 0.35 GiB each on
 #: a laptop, and the server 0.04 GiB.
 REPLAY_THREAD_BYTES = GIB // 2
+#: A thread that compares damage rows after the games (``--check-processes``, a pair that reads
+#: them): its own copy of the pinned engine and of the run's feature set. An estimate: such a
+#: thread took 0.19 GiB on a laptop before its first game.
+ROWS_THREAD_BYTES = GIB // 2
 MEMINFO = Path("/proc/meminfo")
 
 
@@ -81,8 +85,10 @@ class NativePlay:
     units: int = 1
     unit_policy_workers: int = 0
     units_up: bool = False
-    #: The parts of the two checks after the games (``--check-processes``); 1: no more processes.
+    #: The parts of each check after the games (``--check-processes``); 1: no more processes.
     check_processes: int = 1
+    #: The threads that compute a sample of the damage rows again after the games.
+    rows_threads: int = 0
 
     @property
     def parts(self) -> dict[str, int]:
@@ -103,6 +109,10 @@ class NativePlay:
             found[f"the {self.check_processes} parts of the checks after the games"] = (
                 REPLAY_THREAD_BYTES * self.check_processes
                 + DEFAULT_POLICY_WORKER_BYTES * (self.check_processes - 1)
+            )
+        if self.rows_threads > 0:
+            found[f"{self.rows_threads} threads that check the damage rows"] = (
+                ROWS_THREAD_BYTES * self.rows_threads
             )
         if self.early_load_workers > 0:
             found[f"{self.early_load_workers} early load workers and what they hold"] = (

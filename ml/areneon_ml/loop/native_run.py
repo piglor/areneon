@@ -95,6 +95,13 @@ class NativeRun:
     units: int = 1
 
 
+def rows_threads(native: NativeRun, reads_damage_rows: bool) -> int:
+    """The threads that check the damage rows of a generation: as many as the parts of each check.
+    One part is done by the play process itself, but not while the other checks run beside it."""
+    beside = native.check_processes > 1 or native.parallel_checks
+    return native.check_processes if reads_damage_rows and beside else 0
+
+
 #: The writers of finished games when nothing names another number, as in the play script.
 DEFAULT_WRITERS = 2
 
@@ -120,6 +127,7 @@ class NativeRequest:
     units: int = 1
     #: Only for the memory they take, as the writers.
     check_processes: int = 1
+    rows_threads: int = 0
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

@@ -165,7 +165,7 @@ meanwhile, and check afterwards that it is disconnected.
   (`wave`, and in it `waiting_for_slowest_worker`, the time after the first worker was done), `writing`, `stream`,
   `audit_floor`, `rescore` and `shadow` (the check against Showdown), and the shorter ones beside them: `setup`, `reload` (the
   service takes the new weights and checks them), `served_weights`, `read_standing`, `standing`, `start_helpers`, `plan`,
-  `route`, `rows_shadow`, `settle` (the ledger takes the shadow's answer), `drop_spool`, `files`, `close_helpers`,
+  `route`, `rows_shadow` (a sample of the damage rows computed again), `rows_missing` (damage rows of games that left none), `settle` (the ledger takes the shadow's answer), `drop_spool`, `files`, `close_helpers`,
   `write_summary` and `close_workers`. `native_generation` is the play itself and `generation` everything the play process does
   for a generation. The two with `_unnamed` are the part of each in which none of these phases ran, and `outside` is what the
   run took beyond `generation`. Phases overlap, so they do not add up to the whole.
@@ -179,10 +179,10 @@ meanwhile, and check afterwards that it is disconnected.
   percent, highest memory. `memory` is what PyTorch had allocated and reserved at most, and what every process on the
   card held when the training ended. **The training seconds are no figure for a real run**: the learner takes its minibatches in
   small parts here, and a real run may take larger ones and be faster.
-  `parallel_checks` says whether the training loop ran its two checks at once. To see what that saves, compare the second
-  generation's `checks` in `play_phases` of a run with `PARALLEL_CHECKS = True` with `rescore` plus `shadow` of a run
+  `parallel_checks` says whether the training loop ran its checks at once. To see what that saves, compare the second
+  generation's `checks` in `play_phases` of a run with `PARALLEL_CHECKS = True` with `rescore` plus `shadow` (and `rows_shadow`, with damage rows) of a run
   without it, on the same kind of GPU and processor. The runs of the pairs are played without it in both cases.
-  `check_processes` says into how many parts each of the two checks was divided (1: not divided).
+  `check_processes` says into how many parts each of the checks was divided (1: not divided).
 - `learner_micro_batch`: the decisions in a part of a minibatch. A result without this field was made with whole minibatches:
   its training seconds are not directly comparable, and its arms played with other weights.
 - `memory_check`: for each size of the parts, `allocated_mib` and `reserved_mib` at the largest minibatch, `others_mib` (what
