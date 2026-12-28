@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,17 @@ def test_a_match_is_always_played_with_the_teams_of_the_run() -> None:
     """Another team dataset is never handed on, so the record is of the run's own teams."""
     other = ["--eval-dataset-dir", "x", "--eval-dataset-hash=y", "--node", "node24"]
     assert shared_options(other) == ["--node", "node24"]
+
+
+def test_a_match_with_teams_of_its_own_names_them_and_their_hash(plateau: Plateau) -> None:
+    """The run's validation teams are too few for a match of a thousand games."""
+    own = replace(plateau.limits, plateau_teams_hash="a" * 64)
+    match = replace(plateau, limits=own, teams=plateau.folder / "teams")
+    assert play(match, 5, 600_000) is None
+    args = json.loads((plateau.folder / "args.json").read_text())
+    at = args.index("--eval-dataset-dir")
+    teams = str(plateau.folder / "teams")
+    assert args[at : at + 4] == ["--eval-dataset-dir", teams, "--eval-dataset-hash", "a" * 64]
 
 
 def test_only_results_in_a_row_under_the_limit_stop_the_run(plateau: Plateau) -> None:

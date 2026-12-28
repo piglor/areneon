@@ -15,28 +15,25 @@
   "engine_data": 2,
   "arm": null,
   "ledger": null,
-  "experiment_arm": null,
-  "games": null,
-  "generations": null,
+  "experiment_arm": false,
+  "games": 2304,
+  "generations": 435,
   "open_only_generations": null,
   "seed": null,
   "seconds_per_generation": null,
   "start_settings": null,
+  "strength_check": null,
+  "teams": { "real_permille": 300 },
   "open": [
     {
       "name": "arm",
       "waits_for": "E1",
-      "question": "Does the policy read the opponent's sheet (sheet), or are all games closed without it (control)?"
+      "question": "Does the policy read the opponent's sheet (sheet), or are all games closed without it (control)? With the value experiment, its matches decide when the run config is written."
     },
     {
       "name": "ledger",
       "waits_for": "pin",
       "question": "The first 12 digits of the battle ledger at the new engine pin."
-    },
-    {
-      "name": "experiment_arm",
-      "waits_for": "pin",
-      "question": "False needs a ledger of the full tier. True allows a provisional one, but turns off the check a long run makes with its own networks."
     },
     {
       "name": "seconds_per_generation",
@@ -47,16 +44,6 @@
       "name": "start_settings",
       "waits_for": "trial",
       "question": "The options of every start of the run (engine profile, learner profile, processes), as the trial on the production machine had them. Some of them change how the weights are rounded."
-    },
-    {
-      "name": "games",
-      "waits_for": "owner",
-      "question": "Games of a generation, the scripted opponents' included."
-    },
-    {
-      "name": "generations",
-      "waits_for": "owner",
-      "question": "How long the run is, and with it what it costs."
     },
     {
       "name": "open_only_generations",
@@ -74,19 +61,14 @@
       "question": "The template's two scripted opponents get a third of the games. Keep them, change the share, or add older networks of the run?"
     },
     {
-      "name": "teams",
-      "waits_for": "owner",
-      "question": "Only the public synthetic training teams, or the owner's own teams too?"
-    },
-    {
       "name": "opponent_blind_preview",
       "waits_for": "owner",
       "question": "The trained Team Preview network hardly reads the opponent's six Pokemon. Start with that, or only after a repair?"
     },
     {
-      "name": "plateau_stop",
+      "name": "strength_check",
       "waits_for": "owner",
-      "question": "The watchdog can stop a run that no longer gets stronger. It is off, as in E1. Keep it off?"
+      "question": "Every how many generations do the newest networks play their own earlier ones, over how many games, and below which score, how often in a row, does the run stop? Off, as in E1, is possible too."
     }
   ]
 }

@@ -888,6 +888,10 @@ def _give_up(run_dir: Path, limits: RunLimits, stop: Stop, used: float) -> None:
     _count_open_stop(run_dir)
 
 
+#: In place of the last words of a run on the owner's teams, which could quote one.
+KEPT_BACK = "its words are in the run's private directory only"
+
+
 def _ended(watch: Watch, code: int, words: str) -> int | None:
     """What follows an end of the run command: the exit code, or None to start the run again."""
     if code == 0:  # finished: asking for it again, or for more generations, is no failed try
@@ -899,6 +903,8 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
     if code in (0, CODE_USAGE, EXIT_STOPPED):
         return code
     run_dir, tries = watch.judge.run_dir, watch.tries
+    if watch.judge.limits.real_teams:
+        words = KEPT_BACK
     where = f"generation {tries.committed + 1}"
     refused = code == CODE_REFUSED
     said = f"exit code {code}: {words[:FAULT_CHARS]}"
@@ -964,6 +970,7 @@ def _once(  # noqa: PLR0913, PLR0917
         results=[*saved.plateau],
         done=saved.plateau_done,
         missed=saved.plateau_missed,
+        teams=args.plateau_teams,
     )
     pruner = None
     if args.prune_keep is not None:
@@ -995,6 +1002,11 @@ def main(
         "--prune-keep",
         type=int,
         help="delete the bulk files of generations the bucket holds, but for the newest N",
+    )
+    parser.add_argument(
+        "--plateau-teams",
+        type=Path,
+        help="the team dataset of the plateau match, which the limits file names by its hash",
     )
     parser.add_argument("--check-only", action="store_true", help="check the start and stop there")
     parser.add_argument(
@@ -1036,6 +1048,8 @@ def main(
                 stopped=(watch_dir(run_dir) / STOP).exists(),
                 slow_native=args.allow_slow_native,
                 unguarded_memory=args.allow_no_memory_guard,
+                plateau_teams=args.plateau_teams,
+                run_dir=run_dir,
             )
         )
         return limits, saved
@@ -1046,6 +1060,8 @@ def main(
                 raise PreflightError(["watchdog_running"])
             print(f"watchdog: the run may start under limits {checked()[0].hash}")
             return 0
+        if read_limits(args.limits).real_teams:
+            os.umask(0o077)  # its logs and records are for the owner only
         watch_dir(run_dir).mkdir(parents=True, exist_ok=True)
         with _only_watchdog(run_dir):
             say = _speaker(watch_dir(run_dir) / LOG)

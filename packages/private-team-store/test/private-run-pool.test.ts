@@ -216,8 +216,8 @@ describe("the loop script's way to the owner's teams", () => {
     expect(done.stderr.trim()).toMatch(/^play-generation: refusing: an agent session is running this[a-z; ]*$/);
   });
 
-  it("the engine comparison stops an agent session too", () => {
-    const script = join(ROOT, "packages/private-team-store/scripts/compare-engines.ts");
+  it.each(["compare-engines", "private-compare-engines"])("the engine comparison (%s) stops an agent session too", (name) => {
+    const script = join(ROOT, `packages/private-team-store/scripts/${name}.ts`);
     const done = spawnSync(process.execPath, [script, "--config", "unread", "--ledger", "unread"], { encoding: "utf8", env: { ...process.env, CLAUDECODE: "1" } });
     expect(done.status).toBe(2);
     expect(done.stderr).toContain("an agent session is running this");

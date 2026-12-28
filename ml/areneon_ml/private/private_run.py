@@ -1,6 +1,7 @@
 """The start of a training run on the owner's own teams (``private_pool`` in its run config).
 
-Only the owner starts one, in their own terminal, and everything it writes stays below their
+Only the owner starts one, in their own terminal or, on a machine without it, by the permit they
+wrote there (``start_permit.py``), and everything it writes stays below their
 ``private-data/``: the run directory must be a private root and the scratch files of its
 processes go to ``private-data/tmp``. An error's own words can quote a team, so they go to a file
 in the run directory and the terminal shows fixed words only.
@@ -16,8 +17,9 @@ from pathlib import Path
 from typing import Any, Final
 
 from areneon_ml.learner.config import RunConfig
-from areneon_ml.private.owner_session import OwnerSession, assert_owner_session
+from areneon_ml.private.owner_session import OwnerSession
 from areneon_ml.private.private_root import PrivateRootError, assert_private_root, place_refusal
+from areneon_ml.private.start_permit import assert_owner_start
 
 #: The loop script of such a run, which alone reads the owner's teams: one file, in the package that
 #: no other code names.
@@ -65,7 +67,7 @@ def guarded_run[T](
     """``body()``; for a run on the owner's teams after the checks, with its errors kept back."""
     if not is_private_run(raw):
         return body()
-    assert_owner_session(session)
+    assert_owner_start(raw, run_dir.absolute(), session)
     root = assert_private_root(run_dir.absolute())
     scratch = _scratch(root)
     before = os.umask(0o077), tempfile.tempdir, os.environ.get("TMPDIR")
@@ -103,7 +105,7 @@ def guarded_report[T](
     if config.data_class == "synthetic":
         return body()
     if is_private_run(config.raw):
-        assert_owner_session(session)
+        assert_owner_start(config.raw, run_dir.absolute(), session)
     run, out = Path(os.path.realpath(run_dir)), Path(os.path.realpath(out_dir))
     if out == run or run in out.parents:
         raise ReportPlaceError("the reports of a run must not be written inside its directory")

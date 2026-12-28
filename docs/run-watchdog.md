@@ -1,7 +1,8 @@
 # Running under declared limits: the watchdog
 
 `python -m areneon_ml.loop.watchdog` starts a training run and stops it on limits written down before it starts. Use it
-for every run on a rented machine, in place of `python -m areneon_ml.loop run`. It handles public, single-lineage runs.
+for every run on a rented machine, in place of `python -m areneon_ml.loop run`. It handles single-lineage runs on generated
+teams, and runs on the project owner's own teams ([below](#a-run-on-the-owners-teams)).
 
 ## The limits file
 
@@ -60,6 +61,11 @@ Showdown is not stopped for this.
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+It uses the run's own validation teams, each in two games. When they are too few, the limits file can name another dataset of generated
+teams by its hash, `"plateau_teams_hash"`, and the start gives its directory with `--plateau-teams DIR`. A start is refused when that directory
+has no such dataset (`plateau_teams_missing`) or fewer validation teams than `plateau_games` (`plateau_teams_few`), or when
+only the option is given (`plateau_teams_not_declared`). The start does not compute the hash: another dataset of generated teams in that
+directory is refused when the first match is played, and a second match without a score stops the run.
 
 The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
 Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of
@@ -267,7 +273,8 @@ A pruned run on the machine still plays, resumes and is pushed. What verifies ev
 brings everything back. It does not for a run pushed `--without-games`: the bucket never had its `stream.jsonl` and
 `episodes/`, so what is pruned is gone.
 
-The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
+The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned. Give it `--prune-keep` too for one that is
+(`docs/run-host.md`).
 
 ## After a stop
 
@@ -300,3 +307,18 @@ otherwise.
 
 The hours are counted in `watch.json`. A run pulled from the results bucket onto a new machine goes on with them;
 otherwise the count starts again there. Also set the provider's own maximum runtime or budget limit.
+
+## A run on the owner's teams
+
+A run config with `private_pool` starts only when the limits file has one more entry, `"real_teams": true`. `scripts.production_run write` adds it.
+A limits file without it refuses the config (`private_run`), and one with it refuses every other config (`real_teams_other`). The start also needs:
+
+| Refusal | What is needed |
+|---|---|
+| `private_place` | the run directory below `private-data`, open to its owner only, with the run config in it |
+| `owner_start` | the owner's start permit for this run, machine and time. The line below says what does not fit |
+| `engines_not_compared` | `engine-comparison.json` in the run directory, from `scripts.compare_engines` at this commit: 10,000 battles or more, none different |
+| `stop_without_owner` | every accepted stop was accepted with `scripts.start_run --accept-stop N` and the owner's permit for stop N, not by renaming its record |
+
+[Your own teams](own-teams.md#on-a-machine-without-your-terminal) has the steps. The watchdog makes the files of such a run readable for their owner only, and
+does not repeat what the run printed before an error. All of them stay private, also `watchdog.log`; `scripts.private_status` prints what may be shown.

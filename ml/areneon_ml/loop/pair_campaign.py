@@ -29,6 +29,7 @@ finished (a limit, a signal, or no yes to the estimate): the same command goes o
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import dataclasses
 import fcntl
@@ -151,6 +152,8 @@ class Pair:
     generation: int
     member: str | None
     identity: Mapping[str, Any]
+    #: It learned on real teams: only the check with the run's own model takes such a pair.
+    real_teams: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -191,6 +194,7 @@ class Commands:
             "--from", str(first), "--battles", str(end), "--pool", f"dataset:{self.host.dataset}",
             "--pair-run-dir", str(self.pair.run_dir),
             "--pair-generation", str(self.pair.generation), *member,
+            *(["--pair-real-teams"] if self.pair.real_teams else []),
             "--pair-python", str(self.host.python),
             "--pair-engine-data", str(self.host.engine_data),
             "--native-python", str(self.host.python),
@@ -225,10 +229,25 @@ class Commands:
 # ---- playing it ----
 
 
-class Shards:
-    """What the shard files hold, read as they grow. A line half written is left for later."""
+def counted(battle: Mapping[str, Any]) -> dict[str, Any]:
+    """A battle's compared steps, those of each class, and whether the engines differ."""
+    if "unplayable" in battle:
+        return {"steps": 0, "classes": {}, "differs": False}
+    found = battle["difference"]
+    steps = len(battle["exercised"]) if found is None else found["step"] + 1
+    classes = collections.Counter(name for step in battle["classes"][:steps] for name in step)
+    return {"steps": steps, "classes": dict(classes), "differs": found is not None}
 
-    def __init__(self) -> None:
+
+class Shards:
+    """What the shard files hold, read as they grow. A line half written is left for later.
+
+    ``collect`` keeps a battle that ends a pair's campaign as one more line, for a check that has to
+    play every declared battle whatever it finds: it is called with the number of each battle in
+    which the engines differ. The steps of each class are then counted too."""
+
+    def __init__(self, collect: Callable[[int], None] | None = None) -> None:
+        self.collect = collect
         self.read: dict[Path, int] = {}
         self.lines: dict[Path, dict[int, dict[str, Any]]] = {}
 
@@ -244,6 +263,11 @@ class Shards:
                     break
                 self.read[path] = self.read.get(path, 0) + len(line)
                 battle = json.loads(line)
+                if self.collect is not None:
+                    known[battle["index"]] = row = counted(battle)
+                    if row["differs"]:
+                        self.collect(battle["index"])
+                    continue
                 if "unplayable" in battle:
                     raise CampaignError(
                         f"battle {battle['index']} could not be played: this needs a decision",
@@ -867,14 +891,14 @@ def run(
         return str(state["state"])
 
 
-def _hours(text: str) -> float:
+def hours(text: str) -> float:
     value = float(text)
     if not (math.isfinite(value) and value > 0):
         raise argparse.ArgumentTypeError("a number of hours above 0")
     return value
 
 
-def _processes(text: str) -> int:
+def positive(text: str) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("at least 1")
@@ -898,14 +922,14 @@ def main(
     )
     parser.add_argument(
         "--max-hours",
-        type=_hours,
+        type=hours,
         help="go on without asking if the estimate fits, and stop when this much is used",
     )
     parser.add_argument(
         "--estimate-only", action="store_true", help="play the sample, print the hours and end"
     )
     parser.add_argument(
-        "--processes", type=_processes, help="battles at once (default: half the processors)"
+        "--processes", type=positive, help="battles at once (default: half the processors)"
     )
     parser.add_argument("--node", help="default: the one the run-host setup installed")
     parser.add_argument("--python", type=Path, default=REPO / ".venv/bin/python")

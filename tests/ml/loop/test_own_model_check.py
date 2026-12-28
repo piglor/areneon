@@ -29,18 +29,23 @@ from areneon_ml.loop.own_model_check import (
     declare_check,
     drop_check,
     mode_event,
+    open_declaration,
     record_check,
     unaccounted,
 )
-from areneon_ml.loop.pair_identity import pair_identity
+from areneon_ml.loop.pair_identity import PairIdentityError, pair_identity
 from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
+from areneon_ml.loop.prune import prune_generation
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
+from areneon_ml.private.owner_session import OwnerSessionError
 
 from tests.ml.learner.support import edited_config
 from tests.ml.loop.support import make_loop
 from tests.ml.loop.test_native_records import BACKEND, Counts, natively
 from tests.ml.loop.test_native_run import NativePlayer as Standing
 from tests.ml.loop.test_native_run import next_event
+from tests.ml.loop.test_private_class import PrivatePlayer
+from tests.ml.private.test_private_root import root
 
 RULE: dict[str, Any] = {
     "schema_version": 1,
@@ -117,9 +122,14 @@ def causes(run: Path) -> list[str]:
     return [e["cause"] for e in read_run_log(run) if e["kind"] == "mode"]
 
 
-def result(run: Path, edit: Callable[[dict[str, Any]], None] | None = None) -> Path:
+def result(
+    run: Path,
+    edit: Callable[[dict[str, Any]], None] | None = None,
+    *,
+    allow_private: bool = False,
+) -> Path:
     """The campaign's file for the run's generation 1 on battles 100 to 119."""
-    identity = pair_identity(run, 1, None)
+    identity = pair_identity(run, 1, None, allow_private=allow_private)
     record = layout.read_json(layout.generation_dir(run, 1) / "records" / "battle.json")
     found: dict[str, Any] = json.loads(SAMPLE.read_text())
     found["engine"] = {
@@ -186,6 +196,19 @@ def test_a_pass_in_time_keeps_the_run_native_and_goes_into_its_records(tmp_path:
     check = last["simulators"][0]["own_model_check"]
     assert (check["result_hash"], check["generation"]) == (out["result_hash"], 1)
     assert (check["battles"], check["steps"]) == (20, 200)
+
+
+def test_a_pass_is_recorded_after_the_games_of_its_generation_were_deleted(tmp_path: Path) -> None:
+    run = declared(tmp_path, 2)
+    passed = result(run)
+    assert prune_generation(layout.generation_dir(run, 1)) > 0
+    with pytest.raises(PairIdentityError):
+        pair_identity(run, 1, None)
+    assert record_check(run, passed)["found"] == "pass"
+    # Any other file that is gone still counts.
+    (layout.generation_dir(run, 1) / "records" / "preview.json").unlink()
+    with pytest.raises(PairIdentityError):
+        pair_identity(run, 1, None, allow_pruned=True)
 
 
 def test_without_a_result_the_run_goes_to_showdown_after_the_deadline(
@@ -588,6 +611,22 @@ def test_every_declared_range_is_accounted_for(tmp_path: Path) -> None:
     assert outcomes(run) == ["pass", "dropped", None]
 
 
+def test_the_open_declaration_of_a_generation_is_read_beside_the_driver(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    play(run, 1)
+    with pytest.raises(OwnModelCheckError, match="no open declaration names generation 1"):
+        open_declaration(run, 1)
+    declare(run, 1, 100, 119)
+    with layout.run_lock(run):  # the driver's
+        found = open_declaration(run, 1)
+    assert (found["first_index"], found["last_index"], found["outcome"]) == (100, 119, None)
+    with pytest.raises(OwnModelCheckError, match="generation 2"):
+        open_declaration(run, 2)
+    drop_check(run, 100, "never-started", 25300, None)
+    with pytest.raises(OwnModelCheckError, match="no open declaration"):
+        open_declaration(run, 1)
+
+
 def test_a_dropped_range_can_still_find_a_difference_but_never_pass(tmp_path: Path) -> None:
     run = declared(tmp_path)
     drop_check(run, 100, "stopped", 25300, 110)
@@ -687,3 +726,35 @@ def test_the_committed_rule_asks_for_generation_30_and_ends_at_50() -> None:
     assert (rule["check_2"]["min_generation"], rule["check_2"]["deadline_generation"]) == (30, 50)
     assert set(RULE["check_2"]) == set(rule["check_2"])
     assert set(RULE["battle_ranges"]["check_2"]) == set(rule["battle_ranges"]["check_2"])
+
+
+# -- a run on the owner's teams ------------------------------------------------------------------
+
+
+class RealTeamsPlayer(PrivatePlayer, Player):
+    """The same with the private class."""
+
+
+def on_the_owners_teams(raw: dict[str, Any]) -> None:
+    natively(raw)
+    named = {"data_class": "private", "snapshot_hash": "a" * 64, "pool_commitment": "b" * 64}
+    raw |= {"lineage_id": "private-x", "private_pool": named | {"share_permille": 100}}
+    raw["team_dataset"] = {"path": "data", "dataset_hash": "d" * 64}
+
+
+def test_the_owner_records_a_pass_of_their_run_and_an_agent_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tests.ml.loop.test_own_model_check.Player", RealTeamsPlayer)
+    run = root(tmp_path, name="run")
+    play(run, 1, edited_config(on_the_owners_teams))
+    declare(run, 1, 100, 119)
+    with pytest.raises(PairIdentityError, match="synthetic, public-lineage"):
+        pair_identity(run, 1, None)
+    file = result(run, allow_private=True)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with pytest.raises(OwnerSessionError, match="agent"):
+        record_check(run, file)
+    assert own_model_check.unaccounted(run)
+    monkeypatch.setattr(own_model_check, "assert_owner_start", lambda *_: None)
+    assert record_check(run, file)["found"] == "pass"

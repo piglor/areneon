@@ -25,6 +25,8 @@ from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.regulation import ACTIVE_FORMAT
 
+from tests.ml.private.test_private_root import root
+
 RECORD_FILE = "encoder-rebind-6f3d19f02b0e-ed2e3d2e33d8.json"
 FIXTURE = (
     Path(__file__).resolve().parents[3] / "fixtures" / "loop" / ACTIVE_FORMAT / "population-run"
@@ -297,3 +299,29 @@ def test_states_the_current_encoder_version_for_a_rebound_pair_and_refuses_any_o
     # The same version as the current one needs no record.
     monkeypatch.setattr(module, "encoder_version", lambda *_a, **_k: stored)
     assert pair_identity(OLD_FIXTURE, 2, "m0", OLD_ENGINE_DATA)["encoder_version"] == stored
+
+
+def test_a_pair_that_learned_on_real_teams_is_named_only_when_asked_for_and_to_no_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = _copy(tmp_path)
+    for role in ("battle", "preview"):
+        record = run / MEMBER_RECORDS / f"{role}.json"
+        layout.write_json(record, json.loads(record.read_text()) | {"data_class": "private"})
+    _reseal(run)
+    private = root(tmp_path, name="runs") / "run"
+    asked = ["--run-dir", str(private), "--generation", "2", "--member", "m0"]
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("AI_AGENT", raising=False)
+    open_place = [*asked[:1], str(run), *asked[2:], "--allow-private"]
+    assert main(open_place) == 3
+    assert "the private output root" in capsys.readouterr().err
+    run.chmod(0o700)
+    run.rename(private)
+    assert main(asked) == 3
+    assert main([*asked, "--allow-private"]) == 0
+    assert json.loads(capsys.readouterr().out)["data_class"] == "private"
+    monkeypatch.setenv("CLAUDECODE", "1")
+    capsys.readouterr()
+    assert main([*asked, "--allow-private"]) == 3
+    assert capsys.readouterr().out == ""

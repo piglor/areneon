@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACTIVE_FORMAT, actorRule, ALLOWED_DIFFERING_FIELDS, computedFeatureSetup, engineDataHash, engineDataPath, featureSetIdentity, featureSetRebindSha256, featureSetup, loadEngine, type PolicyClient, policyId, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend, unchangedHash } from "@areneon/showdown-bridge";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { jcs, type Json } from "../../showdown-bridge/src/canonical-json.ts";
 import { FRESH_MIXES, type FreshMix, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
@@ -281,7 +281,9 @@ describe("the pair's identity from a file (a scripted shard needs the corpus's s
     const out = join(tmp(), "t3.jsonl");
     const start = (from: number, end: number, ...more: string[]): Promise<unknown> => runCampaign(["shard", "--fork-commit", COMMIT, "--max-turns", "30", "--pair-identity", file(identity), "--shard", "0/4", "--out", out, "--from", String(from), "--battles", String(end), ...more], ROOT, undefined, seams);
     const { first, last } = ranges.pair_tests;
-    for (const [from, end] of [[first - 1, first + 3], [last, last + 2], [ranges.check_1.last, ranges.check_1.last + 2], [ranges.check_2.first, ranges.check_2.first + 4]] as const) await expect(start(from, end), `${from}`).rejects.toThrow("a learned pair's battles are 0 to 399999, or 900000 to 999999 for its tests");
+    for (const [from, end] of [[first - 1, first + 3], [last, last + 2], [ranges.check_1.last, ranges.check_1.last + 2], [ranges.check_2.last, ranges.check_2.last + 2]] as const) await expect(start(from, end), `${from}`).rejects.toThrow("a learned pair's battles are 0 to 399999, 400000 to 899999 for the check with the run's own model, or 900000 to 999999 for its tests");
+    // All battles of the check with the run's own model are that model's, so it takes no identity alone.
+    await expect(start(ranges.check_2.first, ranges.check_2.first + 4)).rejects.toThrow("it holds no scripted battle");
     await expect(start(first, first + 4, ...passed(identity.policy_id))).rejects.toThrow("take no --pair-tests");
     expect(existsSync(out)).toBe(false);
     await expect(start(first, first + 4)).resolves.toEqual({ written: 1 });
@@ -316,6 +318,22 @@ describe("reading the pair's identity from the interpreter's output", () => {
   it("returns a well formed identity", () => {
     expect(read(script(JSON.stringify(good)))).toEqual(good);
     expect(readPairIdentity("/nowhere", 2, null, script(JSON.stringify({ ...good, member: null })))).toEqual({ ...good, member: null });
+  });
+  it("asks for a generation without its games only when told to", () => {
+    // it prints the options it got as its error
+    const path = join(tmp(), "python");
+    writeFileSync(path, '#!/bin/sh\necho "$@" >&2\nexit 1\n', { mode: 0o755 });
+    expect(() => readPairIdentity("/nowhere", 2, null, path, undefined, undefined, true)).toThrow(/ --generation 2 --allow-pruned$/);
+    expect(() => readPairIdentity("/nowhere", 2, null, path)).toThrow(/ --generation 2$/);
+    vi.stubEnv("CLAUDECODE", "");
+    vi.stubEnv("AI_AGENT", "");
+    try {
+      expect(() => readPairIdentity("/nowhere", 2, null, path, undefined, undefined, true, true)).toThrow(/ --allow-pruned --allow-private$/);
+      vi.stubEnv("CLAUDECODE", "1");
+      expect(() => readPairIdentity("/nowhere", 2, null, path, undefined, undefined, true, true)).toThrow("an agent session");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("gives the interpreter's stderr when it fails, and a fixed message when it says nothing", () => {
     expect(() => read(script("", "no member m9\n", 1))).toThrow(new PairError("no member m9"));

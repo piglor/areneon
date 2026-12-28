@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { CanonicalError, jcs } from "../src/canonical.ts";
-import { compareBatch, compareItem, firstDifference, HarnessError } from "../src/compare.ts";
+import { compareBatch, compareItem, firstDifference, HarnessError, type ItemResult } from "../src/compare.ts";
 import { runCorpus, RunError } from "../src/harness.ts";
-import { addBatch, newTally, pairKey, TallyError } from "../src/tally.ts";
+import { addBatch, addItem, type CorpusTally, newTally, pairKey, TallyError } from "../src/tally.ts";
 import { backendOf, FRESH, oracle, REGRESSION, type ToyIn, toyLevel, truth } from "./support.ts";
 
 const input = (n: number): ToyIn => ({ n, entities: [`move:m${Math.abs(n)}`, "kind:damage"], reads: ["kind:damage"] });
@@ -93,5 +93,47 @@ describe("tallies", () => {
     const tally = newTally(REGRESSION);
     expect(() => addBatch(tally, { items: [{ position: 1, key: "k", entities: [], exercised: [], difference: null }], count_mismatch: false })).toThrow("corpus order");
     expect(() => addBatch(tally, { items: [{ position: 0, key: "k", entities: ["a:b"], exercised: ["a:c"], difference: null }], count_mismatch: false })).toThrow("must be present");
+  });
+});
+
+describe("the pairs of a fresh tally", () => {
+  /** The counts written out the long way: every two entities of an item under their joined key. */
+  const reference = (items: readonly ItemResult[]): Map<string, { co_present: number; co_exercised: number; co_equal: number }> => {
+    const rows = new Map<string, { co_present: number; co_exercised: number; co_equal: number }>();
+    for (const item of items)
+      for (const [i, a] of item.entities.entries())
+        for (const b of item.entities.slice(i + 1)) {
+          const row = rows.get(pairKey(a, b)) ?? { co_present: 0, co_exercised: 0, co_equal: 0 };
+          rows.set(pairKey(a, b), row);
+          const both = item.exercised.includes(a) && item.exercised.includes(b);
+          row.co_present += 1;
+          row.co_exercised += Number(both);
+          row.co_equal += Number(both && item.difference === null);
+        }
+    return rows;
+  };
+  // Every item holds other entities, in an order that is not the ids' own; every seventh has a difference.
+  const items = Array.from({ length: 60 }, (_, position): ItemResult => {
+    const entities = Array.from({ length: 9 }, (_x, k) => `move:m${(position * 7 + k * 5) % 23}`);
+    const exercised = entities.filter((_x, k) => (position + k) % 3 !== 0);
+    return { position, key: String(position), entities, exercised, difference: position % 7 === 0 ? { position, reason: "value", field: "$.x", entities } : null };
+  });
+  const filled = (from: CorpusTally, rest: readonly ItemResult[]): CorpusTally => {
+    for (const item of rest) addItem(from, item);
+    return from;
+  };
+
+  it("are counted as every two entities of every item, in the order they first met", () => {
+    const tally = filled(newTally(FRESH), items);
+    expect([...tally.pairs]).toEqual([...reference(items)]);
+  });
+
+  it("go on from a copy, and two tallies share nothing", () => {
+    const first = filled(newTally(FRESH), items.slice(0, 30));
+    const copy = structuredClone(first);
+    const other = filled(newTally(FRESH), items.slice(0, 5));
+    expect([...filled(copy, items.slice(30)).pairs]).toEqual([...reference(items)]);
+    expect([...first.pairs]).toEqual([...reference(items.slice(0, 30))]);
+    expect([...other.pairs]).toEqual([...reference(items.slice(0, 5))]);
   });
 });

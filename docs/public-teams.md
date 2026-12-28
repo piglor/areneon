@@ -165,7 +165,8 @@ refused when a public source is past its last day, and with another Showdown ver
 Each generation played with the file names its SHA-256 in `training-teams.json`. From then on the run plays with this file only: it is refused when
 the file is missing or another one.
 
-The file holds real teams. Do not put it on a rented or shared machine, and do not upload it. Delete it when the run has ended.
+The file holds real teams. Do not put it on a rented or shared machine, and do not upload it. Delete it when the run has ended. The one exception
+is a run that also has the project owner's teams and that they allowed: [On a machine without your terminal](own-teams.md#on-a-machine-without-your-terminal).
 
 ## Teams held out for testing
 

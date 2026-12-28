@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import shutil
 import stat
+import time
 from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts import contracts
 from areneon_contracts.contracts import jcs
 from areneon_ml.inspector.progress_replay import read_progress_games
 from areneon_ml.inspector.readers import InspectError
@@ -19,9 +21,10 @@ from areneon_ml.loop import __main__ as module
 from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_REFUSED, main
 from areneon_ml.loop.left_out import FORMAT, holds_games, left_out_file
+from areneon_ml.loop.training_teams import pool_key
 from areneon_ml.loop.warm_start import import_clone
 from areneon_ml.model.gamedata import GameData
-from areneon_ml.private import private_run
+from areneon_ml.private import private_run, start_permit
 from areneon_ml.private.owner_session import OwnerSession, OwnerSessionError
 from areneon_ml.private.private_root import PrivateRootError
 from areneon_ml.private.private_run import (
@@ -47,6 +50,7 @@ from tests.ml.progress.support import (
 from tests.ml.progress.test_main import DATA
 from tests.ml.report.support import RichPlayer
 
+MACHINE = "01234567-89ab-cdef-0123-456789abcdef"
 CONFIG = read_run_config(
     json.loads(json.dumps(_public_teams().raw))
     | {"team_dataset": dataset_config().raw["team_dataset"]}
@@ -82,7 +86,8 @@ def reports(tmp_path: Path) -> Path:
 
 
 def progress(run: Path, out: Path | None, monkeypatch: pytest.MonkeyPatch, *more: str) -> int:
-    fake = FakeProgressPlayer(CONFIG, committed_manifest(run, 0))
+    config = read_run_config(json.loads((run / "run-config.json").read_text()))
+    fake = FakeProgressPlayer(config, committed_manifest(run, 0))
     monkeypatch.setattr(module, "NodeProgressPlayer", lambda **_: fake)
     place = () if out is None else ("--progress-dir", str(out))
     return main(
@@ -244,7 +249,36 @@ def with_every_fact(run: Path, copy: Path) -> Path:
     return path
 
 
-def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
+class Once:
+    """A schema's validator that looks at the same value once: of the files each command reads, all
+    but one are as they were. A value with a fault is looked at every time."""
+
+    def __init__(self, validator: Any) -> None:
+        self.validator, self.passed = validator, set[str]()
+
+    def iter_errors(self, instance: object) -> Iterator[Any]:
+        text = json.dumps(instance)
+        if text in self.passed:
+            return iter(())
+        errors = list(self.validator.iter_errors(instance))
+        if not errors:
+            self.passed.add(text)
+        return iter(errors)
+
+
+def test_a_value_with_a_fault_is_found_every_time() -> None:
+    once = Once(contracts._validator("native-check-result", 1))
+    first = [error.message for error in once.iter_errors({"a": 1})]
+    assert first
+    assert [error.message for error in once.iter_errors({"a": 1})] == first
+
+
+@pytest.mark.parametrize(
+    ("of", "wanted"), [("run", {0, EXIT_REFUSED}), ("evaluation", {EXIT_REFUSED})]
+)
+def test_no_text_of_a_file_reaches_the_page_or_the_terminal(  # noqa: PLR0913, PLR0917
+    of: str,
+    wanted: set[int],
     run: Path,
     reports: Path,
     tmp_path: Path,
@@ -259,6 +293,10 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
     for table in ("committed_move_classes", "committed_dominated_table"):
         monkeypatch.setattr(dominated, table, cache(getattr(dominated, table)))
     monkeypatch.setattr("os.fsync", lambda _: None)
+    validator = contracts._validator
+    monkeypatch.setattr(
+        contracts, "_validator", cache(lambda name, version: Once(validator(name, version)))
+    )
     copy, out, page = tmp_path / "copy", reports / "p", reports / "r.html"
     path = with_every_fact(run, copy)
     assert progress(copy, out, monkeypatch) == 0
@@ -282,7 +320,8 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
     assert {"progress.json", "plan.json", "generation.json", "battle.json"} <= {
         file.name for file in files
     }
-    for file in files:
+    # Two tests, for the time limit of one: together they have every file.
+    for file in (one for one in files if one.is_relative_to(out) == (of == "evaluation")):
         before = file.read_text(encoding="utf-8")
         for way in places(json.loads(before)):
             file.write_text(with_canary(before, way), encoding="utf-8")
@@ -304,7 +343,7 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
             if page.exists():
                 assert "Choice Scarf" not in page.read_text(encoding="utf-8"), file.name
         file.write_text(before, encoding="utf-8")
-    assert codes == {0, EXIT_REFUSED}  # most places are refused, a few are read by nobody
+    assert codes == wanted  # most places are refused, a few of the run are read by nobody
     assert quoted > 100  # the control: the errors do quote the text, and only the file has it
 
 
@@ -393,6 +432,41 @@ def test_only_the_owner_reports_on_a_run_with_their_own_teams(tmp_path: Path) ->
     assert CANARY not in str(caught.value)
     assert CANARY in (out / ERROR_FILE).read_text()
     assert list(run_dir.iterdir()) == []
+
+
+def test_the_strength_check_of_a_run_with_the_owners_teams_needs_their_permit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The watchdog starts this command beside the run, on a machine without a terminal."""
+    run_dir = root(tmp_path, name="run")
+    top = run_dir.parent
+    top.chmod(0o700)
+    make_loop(run_dir, OWNERS, PrivateRichPlayer(config=OWNERS)).run(1)
+    teams = top / "training-teams" / f"{pool_key(OWNERS.raw)}.json"
+    teams.parent.mkdir(mode=0o700)
+    teams.write_text(CANARY)
+    for name in ("CLAUDECODE", "AI_AGENT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(start_permit, "this_machine", lambda: MACHINE)
+    capsys.readouterr()
+    out = top / "run.plateau"
+    assert progress(run_dir, out, monkeypatch, "--allow-pruned") == EXIT_REFUSED
+    assert not out.exists()
+    permit = top / start_permit.NAME
+    permit.write_text(
+        json.dumps(start_permit.make(OWNERS.raw, teams, MACHINE, now=int(time.time())))
+    )
+    permit.chmod(0o600)
+    assert progress(run_dir, out, monkeypatch, "--allow-pruned") == 0
+    printed = capsys.readouterr()
+    assert CANARY not in printed.out + printed.err
+    assert json.loads(printed.out)["generations"][0]["matches"]
+    assert stat.S_IMODE(out.stat().st_mode) == 0o700
+    files = [path for path in out.rglob("*") if path.is_file()]
+    assert files
+    assert {stat.S_IMODE(path.stat().st_mode) for path in files} == {0o600}
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert progress(run_dir, out, monkeypatch, "--allow-pruned") == EXIT_REFUSED
 
 
 def test_the_reports_do_not_lie_in_the_run_or_in_an_open_directory(tmp_path: Path) -> None:

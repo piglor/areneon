@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.run_limits import read_limits
 from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
@@ -15,6 +17,7 @@ from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
 from scripts import learning_rate_pilot, native_profile, start_run, trial
 from scripts import production_run as pr
 from scripts import sheet_experiment as se
+from tests.scripts.test_sheet_experiment import experiment_results
 from tests.scripts.test_trial import ledger_form
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +32,18 @@ CHOSEN: dict[str, Any] = {
     "seconds_per_generation": 600,
     "experiment_arm": True,
     "start_settings": {"--native-play": "colab-l4-v4", "--parallel-checks": True},
+    "strength_check": "off",
+    "teams": "generated",
+}
+#: Of these the committed declaration has its own value.
+DECIDED = {"games", "generations", "experiment_arm", "teams"}
+#: A strength check as a declaration may ask for it.
+CHECK = {
+    "every": 10,
+    "games": 1000,
+    "stop_below_ppm": 510_000,
+    "in_a_row": 2,
+    "teams": "config/evaluation/rate-pilot-teams.json",
 }
 
 
@@ -66,12 +81,18 @@ def written(root: Path, declared: object) -> tuple[dict[str, Any], Path]:
 def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: Path) -> None:
     declared = committed()
     empty = {name for name, value in declared.items() if value is None}
-    assert empty == set(CHOSEN) | {"ledger"}
+    assert empty == set(CHOSEN) - DECIDED | {"ledger"}
     assert empty <= {one["name"] for one in declared["open"]}
     assert {one["waits_for"] for one in declared["open"]} == {"E1", "pin", "trial", "owner"}
     with pytest.raises(pr.Refused, match="still open: arm, ledger"):
         pr.write(root, FILE, run=fill)
     assert not (root / pr.FILES).exists()
+
+
+def test_the_run_is_a_million_games_and_may_be_built_on() -> None:
+    declared = committed()
+    assert declared["games"] * declared["generations"] == 1_002_240
+    assert declared["experiment_arm"] is False
 
 
 def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
@@ -106,6 +127,182 @@ def test_a_closed_declaration_gives_e1s_config_under_its_own_name(root: Path, ar
     assert limits.collapse_generations == tuple(range(1, 31))
     assert limits.collapse_alarms_in_a_row == 2
     assert (limits.run_key, limits.max_generations) == ("md-production-1", 30)
+
+
+def test_the_strength_check_is_in_the_limits_with_the_hash_of_its_teams(root: Path) -> None:
+    config, path = written(root, closed(strength_check=CHECK))
+    limits = read_limits(path.with_name("limits-md-production-1.json"))
+    teams = json.loads((ROOT / str(CHECK["teams"])).read_text())["sets"][0]
+    assert (limits.plateau_every, limits.plateau_games) == (10, 1000)
+    assert (limits.plateau_score_ppm, limits.plateau_results) == (510_000, 2)
+    assert limits.plateau_teams_hash == teams["dataset_hash"]
+    # They are not the run's own.
+    assert teams["dataset_hash"] != config["team_dataset"]["dataset_hash"]
+
+
+def test_without_a_strength_check_no_match_is_ever_played(root: Path) -> None:
+    _, path = written(root, closed())
+    limits = read_limits(path.with_name("limits-md-production-1.json"))
+    assert limits.plateau_every > limits.max_generations
+    assert limits.plateau_teams_hash is None
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ({"every": 31}, "never be played"),
+        ({"games": 999}, "even number"),
+        ({"games": 1072}, "even number up to 1070"),
+        ({"stop_below_ppm": 1_000_000}, "below 1000000"),
+        ({"teams": "config/evaluation/none.json"}, "strength check's teams"),
+        ({"teams": "config/evaluation/../x.json"}, "a file of config/evaluation/"),
+        ({"teams": "config/evaluation/sheet-policy-teams.json"}, "has one set"),
+    ],
+)
+def test_a_strength_check_that_could_not_be_played_is_refused(
+    root: Path, change: dict[str, Any], rule: str
+) -> None:
+    with pytest.raises(pr.Refused, match=rule):
+        written(root, closed(strength_check=CHECK | change))
+    assert not (root / pr.FILES).exists()
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ({"excluded_abilities": []}, "other abilities"),
+        ({"training": {"dataset_hash": "0" * 64}}, "another training dataset"),
+    ],
+)
+def test_teams_that_do_not_fit_the_run_are_refused(
+    root: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], rule: str
+) -> None:
+    known = start_run.strength_teams(ROOT, {"strength_check": CHECK})
+    monkeypatch.setattr(start_run, "strength_teams", lambda *_: known | change)
+    with pytest.raises(pr.Refused, match=rule):
+        written(root, closed(strength_check=CHECK))
+
+
+# ---- real teams beside the generated ones ----
+
+REAL: dict[str, Any] = {
+    "format": "real-teams/1",
+    "own": {"snapshot_hash": "a" * 64, "pool_commitment": "b" * 64, "training_teams": 40},
+    "public": {"snapshot_hash": "c" * 64, "source_weights": [{"source_id": "a", "weight": 4}]},
+}
+
+
+def mixed(root: Path, named: object, **change: Any) -> Path:
+    file, real = root / "declaration.json", root / "real.json"
+    file.write_text(json.dumps(closed(teams={"real_permille": 300}) | change))
+    real.write_text(json.dumps(named))
+    return pr.write(root, file, real_teams_file=real, run=fill)
+
+
+def test_the_owner_chose_three_tenths_real_teams() -> None:
+    assert committed()["teams"] == {"real_permille": 300}
+
+
+@pytest.mark.parametrize(("teams", "own"), [(40, 60), (100, 150), (400, 150), (1, 1)])
+def test_real_teams_have_their_declared_share_together(root: Path, teams: int, own: int) -> None:
+    path = mixed(root, REAL | {"own": REAL["own"] | {"training_teams": teams}})
+    config = json.loads(path.read_text())
+    read_run_config(config)
+    assert config["private_pool"]["share_permille"] == own
+    assert config["public_teams"]["share_permille"] == 300 - own
+    assert config["public_teams"]["source_weights"] == REAL["public"]["source_weights"]
+    assert config["lineage_id"].startswith("private-")
+    # Such a run is started by its owner only: the watchdog reads it from the limits.
+    assert read_limits(path.with_name("limits-md-production-1.json")).real_teams
+    # Everything else is the run on generated teams.
+    shutil.rmtree(root / pr.FILES)
+    plain, there = written(root, closed())
+    assert not read_limits(there.with_name("limits-md-production-1.json")).real_teams
+    for name in ("private_pool", "public_teams", "lineage_id"):
+        config.pop(name)
+        plain.pop(name, None)
+    assert config == plain
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"public": None},
+        {"public": {}},
+        {"own": None},
+        {"own": REAL["own"] | {"training_teams": 0}},
+        {"own": REAL["own"] | {"training_teams": True}},
+        {"own": REAL["own"] | {"snapshot_hash": "a"}},
+        {"own": REAL["own"] | {"more": 1}},
+        {"public": {"snapshot_hash": 1}},
+        {"public": REAL["public"] | {"share_permille": 1}},
+        {"format": "real-teams/2"},
+        {"more": 1},
+    ],
+)
+def test_without_both_kinds_of_real_teams_nothing_is_written(
+    root: Path, change: dict[str, Any]
+) -> None:
+    with pytest.raises(pr.Refused, match="names both the owner's snapshot and a public one"):
+        mixed(root, REAL | change)
+    assert not (root / pr.FILES).exists()
+
+
+def test_real_teams_are_asked_for_by_the_declaration_and_named_by_the_file(root: Path) -> None:
+    with pytest.raises(pr.Refused, match="give --real-teams"):
+        written(root, closed(teams={"real_permille": 300}))
+    with pytest.raises(pr.Refused, match="has a real_permille"):
+        mixed(root, REAL, teams="generated")
+    with pytest.raises(pr.Refused, match="no room for both"):
+        mixed(root, REAL, teams={"real_permille": 60})
+
+
+# ---- the arm from the experiment's matches ----
+
+
+def experiment_files(root: Path, *lows: int) -> tuple[Path, list[Path]]:
+    declared, results = experiment_results(*lows)
+    names = [root / "experiment.json", *(root / f"match-{at}.json" for at in range(len(results)))]
+    for path, value in zip(names, [declared, *results], strict=True):
+        path.write_text(json.dumps(value))
+    return names[0], names[1:]
+
+
+@pytest.mark.parametrize(
+    ("lows", "arm"), [((500_001, 520_000), "sheet"), ((500_000, 600_000), "control")]
+)
+def test_the_experiments_matches_decide_the_arm(
+    root: Path, lows: tuple[int, int], arm: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(native_profile, "shell", fill)
+    declaration, matches = experiment_files(root, *lows)
+    file = root / "declaration.json"
+    file.write_text(json.dumps(closed(arm="experiment")))
+    given = [word for path in matches for word in ("--match", str(path))]
+    assert pr.main(["write", str(file), "--experiment", str(declaration), *given], root=root) == 0
+    made = root / pr.FILES
+    config = json.loads((made / "md-production-1.json").read_text())
+    record = json.loads((made / "record-md-production-1.json").read_text())
+    shutil.rmtree(made)
+    assert config == written(root, closed(arm=arm))[0]
+    # What decided it is on record: which declaration, and which results.
+    assert record["arm"] == arm
+    hashes = sorted(sha256_hex(path.read_bytes()) for path in matches)
+    assert record["experiment"]["match_sha256"] == hashes
+
+
+def test_an_arm_is_decided_in_one_place(root: Path) -> None:
+    declaration, matches = experiment_files(root, 600_000, 600_000)
+    file = root / "declaration.json"
+    file.write_text(json.dumps(closed(arm="experiment")))
+    with pytest.raises(pr.Refused, match="give its --experiment"):
+        pr.write(root, file, run=fill)
+    with pytest.raises(pr.Refused, match="one result of every declared match"):
+        pr.write(root, file, experiment_file=declaration, matches=matches[:1], run=fill)
+    file.write_text(json.dumps(closed()))
+    with pytest.raises(pr.Refused, match="names the arm"):
+        pr.write(root, file, matches=matches, run=fill)
+    assert not (root / pr.FILES).exists()
 
 
 def test_a_run_that_is_no_experiment_needs_a_full_ledger(root: Path) -> None:
@@ -165,10 +362,18 @@ def test_a_declaration_that_is_not_whole_or_not_true_here_is_refused(
         ({"start_settings": {"--native-play": "x", "--load-processes": 4}}, "start_settings is an"),
         ({"start_settings": {"--native-play": "x", "--parallel-checks": False}}, "start_settings"),
         ({"start_settings": {"--native-play": "x", "--generations": "3"}}, "is no start setting"),
+        ({"strength_check": "on"}, 'strength_check is "off", or an object'),
+        ({"strength_check": {"every": 10}}, 'strength_check is "off", or an object'),
+        ({"strength_check": CHECK | {"games": "1000"}}, "strength_check is"),
+        ({"strength_check": CHECK | {"in_a_row": 0}}, "strength_check is"),
+        ({"strength_check": CHECK | {"teams": 1}}, "strength_check is"),
         ({"excluded_abilities": "Illusion"}, "excluded_abilities is a list of names"),
         ({"excluded_abilities": None}, "excluded_abilities is a list of names"),
         ({"excluded_abilities": [1]}, "excluded_abilities is a list of names"),
         ({"open": None}, "open is a list"),
+        ({"teams": "real"}, 'teams is "generated", or an object'),
+        ({"teams": {"real_permille": 0}}, 'teams is "generated", or an object'),
+        ({"teams": {"real_permille": 300, "own": 1}}, 'teams is "generated", or an object'),
         ({"open": ["arm"]}, "open is a list"),
     ],
 )
@@ -351,3 +556,26 @@ def test_a_config_that_write_did_not_make_does_not_start(
     (root / pr.FILES / "record-md-production-1.json").unlink()
     with pytest.raises(start_run.Refused, match=r"record-md-production-1\.json"):
         production_check(root, config)
+
+
+def test_the_start_gives_the_watchdog_the_teams_of_the_strength_check(root: Path) -> None:
+    config, _ = written(root, closed(strength_check=CHECK))
+    (root / "config").unlink()
+    (root / "config").mkdir()
+    for one in (ROOT / "config").iterdir():
+        if one.name != "production":
+            (root / "config" / one.name).symlink_to(one)
+    (root / pr.FOLDER).mkdir()
+    (root / "declaration.json").rename(root / pr.FOLDER / "it.v1.json")
+    del config["generation"]["backends"]
+    record = root / pr.FILES / "record-md-production-1.json"
+    made = json.loads(record.read_text()) | {"run_config_hash": sha256_hex(jcs(config))}
+    record.write_text(json.dumps(made))
+    path = root / "run.json"
+    path.write_text(json.dumps(config))
+    state = root / ".tmp/run-host"
+    state.mkdir(parents=True)
+    (state / "installed.json").write_text(json.dumps({"node_bin": "/n", "native": None}))
+    argv = start_run.command(root, path, None, [], limits=root / LIMITS).argv
+    folder = root / ".tmp/inputs/md-production-1/strength-teams/eval-rate-pilot"
+    assert argv[argv.index("--plateau-teams") + 1] == str(folder)

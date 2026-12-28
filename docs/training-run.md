@@ -73,6 +73,47 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
 ```
 
+*Which policy.* `arm` is `sheet` or `control`, or `experiment`: then the matches of the sheet experiment decide it when the config is
+written. Give `write` the experiment's declaration and what `loop progress` printed of each declared match. The sheet policy is
+taken only when the lower end of its 95% interval is above one half in every match. A match that does not count, or a missing one, is
+refused. The record keeps the hashes of these files.
+
+```bash
+.venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json \
+  --experiment declaration.json --match match-1.json --match match-2.json
+```
+
+*Real teams.* `teams` is `"generated"`, or the share of the seats that play whole real teams, in thousandths: `{"real_permille": 300}`. Such a run
+needs two snapshots, [the owner's](own-teams.md) and [a public one](public-teams.md). Name both in a file on your own computer and give it to `write` with
+`--real-teams FILE`:
+
+```json
+{
+  "format": "real-teams/1",
+  "own": { "snapshot_hash": "<hash>", "pool_commitment": "<commitment>", "training_teams": 40 },
+  "public": { "snapshot_hash": "<hash>", "source_weights": [{ "source_id": "league-a", "weight": 4 }] }
+}
+```
+
+`training_teams` is the number the owner's snapshot command printed after "For training". The owner's share is 1.5 thousandths for each of them, at
+most 150, and the public teams have the rest: with 40 teams, 60 and 240. Without both, nothing is written. The run is private, and it starts
+only with the owner's permit ([On a machine without your terminal](own-teams.md#on-a-machine-without-your-terminal)).
+
+*The strength check.* `strength_check` is `"off"`, or an object. The numbers here only show the form:
+
+```json
+{"every": 20, "games": 600, "stop_below_ppm": 505000, "in_a_row": 3, "teams": "config/evaluation/rate-pilot-teams.json"}
+```
+
+Every 20 generations the newest networks then play those of 20 generations before. Three scores in a row below 50.5% stop the run
+(`plateau` in `docs/run-watchdog.md`). The teams are generated ones that the run does not train on. Make them on the
+machine of the run before it starts; `start_run` finds them there and refuses a start without them:
+
+```bash
+node packages/team-dataset/scripts/evaluation-teams.ts --config config/evaluation/rate-pilot-teams.json \
+  --training .tmp/inputs/md-production-1/dataset --out .tmp/inputs/md-production-1/strength-teams
+```
+
 **The damage-aware baseline as a training opponent.** `generation.baseline_games`
 may list `{"actor": "damage-aware", "policy_id": "damage-aware@v1", "games": N}`
 beside `random-legal` and `actor-rule` (ADR-018); `"policy_id": "damage-aware@v3"` plays the corrected
@@ -1505,8 +1546,23 @@ deadline, that both engines still agree when its own model plays. Experiment arm
      --campaign-commit COMMIT --team-dataset-hash HASH
    ```
 
-2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
-3. Stop the driver, record the campaign's result file, and start the driver again:
+   `COMMIT` is the commit of the checkout that plays the battles, and `HASH` the `dataset_hash` of the run's team dataset.
+
+2. Play those battles from that checkout, which must have no changed files:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop.own_model_campaign --run-dir RUN --generation 30 --engine-data TABLE.json --max-hours 12
+   ```
+
+   `TABLE.json` is the engine data the run was trained with. The command only reads the run directory, so the driver may go on.
+   It plays every declared battle with that generation's model, half of them with open sheets if the model reads the sheet, and
+   adds battles when too few steps were compared, up to the rule's limit. `--processes` is how many battles are played at once
+   (half the processors by default). Everything goes to `RUN.check-400000/`, next to the run directory. After a stop, the same
+   command goes on. It ends with exit code 0 (a pass), 1 (a difference, or too few steps), 2 (a wrong request, nothing was
+   played) or 3 (not finished). It names a difference as soon as it sees one, and still plays the other battles.
+   For a run on real teams it takes the networks from a private run directory only, and plays the same battles on generated
+   teams. If the run has the owner's teams, this command and `record-check` need the owner's terminal or start permit.
+3. Stop the driver, record the result file (`RUN.check-400000/result.json`), also when it is no pass, and start the driver again:
 
    ```bash
    .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json

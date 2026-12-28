@@ -2,6 +2,7 @@
 
   .venv/bin/python -m scripts.production_run open config/production/FILE.json
   .venv/bin/python -m scripts.production_run write config/production/FILE.json
+  .venv/bin/python -m scripts.production_run write config/production/FILE.json --experiment DECLARATION --match RESULT --match RESULT
 
 A declaration (`config/production/`) says what of the production run is decided. What is not decided yet is `null` there or
 stands under `open`, with what it waits for: the sheet experiment (E1), the engine pin, a trial on the machine, or the owner.
@@ -13,11 +14,28 @@ the declaration is still the same, so a machine that plays the run needs the rec
 the declaration does not name is as in the sheet experiment (`scripts/sheet_experiment.py`): the network, the encoder's
 inputs, the opponents, and a collapse check after every generation. It writes over nothing.
 
+`arm` may be "experiment": then the sheet experiment's matches decide it, so that the commit can be ready before they are played.
+`write` needs its declaration and what `loop progress` printed of every match, judges them by the experiment's rule, and
+records their hashes.
+
+`teams` is "generated", or `{"real_permille": N}`: that share of the seats plays whole real teams, public ones and the owner's
+own. `write` then needs `--real-teams FILE`, a JSON file on this computer that the public repository never holds:
+
+  {"format": "real-teams/1",
+   "own": {"snapshot_hash": "...", "pool_commitment": "...", "training_teams": 40},
+   "public": {"snapshot_hash": "...", "source_weights": [{"source_id": "...", "weight": 4}]}}
+
+The owner's share is 1.5 thousandths for each of their training teams, at most 150; the public teams have the rest. Without both,
+nothing is written. Such a run is private, and starts with the owner's permit only (docs/own-teams.md).
+
+`strength_check` is "off", or how often the newest networks play their own earlier ones, with which generated teams
+(`config/evaluation/`), and when that stops the run. The start finds these teams in `.tmp/inputs/<run_key>/strength-teams/`.
+
 A decision is filled in in the declaration until the first game. After that the file stays as it is: a new version is a new file with another
 `run_key`.
 """
 
-# ruff: noqa: E501  (rule messages read better unwrapped)
+# ruff: noqa: E501, PLR0913  (rule messages read better unwrapped)
 from __future__ import annotations
 
 import argparse
@@ -54,7 +72,7 @@ KEYS = {
         "games",
     ),
     *("generations", "open_only_generations", "seed", "seconds_per_generation"),
-    *("start_settings", "open"),
+    *("start_settings", "strength_check", "teams", "open"),
 }
 #: The least each number may be.
 NUMBERS = {
@@ -71,8 +89,23 @@ NUMBERS = {
 #: What may still be undecided.
 UNDECIDED = {
     *("arm", "ledger", "experiment_arm", "games", "generations", "open_only_generations"),
-    *("seed", "seconds_per_generation", "start_settings"),
+    *("seed", "seconds_per_generation", "start_settings", "strength_check", "teams"),
 }
+#: `arm` when the experiment's matches decide it.
+BY_EXPERIMENT = "experiment"
+#: Every so many generations a match of so many games; so many scores in a row below the mark stop the run.
+CHECK_KEYS = {"every", "games", "stop_below_ppm", "in_a_row", "teams"}
+#: A score of every point, in millionths.
+EVERY_POINT = 1_000_000
+#: `teams` of a run without a real one.
+GENERATED = "generated"
+REAL_TEAMS_FORMAT = "real-teams/1"
+#: What one training team of the owner's adds to their share of the seats, in millionths, and the most that share may be.
+OWN_TEAM_PPM = 1500
+OWN_PERMILLE = 150
+PERMILLE = 1000
+#: Where the public teams lie on every machine of such a run.
+PUBLIC_TEAMS = ".tmp/public-teams"
 OPEN_KEYS = {"name", "waits_for", "question"}
 REFUSALS = (
     start_run.Refused,
@@ -108,6 +141,22 @@ def expected(name: str, value: Any) -> str | None:
         except start_settings.Wrong as exc:
             return f"an object from an option of the start to its text, or to true for an option without one: {exc}"
         return None
+    elif name == "strength_check":
+        good = value == "off" or (
+            isinstance(value, dict)
+            and set(value) == CHECK_KEYS
+            and all(type(value[one]) is int and value[one] > 0 for one in CHECK_KEYS - {"teams"})
+            and isinstance(value["teams"], str)
+        )
+        rule = f'"off", or an object of whole numbers from 1 with {", ".join(sorted(CHECK_KEYS))}, where teams is a file of config/evaluation/'
+    elif name == "teams":
+        good = value == GENERATED or (
+            isinstance(value, dict)
+            and set(value) == {"real_permille"}
+            and type(value["real_permille"]) is int
+            and 0 < value["real_permille"] < PERMILLE
+        )
+        rule = f'"{GENERATED}", or an object with real_permille, from 1 to 999'
     elif name == "excluded_abilities":
         good = isinstance(value, list) and all(isinstance(one, str) and one for one in value)
         rule = "a list of names"
@@ -130,6 +179,102 @@ def read(path: Path) -> dict[str, Any]:
         if not undecided and (rule := expected(name, value)) is not None:
             raise Refused(f"{name} is {rule}")
     return declared
+
+
+def strength_limits(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
+    """What the watchdog's limits say of the strength check."""
+    check = declared["strength_check"]
+    if check == "off":
+        return {}
+    teams = start_run.strength_teams(root, declared)
+    if check["every"] > declared["generations"]:
+        raise Refused("strength_check: every is above generations, so it would never be played")
+    if check["games"] % 2 or check["games"] > teams["usable_teams_min"]:
+        raise Refused(
+            f"strength_check: games is an even number up to {teams['usable_teams_min']}, for a pair of teams plays two"
+        )
+    if check["stop_below_ppm"] >= EVERY_POINT:
+        raise Refused("strength_check: stop_below_ppm is below 1000000, which is every point")
+    if teams["excluded_abilities"] != declared["excluded_abilities"]:
+        raise Refused("strength_check: its teams leave out other abilities than the run")
+    if teams["training"]["dataset_hash"] != native_profile.DATASET_HASH:
+        raise Refused("strength_check: its teams were kept apart from another training dataset")
+    return {
+        "plateau_every": check["every"],
+        "plateau_games": check["games"],
+        "plateau_score_ppm": check["stop_below_ppm"],
+        "plateau_results": check["in_a_row"],
+        "plateau_teams_hash": teams["sets"][0]["dataset_hash"],
+    }
+
+
+def by_experiment(
+    declared: Mapping[str, Any], experiment_file: Path | None, matches: Sequence[Path]
+) -> tuple[str, dict[str, Any]]:
+    """The run's arm, and for the record what decided it when the declaration leaves it to the experiment."""
+    if declared["arm"] != BY_EXPERIMENT:
+        if experiment_file is not None or matches:
+            raise Refused(
+                "the declaration names the arm: --experiment and --match are for one that does not"
+            )
+        return str(declared["arm"]), {}
+    if experiment_file is None:
+        raise Refused(
+            "the experiment decides the arm: give its --experiment and a --match for every match"
+        )
+    made = start_run.read(experiment_file, "--experiment")
+    results = [start_run.read(path, "--match") for path in matches]
+    arm = experiment.chosen_arm(made, results)
+    hashes = {
+        "declaration_hash": sha256_hex(jcs(made)),
+        "match_sha256": sorted(sha256_hex(path.read_bytes()) for path in matches),
+    }
+    return arm, {"arm": arm, "experiment": hashes}
+
+
+def _hash(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def real_teams(declared: Mapping[str, Any], file: Path | None) -> dict[str, Any]:
+    """What a run on real teams has more in its config: which snapshots, and each one's share of the seats."""
+    if declared["teams"] == GENERATED:
+        if file is not None:
+            raise Refused("--real-teams is for a declaration whose teams has a real_permille")
+        return {}
+    if file is None:
+        raise Refused("the run plays with real teams: give --real-teams FILE")
+    named = start_run.read(file, "--real-teams")
+    own, public = named.get("own"), named.get("public")
+    if (
+        set(named) != {"format", "own", "public"}
+        or named["format"] != REAL_TEAMS_FORMAT
+        or not isinstance(own, dict)
+        or not isinstance(public, dict)
+        or set(own) != {"snapshot_hash", "pool_commitment", "training_teams"}
+        or set(public) - {"source_weights"} != {"snapshot_hash"}
+        or not all(map(_hash, (own["snapshot_hash"], own["pool_commitment"])))
+        or not _hash(public["snapshot_hash"])
+        or type(own["training_teams"]) is not int
+        or own["training_teams"] < 1
+    ):
+        raise Refused(
+            f"--real-teams is no {REAL_TEAMS_FORMAT} file that names both the owner's snapshot and a public one"
+        )
+    share = min(OWN_PERMILLE, own["training_teams"] * OWN_TEAM_PPM // PERMILLE)
+    rest = declared["teams"]["real_permille"] - share
+    if share < 1 or rest < 1:
+        raise Refused("real_permille has no room for both the owner's teams and public ones")
+    return {
+        "lineage_id": "private-main",
+        "private_pool": {
+            "data_class": "private",
+            "snapshot_hash": own["snapshot_hash"],
+            "pool_commitment": own["pool_commitment"],
+            "share_permille": share,
+        },
+        "public_teams": {"path": PUBLIC_TEAMS, **public, "share_permille": rest},
+    }
 
 
 def run_config(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
@@ -172,6 +317,9 @@ def write(
     root: Path,
     file: Path,
     *,
+    experiment_file: Path | None = None,
+    matches: Sequence[Path] = (),
+    real_teams_file: Path | None = None,
     node: str = "node",
     run: Callable[..., str] | None = None,
 ) -> Path:
@@ -190,13 +338,17 @@ def write(
     pilot = start_run.read(root / learning_rate_pilot.DECLARATION, "the pilot's declaration")
     key = declared["run_key"]
     try:
-        config = run_config(root, declared)
+        arm, chosen = by_experiment(declared, experiment_file, matches)
+        real = real_teams(declared, real_teams_file)
+        config = run_config(root, declared | {"arm": arm}) | real
         limits = experiment.limits(
             key,
             declared["seconds_per_generation"],
             declared["generations"],
             pilot["stops"]["alarms_in_a_row"],
-        )
+        ) | strength_limits(root, declared)
+        if real:
+            limits["real_teams"] = True
     except REFUSALS as exc:
         raise Refused(str(exc)) from None
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -213,6 +365,7 @@ def write(
             "declaration_hash": sha256_hex(jcs(declared)),
             "run_config_hash": made_hash,
             "limits_hash": sha256_hex(jcs(limits)),
+            **chosen,
         }
         for name, value in (("limits", limits), ("record", record)):
             text = json.dumps(value, indent=1) + "\n"
@@ -230,10 +383,26 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     make = commands.add_parser("write", help="the run config and the watchdog's limits")
     for command in (told, make):
         command.add_argument("declaration", type=Path)
+    make.add_argument(
+        "--experiment",
+        type=Path,
+        help="the sheet experiment's declaration, when it decides the arm",
+    )
+    make.add_argument(
+        "--match", type=Path, action="append", default=[], help="a result of each of its matches"
+    )
+    make.add_argument(
+        "--real-teams", type=Path, help="the snapshots of a run with real teams, by their hashes"
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "write":
-            print(write(root, args.declaration))
+            asked_of = {
+                "experiment_file": args.experiment,
+                "matches": args.match,
+                "real_teams_file": args.real_teams,
+            }
+            print(write(root, args.declaration, **asked_of))
             return 0
         declared = read(args.declaration)
     except (Refused, start_run.Refused) as exc:

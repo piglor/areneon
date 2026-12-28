@@ -15,6 +15,9 @@
 //          Shard K/S holds the combinations K, K+S, ...; each is played until five of its battles reached it, or its battles below --battles run out.
 //   coverage --fork-commit SHA --shards T.jsonl,... --battles M --out COVERAGE.json
 //          the targeted battles alone: their differences, and per combination how many battles were drawn, reached it, and saw the reactor act between two hits.
+//   check  --fork-commit SHA --shards A.jsonl,... --from F --battles N --declared-last L --campaign-commit SHA --admission-hash HASH --out RESULT.json, with the pair's options
+//          the result of the check of a run's native engine with the run's own model (`NativeCheckResult`): battles F to N - 1 of the range the rule keeps
+//          for it, all of them that model's (`shard` plays them with --from in that range). Whether it is a pass is the training loop's to say.
 //
 // The fork commit is the code that ran: the fork checkout's HEAD must be it (the audits are hashes of its files), and the native module
 // must have been built from it (`make ninjask` writes `build.json` beside the module). The backends of an admission are judged ones:
@@ -25,7 +28,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { parseArgs } from "node:util";
-import { admissionHash, admissionLines, FRESH_BATTLES, type Json, jcs, sha256Jcs } from "@areneon/differential";
+import { admissionHash, admissionLines, FRESH_BATTLES, type Json, jcs, nativeCheckResultText, sha256Jcs } from "@areneon/differential";
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles, type ShownTable } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
 import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataPath, type GenerationTeamPool, teamHash, loadEngine, PINNED_NINJASK_COMMIT, type SheetBuilder } from "@areneon/showdown-bridge";
@@ -34,6 +37,7 @@ import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { campaignEvidence, type PairCampaignPart, readPairCampaignState } from "./pair-campaign-files.ts";
 import { checkOne, checkPairTestSources, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
+import { OWN_MODEL_MIXES, ownModelCheckResult } from "./native-check-two.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
@@ -73,6 +77,8 @@ const OPTIONS = {
   "pair-member": { type: "string" },
   "pair-python": { type: "string" },
   "pair-engine-data": { type: "string" },
+  // The pair learned on real teams. Only the check with the run's own model takes one: its battles are on generated teams, and its files stay beside the run.
+  "pair-real-teams": { type: "boolean" },
   // The pair's identity as a file (what `areneon_ml.loop.pair_identity` prints): the source of a shard of scripted battles, with no run directory and no worker.
   "pair-identity": { type: "string" },
   // What the pair's test command measured (`pair-tests/1`). A campaign with a learned pair starts only on a pass of exactly this pair; the battles the
@@ -83,6 +89,10 @@ const OPTIONS = {
   "pair-tests-health": { type: "string" },
   "pair-tests-evaluation": { type: "string" },
   "pair-tests-shards": { type: "string" },
+  // Check step: the last battle that was declared before the first was played, the checkout that plays them, and the ledger the run started with.
+  "declared-last": { type: "string" },
+  "campaign-commit": { type: "string" },
+  "admission-hash": { type: "string" },
   // Ledger step: the list (`files.json`) of the pair's campaign (`areneon_ml.loop.pair_campaign`). Needed as soon as a shard holds a battle of the
   // pair: only a campaign that passed is evidence, and every file of it must be one the list names.
   "pair-campaign": { type: "string" },
@@ -254,7 +264,11 @@ function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | und
     if (file !== undefined) throw new CampaignUsageError("the battles a pair is tested on take no --pair-tests");
     return undefined;
   }
-  if (!inRange(ranges.check_1, from, end)) throw new CampaignUsageError(`a learned pair's battles are ${ranges.check_1.first} to ${ranges.check_1.last}, or ${ranges.pair_tests.first} to ${ranges.pair_tests.last} for its tests (--from and --battles)`);
+  if (inRange(ranges.check_2, from, end)) {
+    if (file !== undefined) throw new CampaignUsageError("the check with the run's own model takes no --pair-tests");
+    return undefined;
+  }
+  if (!inRange(ranges.check_1, from, end)) throw new CampaignUsageError(`a learned pair's battles are ${ranges.check_1.first} to ${ranges.check_1.last}, ${ranges.check_2.first} to ${ranges.check_2.last} for the check with the run's own model, or ${ranges.pair_tests.first} to ${ranges.pair_tests.last} for its tests (--from and --battles)`);
   if (file === undefined) throw new CampaignUsageError("a campaign with a learned pair starts on the pair's passed tests: give --pair-tests (docs/native-pair-tests.md)");
   const tests = readPairTests(JSON.parse(readFileSync(file, "utf8")), pair.policy_id);
   const missed = pairTestFloors(rule, tests).filter((f) => !f.met).map((f) => f.id);
@@ -442,7 +456,7 @@ export function campaignHost(repoRoot: string): CampaignHost {
 export async function runCampaign(argv: readonly string[], repoRoot: string, log: (line: string) => void = () => undefined, seams: CampaignSeams = {}): Promise<unknown> {
   const { mode, values } = parse(argv);
   if (mode === "host") return campaignHost(repoRoot);
-  if (mode !== "shard" && mode !== "ledger" && mode !== "coverage") throw new CampaignUsageError("campaign: shard | ledger | coverage | host");
+  if (mode !== "shard" && mode !== "ledger" && mode !== "coverage" && mode !== "check") throw new CampaignUsageError("campaign: shard | ledger | coverage | check | host");
   const fork = values["fork-commit"];
   if (fork === undefined || !/^[0-9a-f]{40}$/.test(fork)) throw new CampaignUsageError("--fork-commit is 40 lower-case hex digits");
   const battles = count("battles", values.battles, 1);
@@ -466,6 +480,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     if ((values.shard ?? "").split("/").length !== 2 || !Number.isSafeInteger(k) || !Number.isSafeInteger(s) || s < 1 || k < 0 || k >= s) throw new CampaignUsageError("--shard is K/S with 0 <= K < S");
   } else if (mode === "coverage") {
     if (values.shards === undefined) throw new CampaignUsageError("coverage needs --shards");
+  } else if (mode === "check") {
+    if (values.shards === undefined || values["pair-run-dir"] === undefined || values["declared-last"] === undefined) throw new CampaignUsageError("check needs --shards, --declared-last and the pair's --pair-run-dir");
+    if (!/^[0-9a-f]{40}$/.test(values["campaign-commit"] ?? "") || !/^[0-9a-f]{64}$/.test(values["admission-hash"] ?? "")) throw new CampaignUsageError("check needs --campaign-commit (40 hex digits) and --admission-hash (64)");
   } else if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
   const detail = armPoolDetail(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
   const { dataset_hash, excluded_teams, excluded_abilities } = detail;
@@ -480,13 +497,20 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const identityFile = values["pair-identity"];
   if (identityFile !== undefined && pairDir !== undefined) throw new CampaignUsageError("--pair-identity or --pair-run-dir, not both");
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
-  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? engineDataPath(FORMAT), values["encoder-rebind-dir"]);
-  const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
+  const from = mode === "shard" || mode === "check" ? count("from", values.from, 0) : 0;
+  const rule = loadNativeCheckRule();
+  // The check with the run's own model: that model plays every battle of the range. The run goes on meanwhile and deletes the generation's games.
+  const own = (identityFile ?? pairDir) !== undefined && inRange(rule.battle_ranges.check_2, from, battles);
+  if (own && pairDir === undefined) throw new CampaignUsageError("the check with the run's own model needs --pair-run-dir: it holds no scripted battle");
+  if (mode === "check" && !own) throw new CampaignUsageError(`check takes battles ${rule.battle_ranges.check_2.first} to ${rule.battle_ranges.check_2.last} (--from and --battles)`);
+  const real = values["pair-real-teams"] === true;
+  if (real && !own) throw new CampaignUsageError("--pair-real-teams is for the check with the run's own model only");
+  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? engineDataPath(FORMAT), values["encoder-rebind-dir"], own, real);
+  const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : own ? OWN_MODEL_MIXES : PAIR_MIXES;
   // A pair that reads the opponent sheet plays half of its battles with open sheets, as its run trains on both kinds.
   const openFormat = pair === undefined ? undefined : openFormatOfPair(pair);
-  const rule = loadNativeCheckRule();
   const draws = pair === undefined ? undefined : rule.scripted_draws;
-  const tests = testsOf(rule, values, pair, mode === "shard" ? count("from", values.from, 0) : 0, battles);
+  const tests = testsOf(rule, values, pair, from, battles);
   const [t1, t2, t3] = [values["pair-tests-health"], values["pair-tests-evaluation"], values["pair-tests-shards"]?.split(",")];
   if ((t1 ?? t2 ?? t3) !== undefined && (mode === "shard" || tests === undefined)) throw new CampaignUsageError("--pair-tests-health, --pair-tests-evaluation and --pair-tests-shards go with the ledger step's --pair-tests");
   const testSources = mode === "shard" || tests === undefined ? undefined : checkPairTestSources(tests, { ...(t1 === undefined ? {} : { t1 }), ...(t2 === undefined ? {} : { t2 }), ...(t3 === undefined ? {} : { t3 }) });
@@ -551,6 +575,21 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
       open?.forced.close();
       await worker?.close();
     }
+  }
+  if (mode === "check") {
+    const lines = (values.shards as string).split(",").flatMap((file) => readShard(file));
+    let reRecorded = new Set<number>();
+    if (lines.some(isUnplayable)) {
+      const worker = await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair as PairIdentity, values["feature-rebind-dir"], seams.belief);
+      try {
+        reRecorded = await reRecordAll(lines, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker, openFormat, draws).record);
+      } finally {
+        await worker.close();
+      }
+    }
+    const result = ownModelCheckResult({ rule, source, lines, first: from, declared_last: count("declared-last", values["declared-last"], 0), last: battles - 1, classes, backend_format: NATIVE_BATTLE_FORMAT, showdown_commit: engine.commit, admission_hash: values["admission-hash"] as string, campaign_commit: values["campaign-commit"] as string, team_dataset_hash: dataset_hash, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
+    writeFileSync(values.out, nativeCheckResultText(result));
+    return { battles: result.closed.battles + result.open.battles, steps: result.closed.steps + result.open.steps, differing_battles: result.differing_battles };
   }
   // A corpus that can admit is backed by the targeted battles: random play hardly ever shows what they are made for. A pair's campaign has none yet, and its report says so.
   if (values["targeted-shards"] === undefined && pair === undefined && battles >= FRESH_BATTLES.provisional) throw new CampaignUsageError(`a ledger of ${FRESH_BATTLES.provisional} battles or more needs the campaign's targeted battles: give --targeted-shards and --targeted-battles`);
