@@ -26,7 +26,8 @@ RAW: dict[str, Any] = {
     "format_id": "a-format",
     "seeds": {"run_key": "a-run"},
     "generation": {"excluded_abilities": []},
-    "private_pool": {"data_class": "private"},
+    "private_pool": {"data_class": "private", "share_permille": 60},
+    "public_teams": {"path": ".tmp/public-teams", "share_permille": 240},
 }
 #: A machine of the kind the permit is for: no terminal, no agent.
 MACHINE = session(flags=(False, False, False))
@@ -37,6 +38,9 @@ def run_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The private run directory on the machine, with a stand-in training teams file."""
     boot = tmp_path / "boot_id"
     boot.write_text(f"{HERE}\n")
+    write_declaration(tmp_path / "declarations")
+    monkeypatch.setattr(sp, "PRODUCTION", tmp_path / "declarations")
+    monkeypatch.setattr(sp, "REPO", tmp_path / "checkout")
     monkeypatch.setattr(sp, "this_machine", lambda: boot.read_text().strip())
     monkeypatch.setattr("time.time", lambda: NOW)
     made = root(tmp_path, name="run")
@@ -44,6 +48,13 @@ def run_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     teams_file(made).parent.mkdir(mode=0o700)
     teams_file(made).write_text("stand-in")
     return made
+
+
+def write_declaration(folder: Path, **change: Any) -> None:
+    """The declaration of a production run with the key and the share of ``RAW``."""
+    folder.mkdir(exist_ok=True)
+    declared = {"run_key": "a-run", "teams": {"real_permille": 300}} | change
+    (folder / "one.json").write_text(json.dumps(declared))
 
 
 def teams_file(run_dir: Path) -> Path:
@@ -100,12 +111,52 @@ def test_an_agents_session_is_refused_with_a_good_permit(
     [
         RAW | {"seeds": {"run_key": "b-run"}},
         RAW | {"games": 1},
-        RAW | {"private_pool": {"data_class": "private", "share_permille": 1}},
+        RAW | {"private_pool": RAW["private_pool"] | {"snapshot_hash": "0"}},
     ],
 )
 def test_another_run_or_config_is_refused(run_dir: Path, raw: dict[str, Any]) -> None:
     give(run_dir)
     assert start(run_dir, raw) == "other_run"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"run_key": "b-run"}, {"teams": "generated"}, {"teams": {"real_permille": 299}}],
+)
+def test_the_permit_is_for_a_declared_production_run_alone(
+    run_dir: Path, tmp_path: Path, change: dict[str, Any]
+) -> None:
+    give(run_dir)
+    write_declaration(tmp_path / "declarations", **change)
+    assert start(run_dir) == "no_production"
+    # Nor is one written. At home, in their own terminal, any run of theirs starts without it.
+    with pytest.raises(ValueError, match="production run"):
+        sp.make(RAW, teams_file(run_dir), HERE, now=NOW)
+    assert start(run_dir, who=session()) == "ok"
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        "private-data/snapshots/a/manifest.json",
+        "private-data/teams/one.txt",
+        "private-data/pool-salt",
+        "private-data/work/shard-0.jsonl",
+        "private-data/run/copy/teams.jsonl",
+        "private-data/elsewhere/0.parquet",
+        "checkout/.tmp/public-teams/a/manifest.json",
+    ],
+)
+def test_beside_held_out_teams_nothing_starts_by_permit(
+    run_dir: Path, tmp_path: Path, found: str
+) -> None:
+    give(run_dir)
+    (tmp_path / "private-data/snapshots").mkdir()  # an empty one is no snapshot
+    assert start(run_dir) == "ok"
+    (tmp_path / found).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / found).write_text("x")
+    assert start(run_dir) == "held_out_here"
+    assert start(run_dir, who=session()) == "ok"
 
 
 def test_another_or_no_teams_file_is_refused(run_dir: Path) -> None:

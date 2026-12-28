@@ -7,6 +7,11 @@ config's hash, the training teams file by its hash, one start of one machine, an
 there :func:`assert_owner_start` takes it in place of a terminal. In an agent's session nothing
 is accepted, with or without the file.
 
+The permit counts for a production run alone: one whose key and share of real teams a declaration in
+``config/production/`` states. And it counts only where no held-out team can be: not beside a team
+snapshot, the owner's or a public one. The owner's own terminal at home needs no permit, so neither
+rule touches it.
+
 After a stop on a limit a run goes on only when the owner has accepted that stop: a permit may name
 one stop by its number. Accident prevention, as the session guard is: a program that writes the file
 itself gets past it. The file holds hashes and numbers, no team.
@@ -41,12 +46,17 @@ from areneon_ml.private.private_root import (
 FORMAT: Final = "start-permit/1"
 NAME: Final = "start-permit.json"
 MAX_HOURS: Final = 14
+REPO: Final = Path(__file__).resolve().parents[3]
+#: The declarations of production runs (``scripts/production_run.py``).
+PRODUCTION: Final = REPO / "config" / "production"
 #: Another value after every start of a machine, and on every machine.
 BOOT_ID: Final = Path("/proc/sys/kernel/random/boot_id")
 
 REFUSALS: Final[dict[str, str]] = {
     "missing": "no terminal of the owner, and no start permit",
     "unreadable": "the start permit is not a private file of the form this version writes",
+    "no_production": "a start permit is for a declared production run with real teams only",
+    "held_out_here": "team files that hold held-out teams are on this machine",
     "other_run": "the start permit is for another run or another run config",
     "other_teams": "the start permit is for another training teams file",
     "other_machine": "the start permit is for another machine, or this one was started again",
@@ -78,6 +88,37 @@ def this_machine(boot_id: Path = BOOT_ID) -> str:
     return boot_id.read_text(encoding="ascii").strip()
 
 
+def is_production(raw: Mapping[str, Any]) -> bool:
+    """Whether a committed declaration names this run and its share of real teams."""
+    share = 0
+    for name in ("private_pool", "public_teams"):
+        part = raw.get(name)
+        share += part.get("share_permille", 0) if isinstance(part, dict) else 0
+    for path in sorted(PRODUCTION.glob("*.json")):
+        declared = json.loads(path.read_text(encoding="utf-8"))
+        teams = declared.get("teams")
+        if declared.get("run_key") == raw["seeds"]["run_key"] and isinstance(teams, dict):
+            return bool(teams.get("real_permille") == share)
+    return False
+
+
+def held_out_here(root: Path, raw: Mapping[str, Any] | None = None) -> bool:
+    """Whether what holds held-out teams is here: the owner's team files, a snapshot of theirs or
+    the salt that belongs to one, or the public snapshot. ``root`` is the ``private-data``."""
+    known = [root / name for name in ("snapshots", "teams", "work", "pool-salt")]
+    public = None if raw is None else raw.get("public_teams")
+    if isinstance(public, dict):
+        known.append(REPO / str(public["path"]))
+    if any(path.is_file() or (path.is_dir() and any(path.iterdir())) for path in known):
+        return True
+    # Under another name too. A run's own games are many, and are no snapshot.
+    for _, folders, files in os.walk(root):
+        folders[:] = [name for name in folders if name != "generations"]
+        if any(name == "teams.jsonl" or name.endswith(".parquet") for name in files):
+            return True
+    return False
+
+
 def _named(raw: Mapping[str, Any]) -> dict[str, str]:
     return {"run_key": str(raw["seeds"]["run_key"]), "run_config_hash": sha256_hex(jcs(raw))}
 
@@ -100,6 +141,8 @@ def make(  # noqa: PLR0913
         raise ValueError("--accept-stop is a stop's number, from 1")
     if raw.get("private_pool") is None:
         raise ValueError("the run config names none of your own teams: it needs no permit")
+    if not is_production(raw):
+        raise ValueError(REFUSALS["no_production"])
     return {
         "format": FORMAT,
         **_named(raw),
@@ -114,7 +157,8 @@ def _me() -> int:
     return os.getuid()
 
 
-def _read(root: Path) -> dict[str, Any]:
+def read(root: Path) -> dict[str, Any]:
+    """The permit below ``root``, of whichever run and machine."""
     path = root / NAME
     if not os.path.lexists(path):
         raise PermitError("missing")
@@ -147,10 +191,15 @@ def check(
 ) -> None:
     """Raise :class:`PermitError` unless the permit is for this run, the training teams file that
     is here, this machine and now, and for ``stop`` when a stop is to be accepted."""
-    permit = _read(private_data(run_dir))
+    root = private_data(run_dir)
+    permit = read(root)
+    if held_out_here(root, raw):
+        raise PermitError("held_out_here")
     left = permit["ends_unix"] - (time.time() if now is None else now)
     if any(permit[name] != value for name, value in _named(raw).items()):
         raise PermitError("other_run")
+    if not is_production(raw):
+        raise PermitError("no_production")
     teams = teams_sha256(raw, run_dir)
     if teams is None or permit["training_teams_sha256"] != teams:
         raise PermitError("other_teams")

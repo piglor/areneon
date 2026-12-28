@@ -316,9 +316,11 @@ A limits file without it refuses the config (`private_run`), and one with it ref
 | Refusal | What is needed |
 |---|---|
 | `private_place` | the run directory below `private-data`, open to its owner only, with the run config in it |
-| `owner_start` | the owner's start permit for this run, machine and time. The line below says what does not fit |
+| `owner_start` | the owner's start permit for this run, machine and time; a declared production run; and no held-out team on the machine. The line below says what does not fit |
 | `engines_not_compared` | `engine-comparison.json` in the run directory, from `scripts.compare_engines` at this commit: 10,000 battles or more, none different |
 | `stop_without_owner` | every accepted stop was accepted with `scripts.start_run --accept-stop N` and the owner's permit for stop N, not by renaming its record |
 
 [Your own teams](own-teams.md#on-a-machine-without-your-terminal) has the steps. The watchdog makes the files of such a run readable for their owner only, and
-does not repeat what the run printed before an error. All of them stay private, also `watchdog.log`; `scripts.private_status` prints what may be shown.
+does not repeat what the run printed before an error. No results push takes such a run, so `max_unpushed_generations` is above its number of
+generations, and `--prune-keep` deletes nothing, so the machine's disk must hold what one session plays. A program that takes the generations home can change that:
+it writes `RUN.push/state.json` and `heartbeat.json` as the push does, naming only generations that are home. All of them stay private, also `watchdog.log`; `scripts.private_status` prints what may be shown.

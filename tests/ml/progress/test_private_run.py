@@ -41,6 +41,7 @@ from tests.ml.loop.test_private_class import PrivatePlayer, _public_teams
 from tests.ml.loop.test_warm_start import clone_ids, clone_output
 from tests.ml.private.test_private_root import root
 from tests.ml.private.test_private_run import CANARY, owner
+from tests.ml.private.test_start_permit import write_declaration
 from tests.ml.progress.support import (
     FakeProgressPlayer,
     committed_manifest,
@@ -448,6 +449,13 @@ def test_the_strength_check_of_a_run_with_the_owners_teams_needs_their_permit(
     for name in ("CLAUDECODE", "AI_AGENT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(start_permit, "this_machine", lambda: MACHINE)
+    shares = [OWNERS.raw[name]["share_permille"] for name in ("private_pool", "public_teams")]
+    write_declaration(
+        tmp_path / "declarations",
+        run_key=OWNERS.raw["seeds"]["run_key"],
+        teams={"real_permille": sum(shares)},
+    )
+    monkeypatch.setattr(start_permit, "PRODUCTION", tmp_path / "declarations")
     capsys.readouterr()
     out = top / "run.plateau"
     assert progress(run_dir, out, monkeypatch, "--allow-pruned") == EXIT_REFUSED

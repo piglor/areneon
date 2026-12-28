@@ -348,7 +348,8 @@ def write(
             pilot["stops"]["alarms_in_a_row"],
         ) | strength_limits(root, declared)
         if real:
-            limits["real_teams"] = True
+            # No bucket takes such a run, so nothing ever confirms a generation: it goes home by the owner's own command.
+            limits |= {"real_teams": True, "max_unpushed_generations": declared["generations"] + 1}
     except REFUSALS as exc:
         raise Refused(str(exc)) from None
     out.parent.mkdir(parents=True, exist_ok=True)

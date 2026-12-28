@@ -558,7 +558,8 @@ class Watch:
                 self._save(EXIT_STOPPED if stop is not None else code)
                 if stop is not None:
                     self._reap()
-                    say_stopped(self.judge.run_dir, stop, self.go_on, self.say)
+                    private = self.judge.limits.real_teams
+                    say_stopped(self.judge.run_dir, stop, self.go_on, self.say, private=private)
                     return EXIT_STOPPED
                 if code is not None:
                     return code
@@ -607,7 +608,10 @@ def go_on_words(env: Mapping[str, str], run_dir: Path, stops: int) -> str:
     return f"{start} --accept-stop {number} --run-dir {run_dir}  # then start it as before"
 
 
-def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None]) -> None:
+def say_stopped(
+    run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None], *, private: bool = False
+) -> None:
+    """``private``: a run on the owner's teams, which no push takes to a bucket."""
     say(f"watchdog: the run ended after {stop.cause}")
     if stop.cause in FINAL:
         say(f"watchdog: {FINAL[stop.cause]}")
@@ -616,8 +620,10 @@ def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None
             words = collapse_check.command(run_dir, stop.generation)
             say(f"watchdog: make the check by hand first: {words}")
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
+    if private:
+        say("watchdog: this run is in no bucket: bring its files home before the machine goes")
     # A run that is with another machine has nothing here to be taken off.
-    if stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
+    elif stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
         say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
         say(
             "watchdog: start the push, then ask with `run-archive.ts release` if the machine may go"
@@ -930,7 +936,8 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
         return None
     stop = Stop("run_refused" if refused else "no_progress", tries.committed)
     _give_up(run_dir, watch.judge.limits, stop, watch.seconds())
-    say_stopped(run_dir, stop, watch.go_on, watch.say)
+    private = watch.judge.limits.real_teams
+    say_stopped(run_dir, stop, watch.go_on, watch.say, private=private)
     return code if refused else EXIT_STOPPED
 
 
@@ -960,7 +967,8 @@ def _once(  # noqa: PLR0913, PLR0917
         say(f"watchdog: {MAX_TRIES} starts without a new generation: no other one")
         stop = Stop("no_progress", newest)
         _give_up(run_dir, limits, stop, saved.used)
-        say_stopped(run_dir, stop, go_on_words(env, run_dir, saved.stops), say)
+        again = go_on_words(env, run_dir, saved.stops)
+        say_stopped(run_dir, stop, again, say, private=limits.real_teams)
         return EXIT_STOPPED
     saved = replace(saved, tries=tries)
     named = ["--run-dir", str(run_dir), "--config", str(args.config)]

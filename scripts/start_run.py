@@ -318,10 +318,17 @@ def _checked_by_hand(root: Path, run_dir: Path, stop: Mapping[str, Any]) -> dict
     return dict(made)
 
 
-def _owners_permit(run_dir: Path, number: int) -> dict[str, Any] | None:
+def _owners_permit(run_dir: Path, number: int, given: Path | None) -> dict[str, Any] | None:
     """What a stop of a run on the owner's teams is marked with once they have allowed to go on after exactly this one, in
-    their terminal or by their start permit; None for any other run."""
+    their terminal or by their start permit; None for any other run. A run that never began has no config of its own yet: then the
+    `given` one says which kind it is, and without that a stop below `private-data` stays."""
     path = run_dir / "run-config.json"
+    if not path.exists():
+        if given is None and "private-data" in run_dir.parts:
+            raise Refused(
+                "the run has no config yet: name it with --config, the stop stays until then"
+            )
+        path = given or path
     config = read(path, "the run's config") if path.exists() else {}
     if config.get("private_pool") is None:
         return None
@@ -344,8 +351,8 @@ def _replace(stop: Path, record: Mapping[str, Any]) -> None:
     partial.replace(stop)
 
 
-def accept_stop(root: Path, run_dir: Path, number: int) -> str:
-    """Accept the run's stop of this number; what was done. The record keeps its cause under another name."""
+def accept_stop(root: Path, run_dir: Path, number: int, config: Path | None = None) -> str:
+    """Accept the run's stop of this number; what was done. `config` is the start's, if one was given. The record keeps its cause under another name."""
     folder = run_dir.with_name(f"{run_dir.name}.watch")
     stop, accepted = folder / "stop.json", folder / f"accepted-stop-{number}.json"
     if accepted.exists():
@@ -357,7 +364,7 @@ def accept_stop(root: Path, run_dir: Path, number: int) -> str:
     if number != (due := len(list(folder.glob("accepted-stop-*.json"))) + 1):
         raise Refused(f"the open stop is number {due}, not {number}: read its cause first")
     record = run_status.read(stop)
-    if (by_owner := _owners_permit(run_dir, number)) is not None:
+    if (by_owner := _owners_permit(run_dir, number, config)) is not None:
         record |= by_owner
         _replace(stop, record)
     cause = record.get("cause")
@@ -406,7 +413,7 @@ def main(
             if (words := check_budget(root, config, args.limits, args.run_dir)) is not None:
                 found.env[run_budget.ENV] = words
         if args.accept_stop is not None:
-            done = accept_stop(root, args.run_dir.resolve(), args.accept_stop)
+            done = accept_stop(root, args.run_dir.resolve(), args.accept_stop, args.config)
             print(f"start-run: {done}", file=sys.stderr, flush=True)
     except Refused as exc:
         print(f"start-run: refused: {exc}", file=sys.stderr)
