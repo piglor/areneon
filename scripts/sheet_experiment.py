@@ -71,6 +71,12 @@ SEEDS = ("a", "b")
 SEEDED = ("init_preview", "init_battle", "learner")
 #: The sheet arm's first generations, in which it learns to use a sheet that is true.
 OPEN_ONLY = 10
+#: The match that is judged, and its size: every team pair from both seats.
+MATCH = "run-argmax"
+MATCH_GAMES, MATCH_PAIRS = 1070, 535
+#: With more forfeits than this among its games a match does not count.
+MATCH_FORFEITS_PPM = 20_000
+ONE_HALF_PPM = 500_000
 #: The generation that is judged; both are declared for runs of this length.
 JUDGED = 40
 #: The hours a run may use, over what the trial's speed predicts.
@@ -466,6 +472,45 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
             "The comparison holds so far. No match is played before every run has reached its generation."
         )
     return lines, ready and not (unsound or unchecked or unknown)
+
+
+def _judged(printed: Mapping[str, Any], declared: Mapping[str, Any]) -> bool:
+    """Whether this result of a match has the sheet policy above one half; refused when it is another match or does not count."""
+    try:
+        (found,) = printed["generations"]
+        match = next(one for one in found["matches"] if one["match_id"] == MATCH)
+        played = (found["generation"], found["head_to_head"]["generation"])
+        size, forfeits = (match["games"], match["pairs"]), match["forfeits"]
+        sheets, low = match["sheet"]["valid"], match["interval_low_ppm"]
+    except (KeyError, TypeError, ValueError, StopIteration):
+        raise Refused(
+            "a result is not what `loop progress` prints of a match of the sheet policy"
+        ) from None
+    if played != (declared["generation"], declared["generation"]):
+        raise Refused("a result is of another generation than the declared one")
+    if size != (MATCH_GAMES, MATCH_PAIRS):
+        raise Refused(
+            f"a match has {MATCH_GAMES} games and {MATCH_PAIRS} team pairs, and a result has not"
+        )
+    if forfeits * 1_000_000 > MATCH_FORFEITS_PPM * MATCH_GAMES or sheets is not True:
+        raise Refused(
+            "a match does not count: too many forfeits or refused sheets. It is played again, whole"
+        )
+    return bool(low > ONE_HALF_PPM)
+
+
+def chosen_arm(declared: Mapping[str, Any], results: Sequence[Mapping[str, Any]]) -> str:
+    """The arm the matches chose. `results`: what `loop progress` printed, one for each declared match. The sheet arm needs
+    the lower end of the 95% interval above one half in every one of them."""
+    try:
+        matches = {one["control"]: one for one in declared["matches"]}
+        played = {one["generations"][0]["head_to_head"]["run_id"]: one for one in results}
+    except (KeyError, TypeError, IndexError):
+        raise Refused("this is no declaration of the experiment, or no result of a match") from None
+    if not matches or len(results) != len(matches) or played.keys() != matches.keys():
+        raise Refused("one result of every declared match is needed, and no other")
+    above = [_judged(played[name], one) for name, one in matches.items()]
+    return "sheet" if all(above) else "control"
 
 
 def _hours(text: str) -> float:

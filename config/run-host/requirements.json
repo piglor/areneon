@@ -10,6 +10,8 @@
   "install_disk_mib": 30720,
   "generation_bytes_per_game": 1100000,
   "disk_margin_permille": 1500,
+  "pruned_generation_mib": 100,
+  "unpruned_generations": 12,
   "profiles": {
     "gpu": {"vcpus_reserved": 4, "vcpus_per_run": 8, "ram_mib_reserved": 8192, "ram_mib_per_run": 12288, "gpu_mib_per_run": 15000},
     "cpu": {"vcpus_reserved": 1, "vcpus_per_run": 2, "ram_mib_reserved": 4096, "ram_mib_per_run": 8192, "gpu_mib_per_run": 0}
