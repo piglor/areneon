@@ -30,7 +30,8 @@ from areneon_ml.private.start_permit import assert_owner_start, teams_sha256
 from scripts import run_host, start_run
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = "packages/private-team-store/scripts/private-compare-engines.ts"
+#: One file, in the package that no other code names (as `private_run.SCRIPT_GLOB`).
+SCRIPT_GLOB = "packages/*/scripts/private-compare-engines.ts"
 
 
 def commit_of(root: Path) -> str:
@@ -38,6 +39,13 @@ def commit_of(root: Path) -> str:
         ["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
     )
     return done.stdout.strip()
+
+
+def script_of(root: Path) -> Path:
+    found = list(root.glob(SCRIPT_GLOB))
+    if len(found) != 1:
+        raise start_run.Refused("this checkout does not hold the comparison's script once")
+    return found[0]
 
 
 def compare(root: Path, config: Path, battles: int, processes: int) -> tuple[int, dict[str, Any]]:
@@ -56,7 +64,7 @@ def compare(root: Path, config: Path, battles: int, processes: int) -> tuple[int
     }
     done = subprocess.run(
         [
-            f"{host['node_bin']}/node", str(root / SCRIPT), "--config", str(config),
+            f"{host['node_bin']}/node", str(script_of(root)), "--config", str(config),
             "--ledger", str(root / run_host.LEDGER), "--battles", str(battles),
             "--processes", str(processes),
         ],
