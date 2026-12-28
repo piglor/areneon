@@ -1600,21 +1600,22 @@ a resume included, is the full one.
 - **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
   `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
   `--switch-native-profile`.
-- **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
-  a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
+- **The checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
+  a sample of the decisions is scored again. For networks that read damage rows, the rows of a
+  sample of games are also computed again and compared. With this flag these checks run at the same time. All must still pass before
   anything of the generation is kept or trained on, and the result is the same. It is refused together with
   `--native-units` above 1, where each unit checks its own games. It is off by default. On an L4 with
   12 CPUs, together with `--check-processes 3`, it saved about 37 s of a generation of 1,536 games (318 s, not 355). To measure it elsewhere, name a file in `ARENEON_PHASE_LOG` and compare the
-  phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
-  and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+  phase `checks` (all together) with `rescore` plus `shadow`, and `rows_shadow` with damage rows, of a run without the flag. The CPU of
+  each of these phases is that of the whole play process, so with the flag the same CPU time is counted in all of them.
 - **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
-  Showdown beside each other, and N processes share the sampled decisions that are scored again. The same games and
-  decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  Showdown beside each other, and N processes share the sampled decisions that are scored again. With damage rows,
+  N more threads compare them. The same games and decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
   fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
-  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
+  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once, three times N with damage rows.
   It is 1 by default. Only 3 was measured on an L4, together with `--parallel-checks` (above); for others compare the phases
   `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
-  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
+  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, and with damage rows another 0.5 GB for each of their N threads, from the end of the games until the checks are over.
   The memory guard counts it.
 - **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
   generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
