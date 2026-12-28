@@ -28,7 +28,7 @@ export type RowsAnswer = { report: SidecarRowsReport } | { failure: { name: stri
 /** `engine`: test seam. */
 export function createRowsService({ config, showdown_commit, feature_set_hash, known_synthetic }: RowsServiceSpec, engine: Engine = loadEngine(process.env.SHOWDOWN_DIR || undefined)): ThreadService<RowsTask, RowsAnswer> {
   if (engine.commit !== showdown_commit) throw new Error("a thread that checks the damage rows loaded another Showdown than the play process");
-  const configs = featureSetup(engine, config, beliefWorldsFactory, (context) => createBeliefFeatures(context))?.configs;
+  const configs = featureSetup(engine, config, beliefWorldsFactory, createBeliefFeatures)?.configs;
   if (configs === undefined) throw new Error("the run config names no candidate feature set");
   if (configuredSetHash(engine, configs) !== feature_set_hash) throw new Error("a thread that checks the damage rows has another feature set than the play process");
   const context = { engine, configs, known_synthetic: syntheticTeamHashes(known_synthetic) };

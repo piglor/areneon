@@ -119,7 +119,7 @@ describe("the comparison of the rows on threads", () => {
   }, 120_000);
 
   it("answers one Episode at a time with its own report, or with the name and the words of the failure", async () => {
-    const service = createRowsService(specOf(), engine);
+    const service = createRowsService(specOf()); // with an engine of its own, as in a thread
     const [first, second] = kept.episodes as [RowsEpisode, RowsEpisode];
     expect(untimed(await service.answer({ episode: first, dir: kept.dir }))).toEqual(untimed({ report: await here([first], kept.dir) }));
     expect(await service.answer({ episode: { hash: first.hash, path: second.path }, dir: kept.dir })).toEqual({ failure: { name: "Error", message: "an Episode does not read back as the one its name addresses" } });
