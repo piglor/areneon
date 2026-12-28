@@ -124,7 +124,7 @@ export {
   type SkipCause,
   skipCap,
 } from "./native-episode.ts";
-export { type AuditDifference, NativeAuditError, type NativeAttemptResult, type WrittenDecision, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
+export { type AuditDifference, NativeAuditError, type NativeAttemptResult, type WrittenDecision, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type BuiltSheets, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
 export { type AuditDigest, type AuditExtras, type AuditSheet, auditNativeTensors, differingSheets, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,
@@ -773,6 +773,7 @@ export {
   type WorldSourceResult,
   WorldMappingError,
 } from "./world-sampler.ts";
+export { leaveOutOf, type LeaveOut, type ScenarioCounts, type TrapEffects, TrapEffectsError } from "./trap-effects.ts";
 export { TRAPPING_CHECK_FORMAT, createTrappingCheck, type TrapCandidate, type TrapLevel, type TrappingCheckContext, type TrappingCheckInput, type TrappingCheckPort } from "./trapping-check.ts";
 export { createReplyModel, REPLY_MODEL_FORMAT, ReplyModelError, type ReplyModel } from "./reply-model.ts";
 export {

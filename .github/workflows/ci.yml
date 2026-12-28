@@ -616,7 +616,7 @@ jobs:
           export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
           export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
           test -x "$ARENEON_NINJASK_PROBE"
-          PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
+          PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py tests/ml/loop/test_watchdog_sheet_rebuild.py --no-cov -p no:cacheprovider
           pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
       - name: the Python-free Rust game worker equals the Python wave host on the same fake policy (ADR-034 I3)
         # `make native-loop-worker` (no PyO3) plays the request the Python host plays with the same deterministic fake policy:

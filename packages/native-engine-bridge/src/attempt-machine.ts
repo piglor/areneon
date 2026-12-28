@@ -165,14 +165,15 @@ function standingly<T>(check: () => T): T {
 /**
  * A standing rebuilt from the run's own records. The log is checked as a chain and against the journaled heads (a clear needs its
  * head, as `clearTaint` does); its last ledger event must be the ledger in force, and a log with no ledger event leaves the ledger
- * to be read as a ledger. Nothing of the caller's objects is kept.
+ * to be read as a ledger. Nothing of the caller's objects is kept that the caller could still change (a ledger the reader returned is
+ * frozen, and is taken as it is).
  */
 export function resumeStanding(input: ResumeInput): Standing {
   return standingly(() => {
     const events = readBackendEvents(structuredClone([...input.events]));
     checkClearHeads(events, input.journaled);
     const last = events.filter((e) => e.kind === "ledger").at(-1);
-    const ledger = readBackendAdmission(structuredClone(input.ledger), { showdown_commit: input.ledger.showdown_commit });
+    const ledger = readBackendAdmission(input.ledger, { showdown_commit: input.ledger.showdown_commit });
     if (input.initial_mode !== undefined && input.initial_mode !== "native" && input.initial_mode !== "showdown") throw new StandingError("initial_mode is native or showdown");
     if (typeof input.routing.experiment_arm !== "boolean") throw new StandingError("experiment_arm is a boolean");
     if (input.routing.routing_format !== 1 && input.routing.routing_format !== 2) throw new StandingError("routing_format is 1 or 2");

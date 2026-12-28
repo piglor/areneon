@@ -20,6 +20,7 @@ import type { VersionManifest } from "./formats.ts";
 import { engineSheetOf, sheetWithBrought } from "./sheet-builders.ts";
 import { type SheetCounts, sortedByCode } from "./sheet-counts.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
+import { blockHash, type LeaveOut, replayedBlock } from "./trap-effects.ts";
 import { type ScenarioMemo, createTrappingCheck, type TrappingCheckPort } from "./trapping-check.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
@@ -92,6 +93,8 @@ export interface BeliefFeaturesContext {
   readonly port: BeliefFeaturesPort;
   /** The scenario format id the trapping check starts its battles in (`checkScenario`). */
   readonly scenario_id: string;
+  /** Lets the trapping check leave out scenarios that can only say "nothing" (`trap-effects.ts`); absent, every one is played. No block differs. */
+  readonly leave_out?: LeaveOut | undefined;
 }
 
 /** Everything the block is a function of: the player's own request, own team, the reader's state and its flags. */
@@ -130,7 +133,7 @@ export interface SheetBuilder {
  * comes from the game's format, and a spliced or mislabelled channel stops here.
  */
 export function createSheetBuilder(context: BeliefFeaturesContext, regime: SheetRegime = "closed"): SheetBuilder {
-  const { engine, vocabulary, port, scenario_id } = context;
+  const { engine, vocabulary, port, scenario_id, leave_out } = context;
   if (port.prior_format_id !== vocabulary.format_id) throw new BeliefFeaturesError("the usage prior is for another format than the vocabulary's: it is never used silently");
   let requests = 0;
   let refused = 0;
@@ -142,7 +145,7 @@ export function createSheetBuilder(context: BeliefFeaturesContext, regime: Sheet
       if (regime === "closed" && state.opponent.sheet !== undefined) throw new BeliefFeaturesError("a closed-format game has no engine-sent sheet");
       // The open regime's block needs the sheet (and an unflagged channel) before the belief is worth computing.
       const sheet = regime === "open" ? engineSheetOf(state.opponent, flags) : undefined;
-      const trapping = createTrappingCheck({ engine, vocabulary, scenario_id, scenarios }, { request, team, state });
+      const trapping = createTrappingCheck({ engine, vocabulary, scenario_id, scenarios, leave_out }, { request, team, state });
       // A refusal caused by the engine-sent sheet (`refusal_detail`, not part of the closed block) is counted under its own key.
       const { refusal_detail: detail, ...block } = port.sheet({ opponent: believed, flags, trapping });
       requests += 1;
@@ -152,7 +155,9 @@ export function createSheetBuilder(context: BeliefFeaturesContext, regime: Sheet
         const key = detail ?? code;
         byCode.set(key, (byCode.get(key) ?? 0) + 1);
       }
-      return sheet === undefined ? block : sheetWithBrought(sheet, block, port.features_hash);
+      const built = sheet === undefined ? block : sheetWithBrought(sheet, block, port.features_hash);
+      if (leave_out !== undefined && trapping !== null && replayedBlock(blockHash(built), leave_out.ppm)) trapping.replay();
+      return built;
     },
     counts: () => ({ requests, refused, refusals: sortedByCode(byCode) }),
   };
@@ -166,6 +171,8 @@ export interface SheetSetup {
   readonly port: BeliefFeaturesPort;
   /** The scenario format id the trapping check starts its battles in. */
   readonly scenario_id: string;
+  /** As in `BeliefFeaturesContext`. */
+  readonly leave_out?: LeaveOut | undefined;
 }
 
 /** What the worker is expected to state at the handshake: the block's source. */

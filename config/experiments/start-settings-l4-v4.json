@@ -1,0 +1,14 @@
+{
+  "format": "start-settings/1",
+  "basis": "For one L4 with 12 CPUs. The settings of start-settings-l4-v3, and games with open and with closed team sheets are played at the same time instead of one kind after the other. The games and the weights are the same. Not measured with damage rows: without them, at 768 games a generation, an L4 played 27% more games an hour, and the workers took 2933 MiB of memory at most instead of 2306. A run without open-sheet games gains nothing. Other settings go into a new file.",
+  "start_settings": {
+    "--native-play": "colab-l4-6-writers-6-threads-v3",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "3",
+    "--parallel-checks": true,
+    "--load-beside-checks": true,
+    "--early-start-check": true,
+    "--regimes-together": true
+  }
+}
