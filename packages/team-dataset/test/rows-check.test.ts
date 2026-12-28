@@ -14,6 +14,7 @@ import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 import type { RescoreInput, RescoreWorker } from "../src/native-rescore.ts";
 import { compareRowsOnThreads, RowsCheckError } from "../src/rows-check.ts";
 import { createRowsService, type RowsServiceSpec } from "../src/rows-service.ts";
+import type { FailingRowsSpec } from "./support/failing-rows-service.ts";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -71,11 +72,7 @@ const planted = (name: string, which: readonly number[]): string => {
   }
   return at;
 };
-/** A service that answers through `body`, which has the task and the real service's `answer` for it. */
-const threadOf = (body: string): string => {
-  const real = JSON.stringify(new URL("../src/rows-service.ts", import.meta.url).href);
-  return `data:text/javascript,${encodeURIComponent(`import { createRowsService as real } from ${real}; export const createRowsService = (spec) => { const service = real(spec); return { close: () => service.close(), async answer(task) { ${body} return service.answer(task); } }; };`)}`;
-};
+const FAILING = new URL("./support/failing-rows-service.ts", import.meta.url).href;
 
 describe("the comparison of the rows on threads", () => {
   it("gives the report of this process, with one thread and with more than there are Episodes", async () => {
@@ -110,9 +107,9 @@ describe("the comparison of the rows on threads", () => {
   }, 120_000);
 
   it("fails when a thread ends or fails at one Episode, and never reports", async () => {
-    const name = JSON.stringify(kept.episodes.at(-1)?.hash);
-    for (const [what, said] of [["process.exit(0);", "ended"], ["setImmediate(() => { throw new Error('x'); }); await new Promise(() => undefined);", "failed"]] as const) {
-      const run = compareRowsOnThreads(2, specOf(), kept.episodes, kept.dir, threadOf(`if (task.episode.hash === ${name}) { ${what} }`));
+    for (const [how, said] of [["ends", "ended"], ["throws", "failed"]] as const) {
+      const spec: FailingRowsSpec = { ...specOf(), at: kept.episodes.at(-1)?.hash as string, how };
+      const run = compareRowsOnThreads(2, spec, kept.episodes, kept.dir, FAILING);
       await expect(run).rejects.toThrow(RowsCheckError);
       await expect(run).rejects.toThrow(`a thread that checks the damage rows ${said}`);
     }
