@@ -406,6 +406,19 @@ describe("runCli with a trained network", () => {
     expect(f.calls[1]).toBe("network /run 12 m1 argmax 5e55");
   });
 
+  it("lets a private run in only with --private-run, and only from private-data; its records go where they always go", async () => {
+    const asked: Parameters<CliDeps["openPolicy"]>[0][] = [];
+    for (const extra of [[], ["--private-run"]]) {
+      const f = fake();
+      const open = f.deps.openPolicy;
+      expect(await runCli([...ARGS, ...extra], { ...f.deps, openPolicy: (options) => (asked.push(options), open(options)) })).toBe(0);
+      expect(f.files.map(([path, , mode]) => [path, mode])).toEqual([[`${PRIVATE}/a2/battle-x-1-1234.json`, 0o600]]);
+      expect(f.dirs[0]).toEqual([`${PRIVATE}/a2`, 0o700]);
+    }
+    expect(asked[0]).not.toHaveProperty("private_root");
+    expect(asked[1]?.private_root).toBe(PRIVATE);
+  });
+
   it("says after each battle how many choices were the network's", async () => {
     const played = (...outcomes: string[]) => ({ ...RECORD, result: "win", decisions: outcomes.map((outcome) => ({ policy: { policy_id: "p", outcome } })) }) as unknown as A2BattleRecord;
     const of = async (record: A2BattleRecord) => {
@@ -425,7 +438,8 @@ describe("runCli with a trained network", () => {
   });
 
   it.each([
-    [["--challenger", "h", "--team", TEAM, "--generation", "3"], "--generation, --member and --likeliest need --run-dir"],
+    [["--challenger", "h", "--team", TEAM, "--generation", "3"], "--generation, --member, --likeliest and --private-run need --run-dir"],
+    [["--challenger", "h", "--team", TEAM, "--private-run"], "--generation, --member, --likeliest and --private-run need --run-dir"],
     [[...ARGS, "--generation", "last"], "--generation must be a whole number, not last"],
   ])("refuses %j", async (argv, message) => {
     const f = fake();

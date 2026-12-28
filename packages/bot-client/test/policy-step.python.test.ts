@@ -1,12 +1,12 @@
 // The policy step with a real, tiny, random network behind the real worker. Needs the project's Python environment (skipped without
 // it, unless ARENEON_REQUIRE_PYTHON_WORKER=1, which the typescript CI job sets).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACTIVE_FORMAT, activeFormatSample, createSheetBuilder, engineDataPath, goldenTeamVocabulary, loadEngine, loadRulesSnapshot, policyActor, type PokemonSet, type PolicyQueryInput, resolveFormat, sheetRegimeOf, stampTeam, type StampedTeam, teamHash, withTurnChoice, decodeRequest } from "@areneon/showdown-bridge";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { openFrozenPair, readPairIdentity } from "@areneon/team-dataset/frozen-pair";
 import { type A2BattleRecord, openPolicyStep, type OpenedPolicyStep, runA2Bot, type SessionLog } from "../src/index.ts";
 import { playedTeam } from "../src/a2-episode.ts";
@@ -25,6 +25,18 @@ const snapshot = loadRulesSnapshot(engine.commit);
 /** The team with a Florges of another colour in front: a forme the engine data has no row of its own for. */
 const withFlorgesBlue = (team: PokemonSet[]): PokemonSet[] =>
   team.map((set, i) => (i === 0 ? { ...set, name: "", species: "Florges-Blue", gender: "F", ability: "Flower Veil", moves: ["Moonblast", "Psychic", "Protect"] } : set));
+
+/** Marks the records of a copied run's generation 1 as private and writes its manifest anew: a stand-in for a run that learned on real teams. */
+const MARK_PRIVATE = `
+import json, sys
+from pathlib import Path
+from areneon_ml.loop import layout
+path = Path(sys.argv[1]) / "generations" / "g000001"
+for record in (path / "records").glob("*.json"):
+    layout.write_json(record, {**json.loads(record.read_text()), "data_class": "private"})
+manifest = json.loads((path / layout.MANIFEST).read_text())
+layout.write_json(path / layout.MANIFEST, {**manifest, "files": layout.hash_tree(path)})
+`;
 
 describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("the policy step with a tiny network", () => {
   let dir: string;
@@ -127,4 +139,93 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       await local.stop();
     }
   }, 240_000);
+
+  describe("and a run marked private", () => {
+    let root: string;
+    let marked: string;
+    beforeAll(() => {
+      root = join(dir, "private-data");
+      marked = join(root, "run");
+      mkdirSync(root, { mode: 0o700 });
+      cpSync(run, marked, { recursive: true });
+      chmodSync(marked, 0o700);
+      execFileSync(PYTHON, ["-I", "-c", MARK_PRIVATE, marked]);
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    const open = (runDir: string, private_root?: string) =>
+      openPolicyStep({ engine, snapshot, format: ACTIVE_FORMAT, runDir, python: PYTHON, sampling: "sample", session_key: "00ff", ...(private_root === undefined ? {} : { private_root }) });
+    /** The stand-in holds no team of anyone, so the rule against an agent's session is lifted for it. */
+    const asOwner = () => {
+      vi.stubEnv("CLAUDECODE", "");
+      vi.stubEnv("AI_AGENT", "");
+    };
+
+    it("is refused without the option, in the words it always had", async () => {
+      asOwner();
+      await expect(open(marked)).rejects.toThrow("the network of generation 1 cannot be used: pair-identity: a progress evaluation runs on synthetic, public-lineage runs only");
+    });
+
+    it("plays with the option what the same network plays unmarked", async () => {
+      asOwner();
+      const opened = await open(marked, root);
+      try {
+        const [first] = recordedQuestions();
+        const question = { battle: "private", ...(first as NonNullable<typeof first>), budget_ms: 60_000 };
+        const fresh = await open(run);
+        try {
+          expect(opened.policy_id).toBe(fresh.policy_id);
+          expect(await opened.decide(question)).toEqual(await fresh.decide(question));
+        } finally {
+          await fresh.close();
+        }
+        // A failed decision goes to the log: without a hash.
+        const failed = opened.decide({ ...question, battle: "failing", team: question.team.map((set) => ({ ...set, item: "ab".repeat(32) })) });
+        await expect(failed).rejects.toThrow("(hash)");
+        await expect(failed).rejects.not.toThrow(/[0-9a-f]{12}/);
+      } finally {
+        await opened.close();
+      }
+    }, 120_000);
+
+    it("is refused in an agent's session, option or not", async () => {
+      asOwner();
+      vi.stubEnv("CLAUDECODE", "1");
+      await expect(open(marked, root)).rejects.toThrow("an agent session");
+    });
+
+    it("is refused outside the folder, through a link and when others can open it", async () => {
+      asOwner();
+      const words = "a private run is loaded only from a folder below private-data/";
+      const elsewhere = join(dir, "other", "private-data");
+      mkdirSync(elsewhere, { recursive: true, mode: 0o700 });
+      const link = join(root, "link");
+      symlinkSync(marked, link);
+      // The folder itself is no run below it, and a run beside it does not count, though the path has a private-data part.
+      for (const [from, below] of [[run, root], [marked, elsewhere], [link, root], [root, root], [join(root, "none"), root], [marked, join(dir, "missing")]] as const)
+        await expect(open(from, below), from).rejects.toThrow(words);
+      chmodSync(marked, 0o750);
+      try {
+        await expect(open(marked, root)).rejects.toThrow(words);
+      } finally {
+        chmodSync(marked, 0o700);
+      }
+    });
+
+    it("names no hash when the run cannot be read", async () => {
+      asOwner();
+      const path = join(marked, "run-config.json");
+      const whole = readFileSync(path, "utf8");
+      const hash = "c0ffee".repeat(10) + "abcd";
+      writeFileSync(path, JSON.stringify({ ...(JSON.parse(whole) as object), private_pool: { snapshot_hash: hash, wrong: hash } }));
+      try {
+        const error = await open(marked, root).then(() => undefined, (e: Error) => e);
+        expect(error?.message).toMatch(/^the network of generation 1 cannot be used: /);
+        expect(error?.message).not.toMatch(/[0-9a-f]{12}/);
+        expect(error?.cause).toBeUndefined();
+      } finally {
+        writeFileSync(path, whole);
+      }
+    });
+  });
 });

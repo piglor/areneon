@@ -49,7 +49,7 @@ export interface CliDeps {
 }
 
 export const USAGE = `usage: a2-bot --challenger NAME --team PASTE
-              [--run-dir DIR [--generation N] [--member ID] [--likeliest]]
+              [--run-dir DIR [--private-run] [--generation N] [--member ID] [--likeliest]]
               [--format ID] [--port N] [--runtime-root DIR] [--out DIR]
 
 Starts the pinned Showdown server on 127.0.0.1 and the A2 sparring bot on it.
@@ -61,6 +61,8 @@ trains several). It draws its moves from the network's probabilities, as in
 training; --likeliest makes it take the likeliest move every time. If the
 network is late or fails, the bot plays the first legal choice and says so.
 Without --run-dir every move is the first legal choice.
+--private-run also takes a run that learned on real teams: only from a folder
+below private-data/ of this checkout, and not in an agent's session.
 
 Each battle, finished or not, is stored as one JSON record (the bot's own
 channel and decisions) in --out, default private-data/a2 (mode 0700, files
@@ -136,6 +138,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         generation: { type: "string" },
         member: { type: "string" },
         likeliest: { type: "boolean", default: false },
+        "private-run": { type: "boolean", default: false },
       },
       strict: true,
     }));
@@ -156,8 +159,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       ? "--challenger and --team are required"
       : !Number.isInteger(port) || port < 1 || port > 65535
         ? `--port must be an integer from 1 to 65535, not ${portText}`
-        : runDir === undefined && (generationText !== undefined || member !== undefined || values.likeliest)
-          ? "--generation, --member and --likeliest need --run-dir"
+        : runDir === undefined && (generationText !== undefined || member !== undefined || values.likeliest || values["private-run"])
+          ? "--generation, --member, --likeliest and --private-run need --run-dir"
         : generationText !== undefined && !/^\d{1,6}$/.test(generationText)
           ? `--generation must be a whole number, not ${generationText}`
         : format === undefined
@@ -265,6 +268,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         ...(member === undefined ? {} : { member }),
         sampling,
         session_key,
+        ...(values["private-run"] ? { private_root: deps.privateDataDir } : {}),
       });
       policy = policyOf(step, structuredClone(team));
     }

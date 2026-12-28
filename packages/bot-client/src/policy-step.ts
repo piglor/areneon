@@ -3,11 +3,12 @@
 // and gets the request's identity, every candidate with its share, the value of the state and the move. The observation, the
 // candidate features and the opponent sheet are built by `policyActor`, the code training and evaluation games use, so the network
 // reads the same numbers here as there. The worker stays loaded between battles.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { cosmeticForms } from "@areneon/public-state";
 import {
   type Actor,
+  assertPrivateRoot,
   createSheetBuilder,
   decodeRequest,
   type Engine,
@@ -222,6 +223,11 @@ export interface OpenPolicyStepOptions {
   python: string;
   sampling: PolicyStepSampling;
   session_key: string;
+  /**
+   * Also take a run that learned on real teams, whose networks are private. The value is the only folder such a run may lie below. The
+   * run's own folder must be open to its owner alone, and an agent's session is refused. Absent: a private run is refused.
+   */
+  private_root?: string;
 }
 
 export interface OpenedPolicyStep extends PolicyStep {
@@ -230,21 +236,41 @@ export interface OpenedPolicyStep extends PolicyStep {
 
 /** Load a run's trained pair and give its policy step. Every refusal is a `PolicyStepError` in plain words. */
 export async function openPolicyStep(options: OpenPolicyStepOptions): Promise<OpenedPolicyStep> {
-  const { engine, snapshot, format, runDir, member, python, sampling, session_key } = options;
+  const { engine, snapshot, format, runDir, member, python, sampling, session_key, private_root } = options;
+  if (private_root !== undefined) assertPrivateRun(runDir, private_root);
   if (!existsSync(python)) throw new PolicyStepError(`the Python environment is missing (${python}): run "make setup" first`);
   if (!existsSync(join(runDir, "run-config.json"))) throw new PolicyStepError(`${runDir} is not a training run: it has no run-config.json`);
   const trained = (JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")) as { format_id?: unknown }).format_id;
   if (trained !== format) throw new PolicyStepError(`the network was trained for ${String(trained)}, and the battle is ${format}`);
   const generation = options.generation ?? newestGeneration(runDir);
   try {
-    const identity = readPairIdentity(runDir, generation, member ?? null, python, engineDataPath(format));
+    const identity = readPairIdentity(resolve(runDir), generation, member ?? null, python, engineDataPath(format), undefined, false, private_root !== undefined);
     const pair = await openFrozenPair({ engine, runDir, pair: identity, python });
     const policy_id = sampling === "sample" ? identity.policy_id : policyId(identity.checkpoints, "argmax", {}, identity.features_hash ?? undefined);
-    return { ...policyStep({ engine, snapshot, format, pair, policy_id, ...(identity.play === null ? {} : { play: identity.play }), sampling, session_key }), generation };
+    const step = policyStep({ engine, snapshot, format, pair, policy_id, ...(identity.play === null ? {} : { play: identity.play }), sampling, session_key });
+    if (private_root === undefined) return { ...step, generation };
+    const decide: PolicyStep["decide"] = (input) => step.decide(input).catch((error: Error) => Promise.reject(new PolicyStepError(withoutHashes(error.message))));
+    return { ...step, decide, generation };
   } catch (error) {
+    // Without the cause: it holds the first wording.
+    if (private_root !== undefined) throw new PolicyStepError(`the network of generation ${generation} cannot be used: ${withoutHashes((error as Error).message)}`);
     throw new PolicyStepError(`the network of generation ${generation} cannot be used: ${(error as Error).message}`, { cause: error });
   }
 }
+
+/** A run that may be private is taken from below `root` only, and only if nobody but its owner can open its folder. */
+function assertPrivateRun(runDir: string, root: string): void {
+  try {
+    // The real path: a link cannot lead out of the folder.
+    if (assertPrivateRoot(resolve(runDir)).startsWith(realpathSync(root) + sep)) return;
+  } catch {
+    // The same words for every reason.
+  }
+  throw new PolicyStepError("a private run is loaded only from a folder below private-data/ of this checkout that is no link and that only you can open (mode 0700)");
+}
+
+/** A message about a private run, without any hash: one of them could be a team's or a team snapshot's. */
+const withoutHashes = (message: string): string => message.replace(/[0-9a-f]{12,}/gi, "(hash)");
 
 /** The highest generation that has its manifest, which is written when a generation is finished. */
 function newestGeneration(runDir: string): number {

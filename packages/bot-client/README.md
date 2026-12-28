@@ -43,6 +43,7 @@ node packages/bot-client/scripts/a2-bot.ts --challenger <YourName> --team <bot-t
 | `--challenger NAME` | Required. The only user whose challenge the bot accepts. | none |
 | `--team PASTE` | Required. The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | none |
 | `--run-dir DIR` | A training run's directory. The bot plays its trained network; the directory is only read. | the first legal choice |
+| `--private-run` | Also take a run that learned on real teams (see "A private run" below). | such a run is refused |
 | `--generation N` | Which generation of that run. | the newest finished one |
 | `--member ID` | Which network of a run that trains several; such a run needs it. | none |
 | `--likeliest` | Take the network's likeliest move every time instead of drawing from its probabilities, as training does. | draw |
@@ -70,6 +71,21 @@ The network must have been trained for the format, by a version of the project w
 If the network is late, fails or names a move that is not possible, the bot plays the first legal choice instead. Each such move is marked in the log (`watchdog` or `policy_fallback`) and in the battle's record (`policy.outcome`), and after each battle the program says how many of the bot's choices were the network's.
 
 A Pokémon the network has no data for is named at the start if it is in the bot's team. Formes that only look different, such as Florges-Blue, are played as their base species. If yours has one the network cannot read, the log says so and the bot plays first legal choices.
+
+### A private run
+
+A run that learned on real teams is marked private, and so are its networks: they must not be published. The program refuses such a run unless you add `--private-run`:
+
+```bash
+chmod 700 private-data/runs/<run>
+node packages/bot-client/scripts/a2-bot.ts --challenger Ana --team <bot-team.txt> \
+  --run-dir private-data/runs/<run> --private-run
+```
+
+- The run's folder must be below `private-data/` of this repository. It must be the folder itself, not a link to it, and only you may be able to open it (mode 0700).
+- Start it yourself in a terminal. A session of a coding agent is refused.
+- Nothing else changes: the server stays on `127.0.0.1`, and the battles' records stay private (section 7).
+- Messages about the network show `(hash)` in place of any hash.
 
 ## 2. Connect
 
