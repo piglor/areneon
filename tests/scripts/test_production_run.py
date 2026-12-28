@@ -33,9 +33,10 @@ CHOSEN: dict[str, Any] = {
     "experiment_arm": True,
     "start_settings": {"--native-play": "colab-l4-v4", "--parallel-checks": True},
     "strength_check": "off",
+    "teams": "generated",
 }
 #: Of these the committed declaration has its own value.
-DECIDED = {"games", "generations", "experiment_arm"}
+DECIDED = {"games", "generations", "experiment_arm", "teams"}
 #: A strength check as a declaration may ask for it.
 CHECK = {
     "every": 10,
@@ -81,8 +82,7 @@ def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: 
     declared = committed()
     empty = {name for name, value in declared.items() if value is None}
     assert empty == set(CHOSEN) - DECIDED | {"ledger"}
-    # The teams have no field: only this question holds back a run on generated teams alone.
-    assert empty | {"teams"} <= {one["name"] for one in declared["open"]}
+    assert empty <= {one["name"] for one in declared["open"]}
     assert {one["waits_for"] for one in declared["open"]} == {"E1", "pin", "trial", "owner"}
     with pytest.raises(pr.Refused, match="still open: arm, ledger"):
         pr.write(root, FILE, run=fill)
@@ -181,6 +181,80 @@ def test_teams_that_do_not_fit_the_run_are_refused(
     monkeypatch.setattr(start_run, "strength_teams", lambda *_: known | change)
     with pytest.raises(pr.Refused, match=rule):
         written(root, closed(strength_check=CHECK))
+
+
+# ---- real teams beside the generated ones ----
+
+REAL: dict[str, Any] = {
+    "format": "real-teams/1",
+    "own": {"snapshot_hash": "a" * 64, "pool_commitment": "b" * 64, "training_teams": 40},
+    "public": {"snapshot_hash": "c" * 64, "source_weights": [{"source_id": "a", "weight": 4}]},
+}
+
+
+def mixed(root: Path, named: object, **change: Any) -> Path:
+    file, real = root / "declaration.json", root / "real.json"
+    file.write_text(json.dumps(closed(teams={"real_permille": 300}) | change))
+    real.write_text(json.dumps(named))
+    return pr.write(root, file, real_teams_file=real, run=fill)
+
+
+def test_the_owner_chose_three_tenths_real_teams() -> None:
+    assert committed()["teams"] == {"real_permille": 300}
+
+
+@pytest.mark.parametrize(("teams", "own"), [(40, 60), (100, 150), (400, 150), (1, 1)])
+def test_real_teams_have_their_declared_share_together(root: Path, teams: int, own: int) -> None:
+    path = mixed(root, REAL | {"own": REAL["own"] | {"training_teams": teams}})
+    config = json.loads(path.read_text())
+    read_run_config(config)
+    assert config["private_pool"]["share_permille"] == own
+    assert config["public_teams"]["share_permille"] == 300 - own
+    assert config["public_teams"]["source_weights"] == REAL["public"]["source_weights"]
+    assert config["lineage_id"].startswith("private-")
+    # Such a run is started by its owner only: the watchdog reads it from the limits.
+    assert read_limits(path.with_name("limits-md-production-1.json")).real_teams
+    # Everything else is the run on generated teams.
+    shutil.rmtree(root / pr.FILES)
+    plain, there = written(root, closed())
+    assert not read_limits(there.with_name("limits-md-production-1.json")).real_teams
+    for name in ("private_pool", "public_teams", "lineage_id"):
+        config.pop(name)
+        plain.pop(name, None)
+    assert config == plain
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"public": None},
+        {"public": {}},
+        {"own": None},
+        {"own": REAL["own"] | {"training_teams": 0}},
+        {"own": REAL["own"] | {"training_teams": True}},
+        {"own": REAL["own"] | {"snapshot_hash": "a"}},
+        {"own": REAL["own"] | {"more": 1}},
+        {"public": {"snapshot_hash": 1}},
+        {"public": REAL["public"] | {"share_permille": 1}},
+        {"format": "real-teams/2"},
+        {"more": 1},
+    ],
+)
+def test_without_both_kinds_of_real_teams_nothing_is_written(
+    root: Path, change: dict[str, Any]
+) -> None:
+    with pytest.raises(pr.Refused, match="names both the owner's snapshot and a public one"):
+        mixed(root, REAL | change)
+    assert not (root / pr.FILES).exists()
+
+
+def test_real_teams_are_asked_for_by_the_declaration_and_named_by_the_file(root: Path) -> None:
+    with pytest.raises(pr.Refused, match="give --real-teams"):
+        written(root, closed(teams={"real_permille": 300}))
+    with pytest.raises(pr.Refused, match="has a real_permille"):
+        mixed(root, REAL, teams="generated")
+    with pytest.raises(pr.Refused, match="no room for both"):
+        mixed(root, REAL, teams={"real_permille": 60})
 
 
 # ---- the arm from the experiment's matches ----
@@ -297,6 +371,9 @@ def test_a_declaration_that_is_not_whole_or_not_true_here_is_refused(
         ({"excluded_abilities": None}, "excluded_abilities is a list of names"),
         ({"excluded_abilities": [1]}, "excluded_abilities is a list of names"),
         ({"open": None}, "open is a list"),
+        ({"teams": "real"}, 'teams is "generated", or an object'),
+        ({"teams": {"real_permille": 0}}, 'teams is "generated", or an object'),
+        ({"teams": {"real_permille": 300, "own": 1}}, 'teams is "generated", or an object'),
         ({"open": ["arm"]}, "open is a list"),
     ],
 )

@@ -132,7 +132,7 @@ def test_the_command_shows_fixed_words_only(
     def train(*_: object) -> dict[str, object]:
         raise error
 
-    monkeypatch.setattr("areneon_ml.private.private_run.assert_owner_session", lambda _: None)
+    monkeypatch.setattr("areneon_ml.private.private_run.assert_owner_start", lambda *_: None)
     monkeypatch.setattr(module, "_train", train)
     assert main(_command(tmp_path, root(tmp_path))) == code
     shown = capsys.readouterr()
@@ -152,7 +152,7 @@ def test_the_driver_starts_the_owners_loop_script_for_such_a_run_only(
         seen.append(kwargs["play_script"])
         raise PlayError("started")
 
-    monkeypatch.setattr("areneon_ml.private.private_run.assert_owner_session", lambda _: None)
+    monkeypatch.setattr("areneon_ml.private.private_run.assert_owner_start", lambda *_: None)
     monkeypatch.setattr(module, "NodePlayer", node)
     config = tmp_path / "config.json"
     for private in ({}, {"private_pool": named | {"share_permille": 100}}):

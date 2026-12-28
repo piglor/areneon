@@ -35,10 +35,10 @@ export const EVALUATION_KINDS: Record<string, RegExp> = {
 /** The backend's own homes (never scanned) and the only other places that may name it: the training play script and the admission tools. */
 export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_play\/|^crates\/areneon-loop(-ninjask|-py)?\//;
 /**
- * The owner's own forms of the play script and of the engine comparison, which ask for their terminal first. They are in the package that no
+ * The owner's own forms of the play script and of the engine comparison: they ask for their terminal first, or what starts them has asked for it or for their start permit. They are in the package that no
  * other code may name, so they are given by a pattern.
  */
-const OWNER_SCRIPTS = /^packages\/private-[a-z-]+\/scripts\/(?:private-play-generation|compare-engines)\.ts$/;
+const OWNER_SCRIPTS = /^packages\/private-[a-z-]+\/scripts\/(?:private-play-generation|(?:private-)?compare-engines)\.ts$/;
 const isAllowed = (file: string): boolean => ALLOWED_USERS.has(file) || OWNER_SCRIPTS.test(file);
 export const ALLOWED_USERS = new Set([
   // The training play script (N7 S7 wires it here; named now so the scan never needs loosening).
@@ -288,7 +288,7 @@ describe("the native backend is reachable only from the training play script", (
     expect(scanSource("ml/areneon_ml/loop/records.py", "from areneon_ml.native_play import setup\n")).toHaveLength(1);
     expect(scanSource("packages/team-dataset/scripts/play-generation.ts", ts)).toEqual([]);
     expect(scanSource("packages/native-engine-bridge/src/shadow-sample.ts", ts)).toEqual([]);
-    for (const name of ["private-play-generation", "compare-engines"]) expect(scanSource(`packages/private-x/scripts/${name}.ts`, ts)).toEqual([]);
+    for (const name of ["private-play-generation", "compare-engines", "private-compare-engines"]) expect(scanSource(`packages/private-x/scripts/${name}.ts`, ts)).toEqual([]);
     for (const path of ["private-x/scripts/other.ts", "private-x/src/compare-engines.ts", "team-dataset/scripts/compare-engines.ts"]) expect(scanSource(`packages/${path}`, ts), path).toHaveLength(1);
     expect(scanSource("ml/areneon_ml/native_play/rinv.py", py())).toEqual([]);
     expect(scanSource("packages/showdown-bridge/src/progress-pool.ts", "const x = 1;")).toEqual([]);

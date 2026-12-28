@@ -73,6 +73,8 @@ def test_the_strength_check_may_have_teams_of_its_own(tmp_path: Path) -> None:
         {"plateau_teams_hash": "a" * 63},
         {"plateau_teams_hash": 1},
         {"plateau_teams_hash": None},
+        {"real_teams": False},
+        {"real_teams": 1},
         {"max_hours": 0},
         {"max_hours": 1.5},
         {"max_hours": True},

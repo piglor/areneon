@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACTIVE_FORMAT, actorRule, ALLOWED_DIFFERING_FIELDS, computedFeatureSetup, engineDataHash, engineDataPath, featureSetIdentity, featureSetRebindSha256, featureSetup, loadEngine, type PolicyClient, policyId, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend, unchangedHash } from "@areneon/showdown-bridge";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { jcs, type Json } from "../../showdown-bridge/src/canonical-json.ts";
 import { FRESH_MIXES, type FreshMix, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
@@ -325,6 +325,15 @@ describe("reading the pair's identity from the interpreter's output", () => {
     writeFileSync(path, '#!/bin/sh\necho "$@" >&2\nexit 1\n', { mode: 0o755 });
     expect(() => readPairIdentity("/nowhere", 2, null, path, undefined, undefined, true)).toThrow(/ --generation 2 --allow-pruned$/);
     expect(() => readPairIdentity("/nowhere", 2, null, path)).toThrow(/ --generation 2$/);
+    vi.stubEnv("CLAUDECODE", "");
+    vi.stubEnv("AI_AGENT", "");
+    try {
+      expect(() => readPairIdentity("/nowhere", 2, null, path, undefined, undefined, true, true)).toThrow(/ --allow-pruned --allow-private$/);
+      vi.stubEnv("CLAUDECODE", "1");
+      expect(() => readPairIdentity("/nowhere", 2, null, path, undefined, undefined, true, true)).toThrow("an agent session");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("gives the interpreter's stderr when it fails, and a fixed message when it says nothing", () => {
     expect(() => read(script("", "no member m9\n", 1))).toThrow(new PairError("no member m9"));
