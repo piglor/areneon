@@ -1,7 +1,7 @@
 // The ledger reader at the size of the provisional native-battle ledger (ADR-031 erratum E31-1, item 6): about 575,000 listed pairs,
 // within the schema's maxItems and read in acceptable time (measured about 2 s on the real 70 MB ledger).
 import { describe, expect, it } from "vitest";
-import { admissionHash, type BackendAdmission, freshSeed, readBackendAdmission } from "../src/admission.ts";
+import { AdmissionError, admissionHash, type BackendAdmission, freshSeed, readBackendAdmission } from "../src/admission.ts";
 import { BACKEND, PIN } from "./support.ts";
 
 function bigLedger(entities: number): BackendAdmission {
@@ -36,4 +36,30 @@ describe("the reader at the provisional ledger's size", () => {
     expect(ledger.pairs.length).toBe(value.pairs.length);
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
   }, 60_000);
+});
+
+describe("a ledger the reader returned", () => {
+  it("is given back as it is, and is still refused for another pin", () => {
+    const ledger = readBackendAdmission(bigLedger(3), { showdown_commit: PIN });
+    expect(readBackendAdmission(ledger, { showdown_commit: PIN })).toBe(ledger);
+    expect(() => readBackendAdmission(ledger, { showdown_commit: "e".repeat(40) })).toThrow(AdmissionError);
+  });
+  it("is copied and checked again when it is a copy: a changed copy is refused", () => {
+    const ledger = readBackendAdmission(bigLedger(3), { showdown_commit: PIN });
+    const copy = structuredClone(ledger);
+    const again = readBackendAdmission(copy, { showdown_commit: PIN });
+    expect(again).not.toBe(copy);
+    expect(again).toEqual(ledger);
+    (copy.entities[0] as { admitted: boolean }).admitted = false;
+    expect(() => readBackendAdmission(copy, { showdown_commit: PIN })).toThrow(AdmissionError);
+  });
+  it("keeps its hash, and an object that can still change is hashed at every call", () => {
+    const value = bigLedger(3);
+    const ledger = readBackendAdmission(value, { showdown_commit: PIN });
+    const hash = admissionHash(ledger);
+    expect(admissionHash(ledger)).toBe(hash);
+    expect(admissionHash(value)).toBe(hash);
+    (value.corpora[0] as { seed: string }).seed = "another";
+    expect(admissionHash(value)).not.toBe(hash);
+  });
 });
