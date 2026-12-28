@@ -281,8 +281,8 @@ export function forgetRoot(): void {
 /**
  * The root ledger a standing carries, read as a ledger. One process plays every generation of a run and each generation's standing carries the same root, so the
  * schema check, the evidence checks and the rest of the reader run once. The key is the whole text of the ledger and the engine's commit, never a time: a ledger
- * that differs by a byte, or another commit, is read in full again and fails the reader's own `AdmissionError`; nothing of a failed read is kept. Every caller gets
- * its own copy.
+ * that differs by a byte, or another commit, is read in full again and fails the reader's own `AdmissionError`; nothing of a failed read is kept. Every
+ * caller gets the held ledger itself, which the reader froze: nobody can change it, and its hash is taken once.
  */
 export function readRootOnce(ledger: BackendAdmission, commit: string): BackendAdmission {
   const key = `${commit}\n${JSON.stringify(ledger)}`;
@@ -291,7 +291,7 @@ export function readRootOnce(ledger: BackendAdmission, commit: string): BackendA
     readRootOnce.reads++;
     heldRoot = { key, root: readBackendAdmission(ledger, { showdown_commit: commit }) };
   }
-  return structuredClone(heldRoot.root);
+  return heldRoot.root;
 }
 readRootOnce.reads = 0;
 
