@@ -5,7 +5,6 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, stat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BackendAdmission } from "@areneon/differential";
 import { newStanding, runShadow, type ShadowInput, type ShadowReport } from "@areneon/native-engine-bridge";
 import { activeFormatSample, actorRule, compareSidecarRows, type FeatureConfigs, featureSetup, GOLDEN_FORMAT, loadEngine, type PolicyClient, readTrainingRunConfig, type RowsEpisode, showdownBattleBackend, trainingTeamPool, type TrainingPool, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -29,7 +28,7 @@ let features: FeatureConfigs;
 let hash = "";
 let pool: TrainingPool;
 let dir: string;
-let ledger: BackendAdmission;
+let ledger: ReturnType<typeof ledgerOf>;
 /** An attempt's Episodes and rows files, as the check finds them. */
 let kept: { episodes: RowsEpisode[]; dir: string };
 
