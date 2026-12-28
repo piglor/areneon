@@ -158,7 +158,8 @@ Nothing is accepted in an agent's session, with or without a permit. The held-ou
 
 5. Start it with `scripts.start_run` ([the watchdog](run-watchdog.md)). Its limits file has `"real_teams": true`.
 
-The permit is checked when the run starts, and at each new start after an error. It does not end a run that is playing.
+The permit is checked when the run starts, at each new start after an error, and at each strength check and engine check beside the run. It does not
+end a run that is playing, so end the session before the permit ends.
 
 After a stop by the watchdog the run goes on only if you accept that stop: write a permit with `--accept-stop N`, where N is the number the
 watchdog named, and give `scripts.start_run` the same `--accept-stop N`. A stop record that was renamed by hand does not count.
