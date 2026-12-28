@@ -17,7 +17,7 @@ import torch
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml import phase_log
-from areneon_ml.loop import layout, native_run
+from areneon_ml.loop import driver, layout, native_run
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
 from areneon_ml.loop.driver import LearnerMemoryError
 from areneon_ml.loop.metrics import metrics_path
@@ -182,6 +182,21 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     asked = split.requests[0].native
     assert asked is not None
     assert asked.check_processes == 3
+    assert asked.damage_rows is False
+
+
+def test_the_play_is_told_when_the_pair_reads_damage_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only for the memory guard, which then counts the threads that check them."""
+    monkeypatch.setattr(driver, "features_hash", lambda config: H)
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun({}, {}, wave=True, check_processes=3)
+    made.run(1)
+    asked = player.requests[0].native
+    assert asked is not None
+    assert asked.damage_rows is True
 
 
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(

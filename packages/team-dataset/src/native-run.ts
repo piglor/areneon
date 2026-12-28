@@ -16,13 +16,14 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, type PokemonSet, privateCount, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { configuredSetHash, type Engine, type FeatureConfigs, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, type PokemonSet, privateCount, type SyntheticTeamHashes, battleBackendOf, phasedAsync, readFormTable, startPhase, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
-import { type PlayedStream, playNativeGeneration } from "./native-generation.ts";
+import { type NativeGenerationInput, type PlayedStream, playNativeGeneration } from "./native-generation.ts";
+import { compareRowsOnThreads } from "./rows-check.ts";
 import { priorsDir } from "./native-rescore-priors.ts";
 import { playUnitTask, unitTaskOf } from "./native-unit.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
@@ -307,6 +308,12 @@ export const waveSampling = (config: TrainingRunConfig): WaveSampling => {
 const commandsOf = (config: TrainingRunConfig, command: (format: string) => ReturnType<typeof nativeServerCommand>): Map<string, ReturnType<typeof nativeServerCommand>> =>
   new Map([config.format_id, ...(config.sheet_regimes === undefined ? [] : [config.sheet_regimes.open_format])].map((format) => [format, command(format)]));
 
+/** The damage row check of a generation on `threads` threads, each with the engine and the feature set of this process. */
+const rowsOnThreads = (threads: number, engine: Engine, config: TrainingRunConfig, features: FeatureConfigs, known_synthetic: SyntheticTeamHashes): NonNullable<NativeGenerationInput["compare_rows"]> => {
+  const spec = { config, showdown_commit: engine.commit, feature_set_hash: configuredSetHash(engine, features), known_synthetic: [...known_synthetic] };
+  return (episodes, dir) => compareRowsOnThreads(threads, spec, episodes, dir);
+};
+
 /** The commit of this repository that plays. */
 const headOf = (dir: string): string => execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 /** Leaves word of a written stream in the file the driver named (`played` of the standing file), whole or not at all. */
@@ -462,6 +469,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
       ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1>, every_graph: state.rescore_every_graph === true }, parallel_checks: state.parallel_checks === true, check_processes: checkProcesses }),
+      ...(checkProcesses === 1 || context.features === undefined ? {} : { compare_rows: rowsOnThreads(checkProcesses, engine, config, context.features, context.pool.known_synthetic) }),
       ...(shares === undefined ? {} : { shares }),
     });
     shares?.finish();

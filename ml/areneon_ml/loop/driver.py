@@ -994,6 +994,7 @@ class Loop:
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
             self.native.units,
             self.native.check_processes,
+            features_hash(self.config) is not None,
         )
 
     def _say_checkout_changed(self, when: str) -> None:

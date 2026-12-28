@@ -99,7 +99,7 @@ export interface NativeWriterOptions {
   /** Called after each record's files are in place. */
   onGameDone?: (plan_index: number) => void;
   /** With `rowsSeat`: leave the play-time rows of every seat it accepts, in `features.dir`. */
-  features?: { engine: Engine; configs: FeatureConfigs; dir: string };
+  features?: { engine: Engine; configs: FeatureConfigs; dir: string; /** Gets the hash of every Episode whose rows file was written here. */ written?: Set<string> };
   rowsSeat?: (side: string) => boolean;
   /** With `auditSeat`: the writers' recomputed tensor digest of an observation; every seat it accepts is audited. */
   audit?: AuditDigest;
@@ -202,7 +202,8 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
       if (differing.length > 0) throw new NativeAuditError({ comparison: "sheet_block_hash", plan_index: record.plan_index, player, request_seqs: differing });
     }
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
-      await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
+      const wrote = await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
+      if (wrote) options.features.written?.add(hash);
     }
     if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
       const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed, sheets?.blocks);

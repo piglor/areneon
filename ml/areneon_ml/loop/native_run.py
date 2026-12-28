@@ -120,6 +120,7 @@ class NativeRequest:
     units: int = 1
     #: Only for the memory they take, as the writers.
     check_processes: int = 1
+    damage_rows: bool = False
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:
