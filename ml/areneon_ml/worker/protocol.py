@@ -15,6 +15,8 @@ from typing import Any, BinaryIO
 from areneon_contracts.contracts import CanonicalError, jcs, schema, sha256_hex
 from jsonschema import Draft202012Validator
 
+from areneon_ml.worker.quick_schema import Check, compiled
+
 # The contracts both sides must agree on (the policy-handshake schema's name enum).
 SPOKEN = ("BattleObservation", "PolicyQuery", "PolicyReply", "PreviewObservation", "Recommendation")
 
@@ -109,12 +111,22 @@ def _validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(schema(name))
 
 
+@cache
+def _quick(name: str) -> Check:
+    return compiled(schema(name))
+
+
 class QueryError(ValueError):
     """A message breaks its contract or a reader rule. The text holds no instance content."""
 
 
 def check(name: str, instance: object) -> None:
-    """Validate against a contract; the error names where and which keyword, never the value."""
+    """Validate against a contract; the error names where and which keyword, never the value.
+
+    The compiled form of the schema takes a valid message; any other goes to ``jsonschema``, whose
+    word is final."""
+    if _quick(name)(instance):
+        return
     errors = sorted(_validator(name).iter_errors(instance), key=lambda e: list(e.absolute_path))
     if errors:
         found = "; ".join(
