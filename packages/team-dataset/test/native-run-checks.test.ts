@@ -59,16 +59,18 @@ it("runs the two checks after the play at once when the standing file says so, a
   expect(JSON.parse(readFileSync(join(scratch, "played.json"), "utf8"))).toEqual(played);
   // The re-score looks at every used graph only when the standing file says so.
   expect(asked.map((input) => input.rescore?.every_graph)).toEqual([false, false, false, false, false, true]);
-  // With damage rows: threads as many as the parts of each check, which have the engine, the feature set and the teams of this process. One part: this process compares them itself.
+  // With damage rows: threads as many as the parts of each check, which have the engine, the feature set and the teams of this process. One part: this process compares them itself,
+  // unless the checks run at once: it would then keep the re-score's worker waiting past its time limit, so one thread does it.
   const features = harnessConfigs(engine).sets["probe-damage/2"];
   const compare: NativeGenerationInput["compare_rows"][] = [];
-  for (const check_processes of [1, 3]) {
-    const context = { engine, config, generation: 1, pair: { preview: "a".repeat(64), battle: "b".repeat(64) }, policy_id: `policy:${"c".repeat(64)}`, routed_policy_id: `policy:${"d".repeat(64)}`, client: {}, pool, features, out: "/nowhere", state: { ...state, check_processes }, native_wave: {}, batch1: () => ({}) };
+  for (const change of [{}, { check_processes: 3 }, { parallel_checks: true }]) {
+    const context = { engine, config, generation: 1, pair: { preview: "a".repeat(64), battle: "b".repeat(64) }, policy_id: `policy:${"c".repeat(64)}`, routed_policy_id: `policy:${"d".repeat(64)}`, client: {}, pool, features, out: "/nowhere", state: { ...state, ...change }, native_wave: {}, batch1: () => ({}) };
     await expect(run(context as never)).rejects.toThrow("only the input is wanted");
     compare.push(asked.at(-1)?.compare_rows);
   }
   expect(compare[0]).toBeUndefined();
   const episodes = [{ hash: "e".repeat(64), path: "/nowhere/e.json" }];
-  await compare[1]?.(episodes, "/nowhere/rows");
-  expect(compared).toEqual([[3, { config, showdown_commit: engine.commit, feature_set_hash: configuredSetHash(engine, features), known_synthetic: [...pool.known_synthetic] }, episodes, "/nowhere/rows"]]);
+  for (const each of compare) await each?.(episodes, "/nowhere/rows");
+  expect(compared.map(([threads]) => threads)).toEqual([3, 1]);
+  for (const given of compared) expect(given.slice(1)).toEqual([{ config, showdown_commit: engine.commit, feature_set_hash: configuredSetHash(engine, features), known_synthetic: [...pool.known_synthetic] }, episodes, "/nowhere/rows"]);
 }, 60_000);

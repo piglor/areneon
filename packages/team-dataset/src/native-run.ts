@@ -469,7 +469,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...(on_probe_rows === undefined ? {} : { on_probe_rows }),
       // On the wave path every generation scores a sample of its decisions again on the batch-1 worker (the runner refused a wave context without one).
       ...(budget === undefined ? {} : { rescore: { worker: context.batch1 as NonNullable<typeof context.batch1>, every_graph: state.rescore_every_graph === true }, parallel_checks: state.parallel_checks === true, check_processes: checkProcesses }),
-      ...(checkProcesses === 1 || context.features === undefined ? {} : { compare_rows: rowsOnThreads(checkProcesses, engine, config, context.features, context.pool.known_synthetic) }),
+      // One part runs in this process, unless the checks run at once: it would give the others no turn, so it has a thread then.
+      ...((checkProcesses === 1 && state.parallel_checks !== true) || context.features === undefined ? {} : { compare_rows: rowsOnThreads(checkProcesses, engine, config, context.features, context.pool.known_synthetic) }),
       ...(shares === undefined ? {} : { shares }),
     });
     shares?.finish();

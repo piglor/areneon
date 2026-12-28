@@ -157,7 +157,7 @@ const standIn = (): NativeBackend => {
   const real = showdownBattleBackend(engine) as never;
   return nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: GOLDEN_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => real, forcedBackend: () => real });
 };
-interface Change extends Pick<NativeGenerationInput, "compare_rows" | "parallel_checks" | "check_processes" | "on_played" | "max_attempts" | "shadow"> {
+interface Change extends Pick<NativeGenerationInput, "compare_rows" | "on_probe_rows" | "parallel_checks" | "check_processes" | "on_played" | "max_attempts" | "shadow"> {
   far?: boolean;
   happened?: string[];
 }
@@ -199,7 +199,7 @@ const failureOf = async (run: Promise<unknown>): Promise<NativeGenerationAborted
 describe("the damage row check beside the two other checks", () => {
   it("commits the same files, events and summary as one after the other, on threads or not", async () => {
     const serial = await play("serial");
-    for (const [name, change] of [["beside", {}], ["threads", { check_processes: 2, compare_rows: (episodes: readonly RowsEpisode[], rows: string) => compareRowsOnThreads(2, specOf(), episodes, rows) }]] as const) {
+    for (const [name, change] of [["alone", {}], ["beside", { compare_rows: here }], ["threads", { check_processes: 2, compare_rows: (episodes: readonly RowsEpisode[], rows: string) => compareRowsOnThreads(2, specOf(), episodes, rows) }]] as const) {
       const run = await play(name, { parallel_checks: true, ...change });
       expect(untimed(run.summary)).toEqual(untimed(serial.summary));
       expect(run.summary.probe_rows[0]?.rows).toBeGreaterThan(0);
@@ -235,6 +235,12 @@ describe("the damage row check beside the two other checks", () => {
     expect(beside[0]).toBe("stream told");
     expect(beside.at(-1)).toBe("rows end");
     expect(await order(false)).toEqual(["rows start", "rows end", "stream told", "rescore starts", "rescore ends", "shadow ends"]);
+  }, 600_000);
+
+  it("runs before the others when it has only this process to run in: it gives no other work a turn, and a worker that starts meanwhile would pass its time limit", async () => {
+    const happened: string[] = [];
+    await play("blocking", { parallel_checks: true, happened, on_played: () => void happened.push("stream told"), on_probe_rows: () => void happened.push("rows seen") });
+    expect(happened).toEqual(["rows seen", "stream told", "rescore starts", "rescore ends"]);
   }, 600_000);
 
   it("a row that differs voids the attempt as it does alone, whatever the re-score says: native play stops and Showdown plays the generation", async () => {

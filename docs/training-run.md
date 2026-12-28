@@ -1610,7 +1610,7 @@ a resume included, is the full one.
   each of these phases is that of the whole play process, so with the flag the same CPU time is counted in all of them.
 - **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
   Showdown beside each other, and N processes share the sampled decisions that are scored again. With damage rows,
-  N more threads compare them. The same games and decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  N more threads compare them; with N = 1 the play process does that itself, or one thread with `--parallel-checks`. The same games and decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
   fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
   `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once, three times N with damage rows.
   It is 1 by default. Only 3 was measured on an L4, together with `--parallel-checks` (above); for others compare the phases

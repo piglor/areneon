@@ -87,8 +87,8 @@ class NativePlay:
     units_up: bool = False
     #: The parts of each check after the games (``--check-processes``); 1: no more processes.
     check_processes: int = 1
-    #: The pair reads damage rows: a sample of them is computed again after the games, too.
-    damage_rows: bool = False
+    #: The threads that compute a sample of the damage rows again after the games.
+    rows_threads: int = 0
 
     @property
     def parts(self) -> dict[str, int]:
@@ -110,10 +110,10 @@ class NativePlay:
                 REPLAY_THREAD_BYTES * self.check_processes
                 + DEFAULT_POLICY_WORKER_BYTES * (self.check_processes - 1)
             )
-            if self.damage_rows:
-                found[f"{self.check_processes} threads that check the damage rows"] = (
-                    ROWS_THREAD_BYTES * self.check_processes
-                )
+        if self.rows_threads > 0:
+            found[f"{self.rows_threads} threads that check the damage rows"] = (
+                ROWS_THREAD_BYTES * self.rows_threads
+            )
         if self.early_load_workers > 0:
             found[f"{self.early_load_workers} early load workers and what they hold"] = (
                 WORKER_MB * self.early_load_workers + self.early_load_mb

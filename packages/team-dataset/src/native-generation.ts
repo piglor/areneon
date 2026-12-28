@@ -120,7 +120,8 @@ export interface NativeGenerationInput {
   /**
    * Run the shadow check and the damage row check beside the re-score, not one after the other (default). The outcomes are the same: the attempt waits for all of them and
    * judges them in the order they have alone. A damage row that differs, or a row check that could not run, comes first, then a failed re-score, whatever the shadow says
-   * (which is then only in the summary). Nothing is handed back before all have passed. Without a re-score it does nothing.
+   * (which is then only in the summary). Nothing is handed back before all have passed. Without a re-score it does nothing. The damage row check is among them only with
+   * `compare_rows`: this process's own comparison gives no other work a turn, and a worker that starts meanwhile would pass its time limit, so it runs before them.
    */
   parallel_checks?: boolean;
   /**
@@ -130,7 +131,7 @@ export interface NativeGenerationInput {
   check_processes?: number;
   /**
    * Compares the damage rows of the sampled Episodes with the pinned probe's (default: `compareSidecarRows`, in this process). The runner gives the one on threads for
-   * `check_processes` above 1.
+   * `check_processes` above 1 or `parallel_checks`. One that is given must leave this thread free while it works.
    */
   compare_rows?: (episodes: readonly RowsEpisode[], dir: string) => Promise<SidecarRowsReport>;
   /** Called once an attempt's stream is written, before the checks that run beside each other or, without `parallel_checks`, before the last two: a check may still void it. The driver can read the stream ahead. */
@@ -398,7 +399,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         const rowsVoid = (seen: ProbeRowsSeen): AttemptPlay | undefined => (seen.differences.length > 0 ? { ...attemptPlay([]), canary_failed: true, rows_differ: true } : undefined);
         const checkRows = options.features === undefined || kept.written === undefined ? undefined : (): Promise<ProbeRowsSeen> => phasedAsync("play", "rows_shadow", () => rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written as NativeAttemptResult));
         const beside = input.parallel_checks === true && input.rescore !== undefined && kept.written !== undefined;
-        if (!beside && checkRows !== undefined) {
+        const rowsBeside = beside && input.compare_rows !== undefined;
+        if (!rowsBeside && checkRows !== undefined) {
           const failed = rowsVoid(await checkRows());
           if (failed !== undefined) return failed;
         }
@@ -425,7 +427,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         let rescored: RescoreSeen | null = null;
         if (input.rescore !== undefined && kept.written !== undefined) {
           const checksEnded = beside ? startPhase("play", "checks") : undefined;
-          if (beside && checkRows !== undefined) rowsChecked = settled(checkRows());
+          if (rowsBeside && checkRows !== undefined) rowsChecked = settled(checkRows());
           const scoring = settled(rescoring(input.rescore, kept.written));
           // The shadow check starts beside it; the attempt machine takes its answer when this play has ended.
           if (beside) early = { attempt, answer: settled(shadowPort(shadowInputOf(attemptPlay(shadowed), { generation, attempt, standing }))) };

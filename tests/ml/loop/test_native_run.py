@@ -182,21 +182,24 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     asked = split.requests[0].native
     assert asked is not None
     assert asked.check_processes == 3
-    assert asked.damage_rows is False
+    assert asked.rows_threads == 0
 
 
-def test_the_play_is_told_when_the_pair_reads_damage_rows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("parts", "at_once", "threads"), [(1, False, 0), (1, True, 1), (3, False, 3), (3, True, 3)]
+)
+def test_the_play_is_told_how_many_threads_check_the_damage_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parts: int, at_once: bool, threads: int
 ) -> None:
-    """Only for the memory guard, which then counts the threads that check them."""
+    """Only for the memory guard. The play process does one part itself, but not beside others."""
     monkeypatch.setattr(driver, "features_hash", lambda config: H)
     player = NativePlayer()
     made = make_loop(tmp_path, player=player)
-    made.native = NativeRun({}, {}, wave=True, check_processes=3)
+    made.native = NativeRun({}, {}, wave=True, check_processes=parts, parallel_checks=at_once)
     made.run(1)
     asked = player.requests[0].native
     assert asked is not None
-    assert asked.damage_rows is True
+    assert asked.rows_threads == threads
 
 
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
