@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 from areneon_ml.inspector import collapse_check
 from areneon_ml.loop import native_service, watchdog
+from areneon_ml.loop.native_profile import SPEED_VARIABLES
+from areneon_ml.native_play import service as wave_service
 from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import run_host, run_status
@@ -73,6 +75,17 @@ def test_a_native_run_gets_the_gpu_python_the_ledger_and_the_service(root: Path)
     assert set(flags) == {"--worker-bin", "--dex", "--root", "--engine-data", "--slots"}
     assert flags["--dex"] == str(root / run_host.MODULE / f"data/format/{FORMAT}.json")
     assert flags["--engine-data"] == value(found.argv, "--engine-data")
+
+
+def test_both_kinds_of_games_at_once_is_a_variable_the_service_reads(root: Path) -> None:
+    alone = made(root, NATIVE, "a-card", "--profile")
+    found = made(root, NATIVE, "a-card", "--regimes-together", "--profile")
+    assert found.argv == alone.argv, "the run knows no such option"
+    assert found.env == alone.env | {wave_service.REGIMES_ENV: "together"}
+    assert "together" in wave_service.REGIMES
+    assert sr.REGIMES_ENV == wave_service.REGIMES_ENV in SPEED_VARIABLES
+    with pytest.raises(sr.Refused, match="names a native engine"):
+        made(root, NATIVE | {"generation": {}}, None, "--regimes-together")
 
 
 def test_a_showdown_run_on_a_host_without_a_gpu_plays_with_the_shipped_python(root: Path) -> None:
