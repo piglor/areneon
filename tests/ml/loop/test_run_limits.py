@@ -59,9 +59,20 @@ def test_one_alarm_stops_a_run_whose_limits_say_nothing_else(tmp_path: Path) -> 
     assert twice.collapse_alarms_in_a_row == 2
 
 
+def test_the_strength_check_may_have_teams_of_its_own(tmp_path: Path) -> None:
+    plain = limits(tmp_path)
+    assert plain.plateau_teams_hash is None
+    found = limits(tmp_path, plateau_teams_hash="a" * 64)
+    assert found.plateau_teams_hash == "a" * 64
+    assert found.hash != plain.hash
+
+
 @pytest.mark.parametrize(
     "change",
     [
+        {"plateau_teams_hash": "a" * 63},
+        {"plateau_teams_hash": 1},
+        {"plateau_teams_hash": None},
         {"max_hours": 0},
         {"max_hours": 1.5},
         {"max_hours": True},
@@ -362,3 +373,24 @@ def test_the_collapsed_rate_is_of_one_format_and_of_full_size_networks(
         assert codes(start) == ("learning_rate_collapsed",)
     else:
         rl.preflight(start)
+
+
+def test_a_start_whose_strength_check_could_not_be_played_is_refused(
+    start: rl.Start, tmp_path: Path
+) -> None:
+    """It would be known only generations later, and two such checks stop the run."""
+    own = limits(tmp_path, plateau_teams_hash="a" * 64)
+    named = replace(start, limits=own)
+    folder = tmp_path / "strength"
+    assert codes(named) == ("plateau_teams_missing",)
+    assert codes(replace(named, plateau_teams=folder)) == ("plateau_teams_missing",)
+    manifest = {"data_class": "synthetic", "splits": [{"split": "validation", "teams": 199}]}
+    write(folder / "manifest.json", manifest)
+    assert codes(replace(named, plateau_teams=folder)) == ("plateau_teams_few",)
+    manifest["splits"] = [{"split": "validation", "teams": 200}]
+    write(folder / "manifest.json", manifest)
+    rl.preflight(replace(named, plateau_teams=folder))
+    write(folder / "manifest.json", manifest | {"data_class": "public"})
+    assert codes(replace(named, plateau_teams=folder)) == ("plateau_teams_missing",)
+    # The hash is what holds them: teams that the limits do not name are not taken.
+    assert codes(replace(start, plateau_teams=folder)) == ("plateau_teams_not_declared",)

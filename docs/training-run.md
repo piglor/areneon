@@ -73,6 +73,31 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
 ```
 
+*Which policy.* `arm` is `sheet` or `control`, or `experiment`: then the matches of the sheet experiment decide it when the config is
+written. Give `write` the experiment's declaration and what `loop progress` printed of each declared match. The sheet policy is
+taken only when the lower end of its 95% interval is above one half in every match. A match that does not count, or a missing one, is
+refused. The record keeps the hashes of these files.
+
+```bash
+.venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json \
+  --experiment declaration.json --match match-1.json --match match-2.json
+```
+
+*The strength check.* `strength_check` is `"off"`, or an object. The numbers here only show the form:
+
+```json
+{"every": 20, "games": 600, "stop_below_ppm": 505000, "in_a_row": 3, "teams": "config/evaluation/rate-pilot-teams.json"}
+```
+
+Every 20 generations the newest networks then play those of 20 generations before. Three scores in a row below 50.5% stop the run
+(`plateau` in `docs/run-watchdog.md`). The teams are generated ones that the run does not train on. Make them on the
+machine of the run before it starts; `start_run` finds them there and refuses a start without them:
+
+```bash
+node packages/team-dataset/scripts/evaluation-teams.ts --config config/evaluation/rate-pilot-teams.json \
+  --training .tmp/inputs/md-production-1/dataset --out .tmp/inputs/md-production-1/strength-teams
+```
+
 **The damage-aware baseline as a training opponent.** `generation.baseline_games`
 may list `{"actor": "damage-aware", "policy_id": "damage-aware@v1", "games": N}`
 beside `random-legal` and `actor-rule` (ADR-018); `"policy_id": "damage-aware@v3"` plays the corrected
