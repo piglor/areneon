@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts import contracts
 from areneon_contracts.contracts import jcs
 from areneon_ml.inspector.progress_replay import read_progress_games
 from areneon_ml.inspector.readers import InspectError
@@ -244,7 +245,36 @@ def with_every_fact(run: Path, copy: Path) -> Path:
     return path
 
 
-def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
+class Once:
+    """A schema's validator that looks at the same value once: of the files each command reads, all
+    but one are as they were. A value with a fault is looked at every time."""
+
+    def __init__(self, validator: Any) -> None:
+        self.validator, self.passed = validator, set[str]()
+
+    def iter_errors(self, instance: object) -> Iterator[Any]:
+        text = json.dumps(instance)
+        if text in self.passed:
+            return iter(())
+        errors = list(self.validator.iter_errors(instance))
+        if not errors:
+            self.passed.add(text)
+        return iter(errors)
+
+
+def test_a_value_with_a_fault_is_found_every_time() -> None:
+    once = Once(contracts._validator("native-check-result", 1))
+    first = [error.message for error in once.iter_errors({"a": 1})]
+    assert first
+    assert [error.message for error in once.iter_errors({"a": 1})] == first
+
+
+@pytest.mark.parametrize(
+    ("of", "wanted"), [("run", {0, EXIT_REFUSED}), ("evaluation", {EXIT_REFUSED})]
+)
+def test_no_text_of_a_file_reaches_the_page_or_the_terminal(  # noqa: PLR0913, PLR0917
+    of: str,
+    wanted: set[int],
     run: Path,
     reports: Path,
     tmp_path: Path,
@@ -259,6 +289,10 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
     for table in ("committed_move_classes", "committed_dominated_table"):
         monkeypatch.setattr(dominated, table, cache(getattr(dominated, table)))
     monkeypatch.setattr("os.fsync", lambda _: None)
+    validator = contracts._validator
+    monkeypatch.setattr(
+        contracts, "_validator", cache(lambda name, version: Once(validator(name, version)))
+    )
     copy, out, page = tmp_path / "copy", reports / "p", reports / "r.html"
     path = with_every_fact(run, copy)
     assert progress(copy, out, monkeypatch) == 0
@@ -282,7 +316,8 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
     assert {"progress.json", "plan.json", "generation.json", "battle.json"} <= {
         file.name for file in files
     }
-    for file in files:
+    # Two tests, for the time limit of one: together they have every file.
+    for file in (one for one in files if one.is_relative_to(out) == (of == "evaluation")):
         before = file.read_text(encoding="utf-8")
         for way in places(json.loads(before)):
             file.write_text(with_canary(before, way), encoding="utf-8")
@@ -304,7 +339,7 @@ def test_no_text_of_a_file_reaches_the_page_or_the_terminal(
             if page.exists():
                 assert "Choice Scarf" not in page.read_text(encoding="utf-8"), file.name
         file.write_text(before, encoding="utf-8")
-    assert codes == {0, EXIT_REFUSED}  # most places are refused, a few are read by nobody
+    assert codes == wanted  # most places are refused, a few of the run are read by nobody
     assert quoted > 100  # the control: the errors do quote the text, and only the file has it
 
 
