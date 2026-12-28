@@ -44,6 +44,7 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
 | `wrong_lists` | The native engine offered a wrong list of switches in at least 3 games of the run, and in more than 1 in 10,000 of the games it was given (below) |
+| `trap_contradiction` | A run started with `--needed-trap-scenarios`: a trapping scenario that was to be left out showed a flag. The run is not tried again. Start it without that setting, or find out first why the engine's data were wrong ("Leaving out trapping scenarios" in `docs/architecture/native-loop.md`) |
 | `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
 | `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |

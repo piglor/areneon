@@ -26,7 +26,7 @@ CAUSES = frozenset(
         *("max_hours", "disk", "backlog", "superseded", "clip_fraction", "approx_kl"),
         *("non_finite_loss", "forfeits", "calibration", "calibration_unchecked", "collapse"),
         *("collapse_unchecked", "plateau", "plateau_unchecked", "unreadable_generation"),
-        *("no_progress", "run_refused", "wrong_lists"),
+        *("no_progress", "run_refused", "wrong_lists", "trap_contradiction"),
     }
 )
 #: The parts of a generation whose time is measured.
