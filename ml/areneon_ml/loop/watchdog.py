@@ -738,7 +738,7 @@ def _saved(run_dir: Path, limits: RunLimits, *, never_watched: bool = False) -> 
         raise PreflightError(["watch_state_invalid"]) from exc
 
 
-def _held(lock: Path) -> bool:
+def held(lock: Path) -> bool:
     """Whether another process holds the lock file."""
     if not lock.exists():
         return False
@@ -785,7 +785,7 @@ def end_the_last(run_dir: Path, last: Started | None) -> bool:
     if last is not None and (other := last.unmarked() or named(last.pid, run_dir)):
         detail = f"process group {last.pid} still has: {', '.join(other)}"
         raise PreflightError(["run_in_progress"], detail)
-    if left() or _held(run_dir / ".lock"):
+    if left() or held(run_dir / ".lock"):
         raise PreflightError(["run_in_progress"], "a process still holds the run")
     return ended
 
@@ -1064,7 +1064,7 @@ def main(
 
     try:
         if args.check_only:
-            if _held(watch_dir(run_dir) / LOCK):
+            if held(watch_dir(run_dir) / LOCK):
                 raise PreflightError(["watchdog_running"])
             print(f"watchdog: the run may start under limits {checked()[0].hash}")
             return 0

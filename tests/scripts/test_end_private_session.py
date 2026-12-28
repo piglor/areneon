@@ -43,6 +43,7 @@ def session(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "run/.lock",
         "run.watch/watch.json",
         "run.plateau/look.json",
+        "run.plateau.looks.jsonl",
         "tmp/x",
     ):
         path = run_dir.parent / name
@@ -74,11 +75,11 @@ def test_all_goes_once_all_is_home(session: Path, capsys: pytest.CaptureFixture[
     assert end(session, home(session)) == 0
     # The teams, the permit, the played files and the round that was being played.
     numbers = said(capsys)
-    assert numbers == {"deleted": 10, "left": 0, "missing_files": 0, "missing_rounds": []}
+    assert numbers == {"deleted": 11, "left": 0, "missing_files": 0, "missing_rounds": []}
     assert not session.parent.exists()
 
 
-@pytest.mark.parametrize("lost", ["g000002", "run.watch", "run-config.json"])
+@pytest.mark.parametrize("lost", ["g000002", "run.watch", "looks.jsonl", "run-config.json"])
 def test_nothing_goes_while_a_file_is_not_home(
     session: Path, lost: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -114,7 +115,7 @@ def test_when_time_is_up_the_teams_go_and_the_lost_rounds_are_named(
     assert end(session, file, "--time-is-up") == 4
     numbers = said(capsys)
     assert numbers["missing_rounds"] == ([2] if listed == "whole" else [1, 2])
-    assert (numbers["deleted"], numbers["left"]) == (10, 0)
+    assert (numbers["deleted"], numbers["left"]) == (11, 0)
     assert not session.parent.exists()
 
 
@@ -153,6 +154,7 @@ def test_the_list_from_home_names_the_run_and_no_team_file(
     assert eps.main(["--run-dir", str(session), "--list"]) == 0
     files = said(capsys)["files"]
     assert sorted(files) == [
+        "run.plateau.looks.jsonl",
         "run.plateau/look.json",
         "run.watch/watch.json",
         "run/generations/g000001/episodes.jsonl",
@@ -180,8 +182,10 @@ for number in range(100_000):
 """
 #: As the watchdog: SIGTERM ends what it started, and then itself.
 WATCHDOG = """
-import signal, subprocess, sys, time
+import fcntl, signal, subprocess, sys, time
 
+lock = open(sys.argv[4], "a")
+fcntl.flock(lock, fcntl.LOCK_EX)
 child = subprocess.Popen([sys.executable, "-c", sys.argv[2], sys.argv[3]], start_new_session=True)
 
 
@@ -224,6 +228,10 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(watchdog, "LOCK_POLL_SECONDS", 0.05)
 
 
+def lock_of(run_dir: Path) -> Path:
+    return run_dir.with_name("run.watch") / watchdog.LOCK
+
+
 def watched(run_dir: Path, **state: Any) -> None:
     (run_dir.with_name("run.watch") / "watch.json").write_text(json.dumps(state))
 
@@ -234,7 +242,7 @@ def test_a_watchdog_that_runs_is_ended_with_its_run_before_anything_goes(
     session: Path, more: tuple[str, ...]
 ) -> None:
     folder = session / ".playing"
-    words = (WATCHDOG, "areneon_ml.loop.watchdog", WRITER, str(folder))
+    words = (WATCHDOG, "areneon_ml.loop.watchdog", WRITER, str(folder), str(lock_of(session)))
     with process(folder, *words) as child:
         watched(session, pid=child.pid)
         assert end(session, home(session), *more) == 0
@@ -248,13 +256,30 @@ def test_a_watchdog_that_does_not_obey_is_killed(
     session: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(eps, "MORE_SECONDS", 0.0)
-    deaf = f"import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n{WRITER}"
+    deaf = (
+        "import fcntl, signal, sys\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"lock = open(sys.argv[3], 'a')\nfcntl.flock(lock, fcntl.LOCK_EX)\n{WRITER}"
+    )
     folder = session / ".playing"
-    # The word that makes it a watchdog comes last.
-    with process(folder, deaf, str(folder), "areneon_ml.loop.watchdog") as child:
+    words = (deaf, str(folder), "areneon_ml.loop.watchdog", str(lock_of(session)))
+    with process(folder, *words) as child:
         watched(session, pid=child.pid)
         assert end(session, home(session)) == 0
         assert child.poll() == -signal.SIGKILL
+
+
+@pytest.mark.usefixtures("quick")
+@pytest.mark.parametrize("more", [(), ("--time-is-up",)])
+def test_the_watchdog_of_another_run_is_left_alone(
+    session: Path, tmp_path: Path, more: tuple[str, ...]
+) -> None:
+    folder = tmp_path / "another"
+    words = (WATCHDOG, "areneon_ml.loop.watchdog", WRITER, str(folder), str(tmp_path / "lock"))
+    lock_of(session).touch()
+    with process(folder, *words) as child:
+        watched(session, pid=child.pid)  # its number was given away since
+        assert end(session, home(session), *more) == 0
+        assert child.poll() is None
 
 
 @pytest.mark.usefixtures("quick")

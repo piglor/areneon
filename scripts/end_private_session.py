@@ -70,7 +70,8 @@ def at_home(run_dir: Path) -> dict[str, Any]:
     for beside in sorted(run_dir.parent.iterdir()):
         if beside.name != run_dir.name and not beside.name.startswith(f"{run_dir.name}."):
             continue
-        for path in sorted(files_of(beside)):
+        # A strength check keeps its looks in a file beside its directory.
+        for path in sorted(files_of(beside)) if beside.is_dir() else [beside]:
             name = path.relative_to(root)
             if path.is_symlink() or any(part.startswith(".") for part in name.parts):
                 continue
@@ -85,9 +86,11 @@ def at_home(run_dir: Path) -> dict[str, Any]:
 def stop_run(run_dir: Path, alive: Callable[[object], bool]) -> None:
     """End the run and wait until its processes are gone. PreflightError: something that is not surely the run's goes on."""
     last = watchdog.last_start(run_dir)
-    pid = run_status.read(watchdog.watch_dir(run_dir) / watchdog.WATCH).get("pid")
+    watch = watchdog.watch_dir(run_dir)
+    pid = run_status.read(watch / watchdog.WATCH).get("pid")
     for number in (signal.SIGTERM, signal.SIGKILL):
-        if type(pid) is not int or not alive(pid):
+        # The number can be another run's watchdog by now: this run's own holds the lock.
+        if type(pid) is not int or not alive(pid) or not watchdog.held(watch / watchdog.LOCK):
             break
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, number)
