@@ -83,7 +83,7 @@ def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: 
     empty = {name for name, value in declared.items() if value is None}
     assert empty == set(CHOSEN) - DECIDED | {"ledger"}
     assert empty <= {one["name"] for one in declared["open"]}
-    assert {one["waits_for"] for one in declared["open"]} == {"E1", "trial", "owner"}
+    assert {one["waits_for"] for one in declared["open"]} == {"E1", "trial"}
     with pytest.raises(pr.Refused, match="still open: ledger"):
         pr.write(root, FILE, run=fill)
     assert not (root / pr.FILES).exists()

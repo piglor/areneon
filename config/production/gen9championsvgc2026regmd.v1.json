@@ -45,26 +45,6 @@
       "name": "start_settings",
       "waits_for": "trial",
       "question": "The options of every start of the run (engine profile, learner profile, processes), as the trial on the production machine had them. Some of them change how the weights are rounded."
-    },
-    {
-      "name": "open_only_generations",
-      "waits_for": "owner",
-      "question": "How many first generations play open sheets only. Proposed: 10, as many as in E1."
-    },
-    {
-      "name": "opponents",
-      "waits_for": "owner",
-      "question": "The template's two scripted opponents get a third of the games. Keep them, change the share, or add older networks of the run? Proposed: keep them."
-    },
-    {
-      "name": "opponent_blind_preview",
-      "waits_for": "owner",
-      "question": "The trained Team Preview network hardly reads the opponent's six Pokemon. Start with that, or only after a repair? Proposed: start with it."
-    },
-    {
-      "name": "strength_check",
-      "waits_for": "owner",
-      "question": "Every how many generations do the newest networks play their own earlier ones, over how many games, and below which score, how often in a row, does the run stop? Off, as in E1, is possible too. Proposed: the values above."
     }
   ]
 }
