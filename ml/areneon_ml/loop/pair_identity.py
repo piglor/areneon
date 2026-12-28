@@ -76,17 +76,29 @@ def _encoder_version_at(
     return current
 
 
-def pair_identity(
+def pair_identity(  # noqa: PLR0913
     run_dir: Path,
     generation: int,
     member: str | None,
     engine_data: Path | None = None,
     rebind_dir: Path | None = None,
+    *,
+    allow_pruned: bool = False,
 ) -> dict[str, Any]:
+    """``allow_pruned`` takes a generation whose bulk data was deleted (``layout.prunable``: its
+    games, training stream and optimizer state). None of them says who the pair is, and every
+    other file is still held to the manifest."""
     raw = layout.read_json(run_dir / "run-config.json")
     config = read_run_config(raw)
     try:
-        source = _source(run_dir, config, generation, needs_dataset=False, member=member)
+        source = _source(
+            run_dir,
+            config,
+            generation,
+            needs_dataset=False,
+            member=member,
+            allow_pruned=allow_pruned,
+        )
     except (ProgressError, layout.RunDirError) as error:
         raise PairIdentityError(str(error)) from error
     if source.member is not None and member is None:
@@ -146,6 +158,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="read the encoder rebind records from here (default: config/identity)",
     )
+    parser.add_argument(
+        "--allow-pruned",
+        action="store_true",
+        help="the generation's games, training stream and optimizer state may be deleted",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         sys.stdout.write(
@@ -156,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.member,
                     args.engine_data,
                     args.encoder_rebind_dir,
+                    allow_pruned=args.allow_pruned,
                 )
             ).decode()
             + "\n"

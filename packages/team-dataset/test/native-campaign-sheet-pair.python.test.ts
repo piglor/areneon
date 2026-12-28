@@ -134,6 +134,32 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(mixed.err).toContain("not of the range the rule keeps for these tests");
   }, 900_000);
 
+  it("plays the check with the run's own model: every battle is that model's, half open, and the result is one the training loop reads", async () => {
+    const [first, end] = [400_000, 400_006];
+    const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
+    const base = ["--fork-commit", "a".repeat(40), "--max-turns", "12", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--pool", `dataset:${SOURCE}`, "--from", String(first), "--battles", String(end)];
+    const parts = [0, 1].map((k) => join(dir, `own-${k}.jsonl`));
+    for (const [k, out] of parts.entries()) await runCampaign(["shard", ...base, "--shard", `${k}/2`, "--out", out], ROOT, undefined, { native });
+    const lines = parts.flatMap((part) => readShard(part) as CampaignBattle[]);
+    expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(lines.map(() => "pair"));
+    expect(lines.filter((b) => b.format_id === ACTIVE_OPEN_FORMAT)).toHaveLength(3);
+    const file = join(dir, "own.json");
+    const check = ["check", ...base, "--shards", parts.join(), "--declared-last", String(end - 3), "--campaign-commit", "9".repeat(40), "--admission-hash", "e".repeat(64), "--out", file];
+    const without = (option: string): string[] => check.filter((_, i) => check[i] !== option && check[i - 1] !== option);
+    for (const option of ["--shards", "--declared-last", "--campaign-commit", "--admission-hash"]) await expect(runCampaign(without(option), ROOT, undefined, { native }), option).rejects.toThrow(option);
+    await expect(runCampaign([...check, "--from", "0"], ROOT, undefined, { native })).rejects.toThrow("check takes battles 400000 to 899999");
+    await expect(runCampaign(["shard", ...base, "--shard", "0/2", "--out", join(dir, "none.jsonl"), ...passed("policy:x")], ROOT, undefined, { native })).rejects.toThrow("takes no --pair-tests");
+    const steps = lines.reduce((n, b) => n + b.steps, 0);
+    expect(await runCampaign(check, ROOT, undefined, { native })).toEqual({ battles: 6, steps, differing_battles: 0 });
+    const reader = "import sys; from pathlib import Path; from areneon_contracts.native_check_result import read_native_check_result_text as r; print(r(Path(sys.argv[1]).read_text())['corpus']['extra_steps'])";
+    const read = spawnSync(PYTHON, ["-I", "-c", reader, file], { encoding: "utf8" });
+    expect(read.stdout.trim()).toBe(String(lines.filter((b) => b.index > end - 3).reduce((n, b) => n + b.steps, 0)));
+    // A battle the referee could not play is recorded again; this one plays, so the claim is refused.
+    const [one] = lines as [CampaignBattle];
+    writeFileSync(parts[0] as string, readFileSync(parts[0] as string, "utf8").split("\n").map((line) => (line !== "" && (JSON.parse(line) as CampaignBattle).index === one.index ? JSON.stringify({ source: one.source, index: one.index, unplayable: { phase: "record", engine_error: "pair-actor-forfeit" } }) : line)).join("\n"));
+    await expect(runCampaign(check, ROOT, undefined, { native })).rejects.toThrow();
+  }, 900_000);
+
   it("the worker refuses a foe that has shown four moves and Struggle: an encoder with four move places never hides one", async () => {
     // Battle 1 (random-legal, so no network decides it) of this commit's corpus: a foe runs out of usable moves late in the battle.
     const pool = armPool(engine);
