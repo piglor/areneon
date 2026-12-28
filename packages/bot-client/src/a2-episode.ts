@@ -19,6 +19,9 @@ import {
 import { A2_BUDGET_CONFIG, type BudgetConfig, type TimerRules } from "./deadline.ts";
 import type { A2BattleRecord, DecisionRecord } from "./session.ts";
 
+/** The shared actor rule on A2: the first legal choice. It plays when no policy is given and whenever the policy did not answer. */
+export const ACTOR_RULE_POLICY_ID = "actor-rule@a2";
+
 /** An A2 battle record that cannot become an Episode. The message never quotes server text. */
 export class A2EpisodeError extends Error {
   override name = "A2EpisodeError";
@@ -98,6 +101,8 @@ type EpisodeDecision = Episode["decisions"][number];
 function outcomeOf(decision: DecisionRecord): NonNullable<EpisodeDecision["deadline"]>["deadline_outcome"] {
   // A decision with a watchdog reason and no timer snapshot never gets here: `decisionOf` refuses it.
   if (decision.watchdog !== undefined) return "fallback_timeout";
+  if (decision.policy?.outcome === "failed") return "fallback_error";
+  if (decision.policy?.outcome === "not_a_candidate") return "fallback_invalid";
   if (decision.budget.policy_budget_ms === 0) return "skipped_low_budget";
   if (decision.elapsed_ms > decision.budget.submit_within_ms) {
     throw new A2EpisodeError(`decision ${decision.request_seq} overran its submit budget with no fallback recorded`);
@@ -138,7 +143,8 @@ function decisionOf(
   return {
     identity: { request_seq: decision.channel_request_seq, request_hash: decision.request_hash, rqid: decision.rqid },
     choice: decision.choice,
-    source_policy_id: behaviour_policy_id,
+    // A choice the policy did not make is the actor rule's.
+    source_policy_id: decision.policy === undefined || decision.policy.outcome === "answered" ? behaviour_policy_id : ACTOR_RULE_POLICY_ID,
     decision_context: context,
     deadline: {
       deadline_outcome: outcomeOf(decision),
@@ -158,10 +164,12 @@ function decisionOf(
  * battle (`removeNicknames` in sim/team-validator.ts), so the channel names
  * each Pokémon by species, whatever the bot's paste says. This takes each
  * set's name from the same position of the channel's own Team Preview request
- * (the order is the team's), only where the set names it otherwise. Whether
+ * (the order is the team's), only where the set names it otherwise. A set
+ * without a nickname is named by its species, which for a forme is not what the
+ * channel shows (Rotom-Wash is "Rotom" there). Whether
  * the sets are this player's is `readEpisode`'s check, not this one's.
  */
-function playedTeam(team: StampedTeam, lines: readonly string[]): StampedTeam {
+export function playedTeam(team: StampedTeam, lines: readonly string[]): StampedTeam {
   const first = lines.find((line) => line.startsWith("|request|"));
   if (first === undefined) throw new A2EpisodeError("the channel holds no request");
   let idents: unknown;
@@ -180,7 +188,7 @@ function playedTeam(team: StampedTeam, lines: readonly string[]): StampedTeam {
     team: team.team.map((set, i) => {
       const ident = idents[i] as string;
       const name = ident.slice(ident.indexOf(": ") + 2);
-      return set.name === "" || set.name === name ? set : { ...set, name };
+      return (set.name === "" ? set.species : set.name) === name ? set : { ...set, name };
     }) as StampedTeam["team"],
   };
 }

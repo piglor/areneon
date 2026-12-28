@@ -6,14 +6,17 @@ import {
   type Engine,
   EpisodeError,
   importPaste,
+  type PokemonSet,
   resolveFormat,
   type RulesSnapshot,
   stampTeam,
   teamSheetsOf,
+  validateTeam,
 } from "@areneon/showdown-bridge";
 import { SERVER_TIMER_TICK } from "./deadline.ts";
-import { a2Episode, A2EpisodeError, type A2EpisodeOptions, timerRulesOf } from "./a2-episode.ts";
-import type { A2BattleRecord, A2BotOptions, A2SessionResult, SessionLog } from "./session.ts";
+import { a2Episode, A2EpisodeError, ACTOR_RULE_POLICY_ID, type A2EpisodeOptions, timerRulesOf } from "./a2-episode.ts";
+import { type OpenedPolicyStep, type OpenPolicyStepOptions, unknownPokemon } from "./policy-step.ts";
+import type { A2BattleRecord, A2BotOptions, A2SessionResult, SessionLog, SessionPolicy } from "./session.ts";
 
 /** What the CLI runs on; `scripts/a2-bot.ts` wires the real ones. */
 export interface CliDeps {
@@ -23,6 +26,10 @@ export interface CliDeps {
   createRuntimeCopy(options: RuntimeCopyOptions): RuntimeCopy;
   launch(options: LaunchOptions): Promise<LocalServer>;
   runBot(options: A2BotOptions): Promise<A2SessionResult>;
+  /** Loads a trained network (`openPolicyStep`). */
+  openPolicy(options: Omit<OpenPolicyStepOptions, "python">): Promise<OpenedPolicyStep>;
+  /** A fresh random key for the session's draws. */
+  sessionKey(): string;
   /** Registers `handler` for SIGINT and SIGTERM; returns the unregister function. */
   onSignal(handler: (signal: string) => void): () => void;
   /** Creates `dir` (and parents) with the permission bits `mode`. */
@@ -42,10 +49,18 @@ export interface CliDeps {
 }
 
 export const USAGE = `usage: a2-bot --challenger NAME --team PASTE
+              [--run-dir DIR [--generation N] [--member ID] [--likeliest]]
               [--format ID] [--port N] [--runtime-root DIR] [--out DIR]
 
 Starts the pinned Showdown server on 127.0.0.1 and the A2 sparring bot on it.
 The bot accepts a Bo1 challenge from NAME only. Ctrl-C stops the bot and the server.
+
+With --run-dir the bot plays the trained network of that training run: its
+newest finished generation, or --generation N (and --member ID of a run that
+trains several). It draws its moves from the network's probabilities, as in
+training; --likeliest makes it take the likeliest move every time. If the
+network is late or fails, the bot plays the first legal choice and says so.
+Without --run-dir every move is the first legal choice.
 
 Each battle, finished or not, is stored as one JSON record (the bot's own
 channel and decisions) in --out, default private-data/a2 (mode 0700, files
@@ -61,8 +76,11 @@ private-data/, whatever --out says.`;
 /** A Showdown battle room id; the only shape of `record.room` that may go into a file name. */
 const BATTLE_ROOM = /^battle-[a-z0-9-]+$/;
 
-/** The policy that plays the sparring bot's side: the shared actor rule (ADR-005 §1). */
-export const SPARRING_POLICY_ID = "actor-rule@a2";
+/** Who plays the sparring bot's side without a network: the shared actor rule (ADR-005 §1). */
+export const SPARRING_POLICY_ID = ACTOR_RULE_POLICY_ID;
+
+/** How much later than the session the policy step gives up. */
+const STEP_GRACE_MS = 100;
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -76,6 +94,16 @@ const within = (dir: string, path: string): boolean => {
 /** JSON for the operator's log: an Error is written as its message. */
 const json = (value: unknown): string =>
   JSON.stringify(value, (_key, v: unknown) => (v instanceof Error ? `${v.name}: ${v.message}` : v));
+
+/** What went wrong, for the person at the terminal: the message alone. */
+const plain = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** How the network did in one battle, for the person at the terminal. */
+const networkSummary = (record: A2BattleRecord): string => {
+  const own = record.decisions.filter((decision) => decision.policy?.outcome === "answered").length;
+  const rest = record.decisions.length - own;
+  return `${record.room}: ${record.result} for the bot. The network made ${own} of its ${record.decisions.length} choices${rest === 0 ? "." : `; the other ${rest} were the first legal choice.`}`;
+};
 
 /**
  * What the operator's log shows of an entry. A dropped line is raw server
@@ -104,6 +132,10 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         port: { type: "string", default: "8000" },
         "runtime-root": { type: "string" },
         out: { type: "string" },
+        "run-dir": { type: "string" },
+        generation: { type: "string" },
+        member: { type: "string" },
+        likeliest: { type: "boolean", default: false },
       },
       strict: true,
     }));
@@ -117,11 +149,17 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   const format = values.format ?? (formats.includes(ACTIVE_FORMAT) ? ACTIVE_FORMAT : formats.length === 1 ? formats[0] : undefined);
   const port = Number(portText);
   const out = values.out ?? deps.defaultOutDir;
+  const { generation: generationText, member } = values;
+  const runDir = values["run-dir"];
   const problem =
     challenger === undefined || teamPath === undefined
       ? "--challenger and --team are required"
       : !Number.isInteger(port) || port < 1 || port > 65535
         ? `--port must be an integer from 1 to 65535, not ${portText}`
+        : runDir === undefined && (generationText !== undefined || member !== undefined || values.likeliest)
+          ? "--generation, --member and --likeliest need --run-dir"
+        : generationText !== undefined && !/^\d{1,6}$/.test(generationText)
+          ? `--generation must be a whole number, not ${generationText}`
         : format === undefined
           ? `--format is required: the rules snapshot has ${formats.length} closed-sheet formats`
           : teamSheetsOf(deps.snapshot.formats[format] ?? {}) === "open"
@@ -204,11 +242,32 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       deps.stderr(`record ${record.room} not stored: ${json(error instanceof Error ? error : String(error))}`);
       return;
     }
+    if (step !== undefined) deps.stderr(networkSummary(record));
     episodes.push(storeEpisode(record));
   };
   let server: LocalServer | undefined;
+  let step: OpenedPolicyStep | undefined;
   try {
-    const team = importPaste(deps.engine, deps.readFile(teamPath as string));
+    const team = readTeam(deps, format as string, teamPath as string);
+    let policy: SessionPolicy | undefined;
+    const sampling = values.likeliest ? "argmax" : "sample";
+    const session_key = deps.sessionKey();
+    if (runDir !== undefined) {
+      const unknown = unknownPokemon(deps.engine, format as string, team);
+      if (unknown.length > 0) throw new Error(`the network does not know ${unknown.join(", ")}: give the bot a team without it`);
+      deps.stderr("Loading the network (this can take a minute)...");
+      step = await deps.openPolicy({
+        engine: deps.engine,
+        snapshot: deps.snapshot,
+        format: format as string,
+        runDir,
+        ...(generationText === undefined ? {} : { generation: Number(generationText) }),
+        ...(member === undefined ? {} : { member }),
+        sampling,
+        session_key,
+      });
+      policy = policyOf(step, structuredClone(team));
+    }
     // No synthetic proof is needed: a sparring Episode is private, and an unproven team is `private`.
     episodeBase = {
       // A copy: the session's validator edits its team in place.
@@ -216,7 +275,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       known_synthetic: new Set(),
       manifest: resolveFormat(deps.engine, format as string, deps.snapshot).manifest,
       timer_rules: timerRulesOf(deps.engine, format as string, SERVER_TIMER_TICK),
-      behaviour_policy_id: SPARRING_POLICY_ID,
+      behaviour_policy_id: step?.policy_id ?? SPARRING_POLICY_ID,
     };
     const root = values["runtime-root"];
     const copy = deps.createRuntimeCopy(root === undefined ? {} : { runtimeRoot: root });
@@ -224,8 +283,23 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     const name = `Areneon-bot-${server.session.bot_name_suffix}`;
     sessionId = `a2-${server.session.bot_name_suffix}`;
     const url = `ws://127.0.0.1:${port}/showdown/websocket`;
+    // `localhost`, never 127.0.0.1: the server's page sends only that name on to a secure (https) client page, and a browser that
+    // guards the local network lets no other page ask for the connection.
+    const client = `http://localhost:${port}`;
+    const formatName = deps.engine.sim.Dex.formats.get(format as string).name;
+    deps.stdout(`Open ${client} in your browser, take the name ${challenger as string}, and challenge ${name} to ${formatName}. Ctrl-C stops everything.`);
     deps.stdout(
-      json({ event: "ready", client: server.url, url, bot: name, challenger, format, server_pid: server.session.pid }),
+      json({
+        event: "ready",
+        client,
+        url,
+        bot: name,
+        challenger,
+        format,
+        server_pid: server.session.pid,
+        policy_id: step?.policy_id ?? SPARRING_POLICY_ID,
+        ...(step === undefined ? {} : { generation: step.generation, sampling, session_key }),
+      }),
     );
     const result = await deps.runBot({
       engine: deps.engine,
@@ -235,6 +309,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       challenger: challenger as string,
       format: format as string,
       team,
+      ...(policy === undefined ? {} : { policy }),
       mode: "live_match",
       signal: controller.signal,
       onLog: (entry: SessionLog) => deps.stdout(json(operatorLog(entry))),
@@ -246,11 +321,38 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     deps.stdout(json({ event: "stopped", battles: result.battles.length }));
     return stored.failed ? 1 : 0;
   } catch (error) {
-    deps.stderr(`a2-bot failed: ${json(error instanceof Error ? error : String(error))}`);
+    deps.stderr(`a2-bot failed: ${plain(error)}`);
     return 1;
   } finally {
     off();
     await Promise.allSettled(episodes);
+    await step?.close();
     await server?.stop();
   }
+}
+
+/** The bot's team from its file, as the format plays it. Refused here, before anything starts, if the format does not allow it. */
+function readTeam(deps: CliDeps, format: string, path: string): PokemonSet[] {
+  let text: string;
+  try {
+    text = deps.readFile(path);
+  } catch (error) {
+    throw new Error(`cannot read the team file ${path}: ${plain(error)}`, { cause: error });
+  }
+  const team = importPaste(deps.engine, text);
+  // The validator edits the team in place: a level the file leaves out becomes the format's, an empty name the species'.
+  const verdict = validateTeam(deps.engine, resolveFormat(deps.engine, format, deps.snapshot), team);
+  if (!verdict.valid) throw new Error(`the team in ${path} is not allowed in ${format}: ${verdict.problems.join("; ")}`);
+  return team;
+}
+
+/**
+ * The policy step as the session's policy. The session cuts a late decision off itself, at the exact budget and with its own record;
+ * the step's own limit comes a moment later and only frees what is left.
+ */
+export function policyOf(step: Pick<OpenedPolicyStep, "policy_id" | "decide">, team: PokemonSet[]): SessionPolicy {
+  return {
+    policy_id: step.policy_id,
+    decide: ({ room, channel, own_choices, budget_ms }) => step.decide({ battle: room, channel, team, own_choices, budget_ms: budget_ms + STEP_GRACE_MS }),
+  };
 }

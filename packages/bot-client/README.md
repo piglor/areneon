@@ -1,49 +1,93 @@
 # Human sparring guide
 
-This guide is for one person who wants to play a Doubles battle against the Areneon bot on their own machine (runtime A2, ADR-005). Everything runs on `127.0.0.1`. **The bot never connects to any public Showdown server**: `runA2Bot` refuses every URL that is not a loopback address (`assertLocal`), and the launcher binds the server to `127.0.0.1` only.
+Play a Pokémon Doubles battle against the Areneon bot on your own computer. Areneon trains a neural network to play Pokémon VGC (Doubles, bring six, choose four). This program starts a private copy of the Pokémon Showdown battle server on your computer and a bot on it, and you play against the bot in your browser.
 
-The format is `[Gen 9 Champions] VGC 2026 Reg M-C` (id `gen9championsvgc2026regmc`), Bo1, Closed Team Sheet.
+Everything runs on `127.0.0.1`, which only your own computer can reach. **The bot never connects to any public Showdown server**: it refuses every address that is not local, and the server listens on `127.0.0.1` only.
+
+The format is `[Gen 9 Champions] VGC 2026 Reg M-D` (id `gen9championsvgc2026regmd`), Bo1, Closed Team Sheet.
+
+## Quick start
+
+1. Install what the project needs, once: run `make setup` in the repository's folder.
+2. Start the server and the bot. `Ana` is the name you will play under; pick any name that is not your real Showdown account.
+
+   ```bash
+   node packages/bot-client/scripts/a2-bot.ts --challenger Ana \
+     --team fixtures/teams/gen9championsvgc2026regmd/legal-synthetic.txt \
+     --run-dir <folder of a training run>
+   ```
+
+   `--run-dir` gives the bot a trained network. Leave it out to try the setup without one: the bot then always plays the first legal choice.
+3. The first line it prints tells you what to do:
+
+   ```text
+   Open http://localhost:8000 in your browser, take the name Ana, and challenge Areneon-bot-78be5a to [Gen 9 Champions] VGC 2026 Reg M-D. Ctrl-C stops everything.
+   ```
+
+   Open exactly that address. If the browser asks whether the page may connect to your local network or to this device, allow it (section 2).
+4. In the client, choose your name, make or load a team for the format, find the bot by its name and challenge it. **Untick Best-of-3.** Decline the team sheets if you are asked.
+5. Press Ctrl-C in the terminal when you are done.
+
+If something is missing, the program says what in one line (`a2-bot failed: ...`) and stops.
 
 ## 1. Start the server and the bot
 
 One command starts the pinned Showdown server and the bot together. From the repository root, after `make setup` (it builds the pinned Showdown):
 
 ```bash
-node packages/bot-client/scripts/a2-bot.ts --challenger <YourName> --team <bot-team.txt>
+node packages/bot-client/scripts/a2-bot.ts --challenger <YourName> --team <bot-team.txt> --run-dir <training-run>
 ```
 
 | Option | Meaning | Default |
 |---|---|---|
 | `--challenger NAME` | Required. The only user whose challenge the bot accepts. | none |
-| `--team PASTE` | Required. The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or the run stops before play. | none |
-| `--format ID` | The format id. Optional while the rules snapshot holds one format, as it does now. | the only format |
+| `--team PASTE` | Required. The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | none |
+| `--run-dir DIR` | A training run's directory. The bot plays its trained network; the directory is only read. | the first legal choice |
+| `--generation N` | Which generation of that run. | the newest finished one |
+| `--member ID` | Which network of a run that trains several; such a run needs it. | none |
+| `--likeliest` | Take the network's likeliest move every time instead of drawing from its probabilities, as training does. | draw |
+| `--format ID` | The format id. | the active regulation's |
 | `--port N` | The server's port, 1 to 65535. | `8000` |
 | `--runtime-root DIR` | Where the verified runtime copy of the server is made. | `<repo>/.local-server/runtime` |
 | `--out DIR` | Where battle records go (see section 7). | `private-data/a2` |
 
 The program has no `--help`: an unknown option, or a missing required one, prints the usage text and exits with code 2. Other exit codes: 0 stopped, 1 failed (a failed start, a fatal session error, or a record that could not be stored).
 
-To try the setup without a real team, use the synthetic fixture:
-
-```bash
-node packages/bot-client/scripts/a2-bot.ts --challenger <YourName> \
-  --team fixtures/teams/gen9championsvgc2026regmc/legal-synthetic.txt
-```
-
-When the server is up, the program prints one JSON line:
+When the server is up, the program prints the line for you (see the quick start) and then one JSON line:
 
 ```json
-{"event":"ready","client":"http://127.0.0.1:8000","url":"ws://127.0.0.1:8000/showdown/websocket","bot":"Areneon-bot-78be5a","challenger":"<YourName>","format":"gen9championsvgc2026regmc","server_pid":12345}
+{"event":"ready","client":"http://localhost:8000","url":"ws://127.0.0.1:8000/showdown/websocket","bot":"Areneon-bot-78be5a","challenger":"<YourName>","format":"gen9championsvgc2026regmd","server_pid":12345,"policy_id":"policy:...","generation":40,"sampling":"sample","session_key":"..."}
 ```
 
-Take the client address and the bot's name from it. The bot's name is `Areneon-bot-` plus six random hex characters, new for each start. The lines after it (`connected`, `logged_in`, one per battle event) are the operator log. They show what the bot did, not what the server sent: a line the bot's channel did not keep appears as its kind only.
+`policy_id` and `generation` say which network plays. `session_key` is the random key of this session's draws.
+
+The bot's name is `Areneon-bot-` plus six random hex characters, new for each start. The lines after it (`connected`, `logged_in`, one per battle event) are the operator log. They show what the bot did, not what the server sent: a line the bot's channel did not keep appears as its kind only.
+
+### The network
+
+The network must have been trained for the format, by a version of the project whose inputs are still the same; the program checks this at the start and refuses another one. It runs on the processor, without a graphics card, and stays loaded between battles. It gets the same inputs as in training, made only from what the bot's own player sees.
+
+If the network is late, fails or names a move that is not possible, the bot plays the first legal choice instead. Each such move is marked in the log (`watchdog` or `policy_fallback`) and in the battle's record (`policy.outcome`), and after each battle the program says how many of the bot's choices were the network's.
+
+A Pokémon the network has no data for is named at the start if it is in the bot's team. Formes that only look different, such as Florges-Blue, are played as their base species. If yours has one the network cannot read, the log says so and the bot plays first legal choices.
 
 ## 2. Connect
 
 Point a Showdown client at the local server. There are two ways to get one (ADR-005 §4):
 
-- **The official web client through `localhost`.** Open `http://localhost:<port>` (the port from the `ready` line). The server's page redirects to `localhost.psim.us`, and the client served there connects to your local server.
-- **A self-built, unmodified client.** Build the upstream Showdown client yourself, outside this repo (it is AGPL: Areneon does not copy or ship it, and CI does not run it), then open it with `testclient-new.html?~~localhost:<port>`. This removes the dependency on Smogon's hosting.
+- **The official web client through `localhost`.** Open `http://localhost:<port>`, the address from the first line. The server's page sends you on to `https://localhost.psim.us`, and the client served there connects to your local server. Do not open `http://127.0.0.1:<port>`: that leads to a page without `https`, which newer browsers do not let connect.
+- **A self-built, unmodified client.** Build the upstream Showdown client yourself, outside this repo (it is AGPL: Areneon does not copy or ship it, and CI does not run it), serve its folder on `localhost`, and open `testclient-new.html?~~localhost:<port>` there. This removes the dependency on Smogon's hosting, and it is the way out if your browser blocks the first way.
+
+### The browser's local network permission
+
+Chrome asks before a public web page may connect to your own computer or network. According to Chrome's documentation, this started with Chrome 142 and covers WebSockets, which the Showdown client uses, since [Chrome 147](https://developer.chrome.com/release-notes/147). `localhost.psim.us` is such a page. Other browsers based on Chrome may do the same.
+
+- When the browser asks, choose **Allow**.
+- If you refused, or the client stays at "connecting": click the icon to the left of the address, open **Site settings**, and set **Local network** and **Loopback network** (the names differ between versions) to **Allow**. Then reload the page.
+- Only `https` pages can ask. A page without `https` is [refused without a question](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access).
+- A page that itself comes from `localhost` needs no permission. That is why the self-built client is the way out.
+
+This is from Chrome's documentation and the server's code. **Nobody has tried it with this program in a real browser yet.**
 
 The battle traffic stays on `127.0.0.1`. With the official client the page itself is fetched from Smogon's static hosting, so Smogon sees your IP address; the self-built client avoids that. The local server itself makes no outbound requests (its `noNetRequests` setting is on).
 
@@ -58,11 +102,11 @@ The local server marks every `127.0.0.1` connection as a proxy and locks it. You
 ## 3. Challenge the bot
 
 1. Challenge the bot by its name (from the `ready` line).
-2. Choose exactly `[Gen 9 Champions] VGC 2026 Reg M-C`, with your own team.
+2. Choose exactly `[Gen 9 Champions] VGC 2026 Reg M-D`, with your own team.
 3. **Untick Best-of-3 before you send the challenge.** The client defaults this format to Best-of-3. The bot does not play Bo3. From the server code (not tested with a Bo3 challenge or a human client), a Bo3 challenge reaches the bot under a format id with a custom rule appended, which is not an id in the rules snapshot, so the bot rejects it. The `(Bo3)` format is refused the same way.
 4. The name you challenge from must be the one in `--challenger` (compared by Showdown user id: case, spaces and punctuation do not matter). A challenge from any other user is rejected.
 
-The bot rejects, and says why in the operator log (`challenge_rejected`), any challenge that is not a plain battle challenge, comes from another user, or whose format id is not the plain `gen9championsvgc2026regmc` id. It plays one battle at a time: a challenge made during a battle is rejected as `busy`.
+The bot rejects, and says why in the operator log (`challenge_rejected`), any challenge that is not a plain battle challenge, comes from another user, or whose format id is not the plain `gen9championsvgc2026regmd` id. It plays one battle at a time: a challenge made during a battle is rejected as `busy`.
 
 ## 4. Open team sheets
 
@@ -76,7 +120,7 @@ Closed Team Sheet is the point of this format: Areneon plays it with the sheets 
 
 The server runs with `forcetimer` on and the format's VGC Timer, and the bot also sends `/timer on` when it joins a battle room. You cannot switch it off for the bot: the timer stays on while the bot asks for it, even if you stop yours.
 
-The bot reads its own timer state after every request and gives each decision a time budget (60 s at most for Team Preview, 20 s at most for a battle decision, with a 3 s safety margin; `A2_BUDGET_CONFIG` in `src/deadline.ts`). Its policy today is the shared first-legal-choice rule, so it answers at once. A request with no timer state (for example one re-sent after a reconnect) gets a zero budget and is answered at once; a request whose snapshot does not come within a second is answered by the deadline watchdog (see section 9 for the Open Team Sheets decline).
+The bot reads its own timer state after every request and gives each decision a time budget (60 s at most for Team Preview, 20 s at most for a battle decision, with a 3 s safety margin; `A2_BUDGET_CONFIG` in `src/deadline.ts`). The network has that long for a decision; when the time is up the first legal choice goes out, and a later answer is dropped. After a move that turns out to be impossible, the new request keeps the first one's deadline. A request with no timer state (for example one re-sent after a reconnect) gets a zero budget and is answered at once with the first legal choice; a request whose snapshot does not come within a second is answered by the deadline watchdog (see section 9 for the Open Team Sheets decline).
 
 ## 6. Windows client with the server in WSL2
 
@@ -108,9 +152,10 @@ If a run was killed hard (for example with SIGKILL) and left a server behind:
 - One battle at a time; one challenger per run.
 - Reconnect: the server replays the room log to the new connection and re-sends the stored request, and the session joins the new connection's channel to the earlier ones (a rejoin that is not this battle's continuation, or is for the other seat, fails the run closed). If the bot's connection to the server closes, it reconnects at once, then every 200 ms, up to 5 times in a row without a login in between, and the server puts it back in its battle. If it never gets back, the run fails with `no connection after 5 attempts`. The server does not put a user back into a battle that ended while it was away, so after every login the bot sends `/join` for each battle it still holds as unfinished (a no-op for a room it is in already): a battle that ended meanwhile is replayed with its `|win|` or `|tie|` and no request, the session records the result from that replay, keeps the joined channel (the earlier one continued by the replay, so the end is in it), leaves the room and counts the battle as ended. If the server refuses that join (`|noinit|`, the room is gone), the battle cannot be finished and the run fails closed. The server is expected to outlive the bot's connection; it is not restarted.
 - Rejoin during Team Preview. If the connection drops after the Team Preview request but before its timer snapshot, the server does not send the snapshot again, so the re-sent request has no timer state and a decision budget of 0. The Open Team Sheets decline does not take that budget: it waits for the bot's own confirmation line for `declineWaitMs` (default 5 s) from the moment it is sent, here the receipt of the re-sent request, and the battle goes on once the line arrives. The same window applies when the watchdog answers a preview whose snapshot never came. The preview choice is still held until the confirmation line, and if the line does not come within the window the bot forfeits (`ots_failure: not_confirmed`). With a snapshot nothing changes: the window is the preview `policy_budget_ms` from the request's receipt. The 5 s is not read from the timer, which is unknown without a snapshot: it is one server tick, and the turn timer keeps running during it.
-- Unanswered request at a reconnect. If the connection drops while a request is still unanswered, the rejoin re-sends it but the server does not replay its `|inactive|` timer line, so the decision is first made on the rejoin with no timer snapshot (a budget of 0, answered at once). The battle plays on and its record is kept, but the decision is marked `rejoin_without_snapshot`, the session logs an `incident` event (`rejoin_without_timer_snapshot`) and no Episode is written: `a2Episode` refuses it with an `A2EpisodeError` whose `code` is `rejoin_without_timer_snapshot` (the CLI prints `no Episode: ...`). This is deliberate (ADR-008 Errata E1b): a deadline record cannot be invented, the earlier connection's snapshot would be stale, and the Episode contract is not changed for it. The battle is for sparring and analysis only, never training data. A drop after the bot has chosen, or while the opponent is choosing, is not affected: the Episode is written as for any battle.
+- Unanswered request at a reconnect. If the connection drops while the network is deciding, it goes on under the same deadline and its choice is sent once the server has sent the request again. If the connection drops before the request's timer snapshot has come, the rejoin re-sends it but the server does not replay its `|inactive|` timer line, so the decision is first made on the rejoin with no timer snapshot (a budget of 0, answered at once). The battle plays on and its record is kept, but the decision is marked `rejoin_without_snapshot`, the session logs an `incident` event (`rejoin_without_timer_snapshot`) and no Episode is written: `a2Episode` refuses it with an `A2EpisodeError` whose `code` is `rejoin_without_timer_snapshot` (the CLI prints `no Episode: ...`). This is deliberate (ADR-008 Errata E1b): a deadline record cannot be invented, the earlier connection's snapshot would be stale, and the Episode contract is not changed for it. The battle is for sparring and analysis only, never training data. A drop after the bot has chosen, or while the opponent is choosing, is not affected: the Episode is written as for any battle.
 - A fatal error (a refused choice it cannot classify, an enumerator defect, no connection after 5 attempts) forfeits the open battles, hands each unfinished battle to `onBattle` and then ends the run with exit code 1. Every such battle is stored by the usual rules (private-data only for an `ots_failure`, modes 0700/0600, room-name check). Its record has `fatal` set to the error's class name (never its message). A record can be incomplete: before the bot's first request it has no `player` and no channel, and if the channel of the connection that was open cannot be built, `fatal.channel_complete` is false and `channels` lacks that last connection.
-- The bot's only play policy is the shared first-legal-choice rule. It is a sparring partner for the pipeline, not a strong player.
+- Without `--run-dir` the bot always plays the first legal choice: a check of the setup, not a strong player.
+- The bot has no network for older regulations: a network trained before the inputs changed is refused at the start.
 
 ### Earlier evidence (spike, predates this runtime)
 
@@ -118,4 +163,4 @@ ADR-005 gate 1 (Met, 2026-10-18) and its evidence S11 record the owner's human-v
 
 ### Not verified
 
-Everything above the client was run: the launch, the `ready` line, the proxy-lock popup on the bot's own connection, Ctrl-C stopping the server, and (in the tests) a full Bo1 Reg M-C battle with the OTS decline. No human client was used. The client-side details (what the challenge dialog and the sheet prompt look like, the popup on a human connection, Windows reaching WSL2 with the current CLI, a Bo3 challenge being refused) are from the server code, the ADR and ticket notes, not from a real client of this runtime.
+Everything above the client was run: the launch, the `ready` line, the proxy-lock popup on the bot's own connection, Ctrl-C stopping the server, and (in the tests) full Bo1 Reg M-D battles with the OTS decline, one of them played by a tiny random network. No human client was used. The client-side details (the browser's local network permission, what the challenge dialog and the sheet prompt look like, the popup on a human connection, Windows reaching WSL2 with the current CLI, a Bo3 challenge being refused) are from the server code, the ADR and ticket notes, not from a real client of this runtime.
