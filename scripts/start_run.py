@@ -318,6 +318,32 @@ def _checked_by_hand(root: Path, run_dir: Path, stop: Mapping[str, Any]) -> dict
     return dict(made)
 
 
+def _owners_permit(run_dir: Path, number: int) -> dict[str, Any] | None:
+    """What a stop of a run on the owner's teams is marked with once they have allowed to go on after exactly this one, in
+    their terminal or by their start permit; None for any other run."""
+    path = run_dir / "run-config.json"
+    config = read(path, "the run's config") if path.exists() else {}
+    if config.get("private_pool") is None:
+        return None
+    # Here, and not above: this file is also read where nothing is installed yet.
+    from areneon_ml.loop.run_limits import BY_OWNER  # noqa: PLC0415
+    from areneon_ml.private.owner_session import OwnerSessionError  # noqa: PLC0415
+    from areneon_ml.private.private_root import PrivateRootError  # noqa: PLC0415
+    from areneon_ml.private.start_permit import assert_owner_start  # noqa: PLC0415
+
+    try:
+        assert_owner_start(config, run_dir, stop=number)
+    except (OwnerSessionError, PrivateRootError) as exc:
+        raise Refused(str(exc)) from None
+    return {BY_OWNER: True}
+
+
+def _replace(stop: Path, record: Mapping[str, Any]) -> None:
+    partial = stop.with_name(".stop.json.partial")
+    partial.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+    partial.replace(stop)
+
+
 def accept_stop(root: Path, run_dir: Path, number: int) -> str:
     """Accept the run's stop of this number; what was done. The record keeps its cause under another name."""
     folder = run_dir.with_name(f"{run_dir.name}.watch")
@@ -331,13 +357,12 @@ def accept_stop(root: Path, run_dir: Path, number: int) -> str:
     if number != (due := len(list(folder.glob("accepted-stop-*.json"))) + 1):
         raise Refused(f"the open stop is number {due}, not {number}: read its cause first")
     record = run_status.read(stop)
+    if (by_owner := _owners_permit(run_dir, number)) is not None:
+        record |= by_owner
+        _replace(stop, record)
     cause = record.get("cause")
     if cause == UNCHECKED and (made := _checked_by_hand(root, run_dir, record)) is not None:
-        partial = folder / ".stop.json.partial"
-        partial.write_text(
-            json.dumps(record | {"collapse_check": made}, sort_keys=True), encoding="utf-8"
-        )
-        partial.replace(stop)
+        _replace(stop, record | {"collapse_check": made})
     stop.rename(accepted)
     return f"accepted stop {number} ({cause})"
 

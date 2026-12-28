@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ACTIVE_OPEN_FORMAT, type Actor, activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, runBattle, showdownBattleBackend } from "@areneon/showdown-bridge";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { interpretChannel, readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
@@ -147,6 +147,13 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const check = ["check", ...base, "--shards", parts.join(), "--declared-last", String(end - 3), "--campaign-commit", "9".repeat(40), "--admission-hash", "e".repeat(64), "--out", file];
     const without = (option: string): string[] => check.filter((_, i) => check[i] !== option && check[i - 1] !== option);
     for (const option of ["--shards", "--declared-last", "--campaign-commit", "--admission-hash"]) await expect(runCampaign(without(option), ROOT, undefined, { native }), option).rejects.toThrow(option);
+    vi.stubEnv("CLAUDECODE", "1");
+    try {
+      await expect(runCampaign([...check, "--pair-real-teams"], ROOT, undefined, { native })).rejects.toThrow("an agent session");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await expect(runCampaign(["shard", ...base, "--from", "0", "--shard", "0/2", "--out", file, "--pair-real-teams"], ROOT, undefined, { native })).rejects.toThrow("own model only");
     await expect(runCampaign([...check, "--from", "0"], ROOT, undefined, { native })).rejects.toThrow("check takes battles 400000 to 899999");
     await expect(runCampaign(["shard", ...base, "--shard", "0/2", "--out", join(dir, "none.jsonl"), ...passed("policy:x")], ROOT, undefined, { native })).rejects.toThrow("takes no --pair-tests");
     const steps = lines.reduce((n, b) => n + b.steps, 0);

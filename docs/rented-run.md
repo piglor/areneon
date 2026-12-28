@@ -9,7 +9,8 @@ two hours, that show whether the list works and what the real runs cost. A CI jo
 Ubuntu machine, a tiny run under the watchdog that is killed and goes on, and its results through a stand-in for the bucket.
 
 **Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
-other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
+other real teams never go there. (A run that its owner allows with a start permit is described in `docs/own-teams.md`, and is
+not one of this list.) The tools refuse what is not proven synthetic, but they see only what they are given.
 
 **The size of a run is decided**: 2,304 games in a generation (`GAMES`; 1,536 self-play and 2 x 384 baseline games) and 40
 generations (`GENERATIONS`), the same for every run. The figures on this page are for that size.

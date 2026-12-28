@@ -46,6 +46,8 @@ from areneon_ml.loop.backend_events import (
 )
 from areneon_ml.loop.native_check_rule import load_native_check_rule
 from areneon_ml.loop.native_run import SUMMARY_DIR
+from areneon_ml.private.private_run import is_private_run
+from areneon_ml.private.start_permit import assert_owner_start
 
 STATE = "own-model-check.json"
 #: The recorded result as the campaign wrote it.
@@ -390,7 +392,13 @@ def _mismatches(run_dir: Path, config: RunConfig, result: dict[str, Any]) -> lis
     generation = result["checkpoint"]["generation"]
     try:
         # A long run has deleted the generation's games by the time its check is recorded.
-        identity = pair_identity(run_dir, generation, None, allow_pruned=True)
+        identity = pair_identity(
+            run_dir,
+            generation,
+            None,
+            allow_pruned=True,
+            allow_private=config.data_class == "private",
+        )
     except (PairIdentityError, OSError) as error:
         raise OwnModelCheckError(f"generation {generation} cannot be read: {error}") from error
     record = read_record(
@@ -489,6 +497,8 @@ def record_check(
     """Record a result file; what the command prints. A refusal is an ``OwnModelCheckError`` or
     the contract's ``NativeCheckResultError``, and counts as no result."""
     config = _run_config(run_dir)
+    if is_private_run(config.raw):
+        assert_owner_start(config.raw, run_dir.absolute())
     rule = load_native_check_rule()
     result = read_native_check_result_text(path.read_text(encoding="utf-8"))
     result_hash = sha256_hex(jcs(result))

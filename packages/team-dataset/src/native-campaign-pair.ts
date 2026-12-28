@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import {
+  assertGuardedChild,
   type Actor,
   type Engine,
   type FeatureConfigs,
@@ -36,6 +37,8 @@ export const openFormatOfPair = (pair: Pick<PairIdentity, "sheet_hash">): string
 
 /** Who the pair is: enough to name it again, never a path. */
 export interface PairIdentity {
+  /** Only a pair that learned on real teams has it: what is made with the pair stays private. */
+  data_class?: "private";
   lineage_id: string;
   run_config_hash: string;
   generation: number;
@@ -66,11 +69,14 @@ const HEX64 = /^[0-9a-f]{64}$/;
  * interpreter of the policy worker (an environment with `areneon_ml`). With `engineData` the identity states the encoder version
  * the worker will state at that table: a checkpoint of the old cut is played at this one through the approved encoder rebind (#1636).
  * `allowPruned` takes a generation whose games, training stream and optimizer state were deleted: a run that goes on deletes them.
+ * `allowPrivate` takes a pair that learned on real teams, from a private run directory and never in an agent's session (asked here: Python gets no
+ * environment). The identity then has `data_class: "private"`, and what is made with it stays private.
  */
-export function readPairIdentity(runDir: string, generation: number, member: string | null, python: string, engineData?: string, encoderRebindDir?: string, allowPruned = false): PairIdentity {
+export function readPairIdentity(runDir: string, generation: number, member: string | null, python: string, engineData?: string, encoderRebindDir?: string, allowPruned = false, allowPrivate = false): PairIdentity {
+  if (allowPrivate) assertGuardedChild();
   let out: string;
   try {
-    out = execFileSync(python, ["-I", "-m", "areneon_ml.loop.pair_identity", "--run-dir", runDir, "--generation", String(generation), ...(member === null ? [] : ["--member", member]), ...(engineData === undefined ? [] : ["--engine-data", engineData]), ...(encoderRebindDir === undefined ? [] : ["--encoder-rebind-dir", encoderRebindDir]), ...(allowPruned ? ["--allow-pruned"] : [])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {} });
+    out = execFileSync(python, ["-I", "-m", "areneon_ml.loop.pair_identity", "--run-dir", runDir, "--generation", String(generation), ...(member === null ? [] : ["--member", member]), ...(engineData === undefined ? [] : ["--engine-data", engineData]), ...(encoderRebindDir === undefined ? [] : ["--encoder-rebind-dir", encoderRebindDir]), ...(allowPruned ? ["--allow-pruned"] : []), ...(allowPrivate ? ["--allow-private"] : [])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {} });
   } catch (error) {
     const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
     throw new PairError(stderr === "" ? "the pair's identity could not be read" : stderr);
@@ -97,6 +103,7 @@ function wellFormed(found: unknown): found is PairIdentity {
     typeof f.encoder_version === "string" &&
     /^policy:[0-9a-f]{64}$/.test(f.policy_id) &&
     f.mode === "sample" &&
+    (f.data_class === undefined || f.data_class === "private") &&
     (f.sheet_hash === undefined || HEX64.test(f.sheet_hash)) &&
     (f.member === null || typeof f.member === "string")
   );

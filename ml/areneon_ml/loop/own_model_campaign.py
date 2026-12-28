@@ -67,6 +67,10 @@ from areneon_ml.loop.pair_campaign import (
 )
 from areneon_ml.loop.pair_identity import PairIdentityError, pair_identity
 from areneon_ml.loop.run_limits import is_secret
+from areneon_ml.private.owner_session import OwnerSessionError
+from areneon_ml.private.private_root import PrivateRootError, assert_private_root
+from areneon_ml.private.private_run import is_private_run
+from areneon_ml.private.start_permit import assert_owner_start
 
 FORMAT = "own-model-campaign/1"
 RESULT = "result.json"
@@ -94,6 +98,19 @@ def run_facts(run_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """The engine the run started with and its team dataset."""
     config = layout.read_json(run_dir / layout.CONFIG)
     return config["generation"]["backends"][0], config["team_dataset"]
+
+
+def on_real_teams(run_dir: Path) -> bool:
+    """Whether the run's networks learned on real teams. Then its owner has allowed this command
+    (for their own teams), and everything it writes is for them only, beside the run."""
+    config = layout.read_json(run_dir / layout.CONFIG)
+    if is_private_run(config):
+        assert_owner_start(config, run_dir)
+    elif config.get("public_teams") is None:
+        return False
+    assert_private_root(run_dir)
+    os.umask(0o077)
+    return True
 
 
 def battles_to_add(
@@ -208,6 +225,7 @@ def run(
     if not any_rule:
         refuse_changed_rule()
     run_dir = args.run_dir.resolve()
+    real = on_real_teams(run_dir)
     record = load_native_check_rule()
     declared = open_declaration(run_dir, args.generation)
     backend, dataset = run_facts(run_dir)
@@ -224,7 +242,9 @@ def run(
         raise CampaignError(
             "what was declared is not what this checkout plays: " + ", ".join(wrong or ["engine"])
         )
-    identity = pair_identity(run_dir, args.generation, None, args.engine_data, allow_pruned=True)
+    identity = pair_identity(
+        *(run_dir, args.generation, None, args.engine_data), allow_pruned=True, allow_private=real
+    )
     first, last = declared["first_index"], declared["last_index"]
     out: Path = run_dir.with_name(f"{run_dir.name}.check-{first}")
     (out / LOGS).mkdir(parents=True, exist_ok=True)
@@ -247,7 +267,8 @@ def run(
             args.engine_data.resolve(),
             (REPO / dataset["path"]).resolve(),
         )
-        commands = Commands(Pair(run_dir, args.generation, None, identity), host, out, processes)
+        pair = Pair(run_dir, args.generation, None, identity, real_teams=real)
+        commands = Commands(pair, host, out, processes)
         shards = Shards(lambda index: say(f"THE ENGINES DIFFER in battle {index}. It plays on."))
         player = Player(out, processes, state, say, args.max_hours, poll, shards)
         facts = declared | {"admission_hash": backend["admission_hash"]}
@@ -296,8 +317,10 @@ def main(
         CampaignError,
         NativeCheckResultError,
         NativeCheckRuleError,
+        OwnerSessionError,
         OwnModelCheckError,
         PairIdentityError,
+        PrivateRootError,
         layout.RunDirError,
         OSError,
     ) as error:

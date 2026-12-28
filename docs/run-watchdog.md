@@ -1,7 +1,8 @@
 # Running under declared limits: the watchdog
 
 `python -m areneon_ml.loop.watchdog` starts a training run and stops it on limits written down before it starts. Use it
-for every run on a rented machine, in place of `python -m areneon_ml.loop run`. It handles public, single-lineage runs.
+for every run on a rented machine, in place of `python -m areneon_ml.loop run`. It handles single-lineage runs on generated
+teams, and runs on the project owner's own teams ([below](#a-run-on-the-owners-teams)).
 
 ## The limits file
 
@@ -306,3 +307,18 @@ otherwise.
 
 The hours are counted in `watch.json`. A run pulled from the results bucket onto a new machine goes on with them;
 otherwise the count starts again there. Also set the provider's own maximum runtime or budget limit.
+
+## A run on the owner's teams
+
+A run config with `private_pool` starts only when the limits file has one more entry, `"real_teams": true`. `scripts.production_run write` adds it.
+A limits file without it refuses the config (`private_run`), and one with it refuses every other config (`real_teams_other`). The start also needs:
+
+| Refusal | What is needed |
+|---|---|
+| `private_place` | the run directory below `private-data`, open to its owner only, with the run config in it |
+| `owner_start` | the owner's start permit for this run, machine and time. The line below says what does not fit |
+| `engines_not_compared` | `engine-comparison.json` in the run directory, from `scripts.compare_engines` at this commit: 10,000 battles or more, none different |
+| `stop_without_owner` | every accepted stop was accepted with `scripts.start_run --accept-stop N` and the owner's permit for stop N, not by renaming its record |
+
+[Your own teams](own-teams.md#on-a-machine-without-your-terminal) has the steps. The watchdog makes the files of such a run readable for their owner only, and
+does not repeat what the run printed before an error. All of them stay private, also `watchdog.log`; `scripts.private_status` prints what may be shown.
