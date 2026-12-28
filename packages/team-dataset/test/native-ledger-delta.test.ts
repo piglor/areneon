@@ -11,6 +11,7 @@ describe("the ledger delta", () => {
   const root: BackendAdmission = ledgerOf([{ count: 60, entities: ["species:x", "ability:p"] }, { count: 60, entities: ["ability:q", "species:x"] }]);
   it("is null for the root itself", () => {
     expect(ledgerDelta(root, root)).toBeNull();
+    expect(ledgerDelta(root, structuredClone(root))).toBeNull(); // an equal ledger that is another object
   });
   it("rebuilds a revised ledger exactly: the same admission hash", async () => {
     const report = await reportOf(root, 2, 1, "differs");
