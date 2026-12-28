@@ -43,7 +43,7 @@ import { checkOne, checkPairTestSources, type PairTests, pairTestFloors, readPai
 import { OWN_MODEL_MIXES, ownModelCheckResult } from "./native-check-two.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
-import { readRefusedTeams, type RefusalBasis, RefusedTeamsError, writeRefusedTeams } from "./refused-teams-file.ts";
+import { readRefusedTeams, type RefusalBasis, RefusedTeamsError, writeRefusedTeams } from "./native-campaign-refused-teams.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { assertTargetedEnough, loadTargetedReasons, nextTry, type Reached, reachedOf, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";

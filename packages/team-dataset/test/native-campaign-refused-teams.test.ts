@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Json, sha256Jcs } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
-import { readRefusedTeams, type RefusalBasis, RefusedTeamsError, writeRefusedTeams } from "../src/refused-teams-file.ts";
+import { readRefusedTeams, type RefusalBasis, RefusedTeamsError, writeRefusedTeams } from "../src/native-campaign-refused-teams.ts";
 
 const BASIS: RefusalBasis = {
   showdown_commit: "1".repeat(40),
