@@ -955,6 +955,7 @@ fn phase_timers_are_positive_after_a_run_on_the_fake_engine() {
     assert!(stats.engine_ns > 0, "engine");
     assert!(stats.reducer_encoder_ns > 0, "reducer_encoder");
     assert!(stats.sampler_ns > 0, "sampler");
+    assert_eq!(stats.sheet_build_ns, 0, "no row reads a sheet");
 }
 
 #[test]
@@ -964,18 +965,25 @@ fn phase_timers_merge_across_both_halves() {
         engine_ns: 5,
         reducer_encoder_ns: 7,
         sampler_ns: 11,
+        sheet_build_ns: 13,
         ..Stats::default()
     };
     let b = Stats {
         engine_ns: 1,
         reducer_encoder_ns: 2,
         sampler_ns: 3,
+        sheet_build_ns: 4,
         ..Stats::default()
     };
     a.merge(&b);
     assert_eq!(
-        (a.engine_ns, a.reducer_encoder_ns, a.sampler_ns),
-        (6, 9, 14)
+        (
+            a.engine_ns,
+            a.reducer_encoder_ns,
+            a.sampler_ns,
+            a.sheet_build_ns
+        ),
+        (6, 9, 14, 17)
     );
     let max = Stats {
         engine_ns: u64::MAX,
@@ -1061,7 +1069,7 @@ fn the_played_priors_are_left_for_each_policy_decision_and_change_nothing_else()
     assert!(leaving.stats.policy_decisions <= 512);
     let text = String::from_utf8(out.bytes.lock().unwrap().clone()).unwrap();
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/1"}"#));
+    assert_eq!(lines.next(), Some(r#"{"format":"native-priors/2"}"#));
     let written: Vec<serde_json::Value> = lines
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();

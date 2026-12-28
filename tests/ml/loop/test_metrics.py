@@ -386,6 +386,30 @@ def test_the_sheet_blocks_are_recorded_apart_and_absent_keeps_the_bytes() -> Non
         read_run_metrics(more, tiny_config(), 1)
 
 
+COST = {
+    "blocks": 960,
+    "play_ms": 8_200,
+    "writer_ms": 6_100,
+    "load_ms": 410,
+    "total_ms": 14_710,
+    "episodes": 16,
+    "rebuilt_episodes": 1,
+}
+
+
+def test_the_sheet_cost_is_recorded_apart_and_absent_keeps_the_bytes() -> None:
+    plain = build_metrics(tiny_config(), 1, {}, Counts(), Peaks())
+    assert "sheet_cost" not in plain
+    found = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(sheet_cost=COST))
+    assert found["sheet_cost"] == COST
+    assert {k: v for k, v in found.items() if k != "sheet_cost"} == plain
+    assert read_run_metrics(found, tiny_config(), 1) == found
+    for edit, message in (({"total_ms": 14_711}, "sum"), ({"rebuilt_episodes": 17}, "rebuilt")):
+        bad = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(sheet_cost=COST | edit))
+        with pytest.raises(MetricsError, match=message):
+            read_run_metrics(bad, tiny_config(), 1)
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [

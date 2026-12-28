@@ -15,6 +15,7 @@ import { DATA, gen, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-
 import { engine, FORMAT } from "./support.ts";
 
 type Tiny = { seeds: Record<string, unknown>; model: { encoder: Record<string, unknown> }; generation: Record<string, unknown> };
+type Metrics = { sheet_cost: { blocks: number; play_ms: number; writer_ms: number; load_ms: number; total_ms: number; episodes: number; rebuilt_episodes: number }; sheet_blocks?: object; counts: { decisions: number } };
 type Example = { opponent_sheet?: { source: { kind: string; hash: string } } };
 
 describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("a run on both sheet regimes, tiny and on CPU", () => {
@@ -59,6 +60,14 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   ])("$name: trains, reads its checkpoints back, plays and trains again", ({ name, share, baselines, expected }) => {
     const runDir = run(name, share, baselines);
     for (const generation of [1, 2]) expect(sources(runDir, generation)).toEqual(expected());
+    // the run's metrics say what the blocks cost: one per decision, in games of both regimes, built in play and again for the stream (one process saves none)
+    for (const generation of [1, 2]) {
+      const { sheet_cost: cost, sheet_blocks, counts } = json<Metrics>(runDir, "metrics", `${gen(generation)}.json`);
+      expect(sheet_blocks).toBeUndefined();
+      expect(cost).toMatchObject({ blocks: counts.decisions, writer_ms: 0, rebuilt_episodes: cost.episodes });
+      expect(Math.min(cost.episodes, cost.play_ms, cost.load_ms)).toBeGreaterThan(0);
+      expect(cost.total_ms).toBe(cost.play_ms + cost.load_ms);
+    }
     // each generation's training step gave new weights
     expect(new Set([0, 1, 2].flatMap((generation) => weights(runDir, generation))).size).toBe(6);
     // the provenance export reads every record of the run

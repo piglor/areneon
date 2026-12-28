@@ -190,7 +190,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   const fail = (error: RunHostError): RunHostError => {
     if (broken === undefined && !closed) {
       broken = error;
-      lostInPlay = playing;
+      lostInPlay ||= playing; // a wave that asked while the service's last words were awaited has said so already
       for (const watcher of [...watchers]) watcher(error);
       failWave?.(error);
       void dispose();

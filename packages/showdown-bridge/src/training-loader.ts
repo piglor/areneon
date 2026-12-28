@@ -24,6 +24,7 @@ import { jcs, jcsFast, type Json } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
+import type { SheetClock } from "./sheet-clock.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
 import type { SheetCounts } from "./sheet-counts.ts";
@@ -238,6 +239,8 @@ export interface TrainingInput {
      * decision, otherwise the blocks are recomputed here. The same function of the same Episode, so no stream byte depends on it.
      */
     precomputed?: (hash: string, request_seqs: readonly number[]) => readonly NonNullable<TrainingExample["opponent_sheet"]>[] | undefined;
+    /** Times the reading or rebuilding of the blocks and counts the Episodes rebuilt. Observes only; never changes a byte. */
+    clock?: SheetClock;
   };
   /**
    * The formats the run's games may have (ADR-027 5a, only a run with `sheet_regimes`: the closed format and the open one): the loader
@@ -305,9 +308,11 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
   const memo = createFeatureMemo(); // one Episode is one game, as at play time; the memo never changes a byte
   const given = features?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
   const rows = given?.length === episode.decisions.length ? given : undefined;
-  const givenSheets = sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
+  const clocked = <T>(work: () => T): T => (sheet?.clock === undefined ? work() : sheet.clock.load(work));
+  const givenSheets = clocked(() => sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq)));
   const sheets = givenSheets?.length === episode.decisions.length ? givenSheets : undefined;
   const builder = sheet === undefined || sheets !== undefined ? undefined : createSheetBuilder({ engine: sheet.engine, vocabulary: sheet.vocabulary, port: sheet.port, scenario_id: sheet.scenario_id }, regime);
+  if (sheet !== undefined) sheet.clock?.loaded(sheets === undefined);
   return episode.decisions.flatMap(({ choice }, i) => {
     const observation = observations[i] as TrainingExample["observation"];
     if (only !== undefined && !only.has(observation.identity.request_seq)) return [];
@@ -318,7 +323,7 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
       episode_hash: hash,
       waiting: waiting.get(observation.identity.request_seq),
       ...(features === undefined ? {} : { candidate_features: rows?.[i] ?? featuresOf(episode, observation, hash, features, memo, waiting.get(observation.identity.request_seq)) }),
-      ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: sheetOf(builder, observation, episode) }),
+      ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: clocked(() => sheetOf(builder, observation, episode)) }),
     }, true)];
   });
 }
@@ -516,9 +521,12 @@ export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[st
 export class Spooled {
   readonly text: string;
   readonly lines: number;
-  constructor(text: string, lines: number) {
+  /** How many candidates each line's decision had, for the lines just made (a copy read back holds none). */
+  readonly candidates: readonly number[];
+  constructor(text: string, lines: number, candidates: readonly number[] = []) {
     this.text = text;
     this.lines = lines;
+    this.candidates = candidates;
   }
 }
 
@@ -604,16 +612,18 @@ export async function spoolExamples(verified: { episode: Episode; observations: 
   checkTrainingEpisode(episode, hash, setup.behaviour_policy_id, setup.routed_behaviour_policy_id, setup.private_run);
   const regime = checkRegime(episode, hash, setup.formats);
   const lines: string[] = [];
+  const candidates: number[] = [];
   for (const example of await examplesOf(episode, hash, setup.features, setup.sheet, undefined, observations, regime)) {
     const line = `${jcsFast(example as unknown as Json)}\n`;
     checkStringLength(line, limits, "a stream line");
     lines.push(line);
+    candidates.push((example.candidates as NonNullable<TrainingExample["candidates"]>).length);
   }
   const body = lines.join("");
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, `${jcs({ format: SPOOL_FORMAT, episode_hash: hash, setup: spoolSetupDigest(setup), lines: lines.length, chars: body.length } as unknown as Json)}\n${body}`);
   renameSync(tmp, path);
-  return new Spooled(body, lines.length);
+  return new Spooled(body, lines.length, candidates);
 }
 
 function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, private_run, engine }: TrainingInput): EpisodeFeed {

@@ -1,4 +1,4 @@
-// The loop's `--parallel-checks` and `--check-processes` reach the generation: the members it writes into the standing file are the ones the play side reads.
+// The loop's `--parallel-checks`, `--check-processes` and `--rescore-every-graph` reach the generation: the members it writes into the standing file are the ones the play side reads.
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,19 +38,20 @@ it("runs the two checks after the play at once when the standing file says so, a
   for (const name of ["PYTHON", "PYTHONPATH", "DATA"]) vi.stubEnv(`ARENEON_NINJASK_${name}`, "/nowhere");
   const state = { ledger: ledgerOf([{ count: 60, entities: entitiesOf(traceNamed("x")) }], poolHash(pool)), routing: { routing_format: 1, tier: "provisional", experiment_arm: false }, events: [], committed: [], journaled: [], last_committed: 0 };
   const run = nativeRunnerWith({ audit: () => ({ digest: () => Promise.resolve(""), close: () => Promise.resolve() }), wave_host: () => scriptedHost([]) as never });
-  for (const change of [{}, { parallel_checks: false }, { parallel_checks: true }, { check_processes: 3 }, { played: join(scratch, "played.json") }]) {
+  for (const change of [{}, { parallel_checks: false }, { parallel_checks: true }, { check_processes: 3 }, { played: join(scratch, "played.json") }, { rescore_every_graph: true }]) {
     const context = { engine, config, generation: 1, pair: { preview: "a".repeat(64), battle: "b".repeat(64) }, policy_id: `policy:${"c".repeat(64)}`, routed_policy_id: `policy:${"d".repeat(64)}`, client: {}, pool, out: "/nowhere", state: { ...state, ...change }, native_wave: {}, batch1: () => ({}) };
     await expect(run(context as never)).rejects.toThrow("only the input is wanted");
   }
-  expect(asked.map((input) => input.parallel_checks)).toEqual([false, false, true, false, false]);
+  expect(asked.map((input) => input.parallel_checks)).toEqual([false, false, true, false, false, false]);
   // The number of parts of each check: 1 unless the standing file names another. Only then has the backend threads to give its replays to.
-  expect(asked.map((input) => input.check_processes)).toEqual([1, 1, 1, 3, 1]);
-  expect(threads).toEqual([undefined, undefined, undefined, 3, undefined]);
+  expect(asked.map((input) => input.check_processes)).toEqual([1, 1, 1, 3, 1, 1]);
+  expect(threads).toEqual([undefined, undefined, undefined, 3, undefined, undefined]);
   // Word of a written stream is left where the standing file says, whole, and only when it says so.
-  expect(asked.map((input) => input.on_played !== undefined)).toEqual([false, false, false, false, true]);
+  expect(asked.map((input) => input.on_played !== undefined)).toEqual([false, false, false, false, true, false]);
   const played = { attempt: 1, stream_path: "/nowhere/stream.jsonl", training_set: { examples: 3 } };
   asked[4]?.on_played?.(played as never);
   expect(readdirSync(scratch)).toEqual(["played.json"]);
   expect(JSON.parse(readFileSync(join(scratch, "played.json"), "utf8"))).toEqual(played);
-  expect(asked.every((input) => input.rescore !== undefined)).toBe(true);
+  // The re-score looks at every used graph only when the standing file says so.
+  expect(asked.map((input) => input.rescore?.every_graph)).toEqual([false, false, false, false, false, true]);
 }, 60_000);

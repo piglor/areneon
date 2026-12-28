@@ -1110,6 +1110,7 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 | {key: round(seconds, 1) for key, seconds in wall.items()},
                 "audit": metrics.get("tensor_audit"),
                 "sheet_blocks": metrics.get("sheet_blocks"),
+                "sheet_cost": metrics.get("sheet_cost"),
                 "rescore": rescore_figures(run_dir / "native" / path.name),
                 "passes": metrics.get("learner_passes"),
                 "early_load": metrics.get("early_load"),

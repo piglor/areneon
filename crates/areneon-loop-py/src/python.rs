@@ -37,7 +37,7 @@ fn refused(error: &SetupError) -> PyErr {
 /// it (seat kind 3). It fails closed without the seat's admission record: a `ValueError` naming the admission.
 ///
 /// `priors_dir` is the attempt's `rescore-priors/<attempt>/` directory: the host then leaves the probabilities its policy played with
-/// for a deterministic sample of its policy decisions in a file of its own there (`native-priors/1`, read by the re-score). Without
+/// for a deterministic sample of its policy decisions in a file of its own there (`native-priors/2`, read by the re-score). Without
 /// it no sidecar is written.
 #[pyclass(name = "Host", module = "areneon_loop_py", unsendable)]
 struct PyHost {

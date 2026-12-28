@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { candidateFeaturesOutcome } from "../src/candidate-features-outcome.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { createFeatureMemo, type FeatureConfigs } from "../src/candidate-features.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import type { SimRuleTable } from "../src/engine.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
-import { withMoveOutcome } from "../src/mechanics-config.ts";
+import { loadMechanicsConfig, withMoveOutcome } from "../src/mechanics-config.ts";
 import { clearProbeCaches, keptScenario, probeCaches, restoreScenario, scenarioCacheStats, scenarioFormatId, startScenario } from "../src/mechanics-scenario.ts";
 import { loadOutcomeConfig } from "../src/outcome-config.ts";
 import { playerChannel } from "../src/player-channel.ts";
@@ -137,6 +138,65 @@ describe("the kept scenario", () => {
     // The engine itself keeps no table for a format that repeals rules: that is what the kept one is for.
     const format = formats.get(scenarioId);
     expect(formats.getRuleTable(format)).not.toBe(formats.getRuleTable(format));
+  });
+
+  // A kept start names only the base format, so a restored battle has the target format's own rule table: the rules the scenario
+  // removes are back. That is the one known difference to a started scenario, and these two tests are why it changes no number.
+  describe.each([...new Set([mechanics.format_id, ACTIVE_FORMAT])])("a restored battle of %s has the removed rules back", (formatId) => {
+    const own = loadMechanicsConfig(formatId);
+    const id = scenarioFormatId(own);
+    const removed = own.scenario.removed_rule_keys;
+    interface Ruled {
+      ruleTable: SimRuleTable;
+      field: { pseudoWeather: object };
+    }
+    const ruled = (battle: unknown): Ruled => battle as Ruled;
+    const restored = () => restoreScenario(engine, JSON.stringify(startScenario(engine, id, teams).toJSON()));
+
+    it("exactly those, and none has a handler the engine runs after the start", () => {
+      const formats = engine.sim.Dex.formats;
+      const back = ruled(restored());
+      const started = ruled(startScenario(engine, id, teams));
+      expect([...back.ruleTable.keys()].filter((key) => !started.ruleTable.has(key)).sort()).toEqual([...removed].sort());
+      expect([...started.ruleTable.keys()].filter((key) => !back.ruleTable.has(key))).toEqual([]);
+      expect([...back.ruleTable]).toEqual([...formats.getRuleTable(formats.get(formatId))]);
+      // `Battle.start` runs these three and returns at once for a restored battle; the team validator runs `onValidateRule`.
+      const atStart = ["onBegin", "onTeamPreview", "onBattleStart", "onValidateRule"];
+      for (const key of removed) {
+        const rule = formats.get(key) as unknown as Record<string, unknown>;
+        expect(rule["exists"], key).toBe(true);
+        expect(Object.keys(rule).filter((name) => typeof rule[name] === "function" && !atStart.includes(name)), key).toEqual([]);
+      }
+      expect(back.field.pseudoWeather).toEqual({});
+      expect(started.field.pseudoWeather).toEqual({});
+    });
+
+    it("and playing on asks for none of them and gives the started battle's state", () => {
+      const back = restored();
+      const started = startScenario(engine, id, teams);
+      const table = ruled(back).ruleTable;
+      const asked = new Set<string>();
+      ruled(back).ruleTable = new Proxy(table, {
+        get(target, name) {
+          if (name === "has" || name === "get") {
+            return (key: string) => {
+              asked.add(key);
+              return target[name](key);
+            };
+          }
+          asked.add(String(name).toLowerCase());
+          const value: unknown = Reflect.get(target, name, target);
+          return typeof value === "function" ? (value.bind(target) as unknown) : value;
+        },
+      });
+      for (let turn = 0; turn < 3; turn++) for (const battle of [back, started]) for (const side of ["p1", "p2"] as const) battle.choose(side, "default");
+      expect(started.turn).toBeGreaterThan(1);
+      // The control: the record sees the engine's own questions.
+      expect([...asked]).toContain("twisteddimensionmod");
+      expect([...asked].filter((key) => removed.includes(key))).toEqual([]);
+      ruled(back).ruleTable = table;
+      expect(canon(back)).toBe(canon(started));
+    });
   });
 
   it("keeps a bounded number of starts: past the limit the table is emptied and later calls still answer", () => {

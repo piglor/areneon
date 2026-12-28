@@ -378,7 +378,9 @@ describe("runRingHost", () => {
       return error;
     }, { timeout: 5000, interval: 20 });
     expect(refused.code).toBe("service_died");
+    expect(m.host.lost_in_play).toBe(true); // the attempt that asked for that wave fails
     expect((await first).message).toContain("RuntimeError: CUDA out of memory");
+    expect(m.host.lost_in_play).toBe(true); // and the end of the wait takes none of it back
     await gone(m);
   });
 

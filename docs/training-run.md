@@ -1616,6 +1616,12 @@ a resume included, is the full one.
   `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
   process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
   The memory guard counts it.
+- **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
+  generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
+  none among them. With this flag at least 32 decisions of each graph the generation used are scored again (all of them when
+  there are fewer), on top of the 1%, and the `rescore` block of the generation's summary gets `graphs`: for each graph how
+  many decisions it answered and how many were scored again. It needs `--native-wave` and is off by default. The cost was
+  calculated, not measured: about 2 to 4 s a generation of 2,304 games on an L4 with `--check-processes 3`.
 - **The start check of the next pair, early (`--early-start-check`).** Before each generation the inference service loads the
   new pair and checks it. With this flag it does so while the generation that made the pair is still written and committed.
   The next games still wait for that commit and for a passed check. When the check fails, the finished generation is

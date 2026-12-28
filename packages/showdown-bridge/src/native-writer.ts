@@ -131,11 +131,19 @@ export interface NativeWriterOptions {
   };
 }
 
+/** One decision of a written seat. `graph` says which inference graph answered it: its kind and its number of candidates, for a trained seat (counted when its training examples were made). */
+export interface WrittenDecision {
+  request_seq: number;
+  refused?: string;
+  source_policy_id: string;
+  graph?: { kind: "preview" | "battle"; candidates: number };
+}
+
 /** What a written seat's decisions say of themselves, as the writer holds them: enough to pick the decisions a re-score samples without reading the file back. */
 export interface WrittenSeat {
   hash: string;
   player: Player;
-  decisions: { request_seq: number; refused?: string; source_policy_id: string }[];
+  decisions: WrittenDecision[];
   /** The counts of the seat's opponent sheet blocks, for a seat that reads them. */
   sheet?: SheetCounts;
 }
@@ -206,6 +214,7 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
       // The blocks above are this Episode's: the examples take them instead of asking the belief again.
       const given = sheets === undefined || setup.sheet === undefined ? setup : { ...setup, sheet: { ...setup.sheet, precomputed: () => sheets.blocks } };
       const spooled = await spoolExamples({ episode: verified.episode, observations: observed }, hash, given, options.train.limits ?? {}, join(options.train.spool_dir, `${hash}.jsonl`));
+      for (const [at, decision] of seat.decisions.entries()) decision.graph = { kind: (observed[at] as (typeof observed)[number]).kind, candidates: spooled.candidates[at] as number };
       const memory = options.train.memory;
       if (memory !== undefined && held.chars + spooled.text.length <= memory.max_chars) {
         held.chars += spooled.text.length;

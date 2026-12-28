@@ -114,6 +114,23 @@ class SheetBlocks(BaseModel):
     ms: Count
 
 
+class SheetCost(BaseModel):
+    """
+    What the opponent sheet cost the generation, for a run whose encoder reads it. blocks counts the blocks built for the pair's decisions while the games were played, on Showdown and natively. play_ms is the time that took, writer_ms the time the writers of natively played games took to build each block again (the ms of sheet_blocks), and load_ms the time the writer of the training stream took to read the saved blocks of the games played on Showdown or to build them again; total_ms is the sum of the three. episodes counts the Episodes of load_ms and rebuilt_episodes those of them whose blocks were built again, for want of a saved file that could be used. All times are milliseconds added up over the threads and processes that did the work, so they are not time on the clock. play_ms holds every attempt of a native generation, writer_ms the committed one. Reading the longer stream in the learner and the larger network input are not in it. Absent when a part of the cost of natively played games was not timed. A diagnostic outside every hash.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    blocks: Count
+    play_ms: Count
+    writer_ms: Count
+    load_ms: Count
+    total_ms: Count
+    episodes: Count
+    rebuilt_episodes: Count
+
+
 class DeviceMemory(BaseModel):
     """
     Written only for a CUDA learner by a driver that records it: the memory of the learner's device at the end of the training phase, before the learner gives its cache back. in_use counts every process on the device (the learner, and an inference service that stays resident between generations), so with peak_accelerator_reserved_bytes it says how much the other processes held; total is what the device has. A diagnostic outside every hash.
@@ -360,6 +377,7 @@ class RunMetrics(BaseModel):
     """
     tensor_audit: TensorAudit | MISSING = MISSING
     sheet_blocks: SheetBlocks | MISSING = MISSING
+    sheet_cost: SheetCost | MISSING = MISSING
     device_memory_at_end: DeviceMemory | MISSING = MISSING
     learner_passes: LearnerPasses | MISSING = MISSING
     early_load: EarlyLoad | MISSING = MISSING

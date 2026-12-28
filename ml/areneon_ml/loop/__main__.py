@@ -376,6 +376,13 @@ def _add_run(commands: Any) -> None:
         "checked and the same things fail; each further one takes memory)",
     )
     run.add_argument(
+        "--rescore-every-graph",
+        action="store_true",
+        help="with --native-wave: score at least 32 decisions of each inference graph a generation "
+        "used again, on top of the 1%% of all its decisions (operational; more is checked and "
+        "nothing else changes; about 2 to 4 s a generation of 2,304 games on an L4, calculated)",
+    )
+    run.add_argument(
         "--native-workers",
         type=int,
         default=None,
@@ -1359,6 +1366,16 @@ def _check_units(args: argparse.Namespace) -> None:
         )
 
 
+def _check_switches(args: argparse.Namespace) -> None:
+    """What only the checks after the games of a ``--native-wave`` run can be asked."""
+    for name, given in (
+        ("--parallel-checks", args.parallel_checks),
+        ("--rescore-every-graph", args.rescore_every_graph),
+    ):
+        if given and not args.native_wave:
+            raise ConfigRefusedError(f"{name} is for a --native-wave run")
+
+
 def _check_native_wave(
     args: argparse.Namespace, raw: Any, profile: NativeProfile | None = None
 ) -> None:
@@ -1376,8 +1393,7 @@ def _check_native_wave(
         )
     if args.native_routed is not None and not args.native_wave:
         raise ConfigRefusedError("--native-routed is for a --native-wave run")
-    if args.parallel_checks and not args.native_wave:
-        raise ConfigRefusedError("--parallel-checks is for a --native-wave run")
+    _check_switches(args)
     if not 1 <= args.check_processes <= MAX_CHECK_PROCESSES:
         raise ConfigRefusedError(
             f"--check-processes is a whole number from 1 to {MAX_CHECK_PROCESSES}"
@@ -1561,6 +1577,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
             _start_of(profile),
             parallel_checks=args.parallel_checks,
             check_processes=args.check_processes,
+            rescore_every_graph=args.rescore_every_graph,
             units=args.native_units,
         )
     else:

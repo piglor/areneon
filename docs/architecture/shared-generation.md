@@ -88,7 +88,7 @@ A reader looks at one record alone.
 | `shadow-evidence.jsonl` | `shadow-evidence/1` | Each replayed game's comparison: counts by entity, the first difference, and the replay with forced draws. |
 | `refused-games/<name>.json` | `refused-game/1` | The record of each game with a wrong list or a refused choice, when there is one (see `native-loop.md`). |
 | `unfeatured-games.jsonl` | `unfeatured-games/1` | The games whose damage rows the host could not build, each with the rule that failed, when there is one. |
-| `rescore-priors/` | `native-priors/1` (kind `report`) | The probabilities the host answered with for a sample of the decisions, when it leaves them. |
+| `rescore-priors/` | `native-priors/2` (kind `report`) | The probabilities the host answered with for a sample of the decisions, when it leaves them: more than the re-score takes, which is 1% of the decisions (at least 256) and, with `--rescore-every-graph`, at least 32 from each inference graph used. |
 | `features/` | `play-rows/1` (kind `report`) | The rows the seats played with, for a run that reads candidate features or an opponent sheet. |
 
 It returns the lists of games, the audit counts and the shadow comparison, with the forced replay of each differing game. It decides nothing about the generation. The cap on skipped games is counted over the whole plan, so a share stops only when its own skips already exceed the generation's cap.
