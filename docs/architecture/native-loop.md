@@ -175,11 +175,21 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 - **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
   the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
   `ms` (milliseconds spent building them again, without the hash comparison, summed over the threads that build them).
+  `scenarios` is there when the run leaves trapping scenarios out (below): `skipped` were not played, `replayed` were played to check the rule.
   `sheet_cost` of the run metrics adds the other parts: building the blocks in play and loading them ([opponent sheet](opponent-sheet.md)).
 - **Where they are built.** The writers hand each Episode's channel, team and regime to a pool of worker threads (`sheet-pool.ts`, one
   thread for each writer; `sheet-service.ts` is what a thread runs) and wait for its blocks, so the thread that plays goes on. The blocks
   are a pure function of the Episode, so the number of threads changes no byte. A thread that fails or ends fails the generation, and
   nothing of the attempt is committed. A session keeps its threads for the next generation; they end with their process.
+- **Leaving out trapping scenarios.** About half of the time of a rebuild is spent on short Showdown battles that say whether a possible
+  opponent could trap the player's Pokemon. With `ARENEON_TRAP_SCENARIOS=needed` in the environment (`scripts/start_run.py
+  --needed-trap-scenarios`) a battle is left out when nothing in it takes part in trapping; `all` is the default. No block changes.
+  - What takes part is read from the pinned engine's data and kept in `fixtures/showdown/<format>/trap-effects.json`. On an engine that
+    reads otherwise nothing is left out, and both counts of `scenarios` stay 0.
+  - A battle is still played when the request shows a trapping flag, when an own Pokemon holds an ability, item or move of that list or got
+    an ability or item during the battle, and for each candidate the first time a thread meets it.
+  - For 2% of the blocks, chosen by their hash, the battles that were left out are played after all. If one shows a trapping flag, the
+    generation fails and nothing is committed.
 - **A helper that hangs.** A sheet thread and an audit digest process each have a limit for loading and for one piece of work (one Episode's
   blocks, one digest), and a sheet thread has a limit for its heap. Past a limit the helper is ended and the generation fails as it does when
   the helper dies; the error names the limit. The time a task waits for its turn, and the time in which the play process itself stands

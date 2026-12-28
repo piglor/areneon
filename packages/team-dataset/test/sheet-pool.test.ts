@@ -9,7 +9,7 @@ import { readerSha256 } from "../../public-state/src/index.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
-import { sharedSheetPool, sheetBuild, SheetPool } from "../src/sheet-pool.ts";
+import { sharedSheetPool, sheetBuild, SheetPool, trapScenariosOf } from "../src/sheet-pool.ts";
 import { createSheetService } from "../src/sheet-service.ts";
 import { engine } from "./support.ts";
 
@@ -19,10 +19,16 @@ const configOf = (options: object): TrainingRunConfig => readTrainingRunConfig({
 const config = configOf({ opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash } });
 
 /** The first requests of a committed battle, as an Episode of its first seat holds them. */
-const battle = JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/random/b00.json`, import.meta.url), "utf8")) as { teams: { p1: SheetTask["team"] }; channels: { p1: { lines: string[] } } };
-const lines = battle.channels.p1.lines;
-const ends = lines.flatMap((line, at) => (line.startsWith("|request|{") && !line.includes('"wait":true') ? [at + 1] : [])).slice(0, 3);
-const task: SheetTask = { player: "p1", lines: lines.slice(0, ends.at(-1)), ends, team: battle.teams.p1, regime: "closed" };
+const taskOf = (file: string): SheetTask => {
+  const battle = JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/random/${file}.json`, import.meta.url), "utf8")) as { teams: { p1: SheetTask["team"] }; channels: { p1: { lines: string[] } } };
+  const { lines } = battle.channels.p1;
+  const ends = lines.flatMap((line, at) => (line.startsWith("|request|{") && !line.includes('"wait":true') ? [at + 1] : [])).slice(0, 3);
+  return { player: "p1", lines: lines.slice(0, ends.at(-1)), ends, team: battle.teams.p1, regime: "closed" };
+};
+const task = taskOf("b00");
+const { ends } = task;
+/** A battle whose own team holds nothing that takes part in trapping (the first one's does). */
+const calm = taskOf("b01");
 
 /** A stand-in service whose one method runs `body` with the request. */
 const standIn = (body: string): string => `data:text/javascript,${encodeURIComponent(`export const createSheetService = () => ({ answer: (request) => { ${body} } });`)}`;
@@ -43,6 +49,37 @@ describe("the sheet service", () => {
     expect(one.built.counts.requests).toBe(ends.length);
     expect(one.built.ms).toBeGreaterThan(0);
     for (const { built } of [again, next]) expect(built.blocks).toEqual(one.built.blocks);
+  });
+
+  it("leaves out the trapping scenarios it need not play, says how many, and builds the same blocks", () => {
+    const [all, needed] = [createSheetService({ config }, engine), createSheetService({ config, scenarios: "needed" }, engine)];
+    let skipped = 0;
+    for (const generation of [1, 2, 3]) {
+      const request = { id: generation, generation, task: calm };
+      const [plain, one] = [all.answer(request), needed.answer(request)];
+      if (!("built" in plain && "built" in one)) throw new Error("a block was not built");
+      expect(one.built.blocks).toEqual(plain.built.blocks);
+      expect(plain.built).not.toHaveProperty("scenarios");
+      // The first Episode plays each candidate once; from then on this thread knows them.
+      if (generation === 1) expect(one.built.scenarios?.replayed).toBeGreaterThan(0);
+      skipped += one.built.scenarios?.skipped ?? 0;
+    }
+    expect(skipped).toBeGreaterThan(0);
+  });
+
+  it("plays every scenario on an engine that reads otherwise than the committed table, and says so", () => {
+    const real = engine.sim.Dex;
+    const other = Object.create(engine, { sim: { value: Object.create(engine.sim, { Dex: { value: Object.create(real, { mod: { value: (name: string) => {
+      const dex = real.mod(name);
+      const abilities = Object.create(dex.abilities, { all: { value: () => [] } }) as object;
+      return Object.create(dex, { abilities: { value: abilities } }) as object;
+    } } }) } }) } }) as typeof engine;
+    expect(createSheetService({ config, scenarios: "needed" }, other).answer({ id: 1, generation: 1, task })).toMatchObject({ built: { scenarios: { skipped: 0, replayed: 0 } } });
+  });
+
+  it("reads which scenarios to play from the environment", () => {
+    expect([{}, { ARENEON_TRAP_SCENARIOS: "all" }, { ARENEON_TRAP_SCENARIOS: "needed" }].map(trapScenariosOf)).toEqual(["all", "all", "needed"]);
+    expect(() => trapScenariosOf({ ARENEON_TRAP_SCENARIOS: "none" })).toThrow("all or needed");
   });
 
   it("names the class of what went wrong and nothing of the channel", () => {

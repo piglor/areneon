@@ -2,12 +2,15 @@
 // what `episodeSheets` reads of an Episode: the seat's own channel, its own team and the regime of the game's format. Nothing here sees the opponent's team, the seed or
 // a hash the play recorded: the writer compares the blocks with it. The setup is the run's own (`sheetSetup` of its config), so the blocks are the bytes the writer
 // would build itself.
-import { type BeliefFeaturesFactory, buildSheets, type Engine, type EpisodeSheets, loadEngine, sheetSetup, type SheetTask, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type BeliefFeaturesFactory, buildSheets, type BuiltSheets, type Engine, type LeaveOut, leaveOutOf, loadEngine, sheetSetup, type SheetTask, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { createBeliefFeatures } from "./belief-features.ts";
 
 export interface SheetServiceSpec {
   config: TrainingRunConfig;
+  /** `needed` leaves out the trapping scenarios that the engine's own data rule out (`trap-effects.ts`); absent or `all`, every one is played. No block differs. */
+  scenarios?: TrapScenarios;
 }
+export type TrapScenarios = "all" | "needed";
 
 /** One Episode to build the blocks of. No generation shares the belief's kept work with another, so each `generation` gets a setup of its own. */
 export interface SheetRequest {
@@ -16,7 +19,7 @@ export interface SheetRequest {
   task: SheetTask;
 }
 
-export type SheetAnswer = { id: number; built: EpisodeSheets & { ms: number } } | { id: number; defect: string };
+export type SheetAnswer = { id: number; built: BuiltSheets } | { id: number; defect: string };
 
 export interface SheetService {
   answer(request: SheetRequest): SheetAnswer;
@@ -24,13 +27,15 @@ export interface SheetService {
 
 const factory: BeliefFeaturesFactory = (context) => createBeliefFeatures(context);
 
-export function createSheetService({ config }: SheetServiceSpec, engine: Engine = loadEngine()): SheetService {
+export function createSheetService({ config, scenarios }: SheetServiceSpec, engine: Engine = loadEngine()): SheetService {
+  // One rule for as long as the thread lives: a candidate's first scenario is played once in it.
+  const rule: LeaveOut | undefined = scenarios === "needed" ? leaveOutOf(engine, config.format_id) : undefined;
   let kept: { generation: number; setup: NonNullable<ReturnType<typeof sheetSetup>>["setup"] } | undefined;
   const setupOf = (generation: number): NonNullable<typeof kept>["setup"] => {
     if (kept?.generation !== generation) {
       const made = sheetSetup(engine, config, factory);
       if (made === undefined) throw new Error("the run config names no opponent sheet");
-      kept = { generation, setup: made.setup };
+      kept = { generation, setup: { ...made.setup, leave_out: rule } };
     }
     return kept.setup;
   };
@@ -38,8 +43,13 @@ export function createSheetService({ config }: SheetServiceSpec, engine: Engine 
     answer({ id, generation, task }) {
       try {
         const setup = setupOf(generation);
+        const before = { skipped: 0, replayed: 0, ...rule?.counts };
         const began = performance.now();
-        return { id, built: { ...buildSheets(setup, task), ms: performance.now() - began } };
+        const built = { ...buildSheets(setup, task), ms: performance.now() - began };
+        if (scenarios !== "needed") return { id, built };
+        // Asked for and not possible (another engine than the table's) is said too: nothing left out, nothing replayed.
+        const { skipped, replayed } = rule?.counts ?? before;
+        return { id, built: { ...built, scenarios: { skipped: skipped - before.skipped, replayed: replayed - before.replayed } } };
       } catch (error) {
         // The class of what went wrong only: a message can quote the channel.
         return { id, defect: `the opponent sheet blocks of an Episode could not be built (${(error as Error).name})` };

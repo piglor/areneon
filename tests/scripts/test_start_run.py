@@ -88,6 +88,19 @@ def test_both_kinds_of_games_at_once_is_a_variable_the_service_reads(root: Path)
         made(root, NATIVE | {"generation": {}}, None, "--regimes-together")
 
 
+def test_the_trapping_scenarios_left_out_are_a_variable_the_play_process_reads(root: Path) -> None:
+    alone = made(root, NATIVE, "a-card", "--profile")
+    found = made(root, NATIVE, "a-card", "--needed-trap-scenarios", "--profile")
+    assert found.argv == alone.argv, "the run knows no such option"
+    assert found.env == alone.env | {sr.TRAP_SCENARIOS_ENV: "needed"}
+    assert sr.TRAP_SCENARIOS_ENV in SPEED_VARIABLES
+    pool = (ROOT / "packages/team-dataset/src/sheet-pool.ts").read_text()
+    assert f'TRAP_SCENARIOS_ENV = "{sr.TRAP_SCENARIOS_ENV}"' in pool
+    assert 'asked !== "all" && asked !== "needed"' in pool
+    with pytest.raises(sr.Refused, match="--needed-trap-scenarios is for a run whose config names"):
+        made(root, NATIVE | {"generation": {}}, None, "--needed-trap-scenarios")
+
+
 def test_a_showdown_run_on_a_host_without_a_gpu_plays_with_the_shipped_python(root: Path) -> None:
     write(root / ".tmp/run-host/installed.json", {"node_bin": "/n", "native": None})
     found = made(root, NATIVE | {"generation": {}}, None)

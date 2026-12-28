@@ -23,6 +23,7 @@ import type { ChunkLimits } from "./chunked-file.ts";
 import { decisionObservations, EpisodeError, readEpisodeObserved } from "./episode-io.ts";
 import type { SheetSetup } from "./belief-features.ts";
 import type { SheetCounts } from "./sheet-counts.ts";
+import type { ScenarioCounts } from "./trap-effects.ts";
 import { buildSheets, type EpisodeSheets, type SheetTask, sheetTask, type Spooled, spoolExamples, type TrainSetup } from "./training-loader.ts";
 import type { Player } from "./runner.ts";
 
@@ -81,8 +82,10 @@ const durableFs: NativeWriterFs = {
   syncDir: syncDirectory,
 };
 
+/** One Episode's blocks and the time building them took. `scenarios`: what a builder that may leave trapping scenarios out (`trap-effects.ts`) did with them. */
+export type BuiltSheets = EpisodeSheets & { ms: number; scenarios?: ScenarioCounts };
 /** Builds the opponent sheet blocks of one Episode; `ms` is the time the building itself took. */
-export type SheetBuild = (task: SheetTask) => Promise<EpisodeSheets & { ms: number }>;
+export type SheetBuild = (task: SheetTask) => Promise<BuiltSheets>;
 
 export interface NativeWriterOptions {
   /** The attempt's partial directory; `episodes/` (and `rows/` with `features`) are made inside it. */
@@ -153,7 +156,7 @@ export interface NativeAttemptResult {
   games: { plan_index: number; stored: StoredRef[]; seats?: WrittenSeat[] }[];
   audit: { checked: number; mismatched: number[] };
   /** With `sheet`: the decisions whose opponent sheet block was built again from the written Episodes, and the milliseconds that took where they were built (summed over the workers with `build`), without the hash comparison. */
-  sheets?: { recomputed: number; ms: number };
+  sheets?: { recomputed: number; ms: number; scenarios?: ScenarioCounts };
 }
 
 const PLAYERS = ["p1", "p2"] as const;
@@ -162,7 +165,7 @@ function clean(dir: string): void {
   for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
 }
 
-async function sheetsOf({ setup, build }: NonNullable<NativeWriterOptions["sheet"]>, task: SheetTask): Promise<EpisodeSheets & { ms: number }> {
+async function sheetsOf({ setup, build }: NonNullable<NativeWriterOptions["sheet"]>, task: SheetTask): Promise<BuiltSheets> {
   if (build !== undefined) return build(task);
   // The thread is held until the blocks are there, so writers in flight do not count each other's time.
   const began = performance.now();
@@ -195,6 +198,11 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     if (sheets !== undefined) {
       recomputed.recomputed += sheets.blocks.length;
       recomputed.ms += sheets.ms;
+      if (sheets.scenarios !== undefined) {
+        const sum = (recomputed.scenarios ??= { skipped: 0, replayed: 0 });
+        sum.skipped += sheets.scenarios.skipped;
+        sum.replayed += sheets.scenarios.replayed;
+      }
     }
     if (sheets !== undefined) {
       seat.sheet = sheets.counts;

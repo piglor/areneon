@@ -65,6 +65,8 @@ a GPU with 24 GB or more.
   `--start-settings FILE`. The trial's result names them, and the experiment is then declared with the same ones.
   `config/experiments/start-settings-l4-v4.json` has the same settings plus `--regimes-together`: games with open and with closed team
   sheets are then played at the same time. The games and the weights stay the same. It is not measured with damage rows yet, so try it before a long run.
+  `config/experiments/start-settings-l4-v5.json` adds `--needed-trap-scenarios` to those: the check that rebuilds the opponent sheet
+  blocks then plays fewer Showdown battles ([native loop](architecture/native-loop.md)). It still rebuilds and compares every block.
 
 - [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
   that is thrown away, with `scripts/learner_memory_check.py`:

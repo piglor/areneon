@@ -474,7 +474,7 @@
       }
     },
     "SheetBlocks": {
-      "description": "The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.",
+      "description": "The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. scenarios counts the trapping scenarios of those rebuilds, for a run whose start settings let them be left out when the engine's own data rule them out: skipped were not played, replayed would have been left out and were played as a check; absent for any other run. Absent for a generation with no native game or no block. A diagnostic outside every hash.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -490,6 +490,25 @@
           "$ref": "#/$defs/Count"
         },
         "ms": {
+          "$ref": "#/$defs/Count"
+        },
+        "scenarios": {
+          "$ref": "#/$defs/TrapScenarios"
+        }
+      }
+    },
+    "TrapScenarios": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "skipped",
+        "replayed"
+      ],
+      "properties": {
+        "skipped": {
+          "$ref": "#/$defs/Count"
+        },
+        "replayed": {
           "$ref": "#/$defs/Count"
         }
       }

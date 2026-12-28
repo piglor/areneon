@@ -34,6 +34,9 @@ PLAY = "--native-play"
 #: Games with open and with closed team sheets are played at the same time. `scripts/start_run.py` reads it itself: it is a
 #: variable of the run's environment, not one of its options.
 REGIMES_TOGETHER = "--regimes-together"
+#: The rebuild of the opponent sheet blocks plays only the trapping scenarios that the engine's own data do not rule out. A
+#: variable too.
+NEEDED_SCENARIOS = "--needed-trap-scenarios"
 #: What can be a start setting: the options with a value, then those without. In this order they are given to the run.
 VALUED = (
     PLAY,
@@ -51,6 +54,7 @@ SWITCHES = (
     "--early-start-check",
     "--rescore-every-graph",
     REGIMES_TOGETHER,
+    NEEDED_SCENARIOS,
 )
 #: What a start of a declared run may add, for it changes neither the speed nor the weights; True: it has a value.
 FREE = {"--generations": True, "--prune-keep": True, "--check-only": False, "--profile": False}
