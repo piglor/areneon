@@ -101,17 +101,12 @@ class InferenceDevice(BaseModel):
     forced: StrictBool
 
 
-class SheetBlocks(BaseModel):
-    """
-    The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
-    """
-
+class TrapScenarios(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    decisions: Count
-    recomputed: Count
-    ms: Count
+    skipped: Count
+    replayed: Count
 
 
 class SheetCost(BaseModel):
@@ -276,6 +271,20 @@ class WorkerProfile(BaseModel):
     w_enc_cpu_ms: Count
     w_fwd_cpu_ms: Count
     per_process: Annotated[list[WorkerFigures], Field(max_length=65536, min_length=0)]
+
+
+class SheetBlocks(BaseModel):
+    """
+    The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. scenarios counts the trapping scenarios of those rebuilds, for a run whose start settings let them be left out when the engine's own data rule them out: skipped were not played, replayed would have been left out and were played as a check; absent for any other run. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    decisions: Count
+    recomputed: Count
+    ms: Count
+    scenarios: TrapScenarios | MISSING = MISSING
 
 
 class LearnerPasses(BaseModel):

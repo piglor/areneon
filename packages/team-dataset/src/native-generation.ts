@@ -44,7 +44,7 @@ import {
   writeGeneration,
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
-import { jcs, type Json, phased, phasedAsync, type SheetBuild, startPhase, startWhole } from "@areneon/showdown-bridge";
+import { jcs, type Json, phased, phasedAsync, type ScenarioCounts, type SheetBuild, startPhase, startWhole } from "@areneon/showdown-bridge";
 import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
@@ -153,7 +153,8 @@ const settled = <T>(work: Promise<T>): Promise<Settled<T>> => work.then((value) 
 function sheetBlocksOf(written: NativeAttemptResult | undefined, floorMs: number): NativeSummary["sheet_blocks"] {
   if (written?.sheets === undefined) return null;
   const decisions = written.games.flatMap((game) => game.seats ?? []).reduce((sum, seat) => sum + (seat.sheet?.requests ?? 0), 0);
-  return { decisions, recomputed: written.sheets.recomputed, ms: written.sheets.ms + Math.round(floorMs) };
+  const { recomputed, ms, scenarios } = written.sheets;
+  return { decisions, recomputed, ms: ms + Math.round(floorMs), ...(scenarios === undefined ? {} : { scenarios }) };
 }
 
 /**
@@ -184,7 +185,7 @@ export interface NativeSummary {
    * The opponent sheet blocks of the committed attempt's native games: the pair's decisions played with one, those whose block the writers built again to
    * compare it with the played one, and the wall-clock milliseconds building them took, without the comparison (with the ones the floor of a sampled audit built once more, which are not counted twice). Null for a run whose encoder reads none, and for a generation put together from shares. Outside every hash.
    */
-  sheet_blocks: { decisions: number; recomputed: number; ms: number } | null;
+  sheet_blocks: { decisions: number; recomputed: number; ms: number; scenarios?: ScenarioCounts } | null;
   native: NonNullable<GenerationResult["run_record"]["native"]>;
   /** Why the committed attempt's Showdown games were routed there (a diagnostic outside every hash and record): games by reason and detail. Null when a test seam routed. */
   routing: RouteCounts | null;

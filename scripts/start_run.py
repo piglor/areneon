@@ -60,6 +60,13 @@ PRODUCTION = "config/production"
 PRODUCTION_FORMAT = "production-run/1"
 #: Read by the inference service, and kept with the run's record of its speed settings.
 REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
+#: Read by the play process, and kept the same way.
+TRAP_SCENARIOS_ENV = "ARENEON_TRAP_SCENARIOS"
+#: The start settings that are variables of the environment.
+VARIABLES = {
+    start_settings.REGIMES_TOGETHER: (REGIMES_ENV, "together"),
+    start_settings.NEEDED_SCENARIOS: (TRAP_SCENARIOS_ENV, "needed"),
+}
 #: Where `scripts.production_run write` puts the run config, its limits and the record of what it was made of.
 PRODUCTION_FILES = ".tmp/production"
 
@@ -217,8 +224,13 @@ def command(
     argv = [str(learner), *WATCHDOG, "--config", str(config), "--engine-data", str(table)]
     argv += ["--worker-python", str(shipped), "--node", f"{host['node_bin']}/node"]
     argv += ["--keep-records"]  # a results push that starts late needs them
-    together = start_settings.REGIMES_TOGETHER in rest
-    rest = [word for word in rest if word != start_settings.REGIMES_TOGETHER]
+    variables = [word for word in rest if word in VARIABLES]
+    rest = [word for word in rest if word not in VARIABLES]
+    if start_settings.NEEDED_SCENARIOS in variables and any(
+        word.split("=")[0] == "--native-units" for word in rest
+    ):
+        # A contradiction must stop the whole run, and a run in shares does not count the scenarios.
+        raise Refused(f"{start_settings.NEEDED_SCENARIOS} is not for a run with --native-units")
     if declared is not None and declared["strength_check"] != "off":
         folder = root / ".tmp/inputs" / declared["run_key"] / "strength-teams"
         teams = strength_teams(root, declared)["sets"][0]["dataset_id"]
@@ -226,10 +238,8 @@ def command(
     if not generation.get("backends"):
         if profile is not None:
             raise Refused("--native-play is for a run whose config names a native engine")
-        if together:
-            raise Refused(
-                f"{start_settings.REGIMES_TOGETHER} is for a run whose config names a native engine"
-            )
+        if variables:
+            raise Refused(f"{variables[0]} is for a run whose config names a native engine")
         return Command([*argv, *rest], env)
     if host.get("native") is None:
         raise Refused("the run config names a native engine, and this machine was set up without")
@@ -249,8 +259,7 @@ def command(
             service_command(root, learner, format_id, table)
         ),
     }
-    if together:
-        env[REGIMES_ENV] = "together"
+    env |= dict(VARIABLES[word] for word in variables)
     argv += ["--backend-ledger", str(root / run_host.LEDGER)]
     argv += ["--native-profile", str(settings.relative_to(root))]
     return Command([*argv, *rest], env)

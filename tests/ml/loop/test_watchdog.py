@@ -672,6 +672,68 @@ def test_a_run_that_makes_no_progress_in_three_starts_is_stopped(host: Path) -> 
     assert start(host, "--forfeit-at", "0") == 0
 
 
+MARKS = """
+import os, sys
+from pathlib import Path
+
+args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+root = Path(args["--run-dir"]).parent
+with (root / "starts").open("a") as handle:
+    handle.write("x")
+if (root / "contradicts").exists():
+    Path(os.environ["ARENEON_CONTRADICTION_MARK"]).write_text("x")
+    sys.exit(int((root / "contradicts").read_text()))
+"""
+
+
+def replace_loop(host: Path, text: str) -> None:
+    (host / "loop.py").write_text(text)
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", *ident, "commit", "-qam", "loop"], cwd=host, check=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=host, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    write(host / INSTALLED, {"commit": head, "native": None})
+
+
+@pytest.mark.parametrize("code", [4, 5, 0])
+def test_a_contradiction_ends_the_run_however_the_play_ends_until_it_is_accepted(
+    host: Path, capsys: pytest.CaptureFixture[str], code: int
+) -> None:
+    """The real sheet threads make the mark in `test_watchdog_sheet_rebuild.py`."""
+    replace_loop(host, MARKS)
+    (host / "contradicts").write_text(str(code))
+    assert start(host) == watchdog.EXIT_STOPPED
+    folder = host / "run.watch"
+    assert (host / "starts").read_text() == "x", "it is not tried again"
+    assert watched_stop(host) == ("trap_contradiction", 0)
+    assert watched(host)[1]["stops"] == 1
+    assert not (folder / watchdog.CONTRADICTION).exists(), "the record stands for it"
+    assert refused_for(host, capsys) == ["run_stopped"]
+    (folder / watchdog.STOP).rename(folder / "accepted-stop-1.json")
+    (host / "contradicts").unlink()
+    assert start(host) == 0
+    assert (host / "starts").read_text() == "xx"
+
+
+def test_a_contradiction_its_watchdog_did_not_live_to_see_stops_the_next_start(host: Path) -> None:
+    faults(host, (4, 0))
+    with pytest.raises(RuntimeError):
+        died(host)
+    (host / "run.watch" / watchdog.CONTRADICTION).touch()
+    pids = (host / "run/pids.json").read_bytes()
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert (host / "run/pids.json").read_bytes() == pids, "nothing was started"
+    assert watched_stop(host) == ("trap_contradiction", 0)
+    (host / "run.watch/stop.json").rename(host / "run.watch/accepted-stop-1.json")
+    assert start(host, "--forfeit-at", "0") == 0
+
+
+def watched_stop(host: Path) -> tuple[str, int]:
+    record = json.loads((host / "run.watch/stop.json").read_text())
+    return record["cause"], record["generation"]
+
+
 def test_a_finished_run_can_be_asked_for_again_and_again(host: Path) -> None:
     assert start(host, "--forfeit-at", "0") == 0
     kept = [host / "run.watch" / name for name in (watchdog.WATCH, watchdog.RUN_LOG)]

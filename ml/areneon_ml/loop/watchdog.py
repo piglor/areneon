@@ -21,6 +21,9 @@ first of these:
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
   several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU), or
   ``plateau_unchecked``: two of those matches in a row gave no score;
+* ``trap_contradiction``: a trapping scenario that the engine's own data let the sheet rebuild leave
+  out showed a flag after all. Whoever finds it leaves the mark ``CONTRADICTION`` beside the run,
+  so the run is stopped however the fault itself ends, and is not tried again;
 * ``unreadable_generation``: a file of a committed generation is missing or not what it should be.
 
 With ``--prune-keep N`` it also frees the disk of old generations' bulk files, never before the
@@ -142,6 +145,10 @@ FAULT_CHARS = 300
 WATCH = "watch.json"
 STOP = "stop.json"
 LOG = "watchdog.log"
+#: The mark of a contradiction, and the variable that says where it goes: a thread of the play
+#: process makes it (``packages/team-dataset/src/sheet-service.ts``). Only that it is there counts.
+CONTRADICTION = "contradiction"
+CONTRADICTION_ENV = "ARENEON_CONTRADICTION_MARK"
 LOCK = ".lock"
 RUN_LOG = "run.log"
 #: Generations in a row without metrics before the calibration counts as impossible.
@@ -158,6 +165,19 @@ def watch_dir(run_dir: Path) -> Path:
 class Stop:
     cause: str
     generation: int
+
+
+def contradicted(run_dir: Path, newest: int) -> Stop | None:
+    """The stop of a run whose sheet rebuild left the mark of a contradiction."""
+    marked = (watch_dir(run_dir) / CONTRADICTION).exists()
+    return Stop("trap_contradiction", newest) if marked else None
+
+
+def forget_mark(run_dir: Path, stop: Stop) -> None:
+    """The stop's record stands for the mark from now on. Called when nothing of the run is left
+    that could make it again; a mark that stays only means one more stop."""
+    if stop.cause == "trap_contradiction":
+        (watch_dir(run_dir) / CONTRADICTION).unlink(missing_ok=True)
 
 
 def _finite_json(path: Path) -> dict[str, Any]:
@@ -492,6 +512,8 @@ class Watch:
     def _find(self) -> Stop | None:
         limits, judge = self.judge.limits, self.judge
         self.tell_budget(time.time())
+        if (wrong := contradicted(judge.run_dir, judge.newest())) is not None:
+            return wrong
         if superseded(judge.run_dir):
             return Stop("superseded", judge.newest())
         if self.seconds() >= limits.max_hours * 3600:
@@ -558,6 +580,7 @@ class Watch:
                 self._save(EXIT_STOPPED if stop is not None else code)
                 if stop is not None:
                     self._reap()
+                    forget_mark(self.judge.run_dir, stop)
                     private = self.judge.limits.real_teams
                     say_stopped(self.judge.run_dir, stop, self.go_on, self.say, private=private)
                     return EXIT_STOPPED
@@ -867,7 +890,8 @@ def _watched(  # noqa: PLR0913, PLR0917
     judge.done, judge.calibrated, judge.missed = saved.judged, saved.calibrated, saved.missed
     lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
     mark = f"{os.getpid()}-{time.monotonic_ns()}"  # unique within a boot
-    marked = {**env, tether.MARK: mark}
+    contradiction = str(watch_dir(run_dir) / CONTRADICTION)
+    marked = {**env, tether.MARK: mark, CONTRADICTION_ENV: contradiction}
     plateau.environ = {**env, tether.MARK: match_mark(mark)}
     with (watch_dir(run_dir) / RUN_LOG).open("ab") as output:
         child = subprocess.Popen(
@@ -958,6 +982,12 @@ def _once(  # noqa: PLR0913, PLR0917
     limits, saved = checked()
     judge = Judge(run_dir, limits)
     newest = judge.newest()
+    if (wrong := contradicted(run_dir, newest)) is not None:  # its watchdog did not live to see it
+        _give_up(run_dir, limits, wrong, saved.used)
+        forget_mark(run_dir, wrong)
+        again = go_on_words(env, run_dir, saved.stops)
+        say_stopped(run_dir, wrong, again, say, private=limits.real_teams)
+        return EXIT_STOPPED
     if saved.finished and newest >= args.generations:
         # A service starts with the machine. Nothing is to be played, so no record changes.
         say(f"watchdog: the run was finished before: nothing is started; {RENT}")

@@ -76,7 +76,17 @@ function worker(): PolicyClient & { beginGame: () => Promise<void>; blocks: Map<
   };
 }
 
-type Tamper = "digest" | "sheet" | "no-hash";
+/** The block a native check would make that wrongly ruled an ability out: the first ability of a slot that may have several is gone, its share with the rest. */
+function withoutAnAbility(block: PolicyQueryInput["opponent_sheet"]): PolicyQueryInput["opponent_sheet"] | undefined {
+  if (block === undefined) return undefined;
+  const wrong = structuredClone(block) as unknown as { slots: { ability: { entries: { ppm: number }[]; other_ppm: number } }[] };
+  const ability = wrong.slots.find((slot) => slot.ability.entries.length > 1)?.ability;
+  if (ability === undefined) return undefined;
+  ability.other_ppm += (ability.entries.shift() as { ppm: number }).ppm;
+  return wrong as unknown as PolicyQueryInput["opponent_sheet"];
+}
+
+type Tamper = "digest" | "sheet" | "no-hash" | "block";
 
 /** The stand-in engine, whose records name for each decision the block its seat was asked with, as a native loop's do (its hash, and the digest of what was fed). */
 function backendOf(client: ReturnType<typeof worker>, tamper: Tamper | undefined): NativeBackend {
@@ -86,6 +96,7 @@ function backendOf(client: ReturnType<typeof worker>, tamper: Tamper | undefined
     ...host,
     sheet_hashes: true,
     async *play(entries, tools, context) {
+      let planted = false;
       for await (const record of host.play(entries, tools, context)) {
         if (!("decisions" in record)) {
           yield record;
@@ -97,6 +108,14 @@ function backendOf(client: ReturnType<typeof worker>, tamper: Tamper | undefined
         });
         // The last game of the plan alone, which the sampled audit below does not read.
         const touched = record.plan_index === 3 ? decisions[0] : undefined;
+        // The wrong block is what native play fed and what it names: only the rebuild can tell.
+        for (const decision of tamper === "block" && !planted ? decisions : []) {
+          const wrong = withoutAnAbility(client.blocks.get(`game-${record.plan_index}-${decision.player}/${decision.request_seq}`));
+          if (wrong === undefined) continue;
+          decision.tensor_sha256 = decision.sheet_sha256 = sha(wrong);
+          planted = true;
+          break;
+        }
         if (touched !== undefined && tamper === "digest") touched.tensor_sha256 = "0".repeat(64);
         if (touched !== undefined && tamper === "sheet") touched.sheet_sha256 = "0".repeat(64);
         if (touched !== undefined && tamper === "no-hash") delete touched.sheet_sha256;
@@ -204,6 +223,23 @@ describe("a native generation of a pair that reads the opponent sheet, half open
       expect(built.ran.summary.sheet_blocks).toEqual({ ...first.ran.summary.sheet_blocks, ms: expect.any(Number) });
       expect(built.ran.summary.sheet_blocks?.ms).toBeGreaterThan(0);
       if (size === 4) expect((await play("workers-tampered", "sheet", undefined, sheets)).ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
+    } finally {
+      await sheets.close();
+    }
+  }, 1_200_000);
+
+  it("with scenarios left out, writes the same bytes, counts them, and still finds a block that a wrong native trapping answer made", async () => {
+    const sheets = new SheetPool(2, { config, scenarios: "needed" });
+    try {
+      const built = await play("needed", undefined, undefined, sheets);
+      for (const name of ["stream.jsonl", "plan.json", "league-run.json", "generation.json", "training-set.json"]) expect(readFileSync(join(built.out, name), "utf8"), name).toBe(readFileSync(join(first.out, name), "utf8"));
+      const { recomputed, decisions } = first.ran.summary.sheet_blocks ?? {};
+      expect(built.ran.summary.sheet_blocks).toEqual({ recomputed, decisions, ms: expect.any(Number), scenarios: { skipped: expect.any(Number), replayed: expect.any(Number) } });
+      expect(built.ran.summary.sheet_blocks?.scenarios?.skipped).toBeGreaterThan(0);
+      const { summary } = (await play("needed-wrong", "block", undefined, sheets)).ran;
+      expect(summary.attempts[0]).toMatchObject({ canary_failed: true });
+      expect(summary.native.native_games).toBe(0);
+      expect(summary.audit_failures).toEqual([{ attempt: 1, comparison: "sheet_block_hash", plan_index: expect.any(Number), player: expect.any(String), request_seqs: [expect.any(Number)] }]);
     } finally {
       await sheets.close();
     }

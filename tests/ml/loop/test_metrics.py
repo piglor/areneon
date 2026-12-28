@@ -379,6 +379,9 @@ def test_the_sheet_blocks_are_recorded_apart_and_absent_keeps_the_bytes() -> Non
     assert found["sheet_blocks"] == BLOCKS
     assert {k: v for k, v in found.items() if k != "sheet_blocks"} == plain
     assert read_run_metrics(found, tiny_config(), 1) == found
+    left_out = BLOCKS | {"scenarios": {"skipped": 900, "replayed": 20}}
+    counted = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(sheet_blocks=left_out))
+    assert read_run_metrics(counted, tiny_config(), 1)["sheet_blocks"] == left_out
     more = build_metrics(
         tiny_config(), 1, {}, Counts(), Peaks(sheet_blocks=BLOCKS | {"recomputed": 481})
     )

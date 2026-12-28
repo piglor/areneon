@@ -14,6 +14,11 @@
 // engine's own turn rollover and reads the flags of the own request that the engine makes. Per query, memoised per
 // candidate.
 //
+// A caller can let the check leave out scenarios that can only say "nothing" (`leave_out`, `trap-effects.ts`; off by default). When the
+// request showed no flag at all, "shows nothing" and "cannot say" are the same answer, so a scenario matters only if it can raise a flag.
+// It is left out when nothing of the own side and nothing of the candidate (its ability and item, every ability its species lists) takes
+// part in trapping or can change what does, by the engine's own data, and no own Pokemon holds an ability or item it got in the battle.
+//
 // Soundness: the belief applies the answer as a hard constraint, so the check declines (the candidate then shows
 // what was observed, which constrains nothing) whenever the scenario could differ from the real battle in a way that
 // matters. It returns null, for no information at all, when the request is not a move request, a field condition is
@@ -32,6 +37,7 @@ import type { TeamVocabulary } from "./team-vocabulary.ts";
 import type { WBattle, WMon, WSide } from "./world-engine.ts";
 import { toId } from "./world-engine.ts";
 import { settleFaints } from "./engine-faints.ts";
+import { type LeaveOut, TrapEffectsError } from "./trap-effects.ts";
 
 /** Bumped when the check changes how it builds the scenario or reads a flag. */
 export const TRAPPING_CHECK_FORMAT = 1;
@@ -49,6 +55,8 @@ export interface TrapCandidate {
 export interface TrappingCheckPort {
   readonly observed: readonly TrapLevel[];
   shows(candidate: TrapCandidate): readonly TrapLevel[];
+  /** Play the scenarios this check left out; one that shows a flag throws. Returns how many there were. */
+  replay(): number;
 }
 
 export interface TrappingCheckContext {
@@ -58,6 +66,8 @@ export interface TrappingCheckContext {
   readonly scenario_id: string;
   /** What scenarios already played have shown, kept by a caller across the requests of a game. Never changes an answer: the key is everything a scenario is built from. */
   readonly scenarios?: ScenarioMemo;
+  /** With it, scenarios that can only say "nothing" are left out. Never changes an answer. */
+  readonly leave_out?: LeaveOut | undefined;
 }
 
 /** The levels a scenario showed (null when it could not say), by the own side and the candidate it was built from. */
@@ -76,7 +86,7 @@ const SEATS = ["p1", "p2"] as const;
 const SHOWN_GENDER = /, ([MF])(?:,|$)/;
 
 export function createTrappingCheck(context: TrappingCheckContext, input: TrappingCheckInput): TrappingCheckPort | null {
-  const { engine, vocabulary, scenario_id, scenarios } = context;
+  const { engine, vocabulary, scenario_id, scenarios, leave_out } = context;
   const { request, team, state } = input;
   if (request.active === undefined || request.wait === true || request.teamPreview === true || request.forceSwitch !== undefined) return null;
   if (state.field_conditions.length > 0) return null;
@@ -88,6 +98,8 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
   // The own side from the request, as the world builder reads it.
   const used = new Set<PokemonSet>();
   const ownSets: PokemonSet[] = [];
+  // Whether every own Pokemon has the ability it was brought with or its shown forme's, and the item it was brought with or none.
+  let ownKept = true;
   for (const entry of request.side.pokemon) {
     const name = entry.ident.slice(entry.ident.indexOf(": ") + 2);
     const matches = team.filter((set) => (set.name === "" ? set.species : set.name) === name);
@@ -100,6 +112,9 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
     set.item = entry.item === "" ? "" : dex.items.get(entry.item).name;
     const ability = entry.ability ?? entry.baseAbility;
     set.ability = dex.abilities.get(ability).name;
+    const brought = matches[0] as PokemonSet;
+    const { abilities } = dex.species.get(entry.details.split(",")[0] as string) as unknown as { abilities: Record<string, string> };
+    ownKept &&= [brought.ability, ...Object.values(abilities)].some((name) => toId(name) === toId(set.ability)) && (set.item === "" || toId(brought.item) === toId(set.item));
     ownSets.push(set);
   }
   if (ownSets.length === 0) return null;
@@ -119,12 +134,44 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
   });
   if (indices.length === 0) return null;
 
+  const clear = leave_out?.clear;
+  // No flag was seen, and nothing of the own side can take part: only a candidate that can may say more.
+  const quiet =
+    clear !== undefined &&
+    ownKept &&
+    observed.every((level) => level === 0) &&
+    ownSets.every((set) => clear("abilities", toId(set.ability)) && (set.item === "" || clear("items", toId(set.item))) && set.moves.every((move) => clear("moves", toId(move))));
+  const silent = ({ species, ability, item }: TrapCandidate): boolean => {
+    if (!quiet || !roster.has(species) || !clear("abilities", ability) || (item !== null && !clear("items", item))) return false;
+    const { abilities } = dex.species.get(species) as unknown as { abilities: Record<string, string> };
+    return Object.values(abilities).every((name) => clear("abilities", toId(name)));
+  };
+  const leftOut: TrapCandidate[] = [];
+  /** The scenario of a candidate that was to be left out: it must show no flag, as the engine's data say. */
+  const confirm = (candidate: TrapCandidate, { counts }: LeaveOut): void => {
+    counts.replayed += 1;
+    if (scenario(candidate)?.some((level) => level !== 0) === true) throw new TrapEffectsError("a scenario that was to be left out showed a trapping flag");
+  };
+  /** The answer for a candidate that cannot take part; its first scenario on this engine is played. */
+  const unheard = (candidate: TrapCandidate, key: string, rule: LeaveOut): readonly TrapLevel[] => {
+    const name = `${scenario_id}|${key}`;
+    if (rule.confirmed.has(name)) {
+      rule.counts.skipped += 1;
+      leftOut.push(candidate);
+    } else {
+      confirm(candidate, rule);
+      rule.confirmed.add(name);
+    }
+    return observed;
+  };
+
   const memo = new Map<string, readonly TrapLevel[]>();
   // Everything of the request, the team and the state that `scenario` reads.
-  const ownSide = scenarios === undefined ? "" : JSON.stringify([seat, indices, ownSets, request.side.pokemon.map((entry) => [entry.condition === "0 fnt", entry.details.split(",")[0]])]);
+  let ownSide: string | undefined;
+  const ownSideOf = (): string => (ownSide ??= JSON.stringify([seat, indices, ownSets, request.side.pokemon.map((entry) => [entry.condition === "0 fnt", entry.details.split(",")[0]])]));
   const played = (candidate: TrapCandidate, key: string): readonly TrapLevel[] | null => {
     if (scenarios === undefined) return scenario(candidate);
-    const whole = `${key}|${ownSide}`;
+    const whole = `${key}|${ownSideOf()}`;
     let levels = scenarios.get(whole);
     if (levels === undefined) scenarios.set(whole, (levels = scenario(candidate)));
     return levels;
@@ -203,10 +250,16 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
       let hit = memo.get(key);
       if (hit === undefined) {
         // A candidate the scenario cannot judge shows what was observed: it constrains nothing.
-        hit = played(candidate, key) ?? observed;
+        hit = leave_out !== undefined && silent(candidate) ? unheard(candidate, key, leave_out) : (played(candidate, key) ?? observed);
         memo.set(key, hit);
       }
       return hit;
+    },
+    replay() {
+      const again = leftOut.splice(0);
+      for (const candidate of again) confirm(candidate, leave_out as LeaveOut);
+      if (leave_out !== undefined) leave_out.counts.skipped -= again.length;
+      return again.length;
     },
   };
 }
