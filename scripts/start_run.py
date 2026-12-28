@@ -58,6 +58,8 @@ UNCHECKED = "collapse_unchecked"
 #: The declarations of production runs (`scripts/production_run.py`).
 PRODUCTION = "config/production"
 PRODUCTION_FORMAT = "production-run/1"
+#: Read by the inference service, and kept with the run's record of its speed settings.
+REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
 #: Where `scripts.production_run write` puts the run config, its limits and the record of what it was made of.
 PRODUCTION_FILES = ".tmp/production"
 
@@ -215,6 +217,8 @@ def command(
     argv = [str(learner), *WATCHDOG, "--config", str(config), "--engine-data", str(table)]
     argv += ["--worker-python", str(shipped), "--node", f"{host['node_bin']}/node"]
     argv += ["--keep-records"]  # a results push that starts late needs them
+    together = start_settings.REGIMES_TOGETHER in rest
+    rest = [word for word in rest if word != start_settings.REGIMES_TOGETHER]
     if declared is not None and declared["strength_check"] != "off":
         folder = root / ".tmp/inputs" / declared["run_key"] / "strength-teams"
         teams = strength_teams(root, declared)["sets"][0]["dataset_id"]
@@ -222,6 +226,10 @@ def command(
     if not generation.get("backends"):
         if profile is not None:
             raise Refused("--native-play is for a run whose config names a native engine")
+        if together:
+            raise Refused(
+                f"{start_settings.REGIMES_TOGETHER} is for a run whose config names a native engine"
+            )
         return Command([*argv, *rest], env)
     if host.get("native") is None:
         raise Refused("the run config names a native engine, and this machine was set up without")
@@ -241,6 +249,8 @@ def command(
             service_command(root, learner, format_id, table)
         ),
     }
+    if together:
+        env[REGIMES_ENV] = "together"
     argv += ["--backend-ledger", str(root / run_host.LEDGER)]
     argv += ["--native-profile", str(settings.relative_to(root))]
     return Command([*argv, *rest], env)

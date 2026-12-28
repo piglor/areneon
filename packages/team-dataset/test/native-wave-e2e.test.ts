@@ -39,7 +39,7 @@ const available = HAVE_NATIVE && python !== undefined && loopPy !== undefined &&
 if (!available && REQUIRED) throw new Error("ARENEON_REQUIRE_NINJASK=1: the native module, ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH and ARENEON_NATIVE_LEDGER (a fetched ledger) are needed");
 
 const GAMES = 6;
-const FEATURE_SET = "probe-damage/1";
+const FEATURE_SET = "probe-damage-sheet/1";
 // A host whose records the negative control corrupts on the way to the generation: every recorded tensor digest has its first hex digit changed.
 const CORRUPTING_HOST = `
 const { spawn } = require("node:child_process");
@@ -82,14 +82,14 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
   let engine: ReturnType<typeof loadEngine>;
 
   const run = (command: string, args: readonly string[], env: Record<string, string | undefined>): string => execFileSync(command, [...args], { env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 1 << 26 });
-  const launch = (work: string, host: string[]): Promise<void> =>
+  const launch = (work: string, host: string[], more: Record<string, string> = {}): Promise<void> =>
     runWaveLauncher(
       [
         "--native-wave", "--native-threads", "2", ...(variant.regimes ? ["--native-workers", "1"] : []), "--arm-report", join(work, "report.json"), "--work-dir", join(work, "work"), "--config", configPath, "--run-dir", runDir,
         "--preview", preview, "--battle", battle, "--engine-data", ENGINE_DATA, "--worker-python", python as string, "--ids-python", python as string, "--backend-ledger", ledgerPath as string,
         ...(variant.regimes ? [] : ["--wave-host-command", JSON.stringify(host)]),
       ],
-      { repoRoot: ROOT, env: variant.regimes ? { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(host) } : process.env, run },
+      { repoRoot: ROOT, env: variant.regimes ? { ...process.env, ...more, ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(host) } : process.env, run },
     );
   let preview = "";
   let battle = "";
@@ -106,7 +106,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     const { admission_hash } = json<{ admission_hash: string }>(ROOT, nativeLedgerPath(FORMAT, "probe-report"));
     const probe = { kind: "probe-native", backend_format: NATIVE_PROBE_FORMAT, backend_commit: PINNED_NINJASK_COMMIT, admission_hash };
     // What this checkout computes for the set, as a run config names it.
-    const asked = { ...tiny, model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { candidate_features: { feature_set: FEATURE_SET, feature_set_hash: "0".repeat(64) } } } } };
+    const asked = { ...tiny, model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash }, candidate_features: { feature_set: FEATURE_SET, feature_set_hash: "0".repeat(64) } } } } };
     const feature_set_hash = computedFeatureSetup(engine, readTrainingRunConfig(asked))?.found as string;
     const config = {
       ...tiny,
@@ -237,6 +237,23 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     mkdirSync(work);
     await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...hostArgs]);
     for (const name of ["stream.jsonl", "plan.json", "training-set.json", "generation.json", "league-run.json"]) expect(readFileSync(join(work, "work", "play", name), "utf8"), name).toBe(readFileSync(join(dir, "good", "work", "play", name), "utf8"));
+  }, 1_200_000);
+
+  it.skipIf(!variant.sheet)("is byte-identical when open and closed games are played at the same time: every Episode, and the stream with the damage rows", async () => {
+    const work = join(dir, "together");
+    mkdirSync(work);
+    // The worker's options are kept on the way: without them, a setting that never reached it would pass here.
+    const [worker, options] = [join(work, "worker.sh"), join(work, "options.txt")];
+    writeFileSync(worker, `#!/bin/sh\necho "$*" >> '${options}'\nexec '${process.env.ARENEON_WAVE_WORKER as string}' "$@"\n`, { mode: 0o755 });
+    const host = hostArgs.map((arg) => (arg === process.env.ARENEON_WAVE_WORKER ? worker : arg));
+    await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...host], { ARENEON_NATIVE_REGIMES: "together" });
+    expect(readFileSync(options, "utf8")).toContain("--regimes together");
+    const [one, other] = ["good", "together"].map((name) => join(dir, name, "work", "play")) as [string, string];
+    for (const name of ["stream.jsonl", "plan.json", "training-set.json", "generation.json", "league-run.json"]) expect(readFileSync(join(other, name), "utf8"), name).toBe(readFileSync(join(one, name), "utf8"));
+    const names = readdirSync(join(one, "episodes")).sort();
+    expect(readdirSync(join(other, "episodes")).sort()).toEqual(names);
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(readFileSync(join(other, "episodes", name)).equals(readFileSync(join(one, "episodes", name))), name).toBe(true);
   }, 1_200_000);
 
   it.skipIf(variant.regimes)("voids the attempt when a recorded digest is corrupted: the canary fires, no report, and no native game's Episode is written", async () => {
