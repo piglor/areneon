@@ -284,6 +284,7 @@ class NodePlayer:
             0 if native.units == 1 else self.policy_workers,
             up,
             native.check_processes,
+            native.rows_threads,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:

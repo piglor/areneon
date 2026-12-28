@@ -89,6 +89,7 @@ from areneon_ml.loop.native_run import (
     StandingEncoder,
     native_diagnostics,
     recover_aborted,
+    rows_threads,
     standing_state,
     summary_dir,
 )
@@ -994,6 +995,7 @@ class Loop:
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
             self.native.units,
             self.native.check_processes,
+            rows_threads(self.native, features_hash(self.config) is not None),
         )
 
     def _say_checkout_changed(self, when: str) -> None:
