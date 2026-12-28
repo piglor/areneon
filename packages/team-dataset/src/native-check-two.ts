@@ -3,7 +3,6 @@
 // a pass is the training loop's question of the versioned rule (`record-check`).
 import { type InteractionClasses, classesHash } from "@areneon/differential/battle";
 import { type Json, MAX_LISTED_DIFFERENCES, type NativeCheckResult, readNativeCheckResult, sha256Jcs } from "@areneon/differential";
-import { NATIVE_BATTLE_FORMAT } from "@areneon/native-engine-bridge";
 import type { FreshMix } from "./differential-battle.ts";
 import { type CampaignBattle, CampaignError, campaignItems, type CampaignLine, campaignSeed, type CampaignSource, comparedSteps, isUnplayable, pairBlocks, type UnplayableBattle } from "./native-campaign.ts";
 import type { NativeCheckRule } from "./native-check-rule.ts";
@@ -22,6 +21,7 @@ export interface OwnModelCheckInput {
   /** The last battle played: above the declared one only where steps had to be added. */
   last: number;
   classes: InteractionClasses;
+  backend_format: number;
   showdown_commit: string;
   /** The ledger the run started with. */
   admission_hash: string;
@@ -71,7 +71,7 @@ export function ownModelCheckResult(input: OwnModelCheckInput): NativeCheckResul
     schema_version: 1,
     data_class: "synthetic",
     check: 2,
-    engine: { backend_commit: source.fork_commit, backend_format: NATIVE_BATTLE_FORMAT, showdown_commit: input.showdown_commit, admission_hash: input.admission_hash },
+    engine: { backend_commit: source.fork_commit, backend_format: input.backend_format, showdown_commit: input.showdown_commit, admission_hash: input.admission_hash },
     checkpoint: {
       generation: pair.generation,
       preview: pair.checkpoints.preview,

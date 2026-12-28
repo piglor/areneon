@@ -582,7 +582,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
         await worker.close();
       }
     }
-    const result = ownModelCheckResult({ rule, source, lines, first: from, declared_last: count("declared-last", values["declared-last"], 0), last: battles - 1, classes, showdown_commit: engine.commit, admission_hash: values["admission-hash"] as string, campaign_commit: values["campaign-commit"] as string, team_dataset_hash: dataset_hash, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
+    const result = ownModelCheckResult({ rule, source, lines, first: from, declared_last: count("declared-last", values["declared-last"], 0), last: battles - 1, classes, backend_format: NATIVE_BATTLE_FORMAT, showdown_commit: engine.commit, admission_hash: values["admission-hash"] as string, campaign_commit: values["campaign-commit"] as string, team_dataset_hash: dataset_hash, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
     writeFileSync(values.out, nativeCheckResultText(result));
     return { battles: result.closed.battles + result.open.battles, steps: result.closed.steps + result.open.steps, differing_battles: result.differing_battles };
   }
