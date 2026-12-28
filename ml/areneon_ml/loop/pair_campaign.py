@@ -63,6 +63,7 @@ from areneon_ml.node_flags import NODE_FLAGS
 
 FORMAT = "pair-campaign/1"
 STATE, FILES, LOCK, LOGS = "campaign.json", "files.json", ".lock", "logs"
+REFUSED = "refused-teams.json"
 IDENTITY, RESULTS, HEALTH = "pair-identity.json", "pair-tests.json", "pair-tests.health.json"
 #: The mixes a battle's index takes in turn; the pair plays the last.
 MIXES = 4
@@ -184,6 +185,22 @@ class Commands:
     out: Path
     shards: int
 
+    @property
+    def refused(self) -> Path:
+        """The native engine's verdict on every team of the dataset, for every process here."""
+        return self.out / LOGS / REFUSED
+
+    def refusals(self) -> Job:
+        """Asks the native engine once which teams it refuses; a file that still holds is kept."""
+        command = (
+            self.host.node, *NODE_FLAGS, CAMPAIGN, "refusals",
+            "--fork-commit", self.host.native["fork_commit"],
+            "--pool", f"dataset:{self.host.dataset}",
+            "--native-python", str(self.host.python),
+            "--native-threads", "1", "--out", str(self.refused),
+        )  # fmt: skip
+        return Job("refusals", command)
+
     def battles(self, folder: str, shard: int, first: int, end: int, *more: str) -> Job:
         """Battles ``first`` to ``end - 1`` of one shard; those already in its file are kept."""
         path = self.out / folder / f"shard-{shard:03d}.jsonl"
@@ -198,7 +215,7 @@ class Commands:
             "--pair-python", str(self.host.python),
             "--pair-engine-data", str(self.host.engine_data),
             "--native-python", str(self.host.python),
-            "--native-threads", "1", "--out", str(path), *more,
+            "--native-threads", "1", "--refusals", str(self.refused), "--out", str(path), *more,
         )  # fmt: skip
         return Job(f"{folder}-{shard:03d}", command, path)
 
@@ -753,6 +770,7 @@ def play_all(
     out, state = player.out, player.state
     for path in sorted(out.glob("*/shard-*.jsonl")):
         player.shards.look(path)
+    player.play([commands.refusals()])
     first = rule["battle_ranges"]["pair_tests"]["first"]
     if not state["sampled"]:
         player.say("Playing a small sample to estimate the time.")

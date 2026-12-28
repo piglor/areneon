@@ -49,7 +49,11 @@ if sys.argv[2] == "host":
     print(json.dumps({{"fork_commit": "f" * 40, "native_sha256": facts.get("build", "0") * 64}}))
     sys.exit(0)
 with (here / "calls").open("a") as calls:
-    calls.write(json.dumps(sys.argv[3:]) + "\\n")
+    calls.write(json.dumps(sys.argv[2 if sys.argv[2] == "refusals" else 3:]) + "\\n")
+if sys.argv[2] == "refusals":
+    Path(o["--out"]).write_text("asked")
+    sys.exit(0)
+assert Path(o["--refusals"]).read_text() == "asked"
 fake = json.loads((here / "fake.json").read_text())
 k, s = map(int, o["--shard"].split("/"))
 out = Path(o["--out"])
@@ -251,6 +255,25 @@ def test_the_commands_name_the_pair_the_pool_and_the_native_engine(machine: Mach
     (evaluation,) = [c for c in machine.calls() if "progress" in c]
     assert evaluation[evaluation.index("--anchor-games") + 1] == "4"
     assert evaluation[evaluation.index("--member") + 1] == "m1"
+
+
+def test_the_engine_is_asked_once_which_teams_it_refuses_before_any_battle(
+    machine: Machine,
+) -> None:
+    assert machine() == module.DONE
+    first, *others = machine.calls()
+    asked = machine.out / "logs/refused-teams.json"
+    assert first[0] == "refusals"
+    assert not [c for c in others if c[0] == "refusals"]
+    options = dict(zip(first[1::2], first[2::2], strict=True))
+    assert options["--out"] == str(asked)
+    shard = next(c for c in others if "--shard" in c)
+    given = dict(zip(shard[::2], shard[1::2], strict=True))
+    assert given["--refusals"] == str(asked)
+    for name in ("--pool", "--fork-commit", "--native-python", "--native-threads"):
+        assert options[name] == given[name]
+    listed = json.loads((machine.out / "files.json").read_text())["files"]
+    assert not [e for e in listed if "refused" in e["path"]]
 
 
 def test_the_estimate_alone_plays_the_sample_alone(

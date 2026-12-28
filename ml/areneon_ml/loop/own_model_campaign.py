@@ -156,6 +156,7 @@ def check_job(commands: Commands, facts: Mapping[str, Any], first: int, end: int
     played[at] = "check"
     for option, value in (
         ("--shard", None),
+        ("--refusals", None),  # the result asks the engine itself
         ("--out", str(commands.out / LOGS / RESULT)),
     ):
         place = played.index(option)
@@ -188,6 +189,7 @@ def play(
 ) -> None:
     """The declared battles, then more while the rule asks for them and allows them."""
     state, first = player.state, declared["first_index"]
+    player.play([commands.refusals()])
     while True:
         every = [commands.battles("shards", k, first, state["end"]) for k in range(commands.shards)]
         player.play(every)
