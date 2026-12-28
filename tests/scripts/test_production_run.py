@@ -81,7 +81,8 @@ def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: 
     declared = committed()
     empty = {name for name, value in declared.items() if value is None}
     assert empty == set(CHOSEN) - DECIDED | {"ledger"}
-    assert empty <= {one["name"] for one in declared["open"]}
+    # The teams have no field: only this question holds back a run on generated teams alone.
+    assert empty | {"teams"} <= {one["name"] for one in declared["open"]}
     assert {one["waits_for"] for one in declared["open"]} == {"E1", "pin", "trial", "owner"}
     with pytest.raises(pr.Refused, match="still open: arm, ledger"):
         pr.write(root, FILE, run=fill)

@@ -507,7 +507,7 @@ def chosen_arm(declared: Mapping[str, Any], results: Sequence[Mapping[str, Any]]
         played = {one["generations"][0]["head_to_head"]["run_id"]: one for one in results}
     except (KeyError, TypeError, IndexError):
         raise Refused("this is no declaration of the experiment, or no result of a match") from None
-    if len(results) != len(matches) or played.keys() != matches.keys():
+    if not matches or len(results) != len(matches) or played.keys() != matches.keys():
         raise Refused("one result of every declared match is needed, and no other")
     above = [_judged(played[name], one) for name, one in matches.items()]
     return "sheet" if all(above) else "control"

@@ -713,6 +713,8 @@ def test_a_result_that_does_not_count_chooses_nothing() -> None:
             se.chosen_arm(declared, wrong)
     with pytest.raises(se.Refused, match="no declaration"):
         se.chosen_arm({}, results)
+    with pytest.raises(se.Refused, match="one result of every"):
+        se.chosen_arm({"matches": []}, [])
 
 
 @pytest.mark.parametrize(

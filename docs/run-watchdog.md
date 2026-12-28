@@ -63,7 +63,8 @@ that gives no score is noted in `watch.json` and `watchdog.log`; a second one in
 It uses the run's own validation teams, each in two games. When they are too few, the limits file can name another dataset of generated
 teams by its hash, `"plateau_teams_hash"`, and the start gives its directory with `--plateau-teams DIR`. A start is refused when that directory
 has no such dataset (`plateau_teams_missing`) or fewer validation teams than `plateau_games` (`plateau_teams_few`), or when
-only the option is given (`plateau_teams_not_declared`).
+only the option is given (`plateau_teams_not_declared`). The start does not compute the hash: another dataset of generated teams in that
+directory is refused when the first match is played, and a second match without a score stops the run.
 
 The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
 Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of

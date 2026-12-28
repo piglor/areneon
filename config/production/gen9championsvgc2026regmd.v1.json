@@ -60,6 +60,11 @@
       "question": "The template's two scripted opponents get a third of the games. Keep them, change the share, or add older networks of the run?"
     },
     {
+      "name": "teams",
+      "waits_for": "owner",
+      "question": "Generated training teams only, or whole real teams beside them (public ones, the owner's own)? The run config written today has generated teams only."
+    },
+    {
       "name": "opponent_blind_preview",
       "waits_for": "owner",
       "question": "The trained Team Preview network hardly reads the opponent's six Pokemon. Start with that, or only after a repair?"
