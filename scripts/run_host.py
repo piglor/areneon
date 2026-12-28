@@ -2,7 +2,7 @@
 
 `scripts/setup-run-host.sh` starts this as `python -m scripts.run_host` from a checkout at the wanted commit:
 
-  --generations N --games G [--runs K]   what the machine will hold, for the disk, memory and core rules
+  --generations N --games G [--runs K] [--prune-keep N]   what the machine will hold, for the disk, memory and core rules
   --ledger HEX12 | --without-native      the battle ledger (first 12 digits of its hash), or no native engine at all
   --without-gpu                          a host for Showdown-only runs with a CPU learner
   --check-only                           the machine checks alone
@@ -151,6 +151,8 @@ class Plan:
     games: int
     runs: int
     gpu: bool
+    #: The newest generations a pruned run keeps whole (the start's option of that name); None: all.
+    prune_keep: int | None = None
 
     @property
     def profile(self) -> str:
@@ -225,10 +227,14 @@ def read_machine(
 
 
 def needed_disk_mib(needs: Mapping[str, Any], plan: Plan) -> int:
-    """The install, plus every generation of every run with its margin."""
-    games = plan.runs * plan.generations * plan.games
-    data = games * needs["generation_bytes_per_game"] * needs["disk_margin_permille"] // 1000
-    return int(needs["install_disk_mib"] + data // MIB)
+    """The install, plus every generation of every run with its margin. Of a pruned run the newest ones are whole, and those that
+    wait to be stored or for a strength check; of the others the networks and records stay."""
+    whole = plan.generations
+    if plan.prune_keep is not None:
+        whole = min(whole, plan.prune_keep + needs["unpruned_generations"])
+    small = (plan.generations - whole) * needs["pruned_generation_mib"] * MIB
+    data = plan.runs * (whole * plan.games * needs["generation_bytes_per_game"] + small)
+    return int(needs["install_disk_mib"] + data * needs["disk_margin_permille"] // 1000 // MIB)
 
 
 def locked_cuda(root: Path) -> tuple[str, tuple[int, int]]:
@@ -618,6 +624,9 @@ def main(
     parser.add_argument("--generations", type=_positive, help="of each run")
     parser.add_argument("--games", type=_positive, help="of one generation, all kinds")
     parser.add_argument("--runs", type=_positive, default=1, help="runs side by side")
+    parser.add_argument(
+        "--prune-keep", type=_positive, help="only for a run that is started with this option"
+    )
     native = parser.add_mutually_exclusive_group(required=True)
     native.add_argument("--ledger", help="the battle ledger: 12 hex digits of its hash")
     native.add_argument("--without-native", action="store_true", help="no native engine")
@@ -638,7 +647,9 @@ def main(
         if args.ready:
             facts = ready(root, args.ledger, seams)
         else:
-            plan = Plan(args.generations, args.games, args.runs, not args.without_gpu)
+            plan = Plan(
+                args.generations, args.games, args.runs, not args.without_gpu, args.prune_keep
+            )
             facts = set_up(root, plan, args.ledger, seams, check_only=args.check_only)
     except Refused as exc:
         for refusal in exc.refusals:
