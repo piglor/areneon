@@ -152,6 +152,8 @@ class Pair:
     generation: int
     member: str | None
     identity: Mapping[str, Any]
+    #: It learned on real teams: only the check with the run's own model takes such a pair.
+    real_teams: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -192,6 +194,7 @@ class Commands:
             "--from", str(first), "--battles", str(end), "--pool", f"dataset:{self.host.dataset}",
             "--pair-run-dir", str(self.pair.run_dir),
             "--pair-generation", str(self.pair.generation), *member,
+            *(["--pair-real-teams"] if self.pair.real_teams else []),
             "--pair-python", str(self.host.python),
             "--pair-engine-data", str(self.host.engine_data),
             "--native-python", str(self.host.python),

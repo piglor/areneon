@@ -77,6 +77,8 @@ const OPTIONS = {
   "pair-member": { type: "string" },
   "pair-python": { type: "string" },
   "pair-engine-data": { type: "string" },
+  // The pair learned on real teams. Only the check with the run's own model takes one: its battles are on generated teams, and its files stay beside the run.
+  "pair-real-teams": { type: "boolean" },
   // The pair's identity as a file (what `areneon_ml.loop.pair_identity` prints): the source of a shard of scripted battles, with no run directory and no worker.
   "pair-identity": { type: "string" },
   // What the pair's test command measured (`pair-tests/1`). A campaign with a learned pair starts only on a pass of exactly this pair; the battles the
@@ -501,7 +503,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const own = (identityFile ?? pairDir) !== undefined && inRange(rule.battle_ranges.check_2, from, battles);
   if (own && pairDir === undefined) throw new CampaignUsageError("the check with the run's own model needs --pair-run-dir: it holds no scripted battle");
   if (mode === "check" && !own) throw new CampaignUsageError(`check takes battles ${rule.battle_ranges.check_2.first} to ${rule.battle_ranges.check_2.last} (--from and --battles)`);
-  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? engineDataPath(FORMAT), values["encoder-rebind-dir"], own);
+  const real = values["pair-real-teams"] === true;
+  if (real && !own) throw new CampaignUsageError("--pair-real-teams is for the check with the run's own model only");
+  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? engineDataPath(FORMAT), values["encoder-rebind-dir"], own, real);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : own ? OWN_MODEL_MIXES : PAIR_MIXES;
   // A pair that reads the opponent sheet plays half of its battles with open sheets, as its run trains on both kinds.
   const openFormat = pair === undefined ? undefined : openFormatOfPair(pair);

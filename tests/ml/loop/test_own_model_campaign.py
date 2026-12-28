@@ -38,7 +38,9 @@ fake = json.loads((here / "fake.json").read_text())
 if mode == "host":
     print(json.dumps({{"fork_commit": "{fork}", "native_sha256": fake.get("build", "0") * 64}}))
     sys.exit(0)
-o = dict(zip(words[::2], words[1::2]))
+real = "--pair-real-teams" in words
+words = [w for w in words if w != "--pair-real-teams"]
+o = dict(zip(words[::2], words[1::2])) | ({{"--pair-real-teams": "yes"}} if real else {{}})
 with (here / "calls").open("a") as calls:
     calls.write(json.dumps([mode, o]) + "\\n")
 first, end, out = int(o["--from"]), int(o["--battles"]), Path(o["--out"])
@@ -320,3 +322,60 @@ def test_the_commit_of_a_clean_checkout_alone_is_taken(tmp_path: Path) -> None:
     (tmp_path / "a").write_text("2")
     with pytest.raises(CampaignError, match="changed files"):
         module.checkout_commit(tmp_path)
+
+
+# ---- a run on real teams ----
+
+
+def on_real_teams(machine: Machine, field: str) -> None:
+    """The same run with ``field`` in its config, below a private directory."""
+    folder = machine.root / "private-data/runs"
+    folder.mkdir(parents=True)
+    machine.root.chmod(0o700)
+    machine.run_dir = machine.run_dir.rename(folder / "run")
+    machine.run_dir.chmod(0o700)
+    machine.out = folder / f"run.check-{FIRST}"
+    file = machine.run_dir / "run-config.json"
+    file.write_bytes(jcs(json.loads(file.read_text()) | {field: {"data_class": "private"}}) + b"\n")
+
+
+@pytest.mark.parametrize("field", ["private_pool", "public_teams"])
+def test_a_network_that_learned_on_real_teams_is_checked_in_private(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    on_real_teams(machine, field)
+    asked: list[Any] = []
+    monkeypatch.setattr(module, "assert_owner_start", lambda *given: asked.append(given))
+    before = os.umask(0o022)
+    try:
+        assert machine() == module.DONE
+    finally:
+        os.umask(before)
+    assert len(asked) == (field == "private_pool")
+    assert all("--pair-real-teams" in line for line in shard_lines(machine))
+    for path in (machine.out, *machine.out.rglob("*")):
+        assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path.name
+
+
+def shard_lines(machine: Machine) -> list[str]:
+    return [line for line in (machine.root / "calls").read_text().splitlines() if "shard" in line]
+
+
+def test_the_owners_run_is_not_checked_without_their_yes(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    on_real_teams(machine, "private_pool")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert machine() == module.WRONG
+    assert "agent" in capsys.readouterr().out
+    assert not machine.out.exists()
+
+
+def test_a_run_on_real_teams_in_an_open_place_is_refused(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    on_real_teams(machine, "public_teams")
+    machine.run_dir.chmod(0o755)
+    assert machine() == module.WRONG
+    assert "mode 0700" in capsys.readouterr().out
+    assert machine.calls("shard") == []

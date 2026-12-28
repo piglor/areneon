@@ -124,7 +124,8 @@ It writes `private-data/training-teams/<key>.json` and prints its place, its SHA
 computer, the run needs no snapshot there and plays with the same teams, yours and the public ones. Teams near a test team were left out when the
 file was made. Once a run has played with the file, it goes on with this file only.
 
-The file holds real teams. Do not put it on a rented or shared machine, and do not upload it. Delete it when the run has ended.
+The file holds real teams. Do not put it on a rented or shared machine, and do not upload it, except as [the next part](#on-a-machine-without-your-terminal)
+says. Delete it when the run has ended.
 
 - A team that is nearly a test team is left out, whether that test team is yours or a public one. A public team that you have too counts as yours.
 - Everything the run makes is private: do not publish its checkpoints or games.
@@ -132,10 +133,81 @@ The file holds real teams. Do not put it on a rented or shared machine, and do n
 - It can use the native battle engine, but not split into shares.
 - Test its networks only on the test teams of the snapshot it trained with. A test team of a later snapshot can be nearly a team it trained on.
 
+### On a machine without your terminal
+
+A production run on a rented or Colab machine has no terminal of yours. There it needs a **start permit** that you write on your own
+computer. It counts for a run that a declaration in `config/production/` names, with its share of real teams, and for no other. It allows one run, with one config and one training teams file, on one machine until that machine restarts, for at most 14 hours.
+Nothing is accepted in an agent's session, with or without a permit. The held-out teams stay at home: where a team snapshot, your team files or their `pool-salt` are found, nothing starts by permit. So nothing does on
+your own computer either; there you start runs in your terminal.
+
+1. On the machine, read its number: `cat /proc/sys/kernel/random/boot_id`.
+2. On your computer, in your own terminal:
+
+   ```bash
+   mkdir -m 700 -p private-data/permits
+   uv run python -m areneon_ml.private.start_permit --config private-data/runs/my-run/CONFIG.json \
+     --teams private-data/training-teams/KEY.json --machine NUMBER --out private-data/permits/session-1.json
+   ```
+
+3. Copy three files to the machine, into directories open to you only (`chmod 700`), each file `chmod 600`: the config into the run directory
+   `private-data/runs/my-run`, the training teams to `private-data/training-teams/KEY.json`, and the permit to `private-data/start-permit.json`.
+4. Compare the engines there. The run does not start without this record, and a new commit, config, ledger or teams file needs a new one:
+
+   ```bash
+   .venv/bin/python -m scripts.compare_engines --config private-data/runs/my-run/CONFIG.json
+   ```
+
+5. Start it with `scripts.start_run` ([the watchdog](run-watchdog.md)). Its limits file has `"real_teams": true`.
+
+**To go on in a later session, on another machine,** take the run there too: the run directory and `private-data/runs/my-run.watch`, into the same
+places. Then write a new permit.
+
+The permit is checked when the run starts, at each new start after an error, and at each strength check and engine check beside the run. It does not
+end a run that is playing, so end the session before the permit ends.
+
+After a stop by the watchdog the run goes on only if you accept that stop: write a permit with `--accept-stop N`, where N is the number the
+watchdog named, and give `scripts.start_run` the same `--accept-stop N`, beside the options of the start. A stop record that was renamed by hand does not count.
+
+**To see how it goes**, use this command and nothing else. It prints numbers and fixed words, so its output may leave the machine:
+
+```bash
+.venv/bin/python -m scripts.private_status --run-dir private-data/runs/my-run
+```
+
+Treat everything else as holding your teams: the run directory, the directories beside it that begin with its name (`.watch`, `.plateau`,
+`.push`, `.check-...`), and `private-data/tmp`. That includes every log.
+
+**At the end, take the run home first.** No bucket has it: the networks are on this machine only.
+
+1. Stop the watchdog, and wait until it has ended the run.
+2. Copy everything below `private-data` home, except `training-teams`, `tmp`, the permit and names that begin with a dot.
+3. At home, where the files now lie in the same places, let the script list what arrived, and copy the list to the machine. It holds names, sizes
+   and hashes of files:
+
+   ```bash
+   .venv/bin/python -m scripts.end_private_session --run-dir private-data/runs/my-run --list > HOME.json
+   ```
+
+4. On the machine:
+
+   ```bash
+   .venv/bin/python -m scripts.end_private_session --run-dir private-data/runs/my-run --home HOME.json
+   ```
+
+If the run still plays, the script ends it first and waits until its processes are gone; that can take some minutes. What the run wrote since your
+copy is then not home yet: copy, list and start the script again. It deletes nothing while another program has a file there open.
+
+It deletes `private-data` only when every file is home as it is here, looks again after a moment whether something was written since, and prints how many files it deleted and how many are left. While one is
+missing it deletes nothing and names the rounds that are not home. When the machine has no time left, add `--time-is-up`: then it ends the
+run, deletes everything all the same, your teams first, and names the rounds that are lost. Files outside `private-data`, such as copies made for the transfer, are yours to
+delete. If the provider ends the machine first, nobody can check that the files were deleted.
+
+The permit prevents accidents. It does not stop a program that writes such a file itself.
+
 ### See how it goes
 
 `progress` and `report` show it, on generated teams: [Follow such a run](public-teams.md#follow-such-a-run). For a run with your own teams they
-run in your own terminal only. If one of them stops, the reason is in `last-error.txt` beside the reports. Do not paste it anywhere.
+run in your own terminal, or with your start permit, only. If one of them stops, the reason is in `last-error.txt` beside the reports. Do not paste it anywhere.
 
 ## Later changes
 

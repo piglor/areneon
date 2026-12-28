@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -99,7 +100,8 @@ def test_record_matches_served_bytes(server: tuple[Fake, str], tmp_path: Path) -
     assert json.loads(stored) == record
     assert fake.hits[0] == "/robots.txt"
     assert set(fake.agents) == {fetch.USER_AGENT}
-    assert "areneon" in fetch.USER_AGENT.lower()
+    # a generic name: no request says which project or person asks
+    assert not re.search(r"areneon|piglor|github|https?:|@", fetch.USER_AGENT, re.IGNORECASE)
 
 
 def test_robots_disallow_stops_before_any_download(
@@ -196,7 +198,7 @@ def test_wildcard_robots_is_refused(server: tuple[Fake, str], tmp_path: Path) ->
     with pytest.raises(fetch.IngestError, match="wildcard"):
         run(base, tmp_path)
     assert fake.hits == ["/robots.txt"]
-    fake.robots = b"User-agent: *\nDisallow: /a*b\n\nUser-agent: Areneon\nDisallow: /x/\n"
+    fake.robots = b"User-agent: *\nDisallow: /a*b\n\nUser-agent: research-reader\nDisallow: /x/\n"
     run(base, tmp_path)  # the agent's own group has no wildcard
 
 

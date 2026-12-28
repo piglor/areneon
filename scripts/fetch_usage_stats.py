@@ -1,7 +1,7 @@
 """Fetch one month of Smogon usage statistics and write the input record (ADR-020 section 4, #975).
 
-Run by hand, never in CI. Standard library only. One sequential client with a User-Agent that
-names Areneon and its repository; ``robots.txt`` is read first, in the same run, and every URL
+Run by hand, never in CI. Standard library only. One sequential client with a generic
+User-Agent (no project, no person); ``robots.txt`` is read first, in the same run, and every URL
 must be allowed for the agent before anything is downloaded (a robots.txt with wildcard rules
 for the agent is refused, since urllib.robotparser does not implement RFC 9309 wildcards, and
 any robots.txt answer other than 200 stops the run: conservative, RFC 9309 would allow a 4xx);
@@ -47,8 +47,8 @@ from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts.usage_common import DerivationError, parse_source
 
-AGENT = "Areneon-usage-ingest"
-USER_AGENT = f"{AGENT}/1 (+https://github.com/piglor/areneon)"
+AGENT = "research-reader"
+USER_AGENT = f"{AGENT}/1.0"
 BASIS = (
     "owner-accepted-risk: ADR-009 erratum 1, extended to the opponent prior by ADR-025 "
     "erratum E-9.2; aggregate statistics only"

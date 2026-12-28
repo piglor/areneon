@@ -83,6 +83,22 @@ refused. The record keeps the hashes of these files.
   --experiment declaration.json --match match-1.json --match match-2.json
 ```
 
+*Real teams.* `teams` is `"generated"`, or the share of the seats that play whole real teams, in thousandths: `{"real_permille": 300}`. Such a run
+needs two snapshots, [the owner's](own-teams.md) and [a public one](public-teams.md). Name both in a file on your own computer and give it to `write` with
+`--real-teams FILE`:
+
+```json
+{
+  "format": "real-teams/1",
+  "own": { "snapshot_hash": "<hash>", "pool_commitment": "<commitment>", "training_teams": 40 },
+  "public": { "snapshot_hash": "<hash>", "source_weights": [{ "source_id": "league-a", "weight": 4 }] }
+}
+```
+
+`training_teams` is the number the owner's snapshot command printed after "For training". The owner's share is 1.5 thousandths for each of them, at
+most 150, and the public teams have the rest: with 40 teams, 60 and 240. Without both, nothing is written. The run is private, and it starts
+only with the owner's permit ([On a machine without your terminal](own-teams.md#on-a-machine-without-your-terminal)).
+
 *The strength check.* `strength_check` is `"off"`, or an object. The numbers here only show the form:
 
 ```json
@@ -1544,6 +1560,8 @@ deadline, that both engines still agree when its own model plays. Experiment arm
    (half the processors by default). Everything goes to `RUN.check-400000/`, next to the run directory. After a stop, the same
    command goes on. It ends with exit code 0 (a pass), 1 (a difference, or too few steps), 2 (a wrong request, nothing was
    played) or 3 (not finished). It names a difference as soon as it sees one, and still plays the other battles.
+   For a run on real teams it takes the networks from a private run directory only, and plays the same battles on generated
+   teams. If the run has the owner's teams, this command and `record-check` need the owner's terminal or start permit.
 3. Stop the driver, record the result file (`RUN.check-400000/result.json`), also when it is no pass, and start the driver again:
 
    ```bash

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -30,6 +31,8 @@ from areneon_ml.model import encoder
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import sheet_set
+from areneon_ml.private.owner_session import OwnerSessionError, assert_guarded_child
+from areneon_ml.private.private_root import PrivateRootError, assert_private_root
 from areneon_ml.progress.run import ProgressError, _source
 
 
@@ -84,10 +87,13 @@ def pair_identity(  # noqa: PLR0913
     rebind_dir: Path | None = None,
     *,
     allow_pruned: bool = False,
+    allow_private: bool = False,
 ) -> dict[str, Any]:
     """``allow_pruned`` takes a generation whose bulk data was deleted (``layout.prunable``: its
     games, training stream and optimizer state). None of them says who the pair is, and every
-    other file is still held to the manifest."""
+    other file is still held to the manifest. ``allow_private`` takes a pair that learned on real
+    teams, from a private run directory only, and says so (``data_class``): the caller has checked
+    who asks, and keeps what it writes private."""
     raw = layout.read_json(run_dir / "run-config.json")
     config = read_run_config(raw)
     try:
@@ -98,9 +104,12 @@ def pair_identity(  # noqa: PLR0913
             needs_dataset=False,
             member=member,
             allow_pruned=allow_pruned,
+            allow_private=allow_private,
         )
     except (ProgressError, layout.RunDirError) as error:
         raise PairIdentityError(str(error)) from error
+    if source.data_class == "private":
+        assert_private_root(run_dir.absolute())
     if source.member is not None and member is None:
         raise PairIdentityError("the run is a population: name the member")
     records = (
@@ -118,6 +127,7 @@ def pair_identity(  # noqa: PLR0913
         # Only a pair that reads the opponent sheet has the key: the campaign then holds each of its
         # battles to the blocks it read.
         **({} if sheet is None else {"sheet_hash": sheet.feature_set_hash}),
+        **({} if source.data_class == "synthetic" else {"data_class": source.data_class}),
         "lineage_id": config.lineage_id,
         "run_config_hash": config.hash,
         "generation": generation,
@@ -163,8 +173,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the generation's games, training stream and optimizer state may be deleted",
     )
+    parser.add_argument(
+        "--allow-private",
+        action="store_true",
+        help="also a run on real teams, in a private directory; not in an agent's session",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
+        if args.allow_private:
+            assert_guarded_child(os.environ)
         sys.stdout.write(
             jcs(
                 pair_identity(
@@ -174,11 +191,19 @@ def main(argv: list[str] | None = None) -> int:
                     args.engine_data,
                     args.encoder_rebind_dir,
                     allow_pruned=args.allow_pruned,
+                    allow_private=args.allow_private,
                 )
             ).decode()
             + "\n"
         )
-    except (PairIdentityError, layout.RunDirError, OSError, ValueError) as error:
+    except (
+        OwnerSessionError,
+        PairIdentityError,
+        PrivateRootError,
+        layout.RunDirError,
+        OSError,
+        ValueError,
+    ) as error:
         sys.stderr.write(f"pair-identity: {error}\n")
         return 3
     return 0
