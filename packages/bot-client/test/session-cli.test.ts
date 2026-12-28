@@ -3,16 +3,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LaunchOptions, LocalServer, RuntimeCopyOptions } from "@areneon/local-server";
-import { ACTIVE_OPEN_FORMAT, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_OPEN_FORMAT, loadEngine, loadRulesSnapshot, type PokemonSet } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CliDeps, runCli, USAGE } from "../src/cli.ts";
-import type { A2BattleRecord, A2BotOptions, A2SessionResult } from "../src/index.ts";
+import type { A2BattleRecord, A2BotOptions, A2SessionResult, DecisionRecord } from "../src/index.ts";
 import { FORMAT, freePort, groupAlive, playRecordedBattle, startLocalServer, TEAM_FIXTURES, tempDir } from "./local-battle.ts";
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
 const TEAM = join(TEAM_FIXTURES.dir, "legal-synthetic.txt");
-const RECORD = { room: "battle-x-1", ots: "idle", ots_failure: null, fatal: null } as A2BattleRecord;
+const RECORD = { room: "battle-x-1", ots: "idle", ots_failure: null, fatal: null, decisions: [] as DecisionRecord[] } as A2BattleRecord;
+/** The team file as many people write one: without its `Level: 50` lines. */
+const withoutLevels = (path: string): string => readFileSync(path, "utf8").replace(/^Level: 50 *\n/gm, "");
 const REPO = "/repo";
 const PRIVATE = "/repo/private-data";
 
@@ -67,6 +69,16 @@ function fake(overrides: Partial<CliDeps> = {}): Fake {
       calls.push("trap");
       return () => calls.push("untrap");
     },
+    openPolicy: async (options) => {
+      calls.push(`network ${options.runDir} ${options.generation ?? "newest"} ${options.member ?? "-"} ${options.sampling} ${options.session_key}`);
+      return {
+        policy_id: "policy:fake",
+        generation: options.generation ?? 7,
+        decide: async (input) => ({ choice: `for ${input.battle} within ${input.budget_ms}` }) as never,
+        close: async () => void calls.push("network closed"),
+      };
+    },
+    sessionKey: () => "5e55",
     makeDir: (dir, mode) => dirs.push([dir, mode]),
     writeFile: (path, data, mode) => files.push([path, JSON.parse(data) as A2BattleRecord, mode]),
     repoRoot: REPO,
@@ -95,8 +107,11 @@ describe("runCli (the A2 sparring entry point)", () => {
       mode: "live_match",
     });
     expect(options.team.map((set) => set.species)).toHaveLength(6);
-    expect(JSON.parse(f.out[0] as string)).toMatchObject({ event: "ready", bot: "Areneon-bot-abc123", server_pid: 4242 });
-    expect(JSON.parse(f.out[1] as string)).toEqual({ event: "logged_in", name: "Areneon-bot-abc123" });
+    // The first line is for a person: where to go, under which name, and whom to challenge. `localhost`, never 127.0.0.1.
+    expect(f.out[0]).toBe("Open http://localhost:8123 in your browser, take the name Sparring Human, and challenge Areneon-bot-abc123 to " + engine.sim.Dex.formats.get(FORMAT).name + ". Ctrl-C stops everything.");
+    expect(JSON.parse(f.out[1] as string)).toMatchObject({ event: "ready", client: "http://localhost:8123", bot: "Areneon-bot-abc123", server_pid: 4242, policy_id: "actor-rule@a2" });
+    expect(options.policy).toBeUndefined();
+    expect(JSON.parse(f.out[2] as string)).toEqual({ event: "logged_in", name: "Areneon-bot-abc123" });
     expect(JSON.parse(f.out.at(-1) as string)).toEqual({ event: "stopped", battles: 1 });
     // Stored once, though both onBattle and the result carry it.
     expect(f.files).toEqual([["/repo/private-data/a2/battle-x-1-1234.json", RECORD, 0o600]]);
@@ -236,7 +251,7 @@ describe("runCli (the A2 sparring entry point)", () => {
   it("stops the server when the bot fails, and reports the failure", async () => {
     const f = fake({ runBot: () => Promise.reject(new RangeError("boom")) });
     expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(1);
-    expect(f.err).toEqual(['a2-bot failed: "RangeError: boom"']);
+    expect(f.err).toEqual(["a2-bot failed: boom"]);
     expect(f.calls.slice(-2)).toEqual(["untrap", "stop"]);
   });
 
@@ -256,7 +271,7 @@ describe("runCli (the A2 sparring entry point)", () => {
       "/repo/private-data/a2/battle-x-6-1234.json",
     ]);
     expect(f.files[0]?.[2]).toBe(0o600);
-    expect(f.err.at(-1)).toBe('a2-bot failed: "RangeError: boom"');
+    expect(f.err.at(-1)).toBe("a2-bot failed: boom");
     expect(f.calls.slice(-2)).toEqual(["untrap", "stop"]);
   });
 
@@ -267,7 +282,7 @@ describe("runCli (the A2 sparring entry point)", () => {
       },
     });
     expect(await runCli(["--challenger", "h", "--team", "nope"], f.deps)).toBe(1);
-    expect(f.err).toEqual(['a2-bot failed: "unreadable"']);
+    expect(f.err).toEqual(["a2-bot failed: cannot read the team file nope: unreadable"]);
     expect(f.calls).toEqual(["trap", "untrap"]);
   });
 
@@ -318,7 +333,8 @@ function events(child: ChildProcess): Record<string, unknown>[] {
     buffer += chunk.toString("utf8");
     const lines = buffer.split("\n");
     buffer = lines.pop() as string;
-    for (const line of lines) seen.push(JSON.parse(line) as Record<string, unknown>);
+    // The first line is text for a person; every other one is an event.
+    for (const line of lines.filter((l) => l.startsWith("{"))) seen.push(JSON.parse(line) as Record<string, unknown>);
   });
   return seen;
 }
@@ -354,6 +370,76 @@ describe("the a2-bot process", () => {
     },
     60_000,
   );
+});
+
+describe("runCli with a trained network", () => {
+  const ARGS = ["--challenger", "h", "--team", TEAM, "--run-dir", "/run"];
+
+  it("loads the newest network before the server starts, plays it and closes it", async () => {
+    const f = fake();
+    expect(await runCli(ARGS, f.deps)).toBe(0);
+    expect(f.calls).toEqual(["trap", "network /run newest - sample 5e55", "copy default", "launch /copy 8000", "untrap", "network closed", "stop"]);
+    expect(JSON.parse(f.out[1] as string)).toMatchObject({ policy_id: "policy:fake", generation: 7, sampling: "sample", session_key: "5e55" });
+    const policy = f.bot[0]?.policy;
+    expect(policy?.policy_id).toBe("policy:fake");
+    // The session's own limit comes first: the step gets a moment more.
+    expect(await policy?.decide({ room: "battle-x-1", budget_ms: 1_000 } as never)).toEqual({ choice: "for battle-x-1 within 1100" });
+  });
+
+  it("gives the bot and the network the team as the format plays it, whatever levels the file leaves out", async () => {
+    const teams: PokemonSet[][] = [];
+    const f = fake({
+      readFile: withoutLevels,
+      openPolicy: async () => ({ policy_id: "policy:fake", generation: 7, decide: async ({ team }: { team: PokemonSet[] }) => (teams.push(team), { choice: "x" }), close: async () => undefined }) as never,
+    });
+    expect(await runCli(ARGS, f.deps)).toBe(0);
+    await f.bot[0]?.policy?.decide({ room: "battle-x-1", budget_ms: 1_000 } as never);
+    for (const team of [f.bot[0]?.team, teams[0]]) {
+      expect(team?.map((set) => set.level)).toEqual([50, 50, 50, 50, 50, 50]);
+      expect(team?.every((set) => set.name !== "")).toBe(true);
+    }
+  });
+
+  it("takes a generation, a member and the likeliest move", async () => {
+    const f = fake();
+    expect(await runCli([...ARGS, "--generation", "12", "--member", "m1", "--likeliest"], f.deps)).toBe(0);
+    expect(f.calls[1]).toBe("network /run 12 m1 argmax 5e55");
+  });
+
+  it("says after each battle how many choices were the network's", async () => {
+    const played = (...outcomes: string[]) => ({ ...RECORD, result: "win", decisions: outcomes.map((outcome) => ({ policy: { policy_id: "p", outcome } })) }) as unknown as A2BattleRecord;
+    const of = async (record: A2BattleRecord) => {
+      const f = fake({ runBot: async (options) => (options.onBattle?.(record), { battles: [record] }) });
+      await runCli(ARGS, f.deps);
+      return f.err.find((line) => line.includes("for the bot"));
+    };
+    expect(await of(played("answered", "late", "answered"))).toBe("battle-x-1: win for the bot. The network made 2 of its 3 choices; the other 1 were the first legal choice.");
+    expect(await of(played("answered"))).toBe("battle-x-1: win for the bot. The network made 1 of its 1 choices.");
+  });
+
+  it("starts nothing when the network cannot be loaded, or does not know a Pokémon of the team", async () => {
+    const broken = fake({ openPolicy: async () => { throw new Error("no finished generation yet"); } });
+    expect(await runCli(ARGS, broken.deps)).toBe(1);
+    expect(broken.err.at(-1)).toBe("a2-bot failed: no finished generation yet");
+    expect(broken.calls).toEqual(["trap", "untrap"]);
+  });
+
+  it.each([
+    [["--challenger", "h", "--team", TEAM, "--generation", "3"], "--generation, --member and --likeliest need --run-dir"],
+    [[...ARGS, "--generation", "last"], "--generation must be a whole number, not last"],
+  ])("refuses %j", async (argv, message) => {
+    const f = fake();
+    expect(await runCli(argv, f.deps)).toBe(2);
+    expect(f.err[0]).toContain(message);
+  });
+
+  it("refuses a team the format does not allow before anything starts", async () => {
+    const f = fake();
+    const path = join(TEAM_FIXTURES.dir, "illegal-item-clause.txt");
+    expect(await runCli(["--challenger", "h", "--team", path], f.deps)).toBe(1);
+    expect(f.err[0]).toContain(`the team in ${path} is not allowed in ${FORMAT}: `);
+    expect(f.calls).toEqual(["trap", "untrap"]);
+  });
 });
 
 describe("runCli: the bot's own Episode (ADR-009 slice f)", () => {
@@ -394,6 +480,13 @@ describe("runCli: the bot's own Episode (ADR-009 slice f)", () => {
     expect(Object.keys(episode?.[1] ?? {}).sort()).toEqual(
       ["channel", "data_class", "decisions", "player", "provenance", "result", "rights", "schema_version", "team"],
     );
+  });
+
+  it("stores the team as the format plays it when the file leaves the levels out", async () => {
+    const { f, code } = await run(real, { readFile: withoutLevels });
+    expect(code).toBe(0);
+    const episode = f.files[1]?.[1] as unknown as { team: { team: PokemonSet[] } };
+    expect(episode.team.team.map((set) => set.level)).toEqual([50, 50, 50, 50, 50, 50]);
   });
 
   it("reports a battle that cannot be an Episode and goes on: its record is stored all the same", async () => {
