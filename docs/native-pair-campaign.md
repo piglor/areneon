@@ -50,6 +50,11 @@ In a terminal the command also works without `--max-hours`: it then shows the es
 
 ## What it does
 
+First it asks the native engine once which teams of the dataset it refuses (`logs/refused-teams.json`), so that not every process
+asks about every team again. Each process works out for itself what the answer depends on: the dataset, the native module, both
+engine commits and the server program. It stops if the file was made with anything else. The ledger step does not use the file; it
+asks the engine again.
+
 1. **Sample.** Some battles of every kind of player, at the load the campaign will have. They count for step 2.
 2. **The pair's tests,** T1 to T3 in this order. It stops at the first one that is not passed.
 3. **The campaign.** 50,000 battles of the pair, each compared between Showdown and the native engine.

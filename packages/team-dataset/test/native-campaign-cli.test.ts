@@ -466,6 +466,61 @@ describe("the teams the native engine refuses", () => {
   }, 300_000);
 });
 
+describe("the refused teams, asked once for every shard", () => {
+  const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+  const REFUSAL = { kind: "item" as const, id: "mirrorherb", entity: "item:mirrorherb" };
+  const base = ["--fork-commit", COMMIT];
+  let asked = 0;
+  const refusals = (teams: readonly unknown[]) => {
+    asked += 1;
+    return teams.map((_, i) => (i % 7 === 0 ? REFUSAL : null));
+  };
+  const seams = { native: stand as never, refusals, regression_limit: 1, native_sha256: "a".repeat(64) };
+  const shard = (file: string, out: string) => ["shard", ...base, "--max-turns", "30", "--shard", "0/1", "--battles", "2", "--refusals", file, "--out", out];
+
+  it("gives a shard the same battles as asking the engine itself, without asking it", async () => {
+    const d = tmp();
+    const file = join(d, "refused.json");
+    const left = Math.ceil(pool.hashes.length / 7);
+    asked = 0;
+    expect(await runCampaign(["refusals", ...base, "--out", file], ROOT, undefined, seams)).toEqual({ teams: pool.hashes.length, refused: left, kept: false });
+    expect(await runCampaign(["refusals", ...base, "--out", file], ROOT, undefined, seams)).toEqual({ teams: pool.hashes.length, refused: left, kept: true });
+    expect(asked).toBe(1);
+    await runCampaign(shard(file, join(d, "shared.jsonl")), ROOT, undefined, seams);
+    expect(asked).toBe(1);
+    await runCampaign(shard(file, join(d, "own.jsonl")).filter((w) => w !== "--refusals" && w !== file), ROOT, undefined, seams);
+    expect(asked).toBe(2);
+    const played = (name: string) => readShard(join(d, name)).map((b) => ({ ...b, ms: undefined }));
+    expect(played("shared.jsonl")).toHaveLength(2);
+    expect(played("shared.jsonl")).toEqual(played("own.jsonl"));
+  }, 600_000);
+
+  it("stops a shard whose native build or engine commit is another, and asks again only in its own step", async () => {
+    const d = tmp();
+    const file = join(d, "refused.json");
+    await runCampaign(["refusals", ...base, "--out", file], ROOT, undefined, seams);
+    asked = 0;
+    const other = { ...seams, native_sha256: "b".repeat(64) };
+    await expect(runCampaign(shard(file, join(d, "s.jsonl")), ROOT, undefined, other)).rejects.toThrow("made with another native_sha256");
+    await expect(runCampaign(shard(file, join(d, "s.jsonl")).map((w) => (w === COMMIT ? "c".repeat(40) : w)), ROOT, undefined, seams)).rejects.toThrow("made with another fork_commit");
+    await expect(runCampaign(shard(join(d, "none.json"), join(d, "s.jsonl")), ROOT, undefined, seams)).rejects.toThrow("missing or cannot be read");
+    expect(asked).toBe(0);
+    expect(existsSync(join(d, "s.jsonl"))).toBe(false);
+    expect(await runCampaign(["refusals", ...base, "--out", file], ROOT, undefined, other)).toMatchObject({ kept: false });
+    await runCampaign(shard(file, join(d, "s.jsonl")), ROOT, undefined, other);
+    expect(asked).toBe(1);
+  }, 600_000);
+
+  it("is taken by no step but the shard, and made only from an engine that can be asked", async () => {
+    const d = tmp();
+    const ledger = ["ledger", ...base, "--shards", "s", "--battles", "1", "--out", join(d, "l"), "--report", join(d, "r"), "--refusals", "x"];
+    await expect(runCampaign(ledger, ROOT, undefined, seams)).rejects.toThrow("--refusals goes with shard only");
+    await expect(runCampaign(["refusals", ...base, "--out", join(d, "x")], ROOT, undefined, { native: stand as never, native_sha256: "a".repeat(64) })).rejects.toThrow("can be asked");
+    // without a stand-in the hash is that of the module itself
+    await expect(runCampaign(["refusals", ...base, "--native-module", join(d, "no"), "--out", join(d, "x")], ROOT)).rejects.toThrow("the native module is not installed");
+  }, 300_000);
+});
+
 describe("the host step, by which a command that starts shards learns what it plays with", () => {
   it("names the pinned commit and one hash over the module and its data", async () => {
     const root = mkdtempSync(join(tmpdir(), "campaign-host-"));

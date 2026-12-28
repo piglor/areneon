@@ -43,6 +43,12 @@ words = [w for w in words if w != "--pair-real-teams"]
 o = dict(zip(words[::2], words[1::2])) | ({{"--pair-real-teams": "yes"}} if real else {{}})
 with (here / "calls").open("a") as calls:
     calls.write(json.dumps([mode, o]) + "\\n")
+if mode == "refusals":
+    Path(o["--out"]).write_text("asked")
+    sys.exit(0)
+assert (mode == "shard") == ("--refusals" in o)
+if mode == "shard":
+    assert Path(o["--refusals"]).read_text() == "asked"
 first, end, out = int(o["--from"]), int(o["--battles"]), Path(o["--out"])
 if mode == "shard":
     k, s = map(int, o["--shard"].split("/"))
@@ -177,6 +183,9 @@ def test_it_plays_the_declared_battles_and_writes_a_result_that_passes(
     assert sorted(o["--shard"] for o in shards) == ["0/2", "1/2"]
     assert {(o["--from"], o["--battles"]) for o in shards} == {(str(FIRST), str(LAST + 1))}
     assert all("--pair-tests" not in o for o in shards)
+    (asked,) = machine.calls("refusals")
+    assert {o["--refusals"] for o in shards} == {asked["--out"]}
+    assert asked["--pool"] == shards[0]["--pool"]
     (check,) = machine.calls("check")
     assert (check["--campaign-commit"], check["--admission-hash"]) == (HEAD, "e" * 64)
     assert check["--pair-generation"] == "30"
