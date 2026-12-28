@@ -28,7 +28,7 @@ import { parseArgs } from "node:util";
 import { admissionHash, admissionLines, FRESH_BATTLES, type Json, jcs, sha256Jcs } from "@areneon/differential";
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles, type ShownTable } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
-import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataHash, engineDataPath, type GenerationTeamPool, teamHash, frozenPairClient, loadEngine, pairFeatureSetup, pairSheetSetup, PINNED_NINJASK_COMMIT, readEngineDataAny, readTrainingRunConfig, type SheetBuilder } from "@areneon/showdown-bridge";
+import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataPath, type GenerationTeamPool, teamHash, loadEngine, PINNED_NINJASK_COMMIT, type SheetBuilder } from "@areneon/showdown-bridge";
 import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
@@ -41,6 +41,7 @@ import { type FreshMix } from "./differential-battle.ts";
 import { assertTargetedEnough, loadTargetedReasons, nextTry, type Reached, reachedOf, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
 import { loadTargetedList, targetedListHash } from "./differential-targeted-list.ts";
 import { openFormatOfPair, PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
+import { openFrozenPair } from "./frozen-pair.ts";
 import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
 
@@ -616,36 +617,15 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
  * reads the opponent sheet gets blocks of exactly the source its run config names, built from each seat's own channel; `blocks` counts those of the battle begun last.
  */
 export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity, rebindDir?: string, belief: BeliefFeaturesFactory = (context) => createBeliefFeatures(context)): Promise<{ blocks(): BlockCounts | undefined; actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
-  const dataFile = engineData ?? engineDataPath(FORMAT);
-  const config = readTrainingRunConfig(JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")));
-  const setup = pairFeatureSetup(engine, config, undefined, undefined, rebindDir);
-  const sheet = pairSheetSetup(engine, config, belief);
+  const { client, features, sheet } = await openFrozenPair({ engine, runDir, pair, python, engineData: engineData ?? engineDataPath(FORMAT), ...(rebindDir === undefined ? {} : { rebindDir }), belief });
   const builders: SheetBuilder[] = [];
-  const client = frozenPairClient({
-    python,
-    runDir,
-    pair: pair.checkpoints,
-    encoderVersion: pair.encoder_version,
-    engineDataFile: dataFile,
-    engineDataHash: engineDataHash(readEngineDataAny(JSON.parse(readFileSync(dataFile, "utf8")))),
-    max_line_bytes: config.generation.max_line_bytes,
-    handshake_timeout_ms: config.generation.handshake_timeout_ms,
-    ...(setup === undefined ? {} : { features: setup.statement }),
-    ...(sheet === undefined ? {} : { sheet: sheet.statement }),
-  });
-  try {
-    await client.start();
-  } catch (error) {
-    await client.close();
-    throw error;
-  }
   return {
     blocks: () => (sheet === undefined ? undefined : sumBlocks(builders.map((b) => b.counts()))),
     beginGame: () => {
       builders.length = 0;
       return client.beginGame();
     },
-    actors: (known_synthetic) => pairActorFactory({ engine, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), ...(sheet === undefined ? {} : { sheet: sheet.setup, on_builder: (b: SheetBuilder) => void builders.push(b) }), known_synthetic }),
+    actors: (known_synthetic) => pairActorFactory({ engine, client, policy_id: pair.policy_id, ...(features === undefined ? {} : { features }), ...(pair.play === null ? {} : { play: pair.play }), ...(sheet === undefined ? {} : { sheet, on_builder: (b: SheetBuilder) => void builders.push(b) }), known_synthetic }),
     close: () => client.close(),
   };
 }
