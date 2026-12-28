@@ -101,6 +101,15 @@ def test_the_trapping_scenarios_left_out_are_a_variable_the_play_process_reads(r
         made(root, NATIVE | {"generation": {}}, None, "--needed-trap-scenarios")
 
 
+@pytest.mark.parametrize("units", [["--native-units", "2"], ["--native-units=2"]])
+def test_a_run_played_in_shares_leaves_no_trapping_scenario_out(
+    root: Path, units: list[str]
+) -> None:
+    with pytest.raises(sr.Refused, match="not for a run with --native-units"):
+        made(root, NATIVE, "a-card", "--needed-trap-scenarios", *units)
+    assert made(root, NATIVE, "a-card", *units).argv[-len(units) :] == units
+
+
 def test_a_showdown_run_on_a_host_without_a_gpu_plays_with_the_shipped_python(root: Path) -> None:
     write(root / ".tmp/run-host/installed.json", {"node_bin": "/n", "native": None})
     found = made(root, NATIVE | {"generation": {}}, None)

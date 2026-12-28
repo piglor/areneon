@@ -191,6 +191,9 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   - For 2% of the blocks, chosen by their hash, the battles that were left out are played after all. If one shows a trapping flag, or
     a candidate's first battle does, the watchdog stops the run with the cause `trap_contradiction` and does not try it again. A person has to
     accept that stop before the run can go on ([watchdog](../run-watchdog.md)).
+  - Two limits of that stop. The thread that finds the flag writes a small file beside the run; on a full disk it cannot, and the fault is
+    then tried again like any other. And only the watchdog of the same machine reads that file, so a generation shared between machines must
+    not use the setting until such a finding travels with its share. `scripts/start_run.py` refuses it together with `--native-units`.
 - **A helper that hangs.** A sheet thread and an audit digest process each have a limit for loading and for one piece of work (one Episode's
   blocks, one digest), and a sheet thread has a limit for its heap. Past a limit the helper is ended and the generation fails as it does when
   the helper dies; the error names the limit. The time a task waits for its turn, and the time in which the play process itself stands

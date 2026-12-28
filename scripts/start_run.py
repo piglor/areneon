@@ -226,6 +226,11 @@ def command(
     argv += ["--keep-records"]  # a results push that starts late needs them
     variables = [word for word in rest if word in VARIABLES]
     rest = [word for word in rest if word not in VARIABLES]
+    if start_settings.NEEDED_SCENARIOS in variables and any(
+        word.split("=")[0] == "--native-units" for word in rest
+    ):
+        # A contradiction must stop the whole run, and a run in shares does not count the scenarios.
+        raise Refused(f"{start_settings.NEEDED_SCENARIOS} is not for a run with --native-units")
     if declared is not None and declared["strength_check"] != "off":
         folder = root / ".tmp/inputs" / declared["run_key"] / "strength-teams"
         teams = strength_teams(root, declared)["sets"][0]["dataset_id"]
