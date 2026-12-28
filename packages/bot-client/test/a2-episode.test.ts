@@ -18,6 +18,7 @@ import {
   type DecisionRecord,
   timerRulesOf,
 } from "../src/index.ts";
+import { playedTeam } from "../src/a2-episode.ts";
 import { fixtureTeam, FORMAT, playRecordedBattle, startLocalServer } from "./local-battle.ts";
 
 // The A2 Episode writer (ADR-009 slice f) on a real battle: the pinned local
@@ -65,6 +66,18 @@ const edited = (change: (record: A2BattleRecord) => void): A2BattleRecord => {
 const decision = (record: A2BattleRecord, i = 0): DecisionRecord => record.decisions[i] as DecisionRecord;
 
 describe("a2Episode on a battle of the local server", () => {
+  it("names who made each choice, and why the policy did not", async () => {
+    const outcomes = [["answered", "in_budget"], ["failed", "fallback_error"], ["not_a_candidate", "fallback_invalid"], ["late", "fallback_timeout"]] as const;
+    const record = edited((r) => outcomes.forEach(([outcome], i) => {
+      decision(r, i).policy = { policy_id: "policy:x", outcome };
+      if (outcome === "late") decision(r, i).watchdog = "overrun";
+    }));
+    const { decisions } = await a2Episode(record, options({ behaviour_policy_id: "policy:x" }));
+    outcomes.forEach(([outcome, written], i) => {
+      expect(decisions[i]).toMatchObject({ source_policy_id: outcome === "answered" ? "policy:x" : "actor-rule@a2", deadline: { deadline_outcome: written } });
+    });
+  });
+
   it("writes the bot's own Episode of a sparring battle: private, with every decision's deadline record", async () => {
     const episode = await a2Episode(mine, options());
     expect(episode).toMatchObject({
@@ -264,5 +277,18 @@ describe("timerRulesOf", () => {
     expect(() => timerRulesOf(engine, "gen9ou", 5)).toThrow(A2EpisodeError);
     expect(() => timerRulesOf(engine, FORMAT, 0)).toThrow(/tick/);
     expect(() => timerRulesOf(engine, FORMAT, 2.5)).toThrow(/tick/);
+  });
+});
+
+describe("playedTeam", () => {
+  const request = (...names: string[]): string[] => [`|request|${JSON.stringify({ side: { pokemon: names.map((name) => ({ ident: `p1: ${name}` })) } })}`];
+  const teamOf = (...sets: [species: string, name: string][]): StampedTeam =>
+    ({ data_class: "private", team: sets.map(([species, name]) => ({ species, name })) }) as unknown as StampedTeam;
+  const names = (team: StampedTeam): string[] => team.team.map((set) => set.name);
+
+  it("names a forme without a nickname as the server shows it: by its base species", () => {
+    const team = teamOf(["Rotom-Wash", ""], ["Florges-Blue", ""], ["Snorlax", ""], ["Charizard", "Ember"]);
+    // An empty name already means the species' own name: that set stays as it is.
+    expect(names(playedTeam(team, request("Rotom", "Florges", "Snorlax", "Charizard")))).toEqual(["Rotom", "Florges", "", "Charizard"]);
   });
 });

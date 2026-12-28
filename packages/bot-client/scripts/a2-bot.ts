@@ -1,12 +1,14 @@
 // The A2 sparring bot on the pinned local server (ADR-005): see `runCli` in src/cli.ts.
-//   node packages/bot-client/scripts/a2-bot.ts --challenger NAME --team PASTE
+//   node packages/bot-client/scripts/a2-bot.ts --challenger NAME --team PASTE [--run-dir DIR]
 // Pure wiring: the real engine, launcher, bot, signals and files.
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRuntimeCopy, launch } from "@areneon/local-server";
 import { loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
 import { runCli } from "../src/cli.ts";
+import { openPolicyStep } from "../src/policy-step.ts";
 import { runA2Bot } from "../src/session.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -18,6 +20,8 @@ const code = await runCli(process.argv.slice(2), {
   createRuntimeCopy,
   launch,
   runBot: runA2Bot,
+  openPolicy: (options) => openPolicyStep({ ...options, python: join(REPO, ".venv", "bin", "python") }),
+  sessionKey: () => randomBytes(16).toString("hex"),
   onSignal(handler) {
     const signals = ["SIGINT", "SIGTERM"] as const;
     for (const name of signals) process.on(name, handler);

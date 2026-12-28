@@ -41,9 +41,15 @@ importers:
       '@areneon/local-server':
         specifier: workspace:*
         version: link:../local-server
+      '@areneon/public-state':
+        specifier: workspace:*
+        version: link:../public-state
       '@areneon/showdown-bridge':
         specifier: workspace:*
         version: link:../showdown-bridge
+      '@areneon/team-dataset':
+        specifier: workspace:*
+        version: link:../team-dataset
     devDependencies:
       '@areneon/schema':
         specifier: workspace:*

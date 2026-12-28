@@ -40,6 +40,7 @@ const input = (lines: readonly CampaignLine[], over: Partial<OwnModelCheckInput>
   declared_last: FIRST + lines.length - 1,
   last: FIRST + lines.length - 1,
   classes,
+  backend_format: 1,
   showdown_commit: "2".repeat(40),
   admission_hash: hash("e"),
   campaign_commit: "9".repeat(40),
