@@ -26,6 +26,7 @@ import {
   sheetRegimeOf,
   stampTeam,
   type StampedTeam,
+  validateTeam,
   withWaitingSwitches,
 } from "@areneon/showdown-bridge";
 import { type FrozenPair, openFrozenPair, readPairIdentity } from "@areneon/team-dataset/frozen-pair";
@@ -110,11 +111,21 @@ const REQUEST = "|request|";
 export function policyStep(options: PolicyStepOptions): PolicyStep {
   const { engine, snapshot, format, pair, policy_id, play, sampling, session_key } = options;
   const { client, features, sheet } = pair;
-  const manifest = resolveFormat(engine, format, snapshot).manifest;
+  const resolved = resolveFormat(engine, format, snapshot);
+  const { manifest } = resolved;
   let game: Game | undefined;
   let games = 0;
 
-  const newGame = ({ battle, channel, team }: PolicyStepInput): Game => {
+  /** A copy of the team as the format plays it, which is what a training game's seat has: the validator fills in what a team file may leave out, such as the level. */
+  const asPlayed = (given: PokemonSet[]): PokemonSet[] => {
+    const team = structuredClone(given);
+    const { valid, problems } = validateTeam(engine, resolved, team);
+    if (!valid) throw new PolicyStepError(`the team is not allowed in ${format}: ${problems.join("; ")}`);
+    return team;
+  };
+
+  const newGame = ({ battle, channel, team: given }: PolicyStepInput): Game => {
+    const team = asPlayed(given);
     const made: Game = { battle, answer: undefined, before: client.beginGame(), actor: undefined as unknown as Actor };
     // One forward pass gives the shares, the value and the draw: the actor's question goes out as an `evaluate` query.
     const asking: PolicyClient = {
@@ -132,7 +143,7 @@ export function policyStep(options: PolicyStepOptions): PolicyStep {
     };
     games += 1;
     // The server takes nicknames off, so the team goes in under the names the channel shows.
-    const own: StampedTeam = playedTeam(stampTeam(structuredClone(team) as StampedTeam["team"], new Set()), channel.lines);
+    const own: StampedTeam = playedTeam(stampTeam(team as StampedTeam["team"], new Set()), channel.lines);
     made.actor = policyActor({
       client: asking,
       battle,

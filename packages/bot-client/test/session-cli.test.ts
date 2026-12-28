@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LaunchOptions, LocalServer, RuntimeCopyOptions } from "@areneon/local-server";
-import { ACTIVE_OPEN_FORMAT, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_OPEN_FORMAT, loadEngine, loadRulesSnapshot, type PokemonSet } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CliDeps, runCli, USAGE } from "../src/cli.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult, DecisionRecord } from "../src/index.ts";
@@ -13,6 +13,8 @@ const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
 const TEAM = join(TEAM_FIXTURES.dir, "legal-synthetic.txt");
 const RECORD = { room: "battle-x-1", ots: "idle", ots_failure: null, fatal: null, decisions: [] as DecisionRecord[] } as A2BattleRecord;
+/** The team file as many people write one: without its `Level: 50` lines. */
+const withoutLevels = (path: string): string => readFileSync(path, "utf8").replace(/^Level: 50 *\n/gm, "");
 const REPO = "/repo";
 const PRIVATE = "/repo/private-data";
 
@@ -384,6 +386,20 @@ describe("runCli with a trained network", () => {
     expect(await policy?.decide({ room: "battle-x-1", budget_ms: 1_000 } as never)).toEqual({ choice: "for battle-x-1 within 1100" });
   });
 
+  it("gives the bot and the network the team as the format plays it, whatever levels the file leaves out", async () => {
+    const teams: PokemonSet[][] = [];
+    const f = fake({
+      readFile: withoutLevels,
+      openPolicy: async () => ({ policy_id: "policy:fake", generation: 7, decide: async ({ team }: { team: PokemonSet[] }) => (teams.push(team), { choice: "x" }), close: async () => undefined }) as never,
+    });
+    expect(await runCli(ARGS, f.deps)).toBe(0);
+    await f.bot[0]?.policy?.decide({ room: "battle-x-1", budget_ms: 1_000 } as never);
+    for (const team of [f.bot[0]?.team, teams[0]]) {
+      expect(team?.map((set) => set.level)).toEqual([50, 50, 50, 50, 50, 50]);
+      expect(team?.every((set) => set.name !== "")).toBe(true);
+    }
+  });
+
   it("takes a generation, a member and the likeliest move", async () => {
     const f = fake();
     expect(await runCli([...ARGS, "--generation", "12", "--member", "m1", "--likeliest"], f.deps)).toBe(0);
@@ -464,6 +480,13 @@ describe("runCli: the bot's own Episode (ADR-009 slice f)", () => {
     expect(Object.keys(episode?.[1] ?? {}).sort()).toEqual(
       ["channel", "data_class", "decisions", "player", "provenance", "result", "rights", "schema_version", "team"],
     );
+  });
+
+  it("stores the team as the format plays it when the file leaves the levels out", async () => {
+    const { f, code } = await run(real, { readFile: withoutLevels });
+    expect(code).toBe(0);
+    const episode = f.files[1]?.[1] as unknown as { team: { team: PokemonSet[] } };
+    expect(episode.team.team.map((set) => set.level)).toEqual([50, 50, 50, 50, 50, 50]);
   });
 
   it("reports a battle that cannot be an Episode and goes on: its record is stored all the same", async () => {

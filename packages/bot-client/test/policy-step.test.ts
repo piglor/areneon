@@ -1,6 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVE_FORMAT, loadEngine, loadRulesSnapshot, type PlaySettings, type PolicyQueryInput } from "@areneon/showdown-bridge";
+import {
+  ACTIVE_FORMAT, activeFormatSample, decodeRequest, exportPaste, importPaste, loadEngine, loadRulesSnapshot, pairFeatureSetup, type PlaySettings, policyActor, type PolicyClient,
+  type PolicyQueryInput, readTrainingRunConfig, resolveFormat, stampTeam, type StampedTeam, validateTeam, withTurnChoice,
+} from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { openPolicyStep, PolicyStepError, PolicyStepLateError, policyStep, type PolicyStepSampling, type StepClient, unknownPokemon } from "../src/index.ts";
 import { fixtureTeam, tempDir } from "./local-battle.ts";
@@ -149,6 +152,62 @@ describe("openPolicyStep says in plain words what is missing", () => {
     } finally {
       remove();
     }
+  });
+});
+
+describe("the team the network reads", () => {
+  /** The candidate-feature setup of a run that reads `probe-damage/1`: its hash is the one this checkout computes. */
+  const setupOf = () => {
+    const path = new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url);
+    const withHash = (feature_set_hash: string) => {
+      const raw = activeFormatSample(JSON.parse(readFileSync(path, "utf8")) as { model: { encoder: Record<string, unknown> } });
+      raw.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash } };
+      return pairFeatureSetup(engine, readTrainingRunConfig(raw));
+    };
+    try {
+      return withHash("0".repeat(64));
+    } catch (error) {
+      return withHash(/computes as ([0-9a-f]{64})/.exec((error as Error).message)?.[1] as string);
+    }
+  };
+
+  it("is the one the format plays: a team file without levels gives the rows of a training seat", async () => {
+    const setup = setupOf() as NonNullable<ReturnType<typeof setupOf>>;
+    const format = resolveFormat(engine, ACTIVE_FORMAT, snapshot);
+    const paste = exportPaste(engine, question(0).team);
+    const pasted = () => importPaste(engine, paste.replace(/^Level: 50 *\n/gm, ""));
+    expect(pasted().map((set) => set.level)).not.toContain(50);
+    // A training pool's team: judged by the validator, which fills in what the file leaves out.
+    const played = pasted();
+    expect(validateTeam(engine, format, played).valid).toBe(true);
+    expect(played.every((set) => set.level === 50)).toBe(true);
+
+    const made = stub();
+    const featureSet = setup.statement;
+    const step = policyStep({ engine, snapshot, format: ACTIVE_FORMAT, pair: { client: Object.assign(made.client, { featureSet }), features: setup.configs }, policy_id: "policy:stub", sampling: "sample", session_key: "00ff" });
+    const asked: PolicyQueryInput[] = [];
+    const client: PolicyClient = { featureSet, ask: async (_, query) => (asked.push(query), { choice: query.candidates[1]?.choice as string }) as Awaited<ReturnType<PolicyClient["ask"]>> };
+    const seat = policyActor({
+      client, battle: "b1", player: "p1", manifest: format.manifest, channel_class: "synthetic", seed: "00ff", game: 1, policy_id: "policy:stub", sampling: "sample", engine,
+      team: stampTeam(played as StampedTeam["team"], new Set()), features: { configs: setup.configs },
+    });
+    const given = pasted();
+    for (const [i, { channel }] of questions.entries()) {
+      const { lines } = channel;
+      const request = withTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length)), lines, undefined);
+      await seat({ ...request, request_seq: lines.filter((line) => line.startsWith("|request|")).length }, { player: "p1", channel: lines });
+      await step.decide({ ...ask(i), team: given });
+      expect(made.queries[i]?.candidate_features).toBeDefined();
+      expect(made.queries[i]?.candidate_features).toEqual(asked[i]?.candidate_features);
+      expect(made.queries[i]?.observation).toEqual(asked[i]?.observation);
+    }
+    // The caller's own copy is left as it was.
+    expect(given).toEqual(pasted());
+  });
+
+  it("is refused in plain words when the format does not allow it", async () => {
+    const team = question(0).team.map((set) => ({ ...set, item: "Leftovers" }));
+    await expect(stepOn(stub()).decide({ ...ask(0), team })).rejects.toThrow(`the team is not allowed in ${ACTIVE_FORMAT}: `);
   });
 });
 

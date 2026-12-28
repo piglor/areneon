@@ -331,7 +331,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   }
 }
 
-/** The bot's team from its file, refused here, before anything starts, if the format does not allow it. */
+/** The bot's team from its file, as the format plays it. Refused here, before anything starts, if the format does not allow it. */
 function readTeam(deps: CliDeps, format: string, path: string): PokemonSet[] {
   let text: string;
   try {
@@ -340,8 +340,8 @@ function readTeam(deps: CliDeps, format: string, path: string): PokemonSet[] {
     throw new Error(`cannot read the team file ${path}: ${plain(error)}`, { cause: error });
   }
   const team = importPaste(deps.engine, text);
-  // On a copy: the validator edits a team in place.
-  const verdict = validateTeam(deps.engine, resolveFormat(deps.engine, format, deps.snapshot), structuredClone(team));
+  // The validator edits the team in place: a level the file leaves out becomes the format's, an empty name the species'.
+  const verdict = validateTeam(deps.engine, resolveFormat(deps.engine, format, deps.snapshot), team);
   if (!verdict.valid) throw new Error(`the team in ${path} is not allowed in ${format}: ${verdict.problems.join("; ")}`);
   return team;
 }
