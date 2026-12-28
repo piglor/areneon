@@ -964,6 +964,7 @@ def _once(  # noqa: PLR0913, PLR0917
         results=[*saved.plateau],
         done=saved.plateau_done,
         missed=saved.plateau_missed,
+        teams=args.plateau_teams,
     )
     pruner = None
     if args.prune_keep is not None:
@@ -995,6 +996,11 @@ def main(
         "--prune-keep",
         type=int,
         help="delete the bulk files of generations the bucket holds, but for the newest N",
+    )
+    parser.add_argument(
+        "--plateau-teams",
+        type=Path,
+        help="the team dataset of the plateau match, which the limits file names by its hash",
     )
     parser.add_argument("--check-only", action="store_true", help="check the start and stop there")
     parser.add_argument(
@@ -1036,6 +1042,7 @@ def main(
                 stopped=(watch_dir(run_dir) / STOP).exists(),
                 slow_native=args.allow_slow_native,
                 unguarded_memory=args.allow_no_memory_guard,
+                plateau_teams=args.plateau_teams,
             )
         )
         return limits, saved

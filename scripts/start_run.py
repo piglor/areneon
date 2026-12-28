@@ -144,9 +144,22 @@ def still_open(declared: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys([*empty, *listed]))
 
 
-def check_production(root: Path, config: Mapping[str, Any], limits: Path | None) -> None:
+def strength_teams(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
+    """The reviewed file of the generated teams this production run's strength check is played with; it has one set."""
+    named = str(declared["strength_check"]["teams"])
+    if not re.fullmatch(r"config/evaluation/[a-z0-9][a-z0-9.-]*\.json", named):
+        raise Refused("strength_check: teams is a file of config/evaluation/")
+    teams = read(root / named, "the file of the strength check's teams")
+    if len(teams.get("sets", [])) != 1:
+        raise Refused("strength_check: the file of its teams has one set")
+    return teams
+
+
+def check_production(
+    root: Path, config: Mapping[str, Any], limits: Path | None
+) -> dict[str, Any] | None:
     """A production run starts from the config and the limits made of its declaration as it stands, and only when nothing in
-    that is open. Other limits could switch its collapse check off."""
+    that is open. Other limits could switch its collapse check off. Returns that declaration; None for any other run."""
     if config.get("format") == PRODUCTION_FORMAT:
         raise Refused("this is a declaration: `scripts.production_run write` makes the run config")
     run_key = config.get("seeds", {}).get("run_key")
@@ -176,6 +189,8 @@ def check_production(root: Path, config: Mapping[str, Any], limits: Path | None)
             )
         if made.get("limits_hash") != sha256_hex(jcs(read(limits, "the limits file"))):
             raise Refused("the limits file is not the one made with the run config")
+        return declared
+    return None
 
 
 def command(
@@ -190,7 +205,7 @@ def command(
     host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
     raw = read(config, "the run config")
     check_experiment(root, raw)
-    check_production(root, raw, limits)
+    declared = check_production(root, raw, limits)
     format_id = str(raw.get("format_id"))
     generation = raw.get("generation", {})
     table = engine_data(root, format_id)
@@ -200,6 +215,10 @@ def command(
     argv = [str(learner), *WATCHDOG, "--config", str(config), "--engine-data", str(table)]
     argv += ["--worker-python", str(shipped), "--node", f"{host['node_bin']}/node"]
     argv += ["--keep-records"]  # a results push that starts late needs them
+    if declared is not None and declared["strength_check"] != "off":
+        folder = root / ".tmp/inputs" / declared["run_key"] / "strength-teams"
+        teams = strength_teams(root, declared)["sets"][0]["dataset_id"]
+        argv += ["--plateau-teams", str(folder / teams)]
     if not generation.get("backends"):
         if profile is not None:
             raise Refused("--native-play is for a run whose config names a native engine")

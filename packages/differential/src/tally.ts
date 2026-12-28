@@ -81,6 +81,33 @@ const entityRow = (tally: CorpusTally, id: string): EntityTally => {
   return row;
 };
 
+/** The rows of a tally's pairs by the numbers of their two entities: an item has hundreds of pairs, and to build each one's key costs more than all the rest. */
+interface PairIndex {
+  numbers: Map<string, number>;
+  rows: (PairTally | undefined)[][];
+}
+const PAIR_INDEXES = new WeakMap<CorpusTally["pairs"], PairIndex>();
+
+/** The rows of `ids` by number, and the number of each. */
+function pairIndex(tally: CorpusTally, ids: readonly string[]): { rows: PairIndex["rows"]; numbers: number[] } {
+  let index = PAIR_INDEXES.get(tally.pairs);
+  if (index === undefined) {
+    index = { numbers: new Map(), rows: [] };
+    PAIR_INDEXES.set(tally.pairs, index);
+  }
+  const { numbers, rows } = index;
+  return {
+    rows,
+    numbers: ids.map((id) => {
+      const known = numbers.get(id);
+      if (known !== undefined) return known;
+      numbers.set(id, rows.length);
+      rows.push([]);
+      return rows.length - 1;
+    }),
+  };
+}
+
 const pairRow = (tally: CorpusTally, key: string): PairTally => {
   let row = tally.pairs.get(key);
   if (row === undefined) {
@@ -120,13 +147,19 @@ export function addItem(tally: CorpusTally, item: ItemResult): void {
   // Pairs are admission evidence only on the fresh corpus (ADR-030 rule 7), so only a fresh tally keeps them.
   if (tally.spec.kind !== "fresh") return;
   const list = item.entities;
+  const { rows, numbers } = pairIndex(tally, list);
+  const used = list.map((id) => exercised.has(id));
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
-      const a = list[i] as string;
-      const b = list[j] as string;
-      const row = pairRow(tally, pairKey(a, b));
+      const [x, y] = [numbers[i] as number, numbers[j] as number];
+      const of = rows[Math.min(x, y)] as (PairTally | undefined)[];
+      let row = of[Math.max(x, y)];
+      if (row === undefined) {
+        row = pairRow(tally, pairKey(list[i] as string, list[j] as string));
+        of[Math.max(x, y)] = row;
+      }
       row.co_present += 1;
-      if (exercised.has(a) && exercised.has(b)) {
+      if (used[i] && used[j]) {
         row.co_exercised += 1;
         if (equal) row.co_equal += 1;
       }
