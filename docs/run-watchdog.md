@@ -60,6 +60,10 @@ Showdown is not stopped for this.
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+It uses the run's own validation teams, each in two games. When they are too few, the limits file can name another dataset of generated
+teams by its hash, `"plateau_teams_hash"`, and the start gives its directory with `--plateau-teams DIR`. A start is refused when that directory
+has no such dataset (`plateau_teams_missing`) or fewer validation teams than `plateau_games` (`plateau_teams_few`), or when
+only the option is given (`plateau_teams_not_declared`).
 
 The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
 Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of
@@ -267,7 +271,8 @@ A pruned run on the machine still plays, resumes and is pushed. What verifies ev
 brings everything back. It does not for a run pushed `--without-games`: the bucket never had its `stream.jsonl` and
 `episodes/`, so what is pruned is gone.
 
-The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
+The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned. Give it `--prune-keep` too for one that is
+(`docs/run-host.md`).
 
 ## After a stop
 
