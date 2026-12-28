@@ -244,8 +244,14 @@ export function withCorpus(ledger: BackendAdmission, tally: CorpusTally): Backen
   return readBackendAdmission(next, { showdown_commit: ledger.showdown_commit });
 }
 
-/** `admission_hash`: SHA-256 of the ledger's JCS bytes (the hash `generation.backends` names). */
-export const admissionHash = (ledger: BackendAdmission): string => sha256Jcs(ledger as unknown as Json);
+/** `admission_hash`: SHA-256 of the ledger's JCS bytes (the hash `generation.backends` names). Kept for a ledger the reader returned, which cannot change; any other object is hashed at every call. */
+export function admissionHash(ledger: BackendAdmission): string {
+  const known = hashes.get(ledger);
+  if (known !== undefined) return known;
+  const hash = sha256Jcs(ledger as unknown as Json);
+  if (read.has(ledger)) hashes.set(ledger, hash);
+  return hash;
+}
 
 /**
  * Hold a ledger to the corpora it claims: every corpus's content and tally hash, and the whole ledger, must be exactly what
@@ -314,13 +320,17 @@ function deepFreeze(value: object): void {
 }
 
 /** Ledgers that went through the reader (deeply frozen): the only ones `admissionRouter` takes. */
-const read = new WeakSet<BackendAdmission>();
+const read = new WeakSet<object>();
+/** The hash of each ledger the reader returned, once somebody asked for it: a frozen ledger has one hash. */
+const hashes = new WeakMap<BackendAdmission, string>();
 
 /**
  * Read a ledger: the schema, then every rule the profile cannot say, recomputed. `showdown_commit` is the pin of the reading
- * checkout; a ledger of another pin is refused, never reused.
+ * checkout; a ledger of another pin is refused, never reused. A ledger this reader returned is frozen to its last field, so what was
+ * checked still holds: it is given back as it is, not checked and copied again (a full ledger is about 100 MB of JSON).
  */
 export function readBackendAdmission(value: unknown, expected: { showdown_commit: string }): BackendAdmission {
+  if (typeof value === "object" && value !== null && read.has(value) && (value as BackendAdmission).showdown_commit === expected.showdown_commit) return value as BackendAdmission;
   if (!validate(value)) throw new AdmissionError(`invalid BackendAdmission: ${JSON.stringify(validate.errors)}`);
   const ledger = structuredClone(value) as unknown as BackendAdmission;
   const fail = (message: string): never => {
