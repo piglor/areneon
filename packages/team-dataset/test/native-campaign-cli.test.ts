@@ -293,8 +293,8 @@ describe("the real native backend of the shard command", () => {
 
 describe("usage", () => {
   it.each([
-    [[], "campaign: shard | ledger | coverage | host"],
-    [["bogus"], "campaign: shard | ledger | coverage | host"],
+    [[], "campaign: shard | ledger | coverage | check | host"],
+    [["bogus"], "campaign: shard | ledger | coverage | check | host"],
     [["shard", "--battles", "3", "--out", "x"], "--fork-commit is 40"],
     [["shard", "--fork-commit", COMMIT, "--out", "x"], "--battles must be an integer"],
     [["shard", "--fork-commit", COMMIT, "--battles", "3"], "--out is required"],

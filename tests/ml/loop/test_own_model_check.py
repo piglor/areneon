@@ -29,11 +29,13 @@ from areneon_ml.loop.own_model_check import (
     declare_check,
     drop_check,
     mode_event,
+    open_declaration,
     record_check,
     unaccounted,
 )
-from areneon_ml.loop.pair_identity import pair_identity
+from areneon_ml.loop.pair_identity import PairIdentityError, pair_identity
 from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
+from areneon_ml.loop.prune import prune_generation
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 
 from tests.ml.learner.support import edited_config
@@ -186,6 +188,19 @@ def test_a_pass_in_time_keeps_the_run_native_and_goes_into_its_records(tmp_path:
     check = last["simulators"][0]["own_model_check"]
     assert (check["result_hash"], check["generation"]) == (out["result_hash"], 1)
     assert (check["battles"], check["steps"]) == (20, 200)
+
+
+def test_a_pass_is_recorded_after_the_games_of_its_generation_were_deleted(tmp_path: Path) -> None:
+    run = declared(tmp_path, 2)
+    passed = result(run)
+    assert prune_generation(layout.generation_dir(run, 1)) > 0
+    with pytest.raises(PairIdentityError):
+        pair_identity(run, 1, None)
+    assert record_check(run, passed)["found"] == "pass"
+    # Any other file that is gone still counts.
+    (layout.generation_dir(run, 1) / "records" / "preview.json").unlink()
+    with pytest.raises(PairIdentityError):
+        pair_identity(run, 1, None, allow_pruned=True)
 
 
 def test_without_a_result_the_run_goes_to_showdown_after_the_deadline(
@@ -586,6 +601,22 @@ def test_every_declared_range_is_accounted_for(tmp_path: Path) -> None:
     # The first campaign was finished after all.
     record_check(run, result(run))
     assert outcomes(run) == ["pass", "dropped", None]
+
+
+def test_the_open_declaration_of_a_generation_is_read_beside_the_driver(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    play(run, 1)
+    with pytest.raises(OwnModelCheckError, match="no open declaration names generation 1"):
+        open_declaration(run, 1)
+    declare(run, 1, 100, 119)
+    with layout.run_lock(run):  # the driver's
+        found = open_declaration(run, 1)
+    assert (found["first_index"], found["last_index"], found["outcome"]) == (100, 119, None)
+    with pytest.raises(OwnModelCheckError, match="generation 2"):
+        open_declaration(run, 2)
+    drop_check(run, 100, "never-started", 25300, None)
+    with pytest.raises(OwnModelCheckError, match="no open declaration"):
+        open_declaration(run, 1)
 
 
 def test_a_dropped_range_can_still_find_a_difference_but_never_pass(tmp_path: Path) -> None:
