@@ -1530,8 +1530,21 @@ deadline, that both engines still agree when its own model plays. Experiment arm
      --campaign-commit COMMIT --team-dataset-hash HASH
    ```
 
-2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
-3. Stop the driver, record the campaign's result file, and start the driver again:
+   `COMMIT` is the commit of the checkout that plays the battles, and `HASH` the `dataset_hash` of the run's team dataset.
+
+2. Play those battles from that checkout, which must have no changed files:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop.own_model_campaign --run-dir RUN --generation 30 --engine-data TABLE.json --max-hours 12
+   ```
+
+   `TABLE.json` is the engine data the run was trained with. The command only reads the run directory, so the driver may go on.
+   It plays every declared battle with that generation's model, half of them with open sheets if the model reads the sheet, and
+   adds battles when too few steps were compared, up to the rule's limit. `--processes` is how many battles are played at once
+   (half the processors by default). Everything goes to `RUN.check-400000/`, next to the run directory. After a stop, the same
+   command goes on. It ends with exit code 0 (a pass), 1 (a difference, or too few steps), 2 (a wrong request, nothing was
+   played) or 3 (not finished). It names a difference as soon as it sees one, and still plays the other battles.
+3. Stop the driver, record the result file (`RUN.check-400000/result.json`), also when it is no pass, and start the driver again:
 
    ```bash
    .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json

@@ -3,7 +3,9 @@
 The CI job that builds the native engine runs it, because the Python tests do not have the module.
 A tiny network that reads the opponent sheet is trained for one generation. The rule's marks are
 replaced by tiny ones in this checkout's rule file, because the tiny pair would pass no real mark,
-and put back at the end. The command is stopped in the middle of the pair's battles and started
+and put back at the end. ``own_model_campaign`` then plays a few battles of its own range with the
+same pair: the run played on Showdown, so its declaration and engine are stood in for.
+The command is stopped in the middle of the pair's battles and started
 again; then the scripted battles are played and the ledger is built from the files the command
 lists. This plays no battle of a real campaign's pair.
 """
@@ -20,9 +22,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from areneon_contracts.contracts import jcs
+from areneon_contracts.backend_admission import fresh_seed
+from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.inspector.checkpoint_health import check_run
-from areneon_ml.loop import pair_campaign
+from areneon_ml.loop import own_model_campaign, pair_campaign
 from areneon_ml.loop.native_check_rule import RULE_FILE
 from areneon_ml.regulation import engine_data_path
 
@@ -34,6 +37,10 @@ BATTLES = 32
 SEEDS_TRIED = 8
 #: This file as the command itself, on a rule that is not the committed one.
 COMMAND = "--pair-campaign"
+#: The same for the check with the run's own model.
+OWN_COMMAND = "--own-model-campaign"
+OWN_FIRST, OWN_BATTLES = 400_000, 4
+NATIVE_BATTLE_FORMAT = 1
 CONFIG = """
 import { readFileSync, writeFileSync } from "node:fs";
 import { goldenTeamVocabulary, loadEngine, resolveFormat, activeFormatSample } from "@areneon/showdown-bridge";
@@ -74,7 +81,33 @@ def tiny_rule() -> dict[str, Any]:
         "t3_min_distance_ppm": 0,
         "t3_scripted_distance_below_ppm": 1_000_000,
     }
+    rule["check_2"] |= {"min_steps": 1, "min_class_steps": 0}
     return rule
+
+
+def own_model_command(argv: list[str]) -> int:
+    """The check's command on the tiny run, which has no native engine and no declaration."""
+    module: Any = own_model_campaign
+    run_dir = Path(argv[argv.index("--run-dir") + 1])
+    dataset = json.loads((run_dir / "run-config.json").read_text())["team_dataset"]
+    host = json.loads(call(argv[argv.index("--node") + 1], CAMPAIGN, "host"))
+    backend = {
+        "backend_commit": host["fork_commit"],
+        "backend_format": NATIVE_BATTLE_FORMAT,
+        "admission_hash": "e" * 64,
+    }
+    declared = {
+        "first_index": OWN_FIRST,
+        "last_index": OWN_FIRST + OWN_BATTLES - 1,
+        "rule_hash": sha256_hex(jcs(json.loads(RULE_FILE.read_text()))),
+        "campaign_commit": "9" * 40,
+        "campaign_seed": fresh_seed(host["fork_commit"], NATIVE_BATTLE_FORMAT),
+        "team_dataset_hash": dataset["dataset_hash"],
+    }
+    module.checkout_commit = lambda: "9" * 40  # the tiny rule is a changed file
+    module.run_facts = lambda _: (backend, dataset)
+    module.open_declaration = lambda *_: declared
+    return own_model_campaign.main(argv, any_rule=True)
 
 
 def shard_lines(out: Path) -> int:
@@ -153,12 +186,21 @@ def main(work: Path) -> int:
     assert report["pair_tests_sources"] == {"t1": "checked", "t2": "checked", "t3": "checked"}
     assert report["check_1"]["met"], "every floor of the tiny rule is met"
     assert report["tier"] == "provisional", "a few battles never make the full tier"
+
+    # the check with the run's own model, on the real native engine
+    print(call(PYTHON, str(Path(__file__).resolve()), OWN_COMMAND, "--run-dir", str(run_dir),
+               "--generation", "1", *common, "--processes", "2", "--python", PYTHON))  # fmt: skip
+    own = json.loads((work / f"run.check-{OWN_FIRST}/result.json").read_text())
+    assert own["closed"]["battles"] == own["open"]["battles"] == OWN_BATTLES // 2
+    assert own["differing_battles"] == 0
     return 0
 
 
 if __name__ == "__main__":
     if sys.argv[1] == COMMAND:
         sys.exit(pair_campaign.main(sys.argv[2:], any_rule=True))
+    if sys.argv[1] == OWN_COMMAND:
+        sys.exit(own_model_command(sys.argv[2:]))
     before = RULE_FILE.read_bytes()
     for name in [n for n in os.environ if n.endswith("_TOKEN")]:
         del os.environ[name]
