@@ -656,7 +656,7 @@ class Saved:
     finished: bool = False
 
 
-def _last_start(run_dir: Path) -> Started | None:
+def last_start(run_dir: Path) -> Started | None:
     """The last start of the run, if the state can say which it was."""
     try:
         return Started.read(_finite_json(watch_dir(run_dir) / WATCH))
@@ -760,7 +760,7 @@ def _wait(holds: Callable[[], object], seconds: float) -> bool:
     return True
 
 
-def _end_the_last(run_dir: Path, last: Started | None) -> bool:
+def end_the_last(run_dir: Path, last: Started | None) -> bool:
     """Make sure that no earlier start of the run still goes on; whether one had to be ended.
 
     A run whose tether lives is ending by itself: wait for it. One that lost its watchdog and its
@@ -952,7 +952,7 @@ def _once(  # noqa: PLR0913, PLR0917
 ) -> int | None:
     """One start of the run; None when it is to be started again."""
     # First, and also when this start is refused: no run goes on unwatched.
-    if _end_the_last(run_dir, _last_start(run_dir)):
+    if end_the_last(run_dir, last_start(run_dir)):
         say("watchdog: ended a run that no watchdog was watching")
     _count_open_stop(run_dir)
     limits, saved = checked()

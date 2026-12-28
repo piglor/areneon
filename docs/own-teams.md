@@ -181,11 +181,11 @@ Treat everything else as holding your teams: the run directory, the directories 
 
 1. Stop the watchdog, and wait until it has ended the run.
 2. Copy everything below `private-data` home, except `training-teams`, `tmp`, the permit and names that begin with a dot.
-3. At home, list what arrived in `HOME.json`, each file with its path below `private-data`, its size and its SHA-256, and copy that list to the
-   machine:
+3. At home, where the files now lie in the same places, let the script list what arrived, and copy the list to the machine. It holds names, sizes
+   and hashes of files:
 
-   ```json
-   {"format": "home-files/1", "files": {"runs/my-run/run-config.json": [2759, "<sha256>"]}}
+   ```bash
+   .venv/bin/python -m scripts.end_private_session --run-dir private-data/runs/my-run --list > HOME.json
    ```
 
 4. On the machine:
@@ -194,9 +194,12 @@ Treat everything else as holding your teams: the run directory, the directories 
    .venv/bin/python -m scripts.end_private_session --run-dir private-data/runs/my-run --home HOME.json
    ```
 
-It deletes `private-data` only when every file is home as it is here, and prints how many files it deleted and how many are left. While one is
-missing it deletes nothing and names the rounds that are not home. When the machine has no time left, add `--time-is-up`: then it deletes everything
-all the same, your teams first, and names the rounds that are lost. Files outside `private-data`, such as copies made for the transfer, are yours to
+If the run still plays, the script ends it first and waits until its processes are gone; that can take some minutes. What the run wrote since your
+copy is then not home yet: copy, list and start the script again. It deletes nothing while another program has a file there open.
+
+It deletes `private-data` only when every file is home as it is here, looks again after a moment whether something was written since, and prints how many files it deleted and how many are left. While one is
+missing it deletes nothing and names the rounds that are not home. When the machine has no time left, add `--time-is-up`: then it ends the
+run, deletes everything all the same, your teams first, and names the rounds that are lost. Files outside `private-data`, such as copies made for the transfer, are yours to
 delete. If the provider ends the machine first, nobody can check that the files were deleted.
 
 The permit prevents accidents. It does not stop a program that writes such a file itself.
