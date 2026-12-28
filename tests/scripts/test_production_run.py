@@ -35,8 +35,6 @@ CHOSEN: dict[str, Any] = {
     "strength_check": "off",
     "teams": "generated",
 }
-#: Of these the committed declaration has its own value.
-DECIDED = set(CHOSEN) - {"seconds_per_generation", "start_settings"}
 #: A strength check as a declaration may ask for it.
 CHECK = {
     "every": 10,
@@ -81,9 +79,9 @@ def written(root: Path, declared: object) -> tuple[dict[str, Any], Path]:
 def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: Path) -> None:
     declared = committed()
     empty = {name for name, value in declared.items() if value is None}
-    assert empty == set(CHOSEN) - DECIDED | {"ledger"}
+    assert empty == {"ledger"}
     assert empty <= {one["name"] for one in declared["open"]}
-    assert {one["waits_for"] for one in declared["open"]} == {"E1", "trial"}
+    assert {one["waits_for"] for one in declared["open"]} == {"E1"}
     with pytest.raises(pr.Refused, match="still open: ledger"):
         pr.write(root, FILE, run=fill)
     assert not (root / pr.FILES).exists()
@@ -97,15 +95,22 @@ def test_the_run_is_a_million_games_and_may_be_built_on() -> None:
 
 def test_what_was_filled_in_is_what_write_takes(root: Path) -> None:
     """The values that are there already, with stand-ins for what is empty or listed as open."""
-    chosen = {name: CHOSEN[name] for name in set(CHOSEN) - DECIDED}
     ledger = str(ledger_form()[1]["admission_hash"])[:12]
-    declared = committed() | chosen | {"ledger": ledger, "open": []}
+    declared = committed() | {"ledger": ledger, "open": []}
     # The full tier is the ledger's to have; the stand-in ledger is a provisional one.
     declared |= {"arm": "sheet", "teams": "generated", "experiment_arm": True}
     config, path = written(root, declared)
     assert config["sheet_regimes"]["open_only_generations"] == 10
     limits = read_limits(path.with_name("limits-md-production-1.json"))
     assert (limits.plateau_every, limits.plateau_games, limits.max_generations) == (50, 1000, 435)
+    # held against generation 2, so it is that generation's time and not a later, shorter one's
+    assert (limits.calibration_generation, limits.calibration_seconds) == (2, 471)
+    assert limits.max_hours == 72
+
+
+def test_the_start_settings_are_a_committed_set() -> None:
+    settings = json.loads((FILE.parents[1] / "experiments/start-settings-l4-v5.json").read_text())
+    assert committed()["start_settings"] == settings["start_settings"]
 
 
 def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
