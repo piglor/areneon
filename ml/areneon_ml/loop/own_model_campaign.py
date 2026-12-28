@@ -121,7 +121,7 @@ def battles_to_add(
     room = math.floor((check["max_extra_steps"] - added) / STEPS_MARGIN / mean)
     wanted = room if math.isinf(missing) else math.ceil(missing * STEPS_MARGIN / mean)
     free = int(rule["battle_ranges"]["check_2"]["last"]) - max(played)
-    return max(0, min(wanted, room, free))
+    return max(0, int(min(wanted, room, free)))
 
 
 def class_names(
@@ -185,7 +185,7 @@ def play(
         player.save()
 
 
-def verdict(file: Path, rule: Mapping[str, Any], say: Callable[[str], None]) -> int:
+def verdict(file: Path, rule: dict[str, Any], say: Callable[[str], None]) -> int:
     """What the result says under the rule; ``record-check`` decides again when it records it."""
     result = read_native_check_result_text(file.read_text(encoding="utf-8"))
     differs = result["differing_battles"] > rule["check_2"]["max_differences"]

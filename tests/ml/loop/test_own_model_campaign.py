@@ -21,6 +21,7 @@ from areneon_contracts.native_check_result import read_native_check_result_text
 from areneon_ml.loop import own_model_campaign as module
 from areneon_ml.loop.native_check_rule import load_native_check_rule
 from areneon_ml.loop.own_model_check import OwnModelCheckError
+from areneon_ml.loop.pair_campaign import CampaignError
 from areneon_ml.loop.run_limits import is_secret
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -301,7 +302,7 @@ def test_the_classes_are_those_of_the_reviewed_file() -> None:
 
 
 def test_the_commit_of_a_clean_checkout_alone_is_taken(tmp_path: Path) -> None:
-    with pytest.raises(module.CampaignError, match="no git checkout"):
+    with pytest.raises(CampaignError, match="no git checkout"):
         module.checkout_commit(tmp_path)
 
     def git(*words: str) -> str:
@@ -317,5 +318,5 @@ def test_the_commit_of_a_clean_checkout_alone_is_taken(tmp_path: Path) -> None:
     git("commit", "-q", "-m", "a")
     assert module.checkout_commit(tmp_path) == git("rev-parse", "HEAD")
     (tmp_path / "a").write_text("2")
-    with pytest.raises(module.CampaignError, match="changed files"):
+    with pytest.raises(CampaignError, match="changed files"):
         module.checkout_commit(tmp_path)
