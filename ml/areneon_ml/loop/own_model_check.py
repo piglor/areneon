@@ -356,6 +356,16 @@ def drop_check(  # noqa: PLR0913 (what the journal note is asked for, each by na
         return dict(entry)
 
 
+def open_declaration(run_dir: Path, generation: int) -> dict[str, Any]:
+    """The newest range declared for this generation that nobody has accounted for. Only reads, so
+    it also works beside the driver."""
+    _run_config(run_dir)
+    for entry in reversed(_read(run_dir)["declared"]):
+        if entry["generation"] == generation and entry["outcome"] is None:
+            return dict(entry)
+    raise OwnModelCheckError(f"no open declaration names generation {generation}: declare-check")
+
+
 def unaccounted(run_dir: Path) -> list[str]:
     """The declared ranges of which nobody has said what became of them."""
     return [
@@ -379,7 +389,8 @@ def _mismatches(run_dir: Path, config: RunConfig, result: dict[str, Any]) -> lis
     backend = config.raw["generation"]["backends"][0]
     generation = result["checkpoint"]["generation"]
     try:
-        identity = pair_identity(run_dir, generation, None)
+        # A long run has deleted the generation's games by the time its check is recorded.
+        identity = pair_identity(run_dir, generation, None, allow_pruned=True)
     except (PairIdentityError, OSError) as error:
         raise OwnModelCheckError(f"generation {generation} cannot be read: {error}") from error
     record = read_record(
