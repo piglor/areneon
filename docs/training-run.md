@@ -73,6 +73,10 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
 ```
 
+*A pair for the native engine's campaign.* `config/production/gen9championsvgc2026regmd.check-pair.v1.json` is a run of the same kind that
+only makes a learned pair for `docs/native-pair-campaign.md`: the sheet arm from fresh networks, 80 generations, generated teams. Its last generation is
+the one to test. No later run may build on it, because its battle ledger is provisional. Keep its generation 0 whole.
+
 *Which policy.* `arm` is `sheet` or `control`, or `experiment`: then the matches of the sheet experiment decide it when the config is
 written. Give `write` the experiment's declaration and what `loop progress` printed of each declared match. The sheet policy is
 taken only when the lower end of its 95% interval is above one half in every match. A match that does not count, or a missing one, is
@@ -1673,6 +1677,13 @@ a resume included, is the full one.
   `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
   process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, and with damage rows another 0.5 GB for each of their N threads, from the end of the games until the checks are over.
   The memory guard counts it.
+- **The damage row check earlier (`--rows-check-threads N`, 1 to 8).** With `--parallel-checks` the check of the damage rows
+  starts after the training stream is written and has as many threads as `--check-processes`. With this option it has N threads
+  of its own, which start when the last native game is written, so they also work while the stream is made. The same rows are checked, and a
+  difference or a thread that dies fails the generation as before. Without damage rows it does nothing. It is off by default. The gain was calculated from a
+  measured L4 run with 12 CPUs, not measured: with N = 4, about 20 s a generation of 2,304 games. To measure it, compare the
+  phase `checks` in the file `ARENEON_PHASE_LOG` names. Memory: 0.5 GB for each of the N threads instead of each of the
+  `--check-processes` ones; the memory guard counts it.
 - **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
   generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
   none among them. With this flag at least 32 decisions of each graph the generation used are scored again (all of them when

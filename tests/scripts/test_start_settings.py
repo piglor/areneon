@@ -277,5 +277,7 @@ def test_every_file_on_record_holds_settings_the_run_command_takes(file: str) ->
     args = _parser().parse_args(["run", *placed, *passed])
     assert args.parallel_checks is settings.get("--parallel-checks", False)
     assert args.check_processes == int(settings.get("--check-processes", 1))
+    rows = settings.get("--rows-check-threads")
+    assert args.rows_check_threads == (None if rows is None else int(rows))
     assert args.early_start_check is settings.get("--early-start-check", False)
     assert args.load_beside_checks is settings.get("--load-beside-checks", False)

@@ -60,6 +60,13 @@ from areneon_ml.loop.native_check_rule import (
 from areneon_ml.loop.pair_identity import PairIdentityError, pair_identity
 from areneon_ml.loop.run_limits import is_secret
 from areneon_ml.node_flags import NODE_FLAGS
+from areneon_ml.progress.eval_dataset import (
+    EvalDataset,
+    EvalDatasetError,
+    add_arguments,
+    from_values,
+    validation_teams,
+)
 
 FORMAT = "pair-campaign/1"
 STATE, FILES, LOCK, LOGS = "campaign.json", "files.json", ".lock", "logs"
@@ -184,6 +191,8 @@ class Commands:
     host: Host
     out: Path
     shards: int
+    #: Whose validation teams T2 is played with; None: the run's own dataset.
+    teams: EvalDataset | None = None
 
     @property
     def refused(self) -> Path:
@@ -239,6 +248,7 @@ class Commands:
             "--record-games", "2", "--anchors", "0", "--anchor-games", str(games),
             "--progress-dir", str(self.evaluation), "--node", self.host.node,
             "--worker-python", str(self.host.python),
+            *(() if self.teams is None else self.teams.node_args()),
         )  # fmt: skip
         return Job("strength", command)
 
@@ -823,6 +833,22 @@ def finish(player: Player, facts: Mapping[str, Any]) -> None:
     player.say("Do not give the machine back before they are stored (docs/run-results.md).")
 
 
+def refuse_unmeasurable(commands: Commands, games: int) -> None:
+    """What T2 needs and the evaluation would refuse only after the sample: generation 0 with its
+    learner state, and enough teams that the run did not train on. The evaluation asks again."""
+    try:
+        layout.verify_without_games(commands.pair.run_dir, 0)
+    except layout.RunDirError as error:
+        raise wrong(f"generation 0 is not whole, and T2 plays against it: {error}") from error
+    folder = commands.host.dataset if commands.teams is None else commands.teams.path
+    needed, held = games // 2, validation_teams(folder) // 2
+    if held < needed:
+        raise wrong(
+            f"T2 needs {needed} pairs of validation teams, the dataset has {held}: name another "
+            "one with --eval-dataset-dir and --eval-dataset-hash"
+        )
+
+
 def check_start(args: argparse.Namespace, ask: Callable[[str], str], *, any_rule: bool) -> None:
     """What can be known before anything is played or written."""
     if not any_rule:
@@ -847,6 +873,7 @@ def run(
         raise wrong("a credential is set in the environment; this command needs none")
     check_start(args, ask, any_rule=any_rule)
     run_dir = args.run_dir.resolve()
+    teams = from_values(args.eval_dataset_dir, args.eval_dataset_hash)
     rule = load_native_check_rule()
     identity = pair_identity(run_dir, args.generation, args.member, args.engine_data)
     config = layout.read_json(run_dir / "run-config.json")
@@ -868,6 +895,8 @@ def run(
             "rule_sha256": hashlib.sha256(jcs(rule)).hexdigest(),
             "native_sha256": native["native_sha256"],
             "processes": processes,
+            # absent when not given, so that a campaign begun without the option goes on
+            **({} if teams is None else {"evaluation_dataset_hash": teams.dataset_hash}),
         }
         state = open_state(before, settings)
         host = Host(
@@ -878,9 +907,11 @@ def run(
             (REPO / dataset["path"]).resolve(),
         )
         pair = Pair(run_dir, args.generation, args.member, identity)
-        commands = Commands(pair, host, out, MIXES * processes)
+        commands = Commands(pair, host, out, MIXES * processes, teams)
         player = Player(out, processes, state, say, args.max_hours, poll)
         if state["state"] in {RUNNING, *RESUMABLE}:
+            if not commands.record.exists():
+                refuse_unmeasurable(commands, rule["pair_tests"]["t2_games"])
             # first of all: while it goes on, no list says how it ended
             (out / FILES).unlink(missing_ok=True)
             state |= {"state": RUNNING, "cause": None, "battle": None}
@@ -949,6 +980,7 @@ def main(
     parser.add_argument(
         "--processes", type=positive, help="battles at once (default: half the processors)"
     )
+    add_arguments(parser)
     parser.add_argument("--node", help="default: the one the run-host setup installed")
     parser.add_argument("--python", type=Path, default=REPO / ".venv/bin/python")
     args = parser.parse_args(argv)
@@ -960,6 +992,7 @@ def main(
         end = run(args, ask, say, poll, any_rule=any_rule)
     except (
         CampaignError,
+        EvalDatasetError,
         NativeCheckRuleError,
         PairIdentityError,
         layout.RunDirError,

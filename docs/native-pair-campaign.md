@@ -12,7 +12,8 @@ writes beside it, into `<run-dir>.campaign/`. Before it plays anything it refuse
 - less than 2 GiB of free disk;
 - neither a terminal to ask in nor `--max-hours`;
 - a `campaign.json` that cannot be read, because the hours used so far would be lost;
-- another commit, native module, dataset or `--processes` than the campaign was started with.
+- a run without what T2 needs (below);
+- another commit, native module, dataset, evaluation dataset or `--processes` than the campaign was started with.
 
 After the sample it looks once whether a file names the machine's user or a home directory. Such a file could not be saved, so it
 stops there and not after all hours are paid.
@@ -47,6 +48,22 @@ In a terminal the command also works without `--max-hours`: it then shows the es
 | `--estimate-only` | Play the sample, print the hours, end |
 | `--processes N` | Battles at once (default: half the processors). The first start fixes it |
 | `--member M` | The member of a population run |
+| `--eval-dataset-dir D`, `--eval-dataset-hash H` | Play T2 with the validation teams of another dataset than the run's own. The first start fixes it |
+
+**What T2 needs.** Both are checked before the first battle:
+
+- **Generation 0 whole**, with its learner state `learner-0.safetensors`. A run that is pruned while it plays loses that file:
+  keep generation 0 apart from the start.
+- **As many pairs of validation teams as half its games** (200 pairs). A dataset with fewer needs the option above. The set must be one that
+  the run did not train on, and be chosen before any result is known. For the Regulation M-D training teams this makes a committed one,
+  and prints its hash (it needs the training dataset, see `docs/training-run.md`):
+
+  ```bash
+  node packages/team-dataset/scripts/evaluation-teams.ts --config config/evaluation/rate-pilot-teams.json \
+    --training <training dataset> --out .tmp/evaluation-teams
+  ```
+
+The campaign's own battles always use the run's dataset.
 
 ## What it does
 
