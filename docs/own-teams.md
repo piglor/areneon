@@ -174,6 +174,9 @@ watchdog named, and give `scripts.start_run` the same `--accept-stop N`, beside 
 .venv/bin/python -m scripts.private_status --run-dir private-data/runs/my-run
 ```
 
+For a run whose networks read the opponent sheet, each of the last generations also has `sheet_cost`. Its times are milliseconds summed over all
+threads, waiting for a processor included: not how much longer the generation took.
+
 Treat everything else as holding your teams: the run directory, the directories beside it that begin with its name (`.watch`, `.plateau`,
 `.push`, `.check-...`), and `private-data/tmp`. That includes every log.
 

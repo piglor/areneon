@@ -60,6 +60,21 @@ def test_it_shows_the_numbers_of_a_run(run: Path) -> None:
     assert ps.PHASES == metrics.PHASES
 
 
+def test_it_shows_what_the_sheet_cost_a_generation(run: Path) -> None:
+    schema = Path(ps.__file__).parents[1] / "packages/schema/contracts/v1/run-metrics.schema.json"
+    assert list(ps.SHEET_COST) == json.loads(schema.read_text())["$defs"]["SheetCost"]["required"]
+    cost = {name: index for index, name in enumerate(ps.SHEET_COST)}
+    file = run / "metrics/g000007.json"
+    write(file, {"phase_ms": {}, "sheet_cost": cost | {CANARY: 1}})
+    found = ps.report(run, 100, lambda _: False)["last_generations"]
+    assert found[-1]["sheet_cost"] == cost
+    assert "sheet_cost" not in found[-2]  # not measured, or the networks read no sheet
+    for bad in (CANARY, [CANARY], poisoned(cost)):
+        write(file, {"sheet_cost": bad})
+        shown = ps.report(run, 100, lambda _: False)["last_generations"][-1]
+        assert shown["sheet_cost"] == dict.fromkeys(ps.SHEET_COST)
+
+
 def poisoned(value: Any) -> Any:
     """The same with the canary for every value, and then for every number."""
     if isinstance(value, dict):
