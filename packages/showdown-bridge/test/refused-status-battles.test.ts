@@ -1,18 +1,20 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { battleDocument, FIELD_STATE_SETS, HELD_BERRY_FILE, rowsReference } from "../scripts/native-rows-ref.ts";
+import { battleDocument, FIELD_STATE_SETS, REFUSED_STATUS_FILES, rowsReference } from "../scripts/native-rows-ref.ts";
 import { GOLDEN_DIR } from "../src/golden.ts";
 import { playRandomBattle, type RandomBattleFile, randomBattleFile } from "../src/random-corpus.ts";
 import { engine } from "./damage-aware-support.ts";
 
-// A seeded random-legal battle (scripts/capture-held-berry-battle.ts) with a Regice that is burnt although it holds a
-// Lum Berry, because Unnerve keeps the berry from being eaten. The Rust gate of the damage rows reads the same game.
-const committed = JSON.parse(readFileSync(join(GOLDEN_DIR, "held-berry", "battle.json"), "utf8")) as RandomBattleFile;
+// Seeded random-legal battles (scripts/capture-refused-status-battles.ts) with a foe whose status the probe refuses: a
+// Regice that is burnt although it holds a Lum Berry, because Unnerve keeps the berry from being eaten, and a Raichu that
+// sleeps in the Electric Terrain of its own Mega Evolution. The Rust gate of the damage rows reads the same games.
 type Row = { kind: string; target: number };
 type Rec = { index: number; value?: Record<string, { rows: Row[] }>; refusal?: { message: string } };
 
-describe("a battle with a burn beside a berry that Unnerve holds back", () => {
+describe.each(REFUSED_STATUS_FILES)("a battle with a foe whose status the probe refuses: %s", (file) => {
+  const committed = JSON.parse(readFileSync(join(GOLDEN_DIR, basename(dirname(file)), "battle.json"), "utf8")) as RandomBattleFile;
+
   it("re-plays to the same channels", async () => {
     const { id, seed, actor_seeds, teams } = committed;
     const record = await playRandomBattle(engine, { id, seed, actor_seeds, teams });
@@ -21,9 +23,9 @@ describe("a battle with a burn beside a berry that Unnerve holds back", () => {
   }, 60_000);
 
   it("stops the older damage rows, and the rows of the state on the field go on to the last request", async () => {
-    const document = battleDocument(HELD_BERRY_FILE);
-    const older = (await rowsReference(HELD_BERRY_FILE, "p1", document)).records as Rec[];
-    const now = (await rowsReference(HELD_BERRY_FILE, "p1", document, undefined, undefined, FIELD_STATE_SETS)).records as Rec[];
+    const document = battleDocument(file);
+    const older = (await rowsReference(file, "p1", document)).records as Rec[];
+    const now = (await rowsReference(file, "p1", document, undefined, undefined, FIELD_STATE_SETS)).records as Rec[];
     const refused = older.at(-1) as Rec;
     expect(refused.refusal?.message).toBe("no legal assumed opponent set could be built");
     expect(now.length).toBeGreaterThan(older.length);

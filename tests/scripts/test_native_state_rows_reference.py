@@ -64,6 +64,14 @@ def test_every_open_game_and_every_fourth_closed_one_is_read(tmp_path: Path) -> 
     assert read == ["c0.json", "c4.json", "o0.json", "o1.json", "o2.json"]
 
 
+def test_an_added_game_is_read_and_moves_no_other_choice(tmp_path: Path) -> None:
+    files = {f"{name}.json": {"team_sheets": "closed"} for name in ("b", "c", "j", "k", "m", "z")}
+    added = [f"{game}__battle.json.p1.json" for game in ("asleep-in-terrain", "held-berry")]
+    files |= {name: {"team_sheets": "closed"} for name in added}
+    read = [name for name, _ in state.chosen(_write(tmp_path / "rows", files))]
+    assert read == ["b.json", "m.json", *added]
+
+
 def test_the_sheet_set_goes_with_the_opponent_sheet_option() -> None:
     assert set(state.options_of(state.STATE, HASH)) == {"candidate_features"}
     assert state.options_of(state.SHEET, HASH)["opponent_sheet"] == sheet.SHEET["opponent_sheet"]
