@@ -313,8 +313,6 @@ def test_an_extension_cut_short_is_not_passed_and_goes_on(
     machine: Machine, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert machine() == module.DONE
-    assert machine("--battles", "128", ask=lambda _: "no") == module.UNFINISHED
-    assert machine.end()[0] == "stopped"
     machine.fake(fail_at=87)
     assert machine("--battles", "128") == module.UNFINISHED
     machine.fake()
@@ -323,6 +321,32 @@ def test_an_extension_cut_short_is_not_passed_and_goes_on(
     assert "--battles" in capsys.readouterr().out
     assert machine("--battles", "128") == module.DONE
     assert machine.indices("shards") == [i for i in range(128) if i % 4 == 3]
+
+
+def test_asking_about_an_extension_does_not_take_the_pass_away(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert machine() == module.DONE
+    record = (machine.out / "files.json").read_bytes()
+    more = ("--battles", "128")
+    assert machine(*more, "--estimate-only") == module.DONE
+    assert machine(*more, ask=lambda _: "no") == module.UNFINISHED
+    assert machine(*more, "--max-hours", "0.0000001") == module.UNFINISHED
+    assert capsys.readouterr().out.count("Nothing was added, so the campaign stays passed") == 3
+    assert machine.end() == ("passed", None, None)
+    assert machine.indices("shards") == [i for i in range(64) if i % 4 == 3]
+    before, after = (
+        {e["path"]: e["sha256"] for e in json.loads(text)["files"] if e["path"] != "campaign.json"}
+        for text in (record, (machine.out / "files.json").read_bytes())
+    )
+    assert after == before, "only the hours used differ"
+
+
+def test_an_added_battle_that_could_not_be_finished_takes_the_pass_away(machine: Machine) -> None:
+    assert machine() == module.DONE
+    machine.fake(fail_at=67)
+    assert machine("--battles", "128") == module.UNFINISHED
+    assert machine.end()[0] == "stopped"
 
 
 def test_a_difference_in_the_added_battles_ends_the_whole_campaign(machine: Machine) -> None:

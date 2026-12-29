@@ -87,9 +87,10 @@ limit (with a higher one), for Ctrl-C, and for a machine that restarted.
 
 **More battles.** A ledger may need more battles than the rule's least, for example when a rare ability was seen too seldom. Give a passed
 campaign the same command with a larger `--battles`: its battles and tests are kept, and only the added battles are played. Until they
-are all there the campaign is not passed, so copy `<run-dir>.campaign/` first if you may still need the smaller one. Decide the number
-before you look at any result but the counts of steps: a difference in an added battle ends the campaign like any other. The scripted
-battles and the ledger step need the same number.
+are all there the campaign is not passed. Asking for the estimate, or a no, leaves it as it was. Decide the number before you look at any
+result but the counts of steps. **A difference in an added battle, or one that could not be played, ends the whole campaign:** a copy of
+the smaller one is then no evidence either. The scripted battles and the ledger step need the same number. A campaign stored in the run
+archive after it passed cannot be stored again when it is longer, so extend it first.
 
 **A process that dies** while it plays battles (killed by a signal, as when Node itself crashes) is started again by the command,
 up to three starts for each process. Its whole battles are kept and the others are played with the same seeds. The command ends as

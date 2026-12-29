@@ -796,6 +796,16 @@ def is_extended(out: Path, end: int, state: str, *, asked: bool) -> bool:
     return state == PASSED and count < end // MIXES
 
 
+def played_bytes(out: Path) -> int:
+    return sum(path.stat().st_size for path in out.glob("shards/shard-*.jsonl"))
+
+
+def nothing_added(error: CampaignError) -> bool:
+    """Whether an extension that ended so was only not wanted or out of time. A process that failed
+    is not among them: the battle it was in may be the reason."""
+    return error.state in RESUMABLE and error.cause in {None, "not_agreed", "signal"}
+
+
 def refuse_changed_rule(root: Path = REPO) -> None:
     """The marks are the committed ones: a campaign on others is worth nothing."""
     name = RULE_FILE.relative_to(REPO).as_posix()
@@ -848,6 +858,27 @@ def play_all(
     tests(player, commands, rule, plan)
     refuse_personal(saved_files(out))
     campaign(player, commands, rule, plan)
+
+
+def end_of(player: Player, play: Callable[[], None], *, extended: bool) -> str:
+    """Play, and keep in the state how it ended. A passed campaign that was only asked about more
+    battles stays passed; the answer is still that they were not played."""
+    out, state, size = player.out, player.state, played_bytes(player.out)
+    try:
+        with ended_by_signals():
+            play()
+    except CampaignError as error:
+        if error.state is None:
+            raise
+        player.say(f"pair_campaign: {error}")
+        battle = None if error.battle < 0 else error.battle
+        state |= {"state": error.state, "cause": error.cause, "battle": battle}
+        if extended and nothing_added(error) and played_bytes(out) == size:
+            player.say("Nothing was added, so the campaign stays passed.")
+            state |= {"state": PASSED, "cause": None}
+        return error.state
+    state["state"] = PASSED
+    return PASSED
 
 
 def finish(player: Player, facts: Mapping[str, Any]) -> None:
@@ -937,6 +968,7 @@ def run(
             **({} if teams is None else {"evaluation_dataset_hash": teams.dataset_hash}),
         }
         state = open_state(before, settings)
+        stop = str(state["state"])
         extended = is_extended(out, end, state["state"], asked=args.battles is not None)
         # the marks are the rule's; only the number of battles is what was asked for
         sized = {**rule, "check_1": {**rule["check_1"], "min_battles": end}}
@@ -958,16 +990,9 @@ def run(
             state |= {"state": RUNNING, "cause": None, "battle": None}
             player.save()
             (out / IDENTITY).write_bytes(jcs(identity) + b"\n")
-            try:
-                with ended_by_signals():
-                    play_all(player, commands, sized, args, ask)
-                state["state"] = PASSED
-            except CampaignError as error:
-                if error.state is None:
-                    raise
-                say(f"pair_campaign: {error}")
-                battle = None if error.battle < 0 else error.battle
-                state |= {"state": error.state, "cause": error.cause, "battle": battle}
+            stop = end_of(
+                player, lambda: play_all(player, commands, sized, args, ask), extended=extended
+            )
             player.save()
         finish(
             player,
@@ -978,7 +1003,7 @@ def run(
                 "dataset_hashes": [dataset["dataset_hash"]],
             },
         )
-        return str(state["state"])
+        return stop
 
 
 def hours(text: str) -> float:
