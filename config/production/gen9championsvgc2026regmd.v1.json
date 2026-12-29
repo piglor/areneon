@@ -9,66 +9,35 @@
     "sheet": "probe-damage-sheet/1",
     "control": "probe-damage/4"
   },
-  "closed_share_ppm": 500000,
+  "closed_share_ppm": 1000000,
   "excluded_abilities": ["Illusion"],
   "encoder_format": 5,
   "engine_data": 2,
-  "arm": null,
-  "ledger": null,
+  "arm": "control",
+  "ledger": "d4a4fc6cf83a",
   "experiment_arm": false,
   "games": 2304,
   "generations": 435,
-  "open_only_generations": null,
-  "seed": null,
-  "seconds_per_generation": null,
-  "start_settings": null,
-  "strength_check": null,
+  "open_only_generations": 0,
+  "seed": 7301,
+  "seconds_per_generation": 523,
+  "start_settings": {
+    "--native-play": "colab-l4-6-writers-6-threads-v3",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "3",
+    "--rows-check-threads": "4",
+    "--parallel-checks": true,
+    "--load-beside-checks": true,
+    "--early-start-check": true
+  },
+  "strength_check": {
+    "every": 50,
+    "games": 1000,
+    "stop_below_ppm": 510000,
+    "in_a_row": 2,
+    "teams": "config/evaluation/rate-pilot-teams.json"
+  },
   "teams": { "real_permille": 300 },
-  "open": [
-    {
-      "name": "arm",
-      "waits_for": "E1",
-      "question": "Does the policy read the opponent's sheet (sheet), or are all games closed without it (control)? With the value experiment, its matches decide when the run config is written."
-    },
-    {
-      "name": "ledger",
-      "waits_for": "pin",
-      "question": "The first 12 digits of the battle ledger at the new engine pin."
-    },
-    {
-      "name": "seconds_per_generation",
-      "waits_for": "trial",
-      "question": "Measured on the production machine at the chosen size; the watchdog's hours and its speed stop come from it."
-    },
-    {
-      "name": "start_settings",
-      "waits_for": "trial",
-      "question": "The options of every start of the run (engine profile, learner profile, processes), as the trial on the production machine had them. Some of them change how the weights are rounded."
-    },
-    {
-      "name": "open_only_generations",
-      "waits_for": "owner",
-      "question": "How many first generations play open sheets only. E1 declares 10 of 40."
-    },
-    {
-      "name": "seed",
-      "waits_for": "owner",
-      "question": "Any whole number, set once before the first game."
-    },
-    {
-      "name": "opponents",
-      "waits_for": "owner",
-      "question": "The template's two scripted opponents get a third of the games. Keep them, change the share, or add older networks of the run?"
-    },
-    {
-      "name": "opponent_blind_preview",
-      "waits_for": "owner",
-      "question": "The trained Team Preview network hardly reads the opponent's six Pokemon. Start with that, or only after a repair?"
-    },
-    {
-      "name": "strength_check",
-      "waits_for": "owner",
-      "question": "Every how many generations do the newest networks play their own earlier ones, over how many games, and below which score, how often in a row, does the run stop? Off, as in E1, is possible too."
-    }
-  ]
+  "open": []
 }

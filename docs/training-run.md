@@ -62,8 +62,9 @@ The config is hashed as a whole, so a change is a new run.
 collapsed at 300, so the watchdog refuses to start one at 300 or more, a rising schedule's last value included
 (`config/experiments/collapsed-learning-rates.json`). `python -m areneon_ml.loop run` without the watchdog does not check this.
 
-**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it, and what is still
-open. `open` prints the open points. `write` makes the run config, the watchdog's limits and a record of what they were made of
+**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it. Nothing in it is open
+now: the policy is `control`, which has no input for the opponent's sheet, all games are closed, and `ledger` names the full-tier battle ledger
+([the native engine](architecture/native-battle.md)). While a declaration has open points, `open` prints them. `write` makes the run config, the watchdog's limits and a record of what they were made of
 in `.tmp/production/`; it refuses while anything is open. `scripts/start_run.py` starts a run of that name only from this
 config, with `--limits` naming these limits (no field may differ), and only while the declaration is unchanged. A machine that
 plays the run needs the declaration (it is in the checkout) and `.tmp/production/record-<run_key>.json`:
