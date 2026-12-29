@@ -1,0 +1,383 @@
+{
+  "admission_hash": "d4a4fc6cf83a8b66b602689191b7cb05bd7c6f2008e8843d4e6071fb8789ef02",
+  "tier": "full",
+  "audits": [
+    "b5f1315b8c73a16423fca30db8eab9215bbc5f7aa6d9cdab9ee442ebda83d13a",
+    "cdde0c5fb8d405a9a52af2e624a4ac42d114d62e8b74002d7020294d8b8f8345",
+    "e94d143bfa91865ef9b676df6df1371f3f0c9e1346c6d00f5005bbb28d267b6b"
+  ],
+  "fresh": {
+    "battles": 400000,
+    "steps": 6486880,
+    "compared_steps": 6486880,
+    "unreached_steps": 0,
+    "differences": 0,
+    "differences_by_kind": {},
+    "first_differences": [],
+    "entity_kinds": {
+      "ability": {
+        "entities": 228,
+        "exercised": 228
+      },
+      "field": {
+        "entities": 8,
+        "exercised": 8
+      },
+      "item": {
+        "entities": 178,
+        "exercised": 178
+      },
+      "move": {
+        "entities": 520,
+        "exercised": 520
+      },
+      "side": {
+        "entities": 9,
+        "exercised": 9
+      },
+      "species": {
+        "entities": 412,
+        "exercised": 412
+      },
+      "status": {
+        "entities": 6,
+        "exercised": 6
+      },
+      "volatile": {
+        "entities": 74,
+        "exercised": 74
+      },
+      "weather": {
+        "entities": 4,
+        "exercised": 4
+      }
+    },
+    "classes": [
+      {
+        "id": "faint_replacement",
+        "tagged": 1959879,
+        "equal": 1959879
+      },
+      {
+        "id": "item_consumption",
+        "tagged": 337490,
+        "equal": 337490
+      },
+      {
+        "id": "mega_timing",
+        "tagged": 448094,
+        "equal": 448094
+      },
+      {
+        "id": "protection_multi_target",
+        "tagged": 65371,
+        "equal": 65371
+      },
+      {
+        "id": "redirection",
+        "tagged": 32839,
+        "equal": 32839
+      },
+      {
+        "id": "residual_order",
+        "tagged": 1367575,
+        "equal": 1367575
+      },
+      {
+        "id": "speed_control",
+        "tagged": 193435,
+        "equal": 193435
+      },
+      {
+        "id": "speed_order_tie",
+        "tagged": 1050462,
+        "equal": 1050462
+      },
+      {
+        "id": "switch_in_trigger",
+        "tagged": 762926,
+        "equal": 762926
+      },
+      {
+        "id": "weather_terrain_readers",
+        "tagged": 296078,
+        "equal": 296078
+      }
+    ],
+    "tally_hash": "0b6a270702a9dc62a3377dd21a3fbfc21bec89fcbdc489f317df0fc064e28d28"
+  },
+  "unplayable_battles": [],
+  "pool": {
+    "kind": "dataset",
+    "pool_hash": "f38a320aec52064f0fd3dc951a766183265159cdc701214ea3a16fe25581ef9d",
+    "dataset_hash": "4424e6a854a5421cef297408cb3cb405250ec186506169787b9415a1e06297d9",
+    "teams": 19597,
+    "excluded_teams": 652,
+    "excluded_abilities": [
+      "Illusion"
+    ]
+  },
+  "pair": {
+    "checkpoints": {
+      "battle": "f974134ab0cfa6e49c647a793f928b21c6bde4399f65232d4cb14f58b71af890",
+      "preview": "d346be4945d5a5474ebd918bb712c8435120b3f49b83e35aba299eb3150b425e"
+    },
+    "encoder_version": "enc5:a0cd8eeea5fa097416e56dce3e2ba0e92601dbc5b1e76f973ac93a04131a6f11",
+    "features_hash": "8cadac74026b6d3ed8a271ee2aedb46aa08ed3487534636b5bca7b85ae803340",
+    "generation": 40,
+    "lineage_id": "public-main",
+    "member": null,
+    "mode": "sample",
+    "play": null,
+    "policy_id": "policy:e5eeeb7683e172af19946c1261138b668669674eeeb2a77d1cc24f7b77d631d8",
+    "run_config_hash": "2a86cc1d46c2b365de42ec10fb93bf92b292263e93a2144eff8b638e41d9fae2"
+  },
+  "pair_tests": {
+    "format": "pair-tests/1",
+    "policy_id": "policy:e5eeeb7683e172af19946c1261138b668669674eeeb2a77d1cc24f7b77d631d8",
+    "t1": {
+      "battle_alarm": false,
+      "preview_alarm": false,
+      "report_sha256": "20acd1f746a8b81aa6c7962022d92ade6e14b794bc7e038f6106cf472c0b02f9"
+    },
+    "t2": {
+      "games": 400,
+      "record_sha256": "fe13bffd5c94cc5a641cb2050484e2a3ec3fb2353bec5b62aceb5d7d2f4d4737",
+      "score_lower_bound_ppm": 922500
+    },
+    "t3": {
+      "distance_ppm": 193164,
+      "scripted_distance_ppm": 73593,
+      "shards_sha256": [
+        "0f98a77b9bb1e0088bdb4e164642501485d1c2d09605df3b0e81ba287eefb9f8",
+        "2e8252060a977902cb20dbacbdabfba01e42c4f05153c785f31579a1e570b5b6",
+        "3ee0dd054d15bcba60dc6fa654adbf98ed6b993190cf53fe1423b30c202125f6",
+        "41cd17da3a0e1456e33774a4f8c553de6920709d6eee6c551893bba729f317eb",
+        "61a97e3b26a365c4cb77591519f9999d8ad89698ab70dc24a2aea17a43459428",
+        "69a641cbbcc87bf3d3b36abcc6c06884d3d0d2cdde417e87ae4d3fe610edb853",
+        "6f7cce979c0f5db788537c5fb1798c04226097d57ecc4bedd736cf1bd3da50aa",
+        "73f3516027cd06a1beb27e399f76ca2b279467ec2f9a85fb26827f61847105c8",
+        "8eada69bc497dd70612857e422a96ca63c28c42cc661ff5500edc7d889126003",
+        "9365cdb700809d3658ef552849012c62aa7119a41195f4de01bb28c4533eb39c",
+        "9624ad00304266a2b9f9cb5a7a3623af2832ff3b590015f7c4102de4e361e215",
+        "a8fe0f4c0a87b1ffaa4bd0dbbf3aad9c0fd9f8a2040a2c4543e3fa229766f6e4",
+        "afde19f542bc76095f69934b495ec4e1858f90d415768e441a4912a3ca44fdc9",
+        "b2f013fbd7b06a676d980972ea18a8cf32c6dbb325e9ad26cd44fc3421e0e078",
+        "beb1d03cd7353582b5c7c6ada22b26c267792fbc7d69c12c08898346a98ef1bc",
+        "ca2835aaefe7791ea7bf37d8885256a0d78ca49bdef185443d73a80a686ae7ec",
+        "d973eca6ac6cdd67cdc57c688138903ad8d97b6bb267c5eeb1e18e0524df31cc",
+        "ddf1567d16073ce00560ea792fb7c0e3096f736bcd6c6f8c136cdeffac5a4d55",
+        "e1ccb68c04fa37f76128c6cf4bdedf8351b0ee7d5e9e84fa67077b162521c2cb",
+        "fc453d39650a268a2b8e5288a75ffca73fff42501ae3e81fa496f0f8c3c49af5"
+      ],
+      "steps_per_group": 30002
+    }
+  },
+  "pair_tests_sources": {
+    "t1": "checked",
+    "t2": "checked",
+    "t3": "checked"
+  },
+  "native_check_rule_sha256": "f5f38704072c41d1dfe0ba10305c15cc850fa6a8ab536c7706b438d3a9bb79bd",
+  "check_1": {
+    "met": false,
+    "exception": {
+      "policy_id": "policy:e5eeeb7683e172af19946c1261138b668669674eeeb2a77d1cc24f7b77d631d8",
+      "test": "t3_distance_ppm",
+      "found_ppm": 193164,
+      "decision": "ADR-031 E31.6",
+      "needed_ppm": 200000
+    },
+    "floors": [
+      {
+        "id": "battles",
+        "rule": "at_least",
+        "need": 200000,
+        "found": 400000,
+        "met": true
+      },
+      {
+        "id": "pair_battles",
+        "rule": "at_least",
+        "need": 50000,
+        "found": 100000,
+        "met": true
+      },
+      {
+        "id": "pair_steps",
+        "rule": "at_least",
+        "need": 500000,
+        "found": 1210816,
+        "met": true
+      },
+      {
+        "id": "scripted_steps",
+        "rule": "at_least",
+        "need": 2600000,
+        "found": 5276064,
+        "met": true
+      },
+      {
+        "id": "rarest_class_steps",
+        "rule": "at_least",
+        "need": 200,
+        "found": 32839,
+        "met": true
+      },
+      {
+        "id": "rarest_class_steps_of_the_pair",
+        "rule": "at_least",
+        "need": 200,
+        "found": 4118,
+        "met": true
+      },
+      {
+        "id": "differences",
+        "rule": "at_most",
+        "need": 0,
+        "found": 0,
+        "met": true
+      },
+      {
+        "id": "audits",
+        "rule": "exactly",
+        "need": 3,
+        "found": 3,
+        "met": true
+      },
+      {
+        "id": "t1_health_alarms",
+        "rule": "at_most",
+        "need": 0,
+        "found": 0,
+        "met": true
+      },
+      {
+        "id": "t2_games",
+        "rule": "at_least",
+        "need": 400,
+        "found": 400,
+        "met": true
+      },
+      {
+        "id": "t2_score_lower_bound_ppm",
+        "rule": "above",
+        "need": 600000,
+        "found": 922500,
+        "met": true
+      },
+      {
+        "id": "t3_steps_per_group",
+        "rule": "at_least",
+        "need": 30000,
+        "found": 30002,
+        "met": true
+      },
+      {
+        "id": "t3_distance_ppm",
+        "rule": "at_least",
+        "need": 200000,
+        "found": 193164,
+        "met": false
+      },
+      {
+        "id": "t3_scripted_distance_ppm",
+        "rule": "below",
+        "need": 100000,
+        "found": 73593,
+        "met": true
+      },
+      {
+        "id": "t1_files_checked",
+        "rule": "exactly",
+        "need": 1,
+        "found": 1,
+        "met": true
+      },
+      {
+        "id": "t2_files_checked",
+        "rule": "exactly",
+        "need": 1,
+        "found": 1,
+        "met": true
+      },
+      {
+        "id": "t3_files_checked",
+        "rule": "exactly",
+        "need": 1,
+        "found": 1,
+        "met": true
+      }
+    ],
+    "groups": {
+      "pair-closed": {
+        "battles": 100000,
+        "steps": 1210816
+      },
+      "uniform-all": {
+        "battles": 100000,
+        "steps": 1759216
+      },
+      "random-legal": {
+        "battles": 100000,
+        "steps": 1757042
+      },
+      "pending-first": {
+        "battles": 100000,
+        "steps": 1759806
+      }
+    },
+    "pair_classes": {
+      "faint_replacement": 442178,
+      "item_consumption": 57582,
+      "mega_timing": 114800,
+      "protection_multi_target": 23836,
+      "redirection": 4118,
+      "residual_order": 207132,
+      "speed_control": 20297,
+      "speed_order_tie": 173421,
+      "switch_in_trigger": 142820,
+      "weather_terrain_readers": 55393
+    },
+    "new_combinations": {
+      "pairs": 7419,
+      "share_ppm": 179
+    }
+  },
+  "native_share_ppm": 312115,
+  "native_share_basis": "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
+  "cost_ms": {
+    "record": 205377597,
+    "natural": 24674155,
+    "forced": 25123964
+  },
+  "targeted": null,
+  "regression": [
+    {
+      "id": "regression-committed-battles",
+      "battles": 404,
+      "steps": 5736,
+      "differences": 0
+    }
+  ],
+  "entities": {
+    "listed": 1444,
+    "admitted": 1438,
+    "by_kind": {
+      "ability": 228,
+      "field": 8,
+      "item": 178,
+      "move": 520,
+      "side": 9,
+      "species": 412,
+      "status": 6,
+      "volatile": 73,
+      "weather": 4
+    }
+  },
+  "pairs": {
+    "listed": 860885,
+    "admitted": 828781
+  },
+  "revoked": 0
+}
