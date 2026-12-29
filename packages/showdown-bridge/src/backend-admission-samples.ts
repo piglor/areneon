@@ -71,6 +71,18 @@ function battleStep(): Record<string, unknown> {
   return l;
 }
 
+const EXCEPTED = "policy:" + "ab".repeat(32);
+
+/** A full battle-step ledger whose learned pair missed one mark of its tests and was allowed by name. */
+function excepted(): Record<string, unknown> {
+  const l = battleStep() as any;
+  l.tier = "full";
+  l.corpora[1].battles = 200_000;
+  l.corpora[1].actor_mix = [EXCEPTED, "uniform-all"];
+  l.pair_exception = { policy_id: EXCEPTED, test: "t3_distance_ppm", needed_ppm: 200_000, found_ppm: 190_000, rule_sha256: "d4".repeat(32), decision: "ADR-000 E1.1" };
+  return l;
+}
+
 function change(base: () => Record<string, unknown>, fn: (copy: any) => void): Record<string, unknown> {
   const copy = base();
   fn(copy);
@@ -87,8 +99,12 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/shadow-revoked": shadowRevoked(),
       "backend-admission/battle-step-provisional": battleStep(),
       "backend-admission/battle-step-actor-mix": change(battleStep, (c) => (c.corpora[1].actor_mix = ["policy:" + "ab".repeat(32), "random-legal@v1", "uniform-all"])),
+      "backend-admission/full-with-exception": excepted(),
     },
     invalid: {
+      "backend-admission/exception-other-test": change(excepted, (c) => (c.pair_exception.test = "t2_games")),
+      "backend-admission/exception-no-decision": change(excepted, (c) => delete c.pair_exception.decision),
+      "backend-admission/exception-list": change(excepted, (c) => (c.pair_exception = [c.pair_exception])),
       "backend-admission/actor-mix-bad-id": change(battleStep, (c) => (c.corpora[1].actor_mix = ["uniform all"])),
       "backend-admission/actor-mix-empty": change(battleStep, (c) => (c.corpora[1].actor_mix = [])),
       "backend-admission/extra-field": change(admitted, (c) => (c.note = "x")),
@@ -105,6 +121,10 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/fractional-battles": change(battleStep, (c) => (c.corpora[1].battles = 1.5)),
     },
     readerInvalid: {
+      "backend-admission/exception-at-the-mark": change(excepted, (c) => (c.pair_exception.found_ppm = 200_000)),
+      "backend-admission/exception-of-another-pair": change(excepted, (c) => (c.pair_exception.policy_id = "policy:" + "cd".repeat(32))),
+      "backend-admission/exception-provisional": change(excepted, (c) => (c.tier = "provisional")),
+      "backend-admission/exception-query-level": change(admitted, (c) => (c.pair_exception = (excepted() as any).pair_exception)),
       "backend-admission/regression-evidence": change(admitted, (c) => (entity(c, "item:choiceband").admitted = true)),
       "backend-admission/nineteen-exercising": change(admitted, (c) => {
         const quake = entity(c, "move:earthquake");

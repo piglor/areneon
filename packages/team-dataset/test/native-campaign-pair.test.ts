@@ -3,7 +3,7 @@
 // read only), its policy id the loop's, and the worker path of the command.
 import { readAdmissionLines, sha256Jcs } from "@areneon/differential";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -266,14 +266,23 @@ describe("the pair's identity from a file (a scripted shard needs the corpus's s
   it("starts only on a recorded pass of exactly this pair, and writes nothing without one", async () => {
     const out = join(tmp(), "s.jsonl");
     const start = (...more: string[]): Promise<unknown> => runCampaign(["shard", "--fork-commit", COMMIT, "--max-turns", "30", "--pair-identity", file(identity), "--shard", "0/4", "--out", out, ...more], ROOT, undefined, seams);
+    const exception = loadNativeCheckRule().pair_exception;
+    const excepted = (over: Parameters<typeof passed>[1]): Promise<unknown> => runCampaign(["shard", "--fork-commit", COMMIT, "--max-turns", "30", "--pair-identity", file({ ...identity, policy_id: exception.policy_id }), "--shard", "0/4", "--out", out, "--battles", "4", ...passed(exception.policy_id, over)], ROOT, undefined, seams);
     await expect(start("--battles", "4")).rejects.toThrow("starts on the pair's passed tests: give --pair-tests");
     await expect(start("--battles", "4", ...passed(`policy:${"0".repeat(64)}`))).rejects.toThrow("of another pair");
     await expect(start("--battles", "4", ...passed(identity.policy_id, { t2: { games: 400, score_lower_bound_ppm: 600_000, record_sha256: "2".repeat(64) } }))).rejects.toThrow("did not pass its tests (t2_score_lower_bound_ppm): the campaign does not start");
+    // the rule's exception is of one pair: the same figure starts no other pair's campaign
+    const t3 = { steps_per_group: 30_000, distance_ppm: exception.found_ppm, scripted_distance_ppm: 75_000, shards_sha256: ["3".repeat(64)] };
+    await expect(start("--battles", "4", ...passed(identity.policy_id, { t3 }))).rejects.toThrow("did not pass its tests (t3_distance_ppm)");
+    await expect(excepted({ t3: { ...t3, distance_ppm: exception.found_ppm + 1 } })).rejects.toThrow("did not pass its tests (t3_distance_ppm)");
+    await expect(excepted({ t3, t1: { preview_alarm: true, battle_alarm: false, report_sha256: "1".repeat(64) } })).rejects.toThrow("did not pass its tests (t1_health_alarms, t3_distance_ppm)");
     // one that was not measured is not passed either
     await expect(start("--battles", "4", ...passed(identity.policy_id, { t1: undefined as never }))).rejects.toThrow("(t1_health_alarms)");
     expect(existsSync(out)).toBe(false);
     await expect(runCampaign(["shard", "--fork-commit", COMMIT, "--shard", "0/4", "--battles", "4", "--out", out, ...passed(identity.policy_id)], ROOT, undefined, seams)).rejects.toThrow("--pair-tests goes with a learned pair");
     await expect(start("--battles", "4", ...passed(identity.policy_id))).resolves.toEqual({ written: 1 });
+    rmSync(out);
+    await expect(excepted({ t3 })).resolves.toEqual({ written: 1 });
   }, 300_000);
 
   it("plays the battles the pair is tested on from a range of their own, without a pass, and never across a range's edge", async () => {

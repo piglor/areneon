@@ -124,6 +124,8 @@ export interface LedgerInput {
   /** Battle-step ledgers only (ADR-031 section 2): the tier, and the sorted attestation hashes of the three audits. */
   tier?: BackendAdmission["tier"] | undefined;
   audits?: readonly string[] | undefined;
+  /** Full battle-step ledgers only: the exception by which the learned pair played although it missed a mark of its tests. */
+  pair_exception?: BackendAdmission["pair_exception"] | undefined;
 }
 
 const corpusOf = (t: CorpusTally): Corpus => ({
@@ -200,6 +202,7 @@ export function buildLedger(input: LedgerInput): BackendAdmission {
     revoked,
     ...(input.tier === undefined ? {} : { tier: input.tier }),
     ...(input.audits === undefined ? {} : { audits: [...input.audits] }),
+    ...(input.pair_exception === undefined ? {} : { pair_exception: { ...input.pair_exception } }),
   };
   return readBackendAdmission(ledger, { showdown_commit: input.showdown_commit });
 }
@@ -258,7 +261,7 @@ export function admissionHash(ledger: BackendAdmission): string {
  * `buildLedger` gives for `tallies`. A hand-edited ledger (a pair or a count dropped, a corpus swapped) is refused.
  */
 export function verifyLedger(ledger: BackendAdmission, tallies: readonly CorpusTally[]): void {
-  const rebuilt = buildLedger({ level: ledger.level, backend: ledger.backend, showdown_commit: ledger.showdown_commit, tallies, tier: ledger.tier, audits: ledger.audits });
+  const rebuilt = buildLedger({ level: ledger.level, backend: ledger.backend, showdown_commit: ledger.showdown_commit, tallies, tier: ledger.tier, audits: ledger.audits, pair_exception: ledger.pair_exception });
   for (const corpus of ledger.corpora) {
     const found = rebuilt.corpora.find((c) => c.id === corpus.id);
     if (found === undefined || found.content_hash !== corpus.content_hash || found.tally_hash !== corpus.tally_hash) throw new AdmissionError("a corpus's content or tally is not the one the ledger names");
@@ -272,6 +275,12 @@ const sortedUnique = (values: readonly string[]): boolean => values.every((v, i)
 
 /** The battle-step fields (ADR-031 section 2): required at that level, forbidden at the query level; the arithmetic is `evidenceHolds`'s. */
 function checkTier(ledger: BackendAdmission, fail: (message: string) => never): void {
+  const exception = ledger.pair_exception;
+  if (exception !== undefined) {
+    if (ledger.level !== "battle-step" || ledger.tier !== "full") fail("only a full battle-step ledger carries a pair_exception");
+    if (!ledger.corpora.some((c) => c.kind === "fresh" && c.actor_mix?.includes(exception.policy_id) === true)) fail("a pair_exception names the pair that played the fresh corpus");
+    if (exception.found_ppm >= exception.needed_ppm) fail("a pair_exception's figure is below the mark it missed");
+  }
   if (ledger.level === "mechanics-query") {
     if (ledger.tier !== undefined || ledger.audits !== undefined || ledger.corpora.some((c) => c.battles !== undefined || c.actor_mix !== undefined || c.unplayable !== undefined)) fail("only a battle-step ledger carries a tier, audits, battles, an actor mix and unplayable battles");
     return;

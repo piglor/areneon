@@ -262,6 +262,102 @@ def test_it_tests_then_plays_the_pairs_quarter_and_lists_what_to_save(
     assert json.loads((machine.out / "files.json").read_text()) == record
 
 
+def test_a_passed_campaign_goes_on_to_more_battles_when_asked(machine: Machine) -> None:
+    assert machine() == module.DONE
+    before = {p.name: p.read_bytes() for p in (machine.out / "shards").iterdir()}
+    tests = machine.indices("tests")
+    results = (machine.out / "pair-tests.json").read_bytes()
+    calls = len(machine.calls())
+    assert machine("--battles", "128") == module.DONE
+    assert machine.end() == ("passed", None, None)
+    assert machine.indices("shards") == [i for i in range(128) if i % 4 == 3]
+    for name, data in before.items():
+        assert (machine.out / "shards" / name).read_bytes().startswith(data), "kept, not replayed"
+    assert machine.indices("tests") == tests
+    assert (machine.out / "pair-tests.json").read_bytes() == results
+    added = [call[0] for call in machine.calls()[calls:]]
+    assert added == ["refusals", "--fork-commit", "--fork-commit"], "two shards, and no test again"
+    # once more, with the number and without it: nothing is played, the list is the same
+    record = (machine.out / "files.json").read_bytes()
+    assert machine("--battles", "128") == machine() == module.DONE
+    assert len(machine.calls()) == calls + 3
+    assert (machine.out / "files.json").read_bytes() == record
+
+
+def test_a_first_start_may_ask_for_more_battles(machine: Machine) -> None:
+    assert machine("--battles", "96") == module.DONE
+    assert machine.indices("shards") == [i for i in range(96) if i % 4 == 3]
+
+
+@pytest.mark.parametrize("battles", ["60", "66", "132"])
+def test_only_whole_rounds_of_the_campaigns_own_battles_can_be_asked_for(
+    machine: Machine, capsys: pytest.CaptureFixture[str], battles: str
+) -> None:
+    assert machine("--battles", battles) == module.WRONG
+    assert "from 64 to 128" in capsys.readouterr().out
+    assert machine.calls() == []
+
+
+def test_fewer_battles_than_were_played_are_refused_and_change_nothing(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert machine("--battles", "128") == module.DONE
+    record = (machine.out / "files.json").read_bytes()
+    assert machine("--battles", "96") == module.WRONG
+    assert "--battles 128" in capsys.readouterr().out
+    assert (machine.out / "files.json").read_bytes() == record
+    assert machine.end() == ("passed", None, None)
+
+
+def test_an_extension_cut_short_is_not_passed_and_goes_on(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert machine() == module.DONE
+    machine.fake(fail_at=87)
+    assert machine("--battles", "128") == module.UNFINISHED
+    machine.fake()
+    # without the number the same command would call half of an extension passed
+    assert machine() == module.WRONG
+    assert "--battles" in capsys.readouterr().out
+    assert machine("--battles", "128") == module.DONE
+    assert machine.indices("shards") == [i for i in range(128) if i % 4 == 3]
+
+
+def test_asking_about_an_extension_does_not_take_the_pass_away(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert machine() == module.DONE
+    record = (machine.out / "files.json").read_bytes()
+    more = ("--battles", "128")
+    assert machine(*more, "--estimate-only") == module.DONE
+    assert machine(*more, ask=lambda _: "no") == module.UNFINISHED
+    assert machine(*more, "--max-hours", "0.0000001") == module.UNFINISHED
+    assert capsys.readouterr().out.count("Nothing was added, so the campaign stays passed") == 3
+    assert machine.end() == ("passed", None, None)
+    assert machine.indices("shards") == [i for i in range(64) if i % 4 == 3]
+    before, after = (
+        {e["path"]: e["sha256"] for e in json.loads(text)["files"] if e["path"] != "campaign.json"}
+        for text in (record, (machine.out / "files.json").read_bytes())
+    )
+    assert after == before, "only the hours used differ"
+
+
+def test_an_added_battle_that_could_not_be_finished_takes_the_pass_away(machine: Machine) -> None:
+    assert machine() == module.DONE
+    machine.fake(fail_at=67)
+    assert machine("--battles", "128") == module.UNFINISHED
+    assert machine.end()[0] == "stopped"
+
+
+def test_a_difference_in_the_added_battles_ends_the_whole_campaign(machine: Machine) -> None:
+    assert machine() == module.DONE
+    machine.fake(differs_at=99)
+    assert machine("--battles", "128") == module.FAILED
+    assert machine.end() == ("difference", None, 99)
+    machine.fake()
+    assert machine("--battles", "128") == module.FAILED, "more battles do not mend it"
+
+
 def test_the_commands_name_the_pair_the_pool_and_the_native_engine(machine: Machine) -> None:
     assert machine("--member", "m1") == module.DONE
     shard = next(c for c in machine.calls() if c[-2] == "--pair-tests")
@@ -460,6 +556,31 @@ def test_a_pair_that_plays_at_random_plays_no_campaign(
     machine.fake()
     assert machine() == module.FAILED
     assert len(machine.calls()) == calls
+
+
+def test_the_one_pair_of_the_exception_plays_on_and_t3_is_not_called_passed(
+    machine: Machine, rule: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine.fake(random=True)
+    rule["pair_exception"] |= {"policy_id": POLICY, "found_ppm": 0}
+    assert machine() == module.DONE
+    said = capsys.readouterr().out
+    assert "T3 is NOT passed (0 ppm, needed 200000)" in said
+    assert "ADR-031 E31.6 allows exactly this pair" in said
+    assert "T3 passed" not in said
+    assert machine.indices("shards") == [i for i in range(64) if i % 4 == 3]
+    assert json.loads((machine.out / "pair-tests.json").read_text())["t3"]["distance_ppm"] == 0
+
+
+@pytest.mark.parametrize("other", [{"policy_id": "policy:" + "0" * 64}, {"found_ppm": 1}])
+def test_the_exception_of_another_pair_or_figure_starts_no_campaign(
+    machine: Machine, rule: dict[str, Any], other: dict[str, Any]
+) -> None:
+    machine.fake(random=True)
+    rule["pair_exception"] |= {"policy_id": POLICY, "found_ppm": 0} | other
+    assert machine() == module.FAILED
+    assert machine.end() == ("tests_failed", "t3", None)
+    assert not (machine.out / "shards").exists()
 
 
 def test_a_test_that_cannot_be_measured_may_be_tried_again(

@@ -153,6 +153,20 @@ describe("the campaign ledger", () => {
     expect(ledgerTier({ ...ok, check_met: false })).toBe("provisional");
     expect(ledgerTier({ ...ok, check_met: undefined })).toBe("provisional");
   });
+  it("names no exception on a ledger that is not full", () => {
+    const pair_exception = { policy_id: `policy:${"a".repeat(64)}`, test: "t3_distance_ppm", needed_ppm: 2, found_ppm: 1, rule_sha256: "5".repeat(64), decision: "ADR-000 E1.1" } as const;
+    const { ledger } = campaignLedger({ ...input(Array.from({ length: 6 }, (_, i) => fake(i)), 6), check_met: true, pair_exception });
+    expect(ledger.tier).toBe("provisional");
+    expect(ledger).not.toHaveProperty("pair_exception");
+  });
+  it("names the exception on a full ledger", () => {
+    const pair = `policy:${"a".repeat(64)}`;
+    const pair_exception = { policy_id: pair, test: "t3_distance_ppm", needed_ppm: 2, found_ppm: 1, rule_sha256: "5".repeat(64), decision: "ADR-000 E1.1" } as const;
+    const full = { ...input(Array.from({ length: 200_000 }, (_, i) => (i < 40 ? fake(i, { classes: Array.from({ length: 10 }, () => classes.classes.map((c) => c.id)) }) : fake(i))), 200_000), actor_mix: [pair, "uniform-all"], check_met: true };
+    const { ledger } = campaignLedger({ ...full, pair_exception });
+    expect(ledger.tier).toBe("full");
+    expect(ledger.pair_exception).toEqual(pair_exception);
+  }, 120_000);
   it("carries the actors' ids in the fresh corpus and refuses an empty actor mix", () => {
     const pair = `policy:${"a".repeat(64)}`;
     const mix = ["random-legal", pair];

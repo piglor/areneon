@@ -121,6 +121,43 @@ class Corpus(BaseModel):
     """
 
 
+class PairException(BaseModel):
+    """
+    Full battle-step ledgers only (a minor change within v1, absent keeps every byte and hash): the fresh corpus's learned pair missed one mark of its own tests and played by a decision that names it. The test is not passed; the ledger says so here (reader rules: tier full, the pair is in the fresh corpus's actor_mix, the figure is below the mark).
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    policy_id: Annotated[StrictStr, Field(pattern="^policy:[0-9a-f]{64}$")]
+    """
+    The pair allowed, and no other.
+    """
+    test: Literal["t3_distance_ppm"]
+    """
+    The mark missed: how far the pair's move use is from random play.
+    """
+    needed_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    The mark, in parts per million.
+    """
+    found_ppm: Annotated[StrictInt, Field(ge=0, le=1000000)]
+    """
+    What was measured.
+    """
+    rule_sha256: Hash
+    """
+    SHA-256 over the JCS of the native check rule that holds the exception.
+    """
+    decision: Annotated[
+        StrictStr,
+        Field(max_length=32, min_length=1, pattern="^ADR-[0-9]{3} E[0-9]+\\.[0-9]+$"),
+    ]
+    """
+    The decision record that allows it.
+    """
+
+
 class EntityCount(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -261,3 +298,4 @@ class BackendAdmission(BaseModel):
     """
     Battle-step ledgers only: the sorted SHA-256 attestation hashes of the targeted scenario corpus, the hint-site audit and the sort-site audit (reader rule: sorted and unique; admission needs exactly three).
     """
+    pair_exception: PairException | MISSING = MISSING

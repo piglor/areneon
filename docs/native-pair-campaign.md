@@ -13,7 +13,8 @@ writes beside it, into `<run-dir>.campaign/`. Before it plays anything it refuse
 - neither a terminal to ask in nor `--max-hours`;
 - a `campaign.json` that cannot be read, because the hours used so far would be lost;
 - a run without what T2 needs (below);
-- another commit, native module, dataset, evaluation dataset or `--processes` than the campaign was started with.
+- another rule file, native module, dataset, evaluation dataset or `--processes` than the campaign was started with. To play the
+  same pair under a newer rule, keep the old `<run-dir>.campaign/` under another name and start again.
 
 After the sample it looks once whether a file names the machine's user or a home directory. Such a file could not be saved, so it
 stops there and not after all hours are paid.
@@ -47,6 +48,7 @@ In a terminal the command also works without `--max-hours`: it then shows the es
 | `--max-hours H` | Do not ask; go on if the estimate fits, stop when H hours are used |
 | `--estimate-only` | Play the sample, print the hours, end |
 | `--processes N` | Battles at once (default: half the processors). The first start fixes it |
+| `--battles N` | The size of the whole campaign, scripted battles included (default: the rule's least, 200,000; at most 400,000). The pair plays a quarter |
 | `--member M` | The member of a population run |
 | `--eval-dataset-dir D`, `--eval-dataset-hash H` | Play T2 with the validation teams of another dataset than the run's own. The first start fixes it |
 
@@ -73,8 +75,8 @@ engine commits and the server program. It stops if the file was made with anythi
 asks the engine again.
 
 1. **Sample.** Some battles of every kind of player, at the load the campaign will have. They count for step 2.
-2. **The pair's tests,** T1 to T3 in this order. It stops at the first one that is not passed.
-3. **The campaign.** 50,000 battles of the pair, each compared between Showdown and the native engine.
+2. **The pair's tests,** T1 to T3 in this order. It stops at the first one that is not passed. The rule may allow one pair by name to miss T3's distance (`docs/native-pair-tests.md`): it plays on, and the log says that T3 is not passed.
+3. **The campaign.** 50,000 battles of the pair, or a quarter of `--battles`, each compared between Showdown and the native engine.
 4. **The list.** `files.json` says how the campaign ended and names every file to save, with its size and SHA-256.
 
 It stops at once when the two engines differ in a battle, or when a battle could not be played: the campaign does not pass
@@ -82,6 +84,13 @@ then, and more hours would be wasted.
 
 **After an interruption** give the same command again. Whole battles are kept, and the rest is played. This holds for a used-up
 limit (with a higher one), for Ctrl-C, and for a machine that restarted.
+
+**More battles.** A ledger may need more battles than the rule's least, for example when a rare ability was seen too seldom. Give a passed
+campaign the same command with a larger `--battles`: its battles and tests are kept, and only the added battles are played. Until they
+are all there the campaign is not passed. Asking for the estimate, or a no, leaves it as it was. Decide the number before you look at any
+result but the counts of steps. **A difference in an added battle, or one that could not be played, ends the whole campaign:** a copy of
+the smaller one is then no evidence either. The scripted battles and the ledger step need the same number. A campaign stored in the run
+archive after it passed cannot be stored again when it is longer, so extend it first.
 
 **A process that dies** while it plays battles (killed by a signal, as when Node itself crashes) is started again by the command,
 up to three starts for each process. Its whole battles are kept and the others are played with the same seeds. The command ends as
@@ -102,10 +111,10 @@ campaign did not pass:** a difference between the engines is the most valuable r
 
 | `state` in `files.json` | Meaning | The same command goes on |
 | --- | --- | --- |
-| `passed` | `DONE`: everything the rule asks of the pair is there | no |
+| `passed` | `DONE`: everything the rule asks of the pair is there | no, except to extend it with `--battles` |
 | `difference` | the two engines differ in a battle; `campaign.json` has its number | no |
 | `unplayable` | a battle could not be played; `campaign.json` has its number | no |
-| `tests_failed` | T1, T2 or T3 is not passed | no |
+| `tests_failed` | T1, T2 or T3 is not passed, and the rule does not allow it for this pair | no |
 | `rule_not_met` | too few battles or steps, or too many refused sheet blocks | no |
 | `hours_used` | the limit in hours is used up | yes |
 | `stopped` | a signal, a failed process, a test that could not be measured, or no yes to the estimate | yes |
