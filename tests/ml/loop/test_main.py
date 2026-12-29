@@ -692,6 +692,14 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
             (("--check-processes", "2"), "--check-processes is for a --native-wave run"),
             (("--native-wave", "--check-processes", "0"), "a whole number from 1 to 8"),
             (("--native-wave", "--check-processes", "9"), "a whole number from 1 to 8"),
+            (("--native-wave", "--rows-check-threads", "4"), "needs --parallel-checks"),
+            *(
+                (
+                    ("--native-wave", "--parallel-checks", "--rows-check-threads", number),
+                    "--rows-check-threads is a whole number from 1 to 8",
+                )
+                for number in ("0", "9")
+            ),
         ]
     ):
         assert main(run(config, tmp_path / f"no{number}", 1, *with_ledger, *flags)) != 0
@@ -707,7 +715,10 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     monkeypatch.setattr(module, "NativeRun", record)
     main(run(config, tmp_path / "r1", 1, *with_ledger, "--native-wave"))
     main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--check-processes", "3"))
-    assert [native.check_processes for native in made] == [1, 3]
+    own = ("--native-wave", "--parallel-checks", "--rows-check-threads", "4")
+    main(run(config, tmp_path / "r3", 1, *with_ledger, *own))
+    assert [native.check_processes for native in made] == [1, 3, 1]
+    assert [native.rows_check_threads for native in made] == [None, None, 4]
 
 
 def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(

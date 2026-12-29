@@ -378,6 +378,16 @@ def _add_run(commands: Any) -> None:
         "checked and the same things fail; each further one takes memory)",
     )
     run.add_argument(
+        "--rows-check-threads",
+        type=int,
+        default=None,
+        help="with --parallel-checks, for a pair that reads damage rows: check the sample of those "
+        "rows on this many threads of its own, from the moment the last native game is written, "
+        "not after the training stream "
+        f"(1 to {MAX_CHECK_PROCESSES}; operational; default: --check-processes threads after the "
+        "stream; the same rows are checked and the same things fail; each thread takes memory)",
+    )
+    run.add_argument(
         "--rescore-every-graph",
         action="store_true",
         help="with --native-wave: score at least 32 decisions of each inference graph a generation "
@@ -1376,6 +1386,13 @@ def _check_switches(args: argparse.Namespace) -> None:
     ):
         if given and not args.native_wave:
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
+    if args.rows_check_threads is not None:
+        if not args.parallel_checks:
+            raise ConfigRefusedError("--rows-check-threads needs --parallel-checks")
+        if not 1 <= args.rows_check_threads <= MAX_CHECK_PROCESSES:
+            raise ConfigRefusedError(
+                f"--rows-check-threads is a whole number from 1 to {MAX_CHECK_PROCESSES}"
+            )
 
 
 def _check_native_wave(
@@ -1579,6 +1596,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
             _start_of(profile),
             parallel_checks=args.parallel_checks,
             check_processes=args.check_processes,
+            rows_check_threads=args.rows_check_threads,
             rescore_every_graph=args.rescore_every_graph,
             units=args.native_units,
         )

@@ -5,15 +5,29 @@ import { createRowsService as real, type RowsAnswer, type RowsServiceSpec, type 
 export interface FailingRowsSpec extends RowsServiceSpec {
   /** The hash of the Episode it does not answer for. */
   at: string;
-  how: "ends" | "throws";
+  how: "ends" | "throws" | "forgets";
 }
 
-export function createRowsService(spec: FailingRowsSpec): ThreadService<RowsTask, RowsAnswer> {
+export function createRowsService(spec: FailingRowsSpec): ThreadService<RowsTask, RowsAnswer[]> {
   const service = real(spec);
   return {
     close: () => service.close(),
     async answer(task) {
-      if (task.episode.hash !== spec.at) return service.answer(task);
+      let reached = false;
+      const episodes = task.episodes.map((episode) =>
+        episode.hash !== spec.at
+          ? episode
+          : {
+              hash: episode.hash,
+              get path(): string {
+                reached = true;
+                return episode.path;
+              },
+            },
+      );
+      const answers = await service.answer({ ...task, episodes });
+      if (!reached) return answers;
+      if (spec.how === "forgets") return answers.slice(1);
       if (spec.how === "ends") process.exit(0);
       setImmediate(() => {
         throw new Error("x");

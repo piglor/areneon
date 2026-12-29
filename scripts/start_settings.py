@@ -46,6 +46,7 @@ VALUED = (
     "--early-load-workers",
     "--load-processes",
     "--check-processes",
+    "--rows-check-threads",
 )
 SWITCHES = (
     "--learner-shared-parts",
