@@ -9,18 +9,18 @@
     "sheet": "probe-damage-sheet/1",
     "control": "probe-damage/4"
   },
-  "closed_share_ppm": 500000,
+  "closed_share_ppm": 1000000,
   "excluded_abilities": ["Illusion"],
   "encoder_format": 5,
   "engine_data": 2,
-  "arm": "experiment",
+  "arm": "control",
   "ledger": null,
   "experiment_arm": false,
   "games": 2304,
   "generations": 435,
-  "open_only_generations": 10,
+  "open_only_generations": 0,
   "seed": 7301,
-  "seconds_per_generation": 471,
+  "seconds_per_generation": 523,
   "start_settings": {
     "--native-play": "colab-l4-6-writers-6-threads-v3",
     "--learner-profile": "config/learner/colab-l4-shared-v1.json",
@@ -28,9 +28,7 @@
     "--check-processes": "3",
     "--parallel-checks": true,
     "--load-beside-checks": true,
-    "--early-start-check": true,
-    "--regimes-together": true,
-    "--needed-trap-scenarios": true
+    "--early-start-check": true
   },
   "strength_check": {
     "every": 50,
@@ -43,8 +41,8 @@
   "open": [
     {
       "name": "ledger",
-      "waits_for": "E1",
-      "question": "The first 12 digits of the full battle ledger, made with the last networks of the experiment."
+      "waits_for": "engine check",
+      "question": "The first 12 digits of the full battle ledger, in which the last networks of the experiment's control arm have played too."
     }
   ]
 }

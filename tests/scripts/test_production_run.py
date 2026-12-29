@@ -29,6 +29,7 @@ CHOSEN: dict[str, Any] = {
     "arm": "sheet",
     "games": 768,
     "generations": 30,
+    "closed_share_ppm": 500_000,
     "open_only_generations": 5,
     "seed": 71,
     "seconds_per_generation": 600,
@@ -83,7 +84,7 @@ def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: 
     empty = {name for name, value in declared.items() if value is None}
     assert empty == {"ledger"}
     assert empty <= {one["name"] for one in declared["open"]}
-    assert {one["waits_for"] for one in declared["open"]} == {"E1"}
+    assert {one["waits_for"] for one in declared["open"]} == {"engine check"}
     with pytest.raises(pr.Refused, match="still open: ledger"):
         pr.write(root, FILE, run=fill)
     assert not (root / pr.FILES).exists()
@@ -100,18 +101,23 @@ def test_what_was_filled_in_is_what_write_takes(root: Path) -> None:
     ledger = str(ledger_form()[1]["admission_hash"])[:12]
     declared = committed() | {"ledger": ledger, "open": []}
     # The full tier is the ledger's to have; the stand-in ledger is a provisional one.
-    declared |= {"arm": "sheet", "teams": "generated", "experiment_arm": True}
+    declared |= {"teams": "generated", "experiment_arm": True}
     config, path = written(root, declared)
-    assert config["sheet_regimes"]["open_only_generations"] == 10
+    options = config["model"]["encoder"]["options"]
+    assert options["candidate_features"]["feature_set"] == "probe-damage/4"
+    # no input for the opponent's sheet, and every game is a closed one
+    assert "opponent_sheet" not in options
+    assert "sheet_regimes" not in config
     limits = read_limits(path.with_name("limits-md-production-1.json"))
     assert (limits.plateau_every, limits.plateau_games, limits.max_generations) == (50, 1000, 435)
     # held against generation 2, so it is that generation's time and not a later, shorter one's
-    assert (limits.calibration_generation, limits.calibration_seconds) == (2, 471)
-    assert limits.max_hours == 72
+    assert (limits.calibration_generation, limits.calibration_seconds) == (2, 523)
+    assert limits.max_hours == 79
 
 
-def test_the_start_settings_are_a_committed_set() -> None:
-    settings = json.loads((FILE.parents[1] / "experiments/start-settings-l4-v5.json").read_text())
+def test_the_start_settings_are_those_the_round_time_was_measured_with() -> None:
+    """The later sets only speed up what a run with team sheets has, or are not measured yet."""
+    settings = json.loads((FILE.parents[1] / "experiments/start-settings-l4-v3.json").read_text())
     assert committed()["start_settings"] == settings["start_settings"]
 
 
@@ -119,7 +125,8 @@ def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
     declared = committed()
     assert declared["learning_rate"] == "steady"
     assert declared["minibatch_size"] == 256
-    assert declared["closed_share_ppm"] == 500_000
+    assert declared["arm"] == "control"
+    assert (declared["closed_share_ppm"], declared["open_only_generations"]) == (1_000_000, 0)
     assert declared["feature_sets"] == {arm: trial.ROWS[kind] for arm, kind in se.ARMS.items()}
     assert declared["template"] == trial.TEMPLATE
     # A disguised Pokemon that leaves unseen keeps what it did under the name it showed.
@@ -155,10 +162,10 @@ def test_the_check_pairs_run_is_the_sheet_arm_with_fresh_networks_and_more_round
     declared = pr.read(PAIR_FILE)
     assert start_run.still_open(declared) == []
     assert (declared["arm"], declared["generations"], declared["seed"]) == ("sheet", 80, 61)
-    assert declared["open_only_generations"] == 10
+    assert (declared["closed_share_ppm"], declared["open_only_generations"]) == (500_000, 10)
     assert (declared["teams"], declared["strength_check"]) == ("generated", "off")
     same = [
-        *("template", "learning_rate", "minibatch_size", "feature_sets", "closed_share_ppm"),
+        *("template", "learning_rate", "minibatch_size", "feature_sets"),
         *("excluded_abilities", "encoder_format", "engine_data", "games"),
     ]
     assert {name: declared[name] for name in same} == {name: committed()[name] for name in same}
@@ -452,7 +459,7 @@ def test_the_command_prints_what_is_open_and_fails(
 ) -> None:
     assert pr.main(["open", str(FILE)], root=root) == 1
     out = capsys.readouterr().out
-    assert "ledger (waits for the E1)" in out
+    assert "ledger (waits for the engine check)" in out
     file = root / "declaration.json"
     file.write_text(json.dumps(closed()))
     assert pr.main(["open", str(file)], root=root) == 0
