@@ -66,6 +66,8 @@ export interface NativeSeamInput {
   sheet_build?: SheetBuild;
   /** The writers' tensor audit: `game` narrows it to some plan indices, `seat` to some seats. */
   audit?: { digest: AuditDigest; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
+  /** Called once the writers have ended, with what they wrote: before the pass that writes missing rows files and before the stream. */
+  written?: (result: NativeAttemptResult) => void;
   /** Keep each native game's recorded digests. */
   keep_digests: boolean;
 }
@@ -112,6 +114,7 @@ export function nativeSeam(input: NativeSeamInput): NativeSeam {
     ...(audit === undefined || digest === undefined ? {} : { audit: { digest, ...(audit.seat === undefined ? {} : { seat: audit.seat }), ...(audit.game === undefined ? {} : { game: audit.game }) } }),
     on_written: (result) => {
       seen.written = result;
+      input.written?.(result);
     },
   };
   return { native, seen, recorded, ...(digest === undefined ? {} : { digest }) };

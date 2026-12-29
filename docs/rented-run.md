@@ -67,6 +67,8 @@ a GPU with 24 GB or more.
   sheets are then played at the same time. The games and the weights stay the same. It is not measured with damage rows yet, so try it before a long run.
   `config/experiments/start-settings-l4-v5.json` adds `--needed-trap-scenarios` to those: the check that rebuilds the opponent sheet
   blocks then plays fewer Showdown battles ([native loop](architecture/native-loop.md)). It still rebuilds and compares every block.
+  `config/experiments/start-settings-l4-v6.json` adds `--rows-check-threads 4` to those: the check of the damage rows starts earlier
+  ([training run](training-run.md)). It is not measured on an L4 yet.
 
 - [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
   that is thrown away, with `scripts/learner_memory_check.py`:

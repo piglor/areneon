@@ -174,6 +174,7 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     assert every.states[0]["rescore_every_graph"] is True
     # Each check has one part unless the run asks for more.
     assert "check_processes" not in player.states[0]
+    assert "rows_check_threads" not in player.states[0]
     split = NativePlayer()
     made = make_loop(tmp_path / "split", player=split)
     made.native = NativeRun({}, {}, wave=True, check_processes=3)
@@ -197,6 +198,24 @@ def test_the_play_is_told_how_many_threads_check_the_damage_rows(
     made = make_loop(tmp_path, player=player)
     made.native = NativeRun({}, {}, wave=True, check_processes=parts, parallel_checks=at_once)
     made.run(1)
+    asked = player.requests[0].native
+    assert asked is not None
+    assert asked.rows_threads == threads
+
+
+@pytest.mark.parametrize(("reads", "threads"), [(True, 4), (False, 0)])
+def test_the_row_check_can_have_threads_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reads: bool, threads: int
+) -> None:
+    monkeypatch.setattr(driver, "features_hash", lambda config: H if reads else None)
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun(
+        {}, {}, wave=True, check_processes=3, parallel_checks=True, rows_check_threads=4
+    )
+    made.run(1)
+    assert player.states[0]["rows_check_threads"] == 4
+    assert player.states[0]["check_processes"] == 3
     asked = player.requests[0].native
     assert asked is not None
     assert asked.rows_threads == threads

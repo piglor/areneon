@@ -967,6 +967,8 @@ class Loop:
             standing["played"] = str(self._played_marker(generation))
         if self.native.check_processes > 1:
             standing["check_processes"] = self.native.check_processes
+        if self.native.rows_check_threads is not None:
+            standing["rows_check_threads"] = self.native.rows_check_threads
         if self.native.programs is not None:
             before = self._programs
             try:
