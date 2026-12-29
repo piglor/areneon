@@ -982,6 +982,7 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
     let env = RowsEnv::load(&root()).unwrap();
     let (mut compared, mut refusals, mut state_rows, mut seats) = (0, 0, 0, 0);
     let mut unpriced: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut held_berry = 0;
     let mut kinds = BTreeMap::new();
     let mut differ = BTreeMap::from([("closed", 0), ("open", 0)]);
     let mut differences = Vec::new();
@@ -1008,6 +1009,15 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
             compared += alone.compared;
             refusals += usize::from(refused);
             state_rows += alone.state_rows;
+            if fixture.name == "held-berry__battle.json.p1.json" {
+                assert!(
+                    alone.unpriced.contains_key("no_legal_set"),
+                    "{}: a burn that a held berry should have cured leaves no legal set: {:?}",
+                    set.1,
+                    alone.unpriced
+                );
+                held_berry += 1;
+            }
             for (cause, count) in alone.unpriced {
                 *unpriced.entry(cause).or_default() += count;
             }
@@ -1034,6 +1044,11 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
     none_differ("the state on the field", &differences);
     assert!(compared > 0 && refusals > 0);
     assert!(unpriced.contains_key("changed_types"));
+    assert_eq!(
+        held_berry,
+        FIELD_STATE.len(),
+        "the game with the held berry"
+    );
     assert_eq!(differ["closed"], 0);
     assert!(differ["open"] > 0);
     assert_eq!(
