@@ -115,10 +115,13 @@ def test_what_was_filled_in_is_what_write_takes(root: Path) -> None:
     assert limits.max_hours == 79
 
 
-def test_the_start_settings_are_those_the_round_time_was_measured_with() -> None:
-    """The later sets only speed up what a run with team sheets has, or are not measured yet."""
-    settings = json.loads((FILE.parents[1] / "experiments/start-settings-l4-v3.json").read_text())
-    assert committed()["start_settings"] == settings["start_settings"]
+def test_the_start_settings_are_the_newest_without_what_only_a_run_with_sheets_uses() -> None:
+    """The round time was measured with older settings, which are slower: it is on the safe side."""
+    file = FILE.parents[1] / "experiments/start-settings-l4-v6.json"
+    settings = json.loads(file.read_text())["start_settings"]
+    for name in ("--regimes-together", "--needed-trap-scenarios"):
+        del settings[name]
+    assert committed()["start_settings"] == settings
 
 
 def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:

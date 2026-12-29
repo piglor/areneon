@@ -26,6 +26,7 @@
     "--learner-profile": "config/learner/colab-l4-shared-v1.json",
     "--load-processes": "auto",
     "--check-processes": "3",
+    "--rows-check-threads": "4",
     "--parallel-checks": true,
     "--load-beside-checks": true,
     "--early-start-check": true
