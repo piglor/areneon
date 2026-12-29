@@ -47,7 +47,7 @@ import { goldenTeamVocabulary, loadEngine, resolveFormat, activeFormatSample } f
 import { readerSha256 } from "../public-state/src/index.ts";
 import { createBeliefFeatures } from "./src/belief-features.ts";
 import { verifiedDatasetHash } from "./src/dataset-hash.ts";
-import { DATASETS_DIR } from "./src/fixtures.ts";
+import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "./src/fixtures.ts";
 const engine = loadEngine();
 const tiny = activeFormatSample(JSON.parse(readFileSync("../../fixtures/contracts/v1/training-run-config/valid/tiny.json", "utf8")));
 const format = tiny.format_id;
@@ -56,11 +56,19 @@ const context = { engine, vocabulary: goldenTeamVocabulary(), reader_sha256: rea
 const sheet = { feature_set: "opponent-sheet/1", feature_set_hash: createBeliefFeatures(context).features_hash };
 const encoder = { ...tiny.model.encoder, options: { opponent_sheet: sheet } };
 writeFileSync(process.argv[1], JSON.stringify({ ...tiny, model: { ...tiny.model, encoder }, team_dataset: { path, dataset_hash: verifiedDatasetHash(engine, path, format) } }));
+// T2's teams, as for a real pair: a second synthetic dataset, the same sizes under other keys
+const inputs = loadFixtureInputs(engine, format);
+const second = process.argv[2];
+writeFixtures(second, regenerate(inputs, { ...readFixtureRun(path), dataset_id: "eval-v1", generation_key: "11".repeat(32), assignment_key: "22".repeat(32) }, recordedPilot(inputs, path)));
+console.log(verifiedDatasetHash(engine, second, format));
 """  # noqa: E501  (a program, as Node reads it)
 
 
 def call(*command: str, cwd: Path = ROOT) -> str:
-    done = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, text=True, check=True)
+    done = subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, text=True, check=False)
+    if done.returncode != 0:
+        print(done.stdout)  # a command says there why it stopped
+    done.check_returncode()
     return done.stdout
 
 
@@ -78,9 +86,10 @@ def tiny_rule() -> dict[str, Any]:
         "t2_games": 4,
         "t2_score_lower_bound_above_ppm": 0,
         "t3_steps_per_group": 60,
-        "t3_min_distance_ppm": 0,
+        "t3_min_distance_ppm": 1,
         "t3_scripted_distance_below_ppm": 1_000_000,
     }
+    rule["pair_exception"]["found_ppm"] = 0  # it is below the mark it misses
     rule["check_2"] |= {"min_steps": 1, "min_class_steps": 0}
     return rule
 
@@ -136,14 +145,15 @@ def train_without_alarm(
 def main(work: Path) -> int:
     node = shutil.which("node") or "node"
     config, run_dir = work / "config.json", work / "run"
-    call(node, "--input-type=module", "-e", CONFIG, str(config), cwd=ROOT / "packages/team-dataset")
+    second = work / "eval-dataset"
+    second_hash = call(node, "--input-type=module", "-e", CONFIG, str(config), str(second),
+                       cwd=ROOT / "packages/team-dataset").strip()  # fmt: skip
     raw = json.loads(config.read_text())
     table = engine_data_path(raw["format_id"])
     common = ("--engine-data", str(table), "--node", node)
     raw = train_without_alarm(config, raw, run_dir, table, common)
     # T2's teams are named, as for a real pair: the campaign's state then names their dataset too
-    teams = ("--eval-dataset-dir", str((ROOT / raw["team_dataset"]["path"]).resolve()),
-             "--eval-dataset-hash", raw["team_dataset"]["dataset_hash"])  # fmt: skip
+    teams = ("--eval-dataset-dir", str(second), "--eval-dataset-hash", second_hash)
     command = (PYTHON, str(Path(__file__).resolve()), COMMAND, "--run-dir", str(run_dir),
                "--generation", "1", *common, "--processes", "1", "--python", PYTHON,
                *teams)  # fmt: skip
@@ -166,6 +176,8 @@ def main(work: Path) -> int:
     record = json.loads((out / "files.json").read_text())
     listed = record["files"]
     assert record["state"] == "passed"
+    state = json.loads((out / "campaign.json").read_text())
+    assert state["settings"]["evaluation_dataset_hash"] == second_hash
     assert {"campaign.json", "pair-tests.json"} <= {entry["path"] for entry in listed}
 
     # the ledger step, from the listed files and scripted battles played with the pair's identity
