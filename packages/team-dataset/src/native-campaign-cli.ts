@@ -39,7 +39,7 @@ import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { campaignEvidence, type PairCampaignPart, readPairCampaignState } from "./pair-campaign-files.ts";
-import { checkOne, checkPairTestSources, pairException, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
+import { checkOfLedger, checkOne, checkPairTestSources, pairException, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
 import { OWN_MODEL_MIXES, ownModelCheckResult } from "./native-check-two.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
@@ -672,7 +672,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const audits = auditHashes(forkDir);
   const check = checkOne(rule, source, taken, classes, audits, tests, testSources);
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : { check_met: check.met || check.exception !== undefined }), ...(check?.exception === undefined ? {} : { pair_exception: { ...check.exception, rule_sha256: sha256Jcs(rule as unknown as Json) } }), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : checkOfLedger(check, sha256Jcs(rule as unknown as Json))), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));
   const sum = (pick: (b: CampaignBattle) => number): number => fresh.filter((b): b is CampaignBattle => !isUnplayable(b) && b.index < battles).reduce((n, b) => n + pick(b), 0);
   const report = {

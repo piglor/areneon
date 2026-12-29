@@ -141,8 +141,12 @@ def main(work: Path) -> int:
     table = engine_data_path(raw["format_id"])
     common = ("--engine-data", str(table), "--node", node)
     raw = train_without_alarm(config, raw, run_dir, table, common)
+    # T2's teams are named, as for a real pair: the campaign's state then names their dataset too
+    teams = ("--eval-dataset-dir", str((ROOT / raw["team_dataset"]["path"]).resolve()),
+             "--eval-dataset-hash", raw["team_dataset"]["dataset_hash"])  # fmt: skip
     command = (PYTHON, str(Path(__file__).resolve()), COMMAND, "--run-dir", str(run_dir),
-               "--generation", "1", *common, "--processes", "1", "--python", PYTHON)  # fmt: skip
+               "--generation", "1", *common, "--processes", "1", "--python", PYTHON,
+               *teams)  # fmt: skip
     out = work / "run.campaign"
     print(call(*command, "--estimate-only"))
     assert not (out / "shards").exists()

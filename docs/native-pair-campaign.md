@@ -13,7 +13,8 @@ writes beside it, into `<run-dir>.campaign/`. Before it plays anything it refuse
 - neither a terminal to ask in nor `--max-hours`;
 - a `campaign.json` that cannot be read, because the hours used so far would be lost;
 - a run without what T2 needs (below);
-- another commit, native module, dataset, evaluation dataset or `--processes` than the campaign was started with.
+- another rule file, native module, dataset, evaluation dataset or `--processes` than the campaign was started with. To play the
+  same pair under a newer rule, keep the old `<run-dir>.campaign/` under another name and start again.
 
 After the sample it looks once whether a file names the machine's user or a home directory. Such a file could not be saved, so it
 stops there and not after all hours are paid.

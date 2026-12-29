@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CampaignBattle, CampaignLine, CampaignSource } from "../src/native-campaign.ts";
-import { checkOne, type CheckOneReport, checkPairTestSources, type PairTests, PairTestsError, type PairTestSources, readPairTests } from "../src/native-check-report.ts";
+import { checkOfLedger, checkOne, type CheckOneReport, checkPairTestSources, type PairTests, PairTestsError, type PairTestSources, readPairTests } from "../src/native-check-report.ts";
 import { inRange, loadNativeCheckRule, type NativeCheckRule, readNativeCheckRule } from "../src/native-check-rule.ts";
 
 const POLICY = `policy:${"e".repeat(64)}`;
@@ -145,6 +145,16 @@ describe("a campaign held to the rule", () => {
 
 describe("the rule's exception for one pair", () => {
   const near = (over: Partial<NonNullable<PairTests["t3"]>> = {}): PairTests => ({ ...TESTS, t3: { ...(TESTS.t3 as NonNullable<PairTests["t3"]>), distance_ppm: 190_000, ...over } });
+
+  it("lets the ledger count the pair's battles for the full tier, and names itself there with its rule", () => {
+    const rule_sha256 = "5".repeat(64);
+    const report = judge(corpus(), { tests: near() });
+    expect(report.met).toBe(false);
+    expect(checkOfLedger(report, rule_sha256)).toEqual({ check_met: true, pair_exception: { ...report.exception, rule_sha256 } });
+    // without one, the check speaks for itself
+    expect(checkOfLedger(judge(), rule_sha256)).toEqual({ check_met: true });
+    expect(checkOfLedger(judge(corpus(), { tests: near({ distance_ppm: 189_999 }) }), rule_sha256)).toEqual({ check_met: false });
+  });
 
   it("names the missed mark and never calls it met", () => {
     const report = judge(corpus(), { tests: near() });

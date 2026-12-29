@@ -141,6 +141,12 @@ export function pairException(rule: NativeCheckRule, tests: PairTests, missed: r
   return { ...one, needed_ppm: only.need };
 }
 
+/** What the ledger is told of the check: whether the pair's battles count for the full tier, and by which exception of which rule. */
+export function checkOfLedger(check: Pick<CheckOneReport, "met" | "exception">, rule_sha256: string): { check_met: boolean; pair_exception?: PairException & { rule_sha256: string } } {
+  if (check.exception === undefined) return { check_met: check.met };
+  return { check_met: true, pair_exception: { ...check.exception, rule_sha256 } };
+}
+
 /** The combinations of two entities that acted in one compared step of a pair battle and in none of a scripted one. */
 function newCombinations(pair: readonly CampaignBattle[], scripted: readonly CampaignBattle[]): CheckOneReport["new_combinations"] {
   const ids = new Map<string, number>();
