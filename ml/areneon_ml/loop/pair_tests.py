@@ -15,8 +15,13 @@ to ``--out`` as a ``pair-tests/1`` document, which the campaign's ledger step re
 again. Each test names what it was computed from by SHA-256: the health report (written beside
 ``--out`` as ``*.health.json``), the evaluation record and every shard. The ledger step checks
 these when it is given the files. A test that cannot be measured is left out of the document,
-named on stderr, and not passed. Exit status: 0 all passed, 1 at least one not passed, 2 the
-request itself is wrong.
+named on stderr, and not passed.
+
+The rule may name one pair, with its one measured figure, that may play although it misses T3's
+distance (``pair_exception``). T3 is then still reported as missed, and also as allowed.
+
+Exit status: 0 all passed, 1 at least one not passed, 2 the request itself is wrong, 3 not passed
+but every test missed is allowed by the rule for this pair.
 """
 
 from __future__ import annotations
@@ -47,6 +52,8 @@ ONE_SIDED_TAIL_PERMILLE = 50
 START_MATCH = "anchor-g0-sample"
 RANDOM_PLAY = "random-legal"
 PAIR = "pair"
+#: The exit status of a pair that did not pass and that the rule allows by name.
+ALLOWED = 3
 
 
 class PairTestsError(ValueError):
@@ -213,6 +220,19 @@ def missed(found: Mapping[str, Any], rule: Mapping[str, Any]) -> list[str]:
     return [name for name, ok in passed.items() if not ok]
 
 
+def allowed(found: Mapping[str, Any], rule: Mapping[str, Any]) -> list[str]:
+    """The tests missed that the rule's exception allows: T3, when ``found`` is of the very pair
+    and holds the very distance it names, and T3 misses nothing but that mark."""
+    one, t3 = rule["pair_exception"], found.get("t3")
+    if t3 is None or found.get("policy_id") != one["policy_id"]:
+        return []
+    if t3["distance_ppm"] != one["found_ppm"]:
+        return []
+    at_the_mark = {**t3, "distance_ppm": rule["pair_tests"]["t3_min_distance_ppm"]}
+    only_the_distance = "T3" not in missed({"t3": at_the_mark}, rule)
+    return ["T3"] if only_the_distance and "T3" in missed(found, rule) else []
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m areneon_ml.loop.pair_tests")
     parser.add_argument("--run-dir", type=Path, required=True)
@@ -246,9 +266,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         except PairTestsError as error:
             print(f"pair_tests: not measured: {error}", file=sys.stderr)
     args.out.write_bytes(jcs(found) + b"\n")
-    failed = missed(found, rule)
-    print(jcs({**found, "missed": failed, "passed": not failed}).decode())
-    return 1 if failed else 0
+    failed, excepted = missed(found, rule), allowed(found, rule)
+    print(jcs({**found, "missed": failed, "allowed": excepted, "passed": not failed}).decode())
+    if not failed:
+        return 0
+    return ALLOWED if failed == excepted else 1
 
 
 if __name__ == "__main__":

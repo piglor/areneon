@@ -39,7 +39,7 @@ import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { campaignEvidence, type PairCampaignPart, readPairCampaignState } from "./pair-campaign-files.ts";
-import { checkOne, checkPairTestSources, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
+import { checkOne, checkPairTestSources, pairException, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
 import { OWN_MODEL_MIXES, ownModelCheckResult } from "./native-check-two.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
@@ -258,7 +258,7 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
 }
 
 /**
- * The pass a learned pair's battles `from` to `end - 1` are played on. The campaign's own range needs the pair's test results, every mark met,
+ * The pass a learned pair's battles `from` to `end - 1` are played on. The campaign's own range needs the pair's test results, every mark met (or the one missed that the rule allows this very pair),
  * so that the pair is judged before the campaign's first battle; the range the pair is tested on takes none; any other range is refused.
  */
 function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | undefined, from: number, end: number): PairTests | undefined {
@@ -279,8 +279,8 @@ function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | und
   if (!inRange(ranges.check_1, from, end)) throw new CampaignUsageError(`a learned pair's battles are ${ranges.check_1.first} to ${ranges.check_1.last}, ${ranges.check_2.first} to ${ranges.check_2.last} for the check with the run's own model, or ${ranges.pair_tests.first} to ${ranges.pair_tests.last} for its tests (--from and --battles)`);
   if (file === undefined) throw new CampaignUsageError("a campaign with a learned pair starts on the pair's passed tests: give --pair-tests (docs/native-pair-tests.md)");
   const tests = readPairTests(JSON.parse(readFileSync(file, "utf8")), pair.policy_id);
-  const missed = pairTestFloors(rule, tests).filter((f) => !f.met).map((f) => f.id);
-  if (missed.length > 0) throw new CampaignError(`the pair did not pass its tests (${missed.join(", ")}): the campaign does not start`);
+  const missed = pairTestFloors(rule, tests).filter((f) => !f.met);
+  if (missed.length > 0 && pairException(rule, tests, missed) === undefined) throw new CampaignError(`the pair did not pass its tests (${missed.map((f) => f.id).join(", ")}): the campaign does not start`);
   return tests;
 }
 
@@ -672,7 +672,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const audits = auditHashes(forkDir);
   const check = checkOne(rule, source, taken, classes, audits, tests, testSources);
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : { check_met: check.met }), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : { check_met: check.met || check.exception !== undefined }), ...(check?.exception === undefined ? {} : { pair_exception: { ...check.exception, rule_sha256: sha256Jcs(rule as unknown as Json) } }), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));
   const sum = (pick: (b: CampaignBattle) => number): number => fresh.filter((b): b is CampaignBattle => !isUnplayable(b) && b.index < battles).reduce((n, b) => n + pick(b), 0);
   const report = {

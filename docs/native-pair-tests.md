@@ -10,7 +10,7 @@ may play.
 | T2, strength | against its own generation 0, in sampled play, the one-sided 95% lower bound of its score is above the mark |
 | T3, not random | how often it uses each move differs from random-legal play by at least the mark, while the scripted players stay below theirs among themselves |
 
-The marks, the number of games and the steps per group are in `config/differential/native-check-rule.v2.json`
+The marks, the number of games and the steps per group are in `config/differential/native-check-rule.v3.json`
 (`pair_tests`). They are not options of the command.
 
 ## Running it
@@ -67,5 +67,19 @@ A file with another hash is refused. The report's `pair_tests_sources` says for 
 | 0 | all three passed |
 | 1 | at least one was not passed. A test that could not be measured is named on standard error, left out of the file, and not passed |
 | 2 | the pair or the rule cannot be read |
+| 3 | not passed, but the rule allows this very pair to play (below) |
 
 A pair that misses a mark does not play the campaign, and the marks are not lowered for it.
+
+## The one exception
+
+The rule names one pair that may play although it misses T3's distance (`pair_exception`): its policy id, the figure that was
+measured and the decision that allows it. It holds only for exactly this pair with exactly this figure, and only when nothing else
+is missed. Any other pair is judged as before.
+
+**T3 is still not passed**, and every place says so:
+
+- the command prints T3 under both `missed` and `allowed`, with `passed` false, and ends with status 3;
+- the campaign's log says "T3 is NOT passed";
+- in the ledger's report `check_1.met` is false, the floor `t3_distance_ppm` is not met, and `check_1.exception` names the decision;
+- a full ledger and its routing form carry `pair_exception`: the pair, the mark, the figure, the hash of the rule and the decision.

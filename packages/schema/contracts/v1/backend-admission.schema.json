@@ -89,6 +89,9 @@
       "items": {
         "$ref": "#/$defs/Hash"
       }
+    },
+    "pair_exception": {
+      "$ref": "#/$defs/PairException"
     }
   },
   "$defs": {
@@ -219,6 +222,55 @@
           "items": {
             "$ref": "#/$defs/Count"
           }
+        }
+      }
+    },
+    "PairException": {
+      "description": "Full battle-step ledgers only (a minor change within v1, absent keeps every byte and hash): the fresh corpus's learned pair missed one mark of its own tests and played by a decision that names it. The test is not passed; the ledger says so here (reader rules: tier full, the pair is in the fresh corpus's actor_mix, the figure is below the mark).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_id",
+        "test",
+        "needed_ppm",
+        "found_ppm",
+        "rule_sha256",
+        "decision"
+      ],
+      "properties": {
+        "policy_id": {
+          "description": "The pair allowed, and no other.",
+          "type": "string",
+          "pattern": "^policy:[0-9a-f]{64}$"
+        },
+        "test": {
+          "description": "The mark missed: how far the pair's move use is from random play.",
+          "enum": [
+            "t3_distance_ppm"
+          ]
+        },
+        "needed_ppm": {
+          "description": "The mark, in parts per million.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "found_ppm": {
+          "description": "What was measured.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "rule_sha256": {
+          "description": "SHA-256 over the JCS of the native check rule that holds the exception.",
+          "$ref": "#/$defs/Hash"
+        },
+        "decision": {
+          "description": "The decision record that allows it.",
+          "type": "string",
+          "pattern": "^ADR-[0-9]{3} E[0-9]+\\.[0-9]+$",
+          "minLength": 1,
+          "maxLength": 32
         }
       }
     },

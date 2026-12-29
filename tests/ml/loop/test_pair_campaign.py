@@ -462,6 +462,31 @@ def test_a_pair_that_plays_at_random_plays_no_campaign(
     assert len(machine.calls()) == calls
 
 
+def test_the_one_pair_of_the_exception_plays_on_and_t3_is_not_called_passed(
+    machine: Machine, rule: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine.fake(random=True)
+    rule["pair_exception"] |= {"policy_id": POLICY, "found_ppm": 0}
+    assert machine() == module.DONE
+    said = capsys.readouterr().out
+    assert "T3 is NOT passed (0 ppm, needed 200000)" in said
+    assert "ADR-031 E31.6 allows exactly this pair" in said
+    assert "T3 passed" not in said
+    assert machine.indices("shards") == [i for i in range(64) if i % 4 == 3]
+    assert json.loads((machine.out / "pair-tests.json").read_text())["t3"]["distance_ppm"] == 0
+
+
+@pytest.mark.parametrize("other", [{"policy_id": "policy:" + "0" * 64}, {"found_ppm": 1}])
+def test_the_exception_of_another_pair_or_figure_starts_no_campaign(
+    machine: Machine, rule: dict[str, Any], other: dict[str, Any]
+) -> None:
+    machine.fake(random=True)
+    rule["pair_exception"] |= {"policy_id": POLICY, "found_ppm": 0} | other
+    assert machine() == module.FAILED
+    assert machine.end() == ("tests_failed", "t3", None)
+    assert not (machine.out / "shards").exists()
+
+
 def test_a_test_that_cannot_be_measured_may_be_tried_again(
     machine: Machine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

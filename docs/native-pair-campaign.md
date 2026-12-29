@@ -73,7 +73,7 @@ engine commits and the server program. It stops if the file was made with anythi
 asks the engine again.
 
 1. **Sample.** Some battles of every kind of player, at the load the campaign will have. They count for step 2.
-2. **The pair's tests,** T1 to T3 in this order. It stops at the first one that is not passed.
+2. **The pair's tests,** T1 to T3 in this order. It stops at the first one that is not passed. The rule may allow one pair by name to miss T3's distance (`docs/native-pair-tests.md`): it plays on, and the log says that T3 is not passed.
 3. **The campaign.** 50,000 battles of the pair, each compared between Showdown and the native engine.
 4. **The list.** `files.json` says how the campaign ended and names every file to save, with its size and SHA-256.
 
@@ -105,7 +105,7 @@ campaign did not pass:** a difference between the engines is the most valuable r
 | `passed` | `DONE`: everything the rule asks of the pair is there | no |
 | `difference` | the two engines differ in a battle; `campaign.json` has its number | no |
 | `unplayable` | a battle could not be played; `campaign.json` has its number | no |
-| `tests_failed` | T1, T2 or T3 is not passed | no |
+| `tests_failed` | T1, T2 or T3 is not passed, and the rule does not allow it for this pair | no |
 | `rule_not_met` | too few battles or steps, or too many refused sheet blocks | no |
 | `hours_used` | the limit in hours is used up | yes |
 | `stopped` | a signal, a failed process, a test that could not be measured, or no yes to the estimate | yes |
