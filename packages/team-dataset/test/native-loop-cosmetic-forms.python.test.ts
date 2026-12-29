@@ -6,15 +6,15 @@
 //
 // Needs what `native-wave-e2e.test.ts` needs, with the built worker. The `ninjask` CI job sets it and requires it (ARENEON_REQUIRE_NINJASK=1); elsewhere it is skipped.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
 import { ACTIVE_OPEN_FORMAT, activeFormatSample, computedFeatureSetup, engineDataPath, goldenTeamVocabulary, importPaste, NATIVE_PROBE_FORMAT, nativeLedgerPath, PINNED_NINJASK_COMMIT, type PokemonSet, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
-import { cosmeticForms, readerSha256 } from "@areneon/public-state";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
+import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
@@ -49,6 +49,8 @@ const today = new Date().toISOString().slice(0, 10);
 const json = <T>(...path: string[]): T => JSON.parse(readFileSync(join(...path), "utf8")) as T;
 const toId = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 const set = (species: string, ability: string, moves: string[], gender = ""): object => ({ species, item: null, ability, nature: "Modest", gender: gender === "" ? null : gender, moves, stat_points: { hp: 32, atk: 0, def: 0, spa: 32, spd: 2, spe: 0 } });
+/** The committed table, form to base species, read here as a file: with the reader's own table broken, this test must fail in the run and not in its setup. */
+const BASE_OF = json<{ forms: Record<string, string> }>(ROOT, "fixtures/showdown", FORMAT, "cosmetic-forms.json").forms;
 /** One form of each species that has them. */
 const FORMS = [
   set("Florges-Blue", "Flower Veil", ["Moonblast", "Protect", "Dazzling Gleam", "Calm Mind"], "F"),
@@ -56,7 +58,7 @@ const FORMS = [
   set("Alcremie-Salted-Cream", "Sweet Veil", ["Dazzling Gleam", "Protect", "Calm Mind", "Recover"], "F"),
 ];
 
-describe.skipIf(!available)("a mixed run whose real teams hold cosmetic forms", () => {
+describe.skipIf(!available)("a mixed run whose snapshot teams hold cosmetic forms", () => {
   let dir: string;
   /** The form each team of the pool holds, by its index in the pool. */
   let formOf: (string | undefined)[];
@@ -114,14 +116,13 @@ describe.skipIf(!available)("a mixed run whose real teams hold cosmetic forms", 
     };
     const configPath = join(dir, "config.json");
     writeFileSync(configPath, JSON.stringify(config));
-    const forms = cosmeticForms(FORMAT);
     const interim = (): never => {
       throw new Error("the interim pool is not asked");
     };
     const pool = datasetPoolSource(interim, () => today)(engine, readTrainingRunConfig(config) as never);
-    formOf = pool.teams.map((team) => (team as PokemonSet[]).map((one) => toId(one.species)).find((id) => Object.hasOwn(forms, id)));
+    formOf = pool.teams.map((team) => (team as PokemonSet[]).map((one) => toId(one.species)).find((id) => Object.hasOwn(BASE_OF, id)));
     // The validator filled in the base species' name, as the engine prints it: no nickname tells the form.
-    expect(new Set(pool.teams.flatMap((team) => (team as PokemonSet[]).filter((one) => Object.hasOwn(forms, toId(one.species))).map((one) => one.name)))).toEqual(new Set(["Florges", "Furfrou", "Alcremie"]));
+    expect(new Set(pool.teams.flatMap((team) => (team as PokemonSet[]).filter((one) => Object.hasOwn(BASE_OF, toId(one.species))).map((one) => one.name)))).toEqual(new Set(["Florges", "Furfrou", "Alcremie"]));
 
     const service = JSON.stringify([
       "env", `PYTHONPATH=${loopPy}`, python as string, "-m", "areneon_ml.native_play.service", "--worker-bin", worker as string, "--dex", `${data}/format/${FORMAT}.json`, "--root", ROOT,
@@ -171,12 +172,19 @@ describe.skipIf(!available)("a mixed run whose real teams hold cosmetic forms", 
       expect(list.some(({ candidate_features: { rows } }) => rows.length > 0)).toBe(true);
       // The network is told of the form as its base species, and in an open game with the set the sheet gives.
       if (foe !== undefined) {
-        const slots = list.map(({ opponent_sheet }) => opponent_sheet.slots.find(({ species }) => species === cosmeticForms(FORMAT)[foe]));
+        const slots = list.map(({ opponent_sheet }) => opponent_sheet.slots.find(({ species }) => species === BASE_OF[foe]));
         expect(slots.every((slot) => slot !== undefined && (entry.format_id !== ACTIVE_OPEN_FORMAT || slot.ability.source === "sheet"))).toBe(true);
       }
       for (const [side, form] of [["own", own], ["foe", foe]] as const) if (form !== undefined) seen.add(`${side} ${entry.format_id}`);
     }
     expect(seen).toEqual(new Set(["own", "foe"].flatMap((side) => [FORMAT, ACTIVE_OPEN_FORMAT].map((format) => `${side} ${format}`))));
+    // No Episode of those games is missing from the training data, whole or in part.
+    for (const file of readdirSync(join(generation, "episodes")).filter((name) => name.endsWith(".json"))) {
+      const { decisions, provenance } = json<{ decisions: unknown[]; provenance: { behaviour_policy_id: string; collection: { seed: string } } }>(generation, "episodes", file);
+      const { game } = planOf.get(provenance.collection.seed) as Plan;
+      if (!provenance.behaviour_policy_id.startsWith("policy:") || SEATS.every((seat) => formAt(game, seat) === undefined)) continue;
+      expect(examples.get(file.replace(".json", ""))?.length, `game ${game}`).toBe(decisions.length);
+    }
     // The learner's own count: it read and used each of them.
     const { preview, battle } = json<Record<"preview" | "battle", { steps: number }>>(generation, "train-report.json");
     expect(preview.steps + battle.steps).toBe([...examples.values()].flat().length);
