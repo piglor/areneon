@@ -380,6 +380,34 @@ describe("the damage row check beside the two other checks", () => {
       expect(files("early-empty")).toEqual({});
     }, 600_000);
 
+    it("an attempt that fails while the row check still reads its files waits for it, in the stream pass and after it", async () => {
+      const fails = async (name: string, change: (begun: () => boolean) => Change): Promise<void> => {
+        let begun = false;
+        const read: number[] = [];
+        const failed = await failureOf(play(name, {
+          ...early,
+          ...change(() => begun),
+          compare_rows: async (episodes, rows) => {
+            begun = true;
+            await new Promise((resolve) => setTimeout(resolve, 1_500));
+            const report = await here(episodes, rows); // it fails if an Episode is gone
+            read.push(report.rows);
+            return report;
+          },
+        }));
+        expect(failed.message, name).toBe("the attempt fails here");
+        expect(read, name).toHaveLength(1);
+        expect(read[0], name).toBeGreaterThan(0);
+        expect(files(name), name).toEqual({});
+      };
+      const stop = (): never => {
+        throw new Error("the attempt fails here");
+      };
+      // The audit floor asks for digests when every game is written, inside the pass that writes the stream.
+      await fails("early-fails-in", (begun) => ({ audit: { mode: "sampled", stride: 1_000, floor: (eligible) => eligible, digest: () => (begun() ? stop() : Promise.resolve("")) } }));
+      await fails("early-fails-after", () => ({ on_played: stop }));
+    }, 600_000);
+
     it("is refused without the threads or without the checks beside each other", async () => {
       await expect(play("early-alone", { early_rows: true, compare_rows: here })).rejects.toThrow("early_rows needs parallel_checks and compare_rows");
       await expect(play("early-here", early)).rejects.toThrow("early_rows needs parallel_checks and compare_rows");
