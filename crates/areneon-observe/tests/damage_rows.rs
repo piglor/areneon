@@ -1175,3 +1175,39 @@ fn a_status_the_sheets_ability_blocks_leaves_that_foe_alone_without_a_number() {
     );
     assert_eq!(unpriced, BTreeMap::from([("status_blocked", count)]));
 }
+
+/// A probe that refuses the question about a shown status for another reason says nothing about the ability: the set stays, and the damage is
+/// asked about next. The request is not refused.
+#[test]
+fn another_refusal_of_the_status_question_rules_out_no_ability() {
+    let Some(dir) = directory("ARENEON_FIELD_STATE_REF") else {
+        return;
+    };
+    let env = RowsEnv::load(&root()).unwrap();
+    let mut file = fixtures(&dir)
+        .into_iter()
+        .find(|fixture| fixture.name == "held-berry__battle.json.p1.json")
+        .expect("the reference has the game with the held berry")
+        .file;
+    let mut changed = 0;
+    for answer in file["answers"].as_array_mut().unwrap() {
+        if answer["refused"]["message"] == "the engine does not take that status" {
+            answer["refused"]["message"] = Value::from("the engine does not take that terrain");
+            changed += 1;
+        }
+    }
+    assert!(changed > 0, "the game asks about the status");
+    let error = run_with(
+        &env,
+        &file,
+        Sets::Four,
+        &mut |_, _| {},
+        |game, seat, lines, team| step_by_step(&env, game, seat, lines, team),
+    )
+    .map(|(built, _)| built.len())
+    .unwrap_err();
+    assert!(
+        error.contains("no recorded answer for query"),
+        "the damage is asked about next: {error}"
+    );
+}

@@ -1201,11 +1201,8 @@ impl Pass<'_> {
                     }
                     Err(PENDING.to_owned())
                 }
-                Some(Reply::Refused { message }) if message.starts_with(STATUS_REFUSED) => Ok(true),
-                Some(Reply::Refused { .. }) => Err("probe".to_owned()),
-                Some(Reply::Result(value)) if value["kind"] == "refused" => {
-                    Err("refused".to_owned())
-                }
+                // Any other refusal is not about the ability (`statusBlockedG`): the damage question meets it.
+                Some(Reply::Refused { message }) => Ok(message.starts_with(STATUS_REFUSED)),
                 Some(Reply::Result(_)) => Ok(false),
             }
         };
@@ -1221,10 +1218,6 @@ impl Pass<'_> {
                 Ok(sets)
             }
             Err(AssumedError::Oracle(why)) if why == PENDING => Err(Stop::Pending),
-            Err(AssumedError::Oracle(why)) if why == "probe" => Err(Stop::Probe),
-            Err(AssumedError::Oracle(why)) if why == "refused" => {
-                Err(damage_error("the probe refused a set the baseline built"))
-            }
             Err(other) => Err(Stop::Fatal(RowsError::Source(other.to_string()))),
         }
     }
