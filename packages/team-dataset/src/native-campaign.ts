@@ -361,7 +361,7 @@ export function auditHashes(forkDir: string): string[] {
  * The tier a fresh corpus can claim (ADR-031 section 2, erratum E31.1 item 4): `full` only with at least 200,000 battles, every
  * interaction class at 200 or more exercising steps and all of them equal, exactly the three audits, and a corpus that a learned pair
  * (a `policy:` id in `actor_mix`) played, and every floor of the native check rule met (`checkOne`; the pair's own tests are among them,
- * so a pair that hardly learned does not count); otherwise `provisional`. The ledger readers cannot check the classes (a ledger carries none).
+ * so a pair that hardly learned does not count) or the one missed allowed for this pair by the rule; otherwise `provisional`. The ledger readers cannot check the classes (a ledger carries none).
  */
 export function ledgerTier(corpus: { battles: number; classes: ReadonlyMap<string, BattleClassesCount>; audits: readonly string[]; actor_mix?: readonly string[] | undefined; check_met?: boolean | undefined }): "full" | "provisional" {
   const classesHold = [...corpus.classes.values()].every((c) => c.equal >= 200 && c.equal === c.tagged);
@@ -381,8 +381,10 @@ export interface CampaignLedgerInput {
   audits: readonly string[];
   /** Every actor that played the fresh corpus, sorted and unique (the ledger's `actor_mix`): the scripted mixes and the pair's policy id. Never empty when given. */
   actor_mix?: readonly string[];
-  /** Whether every floor of the native check rule is met (`checkOne`). Absent: not shown, so the tier is provisional. */
+  /** Whether every floor of the native check rule is met, or the one missed is allowed for this pair (`checkOne`). Absent: not shown, so the tier is provisional. */
   check_met?: boolean;
+  /** The exception the pair played by: a full ledger names it. */
+  pair_exception?: NonNullable<BackendAdmission["pair_exception"]>;
   /** Regression corpora (committed battles) already tallied, never admission evidence. */
   regression?: readonly BattleCorpus[];
   /** Holds every battle to the corpus (`battleVerifier`); a gap-free run of indices is not enough. */
@@ -421,7 +423,8 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
     }
   }
   const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
-  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: ledgerTier({ battles: compared.length, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix, check_met: input.check_met }), audits: input.audits });
+  const tier = ledgerTier({ battles: compared.length, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix, check_met: input.check_met });
+  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier, audits: input.audits, ...(tier === "full" && input.pair_exception !== undefined ? { pair_exception: input.pair_exception } : {}) });
   const standing = newStanding(ledger);
   const native = compared.filter((b) => routeGame(standing, b.base).route === "native").length;
   return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / compared.length) };

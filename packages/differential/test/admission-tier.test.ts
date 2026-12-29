@@ -2,7 +2,7 @@
 // The tiers of a battle-step ledger (ADR-031 section 2, ADR-028 section 5 as ADR-031 amends it, #1544 item 6): `tier`, per-corpus
 // `battles` and the three `audits`, all inside `admission_hash`.
 import { describe, expect, it } from "vitest";
-import { AdmissionError, admissionHash, admissionLines, buildLedger, checkRouting, FRESH_BATTLES, readAdmissionLines, readBackendAdmission, withCorpus, type BackendAdmission, type CorpusSpec, type CorpusTally } from "../src/index.ts";
+import { AdmissionError, admissionHash, admissionLines, buildLedger, checkRouting, FRESH_BATTLES, readAdmissionLines, readBackendAdmission, checkRoutingForm, readRoutingForm, routingForm, routingFormLines, verifyLedger, withCorpus, type BackendAdmission, type CorpusSpec, type CorpusTally } from "../src/index.ts";
 import { BACKEND, corpus, FRESH, PIN, REGRESSION, tallyOf } from "./support.ts";
 
 const AUDITS = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
@@ -42,6 +42,38 @@ describe("the minimum fresh battles per tier", () => {
   it("admit nothing with fewer or more than three audits", () => {
     expect(build({ audits: AUDITS.slice(0, 2) }).entities.every((e) => !e.admitted)).toBe(true);
     expect(build({ audits: [...AUDITS, "4".repeat(64)] }).entities.every((e) => !e.admitted)).toBe(true);
+  });
+});
+
+describe("a pair that missed a mark and was allowed by name", () => {
+  const POLICY = `policy:${"a".repeat(64)}`;
+  const exception = { policy_id: POLICY, test: "t3_distance_ppm" as const, needed_ppm: 200_000, found_ppm: 190_000, rule_sha256: "5".repeat(64), decision: "ADR-000 E1.1" };
+  const full = (pair_exception?: typeof exception) =>
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "full", audits: AUDITS, tallies: [freshWith({ battles: 200_000, actor_mix: [POLICY, "uniform-all"] })], ...(pair_exception === undefined ? {} : { pair_exception }) });
+  it("is in the ledger, its hash and its lines; absent keeps the bytes", () => {
+    const ledger = full(exception);
+    expect(ledger.pair_exception).toEqual(exception);
+    expect(full()).not.toHaveProperty("pair_exception");
+    expect(admissionHash(ledger)).not.toBe(admissionHash(full()));
+    expect(readAdmissionLines(admissionLines(ledger), { showdown_commit: PIN })).toEqual(ledger);
+    verifyLedger(ledger, [freshWith({ battles: 200_000, actor_mix: [POLICY, "uniform-all"] })]);
+    expect(withCorpus(ledger, tallyOf({ ...REGRESSION, battles: 1 }, groups)).pair_exception).toEqual(exception);
+  });
+  it("is in the routing form, which is held to it", () => {
+    const ledger = full(exception);
+    const form = routingForm(ledger);
+    expect(form.pair_exception).toEqual(exception);
+    expect(readRoutingForm(routingFormLines(form), { showdown_commit: PIN })).toEqual(form);
+    const { pair_exception: _hidden, ...silent } = form;
+    expect(() => checkRoutingForm(silent, ledger)).toThrow("not the one the ledger gives");
+    for (const wrong of [null, { ...exception, more: 1 }, { ...exception, found_ppm: 200_000 }, { ...exception, needed_ppm: "x" }, { ...exception, policy_id: 1 }]) expect(() => readRoutingForm(routingFormLines({ ...form, pair_exception: wrong } as never), { showdown_commit: PIN })).toThrow("the header's pair_exception");
+  });
+  it("goes only with a full ledger whose fresh corpus that pair played, below the mark", () => {
+    const ledger = full(exception);
+    expect(() => read(doctor(ledger, (c) => (c.tier = "provisional")))).toThrow("only a full battle-step ledger");
+    expect(() => read(doctor(ledger, (c) => (c.corpora[0].actor_mix = ["uniform-all"])))).toThrow("the pair that played the fresh corpus");
+    expect(() => read(doctor(ledger, (c) => (c.pair_exception.found_ppm = 200_000)))).toThrow("below the mark");
+    expect(() => read(doctor(ledger, (c) => (c.pair_exception.test = "t2_games")))).toThrow("invalid BackendAdmission");
   });
 });
 

@@ -177,7 +177,22 @@ def _evidence_holds(ledger: dict[str, Any]) -> bool:
     )
 
 
+def _check_exception(ledger: dict[str, Any]) -> None:
+    """The exception by which the learned pair played although it missed a mark of its tests."""
+    one = ledger.get("pair_exception")
+    if one is None:
+        return
+    if ledger["level"] != "battle-step" or ledger.get("tier") != "full":
+        raise AdmissionError("only a full battle-step ledger carries a pair_exception")
+    played = [c.get("actor_mix", []) for c in ledger["corpora"] if c["kind"] == "fresh"]
+    if not any(one["policy_id"] in mix for mix in played):
+        raise AdmissionError("a pair_exception names the pair that played the fresh corpus")
+    if one["found_ppm"] >= one["needed_ppm"]:
+        raise AdmissionError("a pair_exception's figure is below the mark it missed")
+
+
 def _check_tier(ledger: dict[str, Any]) -> None:
+    _check_exception(ledger)
     corpora = ledger["corpora"]
     if ledger["level"] == "mechanics-query":
         if (
