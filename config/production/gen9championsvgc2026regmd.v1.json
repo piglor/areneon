@@ -14,7 +14,7 @@
   "encoder_format": 5,
   "engine_data": 2,
   "arm": "control",
-  "ledger": null,
+  "ledger": "d4a4fc6cf83a",
   "experiment_arm": false,
   "games": 2304,
   "generations": 435,
@@ -39,11 +39,5 @@
     "teams": "config/evaluation/rate-pilot-teams.json"
   },
   "teams": { "real_permille": 300 },
-  "open": [
-    {
-      "name": "ledger",
-      "waits_for": "engine check",
-      "question": "The first 12 digits of the full battle ledger, in which the last networks of the experiment's control arm have played too."
-    }
-  ]
+  "open": []
 }

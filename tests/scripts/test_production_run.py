@@ -79,14 +79,29 @@ def written(root: Path, declared: object) -> tuple[dict[str, Any], Path]:
     return json.loads(path.read_text()), path
 
 
-def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: Path) -> None:
+def with_open_ledger(root: Path) -> Path:
+    """The declaration as it was while it waited for its ledger."""
+    waits = {"name": "ledger", "waits_for": "engine check", "question": "Which one?"}
+    file = root / "open.json"
+    file.write_text(json.dumps(committed() | {"ledger": None, "open": [waits]}))
+    return file
+
+
+def test_the_committed_declaration_has_nothing_open_and_names_a_full_ledger() -> None:
     declared = committed()
-    empty = {name for name, value in declared.items() if value is None}
-    assert empty == {"ledger"}
-    assert empty <= {one["name"] for one in declared["open"]}
-    assert {one["waits_for"] for one in declared["open"]} == {"engine check"}
+    assert None not in declared.values()
+    assert declared["open"] == []
+    (form,) = (ROOT / "config/backends").glob(
+        f"*.native-battle.routing.*-{declared['ledger']}.jsonl"
+    )
+    header = json.loads(form.read_text().splitlines()[0])["header"]
+    assert header["tier"] == "full"
+    assert header["admission_hash"].startswith(declared["ledger"])
+
+
+def test_an_open_declaration_makes_no_config(root: Path) -> None:
     with pytest.raises(pr.Refused, match="still open: ledger"):
-        pr.write(root, FILE, run=fill)
+        pr.write(root, with_open_ledger(root), run=fill)
     assert not (root / pr.FILES).exists()
 
 
@@ -97,11 +112,8 @@ def test_the_run_is_a_million_games_and_may_be_built_on() -> None:
 
 
 def test_what_was_filled_in_is_what_write_takes(root: Path) -> None:
-    """The values that are there already, with stand-ins for what is empty or listed as open."""
-    ledger = str(ledger_form()[1]["admission_hash"])[:12]
-    declared = committed() | {"ledger": ledger, "open": []}
-    # The full tier is the ledger's to have; the stand-in ledger is a provisional one.
-    declared |= {"teams": "generated", "experiment_arm": True}
+    """Every committed value; only the real teams, which no checkout has, are left out."""
+    declared = committed() | {"teams": "generated"}
     config, path = written(root, declared)
     options = config["model"]["encoder"]["options"]
     assert options["candidate_features"]["feature_set"] == "probe-damage/4"
@@ -460,14 +472,15 @@ def test_a_written_config_is_never_replaced(root: Path) -> None:
 def test_the_command_prints_what_is_open_and_fails(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert pr.main(["open", str(FILE)], root=root) == 1
+    waiting = with_open_ledger(root)
+    assert pr.main(["open", str(waiting)], root=root) == 1
     out = capsys.readouterr().out
     assert "ledger (waits for the engine check)" in out
     file = root / "declaration.json"
     file.write_text(json.dumps(closed()))
     assert pr.main(["open", str(file)], root=root) == 0
     assert "nothing is open" in capsys.readouterr().out
-    assert pr.main(["write", str(FILE)], root=root) == 1
+    assert pr.main(["write", str(waiting)], root=root) == 1
     assert "refused: still open" in capsys.readouterr().err
 
 
@@ -501,6 +514,9 @@ def test_the_declaration_itself_is_no_run_config(root: Path) -> None:
 
 
 def test_a_config_under_the_name_of_an_open_declaration_does_not_start(root: Path) -> None:
+    (root / "config").unlink()
+    shutil.copytree(ROOT / "config/production", root / "config/production")
+    with_open_ledger(root).replace(root / FILE.relative_to(ROOT))
     config = {"format_id": ACTIVE_FORMAT, "seeds": {"run_key": "md-production-1"}}
     with pytest.raises(start_run.Refused, match="still open: ledger"):
         start(root, config)
