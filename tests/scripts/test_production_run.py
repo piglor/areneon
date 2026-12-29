@@ -22,6 +22,8 @@ from tests.scripts.test_trial import ledger_form
 
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / pr.FOLDER / f"{ACTIVE_FORMAT}.v1.json"
+#: The run that only makes a learned pair for the native engine's campaign.
+PAIR_FILE = ROOT / pr.FOLDER / f"{ACTIVE_FORMAT}.check-pair.v1.json"
 #: Made up for the tests: none of them is a choice for the real run.
 CHOSEN: dict[str, Any] = {
     "arm": "sheet",
@@ -127,6 +129,38 @@ def test_a_closed_declaration_gives_e1s_config_under_its_own_name(root: Path, ar
     assert limits.collapse_generations == tuple(range(1, 31))
     assert limits.collapse_alarms_in_a_row == 2
     assert (limits.run_key, limits.max_generations) == ("md-production-1", 30)
+
+
+def test_the_check_pairs_run_is_the_sheet_arm_with_fresh_networks_and_more_rounds(
+    root: Path,
+) -> None:
+    declared = pr.read(PAIR_FILE)
+    assert start_run.still_open(declared) == []
+    assert (declared["arm"], declared["generations"], declared["seed"]) == ("sheet", 80, 61)
+    assert declared["open_only_generations"] == 10
+    assert (declared["teams"], declared["strength_check"]) == ("generated", "off")
+    same = [
+        *("template", "learning_rate", "minibatch_size", "feature_sets", "closed_share_ppm"),
+        *("excluded_abilities", "encoder_format", "engine_data", "games"),
+    ]
+    assert {name: declared[name] for name in same} == {name: committed()[name] for name in same}
+    path = pr.write(root, PAIR_FILE, run=fill)
+    config = json.loads(path.read_text())
+    assert config["experiment_arm"] is True, "the ledger of today is a provisional one"
+    assert config["generation"]["backends"][0]["tier"] == "provisional"
+    assert "warm_start" not in config
+    assert "public_teams" not in config
+    assert "private_pool" not in config
+    made = se.run_config(
+        json.loads((root / declared["template"]).read_text()) | {"ppo": config["ppo"]},
+        "sheet", "a", 61, games=2304, engines=trial.engines(root, declared["ledger"]), open_only=10,
+    )  # fmt: skip
+    key = declared["run_key"]
+    made["seeds"]["run_key"], made["team_dataset"]["path"] = key, f".tmp/inputs/{key}/dataset"
+    assert config == json.loads(json.dumps(made).replace(trial.PLACEHOLDER, "a" * 64))
+    limits = json.loads((path.parent / f"limits-{key}.json").read_text())
+    assert (limits["max_generations"], limits["collapse_generations"][-1]) == (80, 80)
+    assert limits["plateau_every"] > limits["max_generations"]
 
 
 def test_the_strength_check_is_in_the_limits_with_the_hash_of_its_teams(root: Path) -> None:

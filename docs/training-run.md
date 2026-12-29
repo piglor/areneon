@@ -73,6 +73,10 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
 ```
 
+*A pair for the native engine's campaign.* `config/production/gen9championsvgc2026regmd.check-pair.v1.json` is a run of the same kind that
+only makes a learned pair for `docs/native-pair-campaign.md`: the sheet arm from fresh networks, 80 generations, generated teams. Its last generation is
+the one to test. No later run may build on it, because its battle ledger is provisional. Keep its generation 0 whole.
+
 *Which policy.* `arm` is `sheet` or `control`, or `experiment`: then the matches of the sheet experiment decide it when the config is
 written. Give `write` the experiment's declaration and what `loop progress` printed of each declared match. The sheet policy is
 taken only when the lower end of its 95% interval is above one half in every match. A match that does not count, or a missing one, is

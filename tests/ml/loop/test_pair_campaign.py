@@ -126,14 +126,29 @@ class Machine:
         self.run_dir.mkdir()
         config = {
             "seeds": {"run_key": "key"},
-            "team_dataset": {"path": "data", "dataset_hash": "d" * 64},
+            "team_dataset": {"path": str(root / "data"), "dataset_hash": "d" * 64},
         }
+        self.teams("data", 4)
+        self.start = self.run_dir / "generations/g000000"
+        self.start.mkdir(parents=True)
+        (self.start / "learner-0.safetensors").write_bytes(b"state")
+        files = {"learner-0.safetensors": hashlib.sha256(b"state").hexdigest()}
+        manifest = jcs({"generation": 0, "files": files}) + b"\n"
+        (self.start / "manifest.json").write_bytes(manifest)
         (self.run_dir / "run-config.json").write_bytes(jcs(config) + b"\n")
         for name, text in (("node", NODE), ("python", PYTHON)):
             file = root / name
             file.write_text(text.format(python=sys.executable, policy=POLICY))
             file.chmod(file.stat().st_mode | stat.S_IXUSR)
         self.fake()
+
+    def teams(self, name: str, validation: int) -> Path:
+        """A dataset, as far as its size is read."""
+        folder = self.root / name
+        folder.mkdir(exist_ok=True)
+        splits = [{"split": "validation", "teams": validation}]
+        (folder / "manifest.json").write_text(json.dumps({"splits": splits}))
+        return folder
 
     def fake(self, **facts: Any) -> None:
         (self.root / "fake.json").write_text(json.dumps({"steps": 5, **facts}))
@@ -235,7 +250,11 @@ def test_it_tests_then_plays_the_pairs_quarter_and_lists_what_to_save(
     assert {p.relative_to(machine.out).parts[0] for p in others} == {"logs", ".lock", "files.json"}
     results = json.loads((machine.out / "pair-tests.json").read_text())
     assert (results["policy_id"], results["t2"]) == (POLICY, GOOD["t2"])
-    assert [p.name for p in machine.run_dir.iterdir()] == ["run-config.json"], "only read"
+    read = {p.relative_to(machine.run_dir).as_posix() for p in machine.run_dir.rglob("*.*")}
+    start = "generations/g000000"
+    assert read == {
+        "run-config.json", f"{start}/manifest.json", f"{start}/learner-0.safetensors"
+    }, "only read"  # fmt: skip
     # once more: nothing is played again, and the list is the same
     calls = len(machine.calls())
     assert machine() == module.DONE
@@ -248,13 +267,81 @@ def test_the_commands_name_the_pair_the_pool_and_the_native_engine(machine: Mach
     shard = next(c for c in machine.calls() if c[-2] == "--pair-tests")
     options = dict(zip(shard[::2], shard[1::2], strict=True))
     assert options["--fork-commit"] == "f" * 40
-    assert options["--pool"] == f"dataset:{REPO / 'data'}"
+    assert options["--pool"] == f"dataset:{machine.root / 'data'}"
     assert options["--pair-member"] == "m1"
     assert (options["--from"], options["--battles"]) == ("0", "64")
     assert options["--native-python"] == str(machine.root / "python")
     (evaluation,) = [c for c in machine.calls() if "progress" in c]
     assert evaluation[evaluation.index("--anchor-games") + 1] == "4"
     assert evaluation[evaluation.index("--member") + 1] == "m1"
+
+
+def test_other_teams_of_the_strength_test_are_played_and_fixed_at_the_first_start(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run's own dataset can be too small; the campaign's battles still come from it."""
+    machine.teams("data", 3)
+    others, name = machine.teams("others", 4), "a" * 64
+    given = ("--eval-dataset-dir", str(others), "--eval-dataset-hash", name)
+    assert machine(*given, "--estimate-only") == module.DONE
+    assert machine() == module.WRONG
+    assert "other settings" in capsys.readouterr().out
+    assert machine("--eval-dataset-dir", str(others), "--eval-dataset-hash", "b" * 64) == (
+        module.WRONG
+    )
+    assert machine(*given) == module.DONE
+    (evaluation,) = [c for c in machine.calls() if "progress" in c]
+    assert evaluation[evaluation.index("--eval-dataset-dir") + 1] == str(others)
+    assert evaluation[evaluation.index("--eval-dataset-hash") + 1] == name
+    shard = next(c for c in machine.calls() if "--shard" in c)
+    assert shard[shard.index("--pool") + 1] == f"dataset:{machine.root / 'data'}"
+    state = json.loads((machine.out / "campaign.json").read_text())
+    assert state["settings"]["evaluation_dataset_hash"] == name
+
+
+def test_without_that_option_the_command_and_the_settings_are_as_before(machine: Machine) -> None:
+    assert machine() == module.DONE
+    (evaluation,) = [c for c in machine.calls() if "progress" in c]
+    assert "--eval-dataset-dir" not in evaluation
+    state = json.loads((machine.out / "campaign.json").read_text())
+    assert "evaluation_dataset_hash" not in state["settings"]
+
+
+@pytest.mark.parametrize(
+    ("words", "says"),
+    [
+        (("--eval-dataset-dir", "x"), "go together"),
+        (("--eval-dataset-dir", "x", "--eval-dataset-hash", "short"), "64 lower-case"),
+        (("--eval-dataset-dir", "/nowhere", "--eval-dataset-hash", "a" * 64), "cannot read"),
+    ],
+)
+def test_a_wrong_choice_of_teams_is_a_wrong_request(
+    machine: Machine, capsys: pytest.CaptureFixture[str], words: tuple[str, ...], says: str
+) -> None:
+    assert machine(*words) == module.WRONG
+    assert says in capsys.readouterr().out
+    assert machine.calls() == []
+
+
+def test_what_the_strength_test_needs_is_asked_before_the_first_battle(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine.teams("data", 3)
+    assert machine() == module.WRONG
+    assert "T2 needs 2 pairs of validation teams, the dataset has 1" in capsys.readouterr().out
+    machine.teams("data", 4)
+    learner = machine.start / "learner-0.safetensors"
+    learner.unlink()  # pruned, as an older generation's
+    assert machine() == module.WRONG
+    assert "generation 0 is not whole" in capsys.readouterr().out
+    assert machine.calls() == [], "nothing was played"
+    assert not (machine.out / "campaign.json").exists()
+    learner.write_bytes(b"state")
+    assert machine() == module.DONE
+    # the evaluation is there now, so neither is needed again
+    learner.unlink()
+    machine.teams("data", 3)
+    assert machine() == module.DONE
 
 
 def test_the_engine_is_asked_once_which_teams_it_refuses_before_any_battle(
