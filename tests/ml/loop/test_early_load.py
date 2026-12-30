@@ -267,7 +267,8 @@ def test_a_start_without_the_option_removes_the_stream_a_killed_run_left(tmp_pat
         return loop
 
     native(tmp_path).run(1)
-    left = tmp_path / "native" / ".stream-g000002.jsonl"
-    left.write_text("a whole generation")
+    left = [tmp_path / "native" / f".{name}-g000002.jsonl" for name in ("stream", "episode")]
+    for path in left:
+        path.write_text("a whole generation or an Episode of it")
     native(tmp_path).run(1)
-    assert not left.exists()
+    assert not any(path.exists() for path in left)

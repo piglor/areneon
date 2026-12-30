@@ -82,7 +82,7 @@ export interface NativeAuditInput {
 export interface NativeGenerationInput {
   /** The run's root ledger, when `standing` already holds a revised one (a resumed run): the summary's `ledger_delta` is relative to it. */
   root_ledger?: BackendAdmission;
-  options: Omit<GenerationOptions, "generation" | "episodes_dir" | "features_dir" | "stream_path" | "native" | "routed_policy_id"> & { generation: number };
+  options: Omit<GenerationOptions, "generation" | "episodes_dir" | "features_dir" | "stream_path" | "native" | "routed_policy_id" | "on_finished"> & { generation: number };
   routed_policy_id: string;
   /** The generation's directory: the committed attempt's files end up here, the others leave nothing. */
   out: string;
@@ -142,6 +142,18 @@ export interface NativeGenerationInput {
   early_rows?: boolean;
   /** Called once an attempt's stream is written, before the checks that run beside each other or, without `parallel_checks`, before the last two: a check may still void it. The driver can read the stream ahead. */
   on_played?: (played: PlayedStream) => void;
+  /**
+   * Called when an attempt's last game is finished and its stream is not yet written, unless its games came from shares: what the driver makes from them counts only if
+   * the stream then holds the same bytes and every check passes.
+   */
+  on_finished?: (finished: FinishedGames) => void;
+}
+
+/** The finished games of an attempt: the directory of their examples (`<hash>.jsonl`) and the Episodes in the order their stream will have. */
+export interface FinishedGames {
+  attempt: number;
+  spool: string;
+  episodes: string[];
 }
 
 /** The stream of an attempt whose checks have not all passed yet. */
@@ -372,7 +384,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       if (shared === undefined) rmSync(priorsDir(out, attempt), { recursive: true, force: true });
       let result: GenerationResult;
       try {
-        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined && options.sheet === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native, ...(shared === undefined ? {} : { played: shared.entries }) });
+        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined && options.sheet === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), ...(input.on_finished === undefined || shared !== undefined ? {} : { on_finished: (episodes: string[]) => input.on_finished?.({ attempt, spool, episodes }) }), native, ...(shared === undefined ? {} : { played: shared.entries }) });
         checked = kept.written?.audit.checked ?? 0;
         if (sampledBy !== undefined && kept.written !== undefined) {
           const floorEnded = startPhase("play", "audit_floor");

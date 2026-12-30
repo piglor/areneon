@@ -22,7 +22,7 @@ import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
-import { type NativeGenerationInput, type PlayedStream, playNativeGeneration } from "./native-generation.ts";
+import { type FinishedGames, type NativeGenerationInput, type PlayedStream, playNativeGeneration } from "./native-generation.ts";
 import { compareRowsOnThreads } from "./rows-check.ts";
 import { priorsDir } from "./native-rescore-priors.ts";
 import { playUnitTask, unitTaskOf } from "./native-unit.ts";
@@ -316,9 +316,9 @@ const rowsOnThreads = (threads: number, engine: Engine, config: TrainingRunConfi
 
 /** The commit of this repository that plays. */
 const headOf = (dir: string): string => execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-/** Leaves word of a written stream in the file the driver named (`played` of the standing file), whole or not at all. */
-export const playedMarker = (path: string) => (played: PlayedStream): void => {
-  writeFileSync(`${path}.tmp`, JSON.stringify(played));
+/** Leaves word of a written stream or of finished games in the file the driver named (`played` or `finished` of the standing file), whole or not at all. */
+export const wordAt = (path: string) => (word: PlayedStream | FinishedGames): void => {
+  writeFileSync(`${path}.tmp`, JSON.stringify(word));
   renameSync(`${path}.tmp`, path);
 };
 /** A share on Showdown recomputes no tensor. */
@@ -355,7 +355,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; rows_check_threads?: number; rescore_every_graph?: boolean; played?: string };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; rows_check_threads?: number; rescore_every_graph?: boolean; played?: string; finished?: string };
   /** The files of the records that are kept of refused games. */
   const refused = new Set<string>();
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
@@ -461,7 +461,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...common,
       out,
       root_ledger: root,
-      ...(state.played === undefined ? {} : { on_played: playedMarker(state.played) }),
+      ...(state.played === undefined ? {} : { on_played: wordAt(state.played) }),
+      ...(state.finished === undefined ? {} : { on_finished: wordAt(state.finished) }),
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.

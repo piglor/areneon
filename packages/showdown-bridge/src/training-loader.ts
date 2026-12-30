@@ -9,7 +9,7 @@
 // checks against the stream.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ajvFor } from "@areneon/schema/ajv";
 import evaluationRunManifestSchema from "@areneon/schema/contracts/v1/evaluation-run-manifest.schema.json" with { type: "json" };
@@ -644,7 +644,34 @@ function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_beh
   };
 }
 
-function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, private_run, spool, spooled: inMemory, features, sheet, formats, engine }: StoredTrainingInput): EpisodeFeed {
+/** One stored Episode, read from its file and verified. */
+async function readStored({ hash, path, index }: StoredEpisode & { index: number }, { known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, private_run, engine }: StoredTrainingInput): Promise<{ episode: Episode; observations: readonly Observation[] | undefined }> {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  } catch (error) {
+    throw new TrainingLoaderError(`Episode ${index} cannot be read from its file: ${(error as Error).name}`, { cause: error });
+  }
+  // The file is the parse of its own bytes and nobody else holds it: the reader need not copy it (#1686).
+  const verified = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true, engine, private_run);
+  if ((await episodeHash(verified.episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
+  return verified;
+}
+
+/**
+ * Leaves in `spool` the examples of every Episode the writers left none of (a game played on Showdown), made as the stream pass
+ * would make them, so that all Episodes of the stream can be read there before it is written. The stream pass then takes them from there.
+ */
+export async function spoolTheRest(input: StoredTrainingInput & { spool: string }, limits: ChunkLimits): Promise<void> {
+  mkdirSync(input.spool, { recursive: true });
+  for (const [index, stored] of input.episodes.entries()) {
+    const path = join(input.spool, `${stored.hash}.jsonl`);
+    if (!existsSync(path)) await spoolExamples(await readStored({ ...stored, index }, input), stored.hash, input, limits, path);
+  }
+}
+
+function fileFeed(input: StoredTrainingInput): EpisodeFeed {
+  const { episodes, behaviour_policy_id, routed_behaviour_policy_id, private_run, spool, spooled: inMemory, features, sheet, formats } = input;
   const digest = spoolSetupDigest({ behaviour_policy_id, routed_behaviour_policy_id, private_run, features, sheet, formats });
   return async function* (evaluated) {
     const seen = new Set<string>();
@@ -666,17 +693,7 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
         yield [hash, new Spooled(spooled.text, spooled.lines)];
         continue;
       }
-      let stored: unknown;
-      let text: string;
-      try {
-        text = readFileSync(path, "utf8");
-        stored = JSON.parse(text) as unknown;
-      } catch (error) {
-        throw new TrainingLoaderError(`Episode ${index} cannot be read from its file: ${(error as Error).name}`, { cause: error });
-      }
-      // The file is the parse of its own bytes and nobody else holds it: the reader need not copy it (#1686).
-      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true, engine, private_run);
-      if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
+      const { episode, observations } = await readStored({ hash, path, index }, input);
       yield [hash, episode, observations];
     }
   };

@@ -455,6 +455,15 @@ def join_pieces(
     """Put the pieces back together the way one pass over the whole stream would have."""
     for piece in results:
         stopwatch.absorb(piece.timings)
+    check_pieces(results, manifest, private_pool)
+    return merge_pieces(results)
+
+
+def check_pieces(
+    results: list[_Piece], manifest: dict[str, Any], private_pool: bool = False
+) -> None:
+    """Refuse what the whole stream's check refuses: a piece's own error, or the pieces together
+    against the ``manifest``. Merged pieces can still be checked."""
     for piece in results:
         if piece.contract_error is not None:
             raise LearnerDataError(piece.contract_error)
@@ -466,6 +475,10 @@ def join_pieces(
         whole.finish()
     except TrainingStreamError as exc:
         raise LearnerDataError(str(exc)) from exc
+
+
+def merge_pieces(results: list[_Piece]) -> list[Trajectory] | None:
+    """The trajectories of the pieces in their order; None if two of them share an Episode."""
     joined = results[0].collected
     for piece in results[1:]:
         if not joined.absorb(piece.collected):
