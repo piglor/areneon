@@ -75,7 +75,6 @@ interface Change {
   max_attempts?: number;
   on_played?: (played: PlayedStream) => void;
   on_finished?: (finished: FinishedGames) => void;
-  route?: (plan: readonly { game: number }[]) => Set<number>;
 }
 const play = (name: string, change: Change = {}) => {
   const out = join(dir, name);
@@ -90,7 +89,7 @@ const play = (name: string, change: Change = {}) => {
     classes,
     writers: 2,
     now: () => 1_800_000_000,
-    route: change.route ?? ((plan) => new Set(plan.filter((e) => e.game % 2 === 0).map((e) => e.game))),
+    route: (plan) => new Set(plan.filter((e) => e.game % 2 === 0).map((e) => e.game)),
     entities: () => TEAM,
     rescore: { worker: change.worker ?? worker([]), played: playedPriors(change.far === true) },
     ...(change.shadow === undefined ? {} : { shadow: change.shadow }),
@@ -229,7 +228,7 @@ describe("word of games that are finished", () => {
     const happened: string[] = [];
     const told: { finished: FinishedGames; written: boolean; lines: string }[] = [];
     const corrupt = (attempt: number): boolean => attempt === 1; // the shadow voids the first attempt
-    const change = { corrupt, parallel: true, route: (plan: readonly { game: number }[]) => new Set(plan.map((e) => e.game)) };
+    const change = { corrupt, parallel: true }; // half of the games are played on Showdown
     const body = (path: string): string => readFileSync(path, "utf8").split("\n").slice(1).join("\n");
     const run = await play("finished", {
       ...change,
@@ -240,6 +239,7 @@ describe("word of games that are finished", () => {
       },
     });
     expect(run.summary.committed_attempt).toBe(2);
+    expect(run.summary.native.routed_games).toBeGreaterThan(0);
     expect(happened).toEqual(["games finished", "stream written", "games finished", "stream written"]);
     expect(told.map(({ finished, written }) => [finished.attempt, written])).toEqual([[1, false], [2, false]]);
     expect(told[1]?.finished.episodes).toEqual((JSON.parse(readFileSync(join(dir, "finished", "training-set.json"), "utf8")) as { episode_hashes: string[] }).episode_hashes);
