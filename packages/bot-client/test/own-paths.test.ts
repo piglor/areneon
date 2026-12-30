@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -95,6 +95,33 @@ describe("assertOwnRun", () => {
     expect(() => assertOwnRun("run-dir", dir, false)).not.toThrow();
   });
 
+  it("looks through both folders that a link and then its parent can mean", () => {
+    // `hop/../twin` is a/twin as text and b/twin for the system.
+    for (const side of ["a", "b"]) mkdirSync(join(dir, side, "twin"), { recursive: true });
+    mkdirSync(join(dir, "b", "sub"));
+    symlinkSync(join(dir, "b", "sub"), join(dir, "a", "hop"));
+    for (const side of ["a", "b"]) writeFileSync(join(dir, side, "twin", "run-config.json"), "{}");
+    const either = `${dir}/a/hop/../twin`;
+    expect(() => assertOwnRun("run-dir", either, false)).not.toThrow();
+    for (const side of ["a", "b"]) {
+      const link = join(dir, side, "twin", "checkpoints");
+      symlinkSync(join(dir, "private-data", "bot-teams"), link);
+      expect(() => assertOwnRun("run-dir", either, false), side).toThrow(new Error(refused));
+      unlinkSync(link);
+    }
+  });
+
+  it("does not search a folder that a link in the run leads to, not even the run itself", () => {
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    symlinkSync(join(dir, "private-data", "bot-teams"), join(outside, "deeper"));
+    const linked = run("linked", (at) => {
+      symlinkSync(outside, join(at, "outside"));
+      symlinkSync(join(dir, "runs", "linked"), join(at, "itself"));
+    });
+    expect(() => assertOwnRun("run-dir", linked, false)).not.toThrow();
+  });
+
   it("refuses a run it cannot look through, or with a link that leads round in a circle", () => {
     const closed = run("closed", (at) => chmodSync(at, 0o000));
     try {
@@ -105,5 +132,6 @@ describe("assertOwnRun", () => {
     }
     const circle = run("circle", (at) => symlinkSync("loop", join(at, "loop")));
     expect(() => assertOwnRun("run-dir", circle, false)).toThrow(new Error("--run-dir holds a link that cannot be followed"));
+    expect(() => assertOwnRun("run-dir", join(circle, "generations", "g000001", "loop"), false)).toThrow(new Error("--run-dir is a link that cannot be followed"));
   });
 });

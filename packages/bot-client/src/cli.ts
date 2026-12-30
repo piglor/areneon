@@ -389,9 +389,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     if (menu !== undefined) {
       deps.stdout(teamStatus(state.now));
       // What broke may hold a team's text, so it is not shown.
-      changing = changeTeamOnRequest({ ...menu, refuse }, state, asking).catch(() => {
+      changing = changeTeamOnRequest({ ...menu, refuse }, state, asking).catch(() => warn("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.")).finally(() => {
         changeable = false;
-        warn("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.");
       });
     }
     const result = await deps.runBot({

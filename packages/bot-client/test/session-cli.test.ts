@@ -460,6 +460,22 @@ describe("runCli at a terminal: the menu of the bot's team", () => {
     expect(f.calls.slice(-2)).toEqual(["untrap", "stop"]);
   });
 
+  it("no longer offers another team once the terminal's input has ended", async () => {
+    const { menu, keys } = person();
+    const f = fake({
+      menu,
+      runBot: async (options) => {
+        keys.end();
+        await vi.waitFor(() => {
+          options.onBattle?.(RECORD, teamOf(options));
+          expect(f.out.at(-1)).toBe("The bot's team: your file legal-synthetic.txt.");
+        });
+        return { battles: [RECORD] };
+      },
+    });
+    expect(await runCli([...ARGS, "--team", TEAM], f.deps)).toBe(0);
+  });
+
   it("starts nothing when the person leaves the question", async () => {
     const { menu, keys } = person();
     keys.end();
