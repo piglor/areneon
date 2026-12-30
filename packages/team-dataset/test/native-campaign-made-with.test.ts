@@ -12,12 +12,60 @@ import { readShard, runCampaign } from "../src/native-campaign-cli.ts";
 import { runLedgerAsset } from "../src/native-campaign-ledger-asset-cli.ts";
 import { buildHash, checkMadeWith, LEDGER_SOURCES_FILE, ledgerSourceFiles, ledgerSourcesHash, reviewedBuilds } from "../src/native-campaign-made-with.ts";
 import { commitFork } from "./support/fork-repo.ts";
+import { localImports } from "./support/local-imports.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const tmp = (): string => mkdtempSync(join(tmpdir(), "made-with-"));
 const [OWN, OTHER] = ["a".repeat(64), "b".repeat(64)];
 
+const ACTORS = "chooses actions or games: both engines get the same recorded choices, seeds and teams, whoever chose them";
+const OWN_MODEL = "used by a run's check with its own model, which makes no ledger";
+/** Files a listed file loads that cannot change what a ledger says, each with its reason. Anything else a listed file loads is on the list. */
+const NOT_ON_THE_LIST: Record<string, string> = {
+  "packages/schema/contracts/v1/backend-admission.schema.json": "the shape of the ledger itself: every reader checks a ledger against its own copy",
+  "packages/showdown-bridge/src/active-regulation.ts": "names the format: every line names it too, and the listed files are those of that format",
+  "packages/showdown-bridge/src/engine-data.ts": "the path of the engine data the network's worker reads, so it only bears on the choices",
+  "packages/showdown-bridge/src/ninjask-pin.ts": "the engine's commit: every line names it",
+  "packages/showdown-bridge/src/profile.ts": "measures time",
+  "packages/native-engine-bridge/src/standing.ts": "gives the native share the step prints; the ledger does not hold it",
+  "packages/team-dataset/src/native-build-record.ts": "refuses a build before it plays; the build itself is hashed",
+  "packages/showdown-bridge/src/belief-features.ts": ACTORS,
+  "packages/showdown-bridge/src/league-seed.ts": ACTORS,
+  "packages/showdown-bridge/src/policy-actor.ts": ACTORS,
+  "packages/showdown-bridge/src/random-legal.ts": ACTORS,
+  "packages/showdown-bridge/src/team-sheet-binding.ts": ACTORS,
+  "packages/team-dataset/src/belief-features.ts": ACTORS,
+  "packages/team-dataset/src/frozen-pair.ts": ACTORS,
+  "packages/team-dataset/src/native-engine-arm-cli.ts": ACTORS,
+  "packages/team-dataset/src/reducer-sweep.ts": ACTORS,
+  "packages/showdown-bridge/src/golden.ts": ACTORS,
+  "packages/showdown-bridge/src/random-corpus.ts": ACTORS,
+  "packages/showdown-bridge/src/scripted-corpus.ts": ACTORS,
+  "packages/showdown-bridge/src/search-fidelity-corpus.ts": ACTORS,
+  "packages/differential/src/native-check-result.ts": OWN_MODEL,
+  "packages/team-dataset/src/native-check-two.ts": OWN_MODEL,
+  "packages/team-dataset/src/pair-campaign-files.ts": "checks the saved files' hashes and that the campaign passed; what the lines say is counted from the lines",
+};
+
+/** What the listed files load that is neither listed nor named above, as "file <- the listed file". */
+function unlisted(listed: readonly string[]): string[] {
+  const known = new Set([...listed, ...Object.keys(NOT_ON_THE_LIST)]);
+  return listed.filter((f) => f.endsWith(".ts")).flatMap((f) => localImports(ROOT, f).filter((to) => !known.has(to)).map((to) => `${to} <- ${f}`));
+}
+
 describe("the hash over the comparing sources", () => {
+  it("is over every file a listed file loads, but for those named with a reason", () => {
+    const listed = ledgerSourceFiles(ROOT);
+    expect(unlisted(listed)).toEqual([]);
+    const loaded = new Set(listed.filter((f) => f.endsWith(".ts")).flatMap((f) => localImports(ROOT, f)));
+    expect(Object.keys(NOT_ON_THE_LIST).filter((f) => !loaded.has(f) || listed.includes(f)), "a reason nothing needs any more").toEqual([]);
+  });
+  it("notices a file taken off the list, imported directly or through a package's index", () => {
+    const without = (file: string): string[] => unlisted(ledgerSourceFiles(ROOT).filter((f) => f !== file));
+    expect(without("packages/showdown-bridge/src/canonical-json.ts")).toContain("packages/showdown-bridge/src/canonical-json.ts <- packages/showdown-bridge/src/request-identity.ts");
+    expect(without("packages/showdown-bridge/src/battle-replay.ts")).toEqual(["packages/showdown-bridge/src/battle-replay.ts <- packages/team-dataset/src/differential-battle.ts"]);
+    expect(without("packages/schema/contracts/v1/battle-trace.schema.json")).toContain("packages/schema/contracts/v1/battle-trace.schema.json <- packages/differential/src/battle-trace.ts");
+  });
   it("lists files that exist, sorted and once, and the list itself", () => {
     const files = ledgerSourceFiles(ROOT);
     expect(files).toEqual([...new Set(files)].sort());

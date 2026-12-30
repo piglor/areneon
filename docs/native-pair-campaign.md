@@ -153,5 +153,7 @@ CI holds a new ledger to the same two before it is merged; every build in it mus
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts check-new --form <routing form>
 ```
 
-A run does not check this. A ledger made before it names nothing and stays valid. A file that is missing from the source list is not
-seen: when the recording or the comparison starts to use a new file, add it in a new version of the list.
+A run does not check this. A ledger made before it names nothing and stays valid. A test follows the TypeScript imports of every
+listed file: a file they load is on the list, or named in `packages/team-dataset/test/native-campaign-made-with.test.ts` with the
+reason why it cannot change a ledger. A data file that is read by its path is not seen by that test: when the recording or the
+comparison starts to read one, add it to the list in a new version.
