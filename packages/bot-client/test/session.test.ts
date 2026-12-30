@@ -260,17 +260,22 @@ describe("runA2Bot: challenges (ADR-005 §2, §4)", () => {
     const t = run.t();
     login(t);
     t.push(challengeFrom(HUMAN));
+    // The server says a challenge again when it is sent twice: to reject that would cancel the one just accepted.
     t.push(challengeFrom(HUMAN));
-    expect(t.sent.slice(2)).toEqual(["|/accept sparringhuman", "|/reject sparringhuman"]);
-    expect(run.events("challenge_rejected").at(-1)).toMatchObject({ reason: "busy" });
+    expect(t.sent.slice(2)).toEqual(["|/accept sparringhuman"]);
+    expect(run.events("challenge_rejected")).toEqual([]);
     vi.advanceTimersByTime(1_001);
     expect(run.events("accept_abandoned")).toEqual([{ event: "accept_abandoned", reason: "timeout" }]);
+    // No battle came of it, so what was said meanwhile may be a new challenge.
+    expect(t.sent.slice(2)).toEqual(["|/accept sparringhuman", "|/accept sparringhuman"]);
+    vi.advanceTimersByTime(1_001);
+    expect(t.sent.slice(2)).toHaveLength(2);
     t.push(challengeFrom(HUMAN));
     expect(t.sent.at(-1)).toBe("|/accept sparringhuman");
     // The battle starting ends the wait: no abandoned accept, and the next challenge is busy for the open battle.
     t.push(INIT);
     vi.advanceTimersByTime(5_000);
-    expect(run.events("accept_abandoned")).toHaveLength(1);
+    expect(run.events("accept_abandoned")).toHaveLength(2);
     t.push(challengeFrom(HUMAN));
     expect(t.sent.at(-1)).toBe("|/reject sparringhuman");
   });

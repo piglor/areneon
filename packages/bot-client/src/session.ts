@@ -508,6 +508,8 @@ class Session {
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
   #challenged = false;
   #accepting = false;
+  /** What the challenger said again while an accept waits for its battle. */
+  #saidAgain: RoomEvent | undefined;
   #acceptTimer: ReturnType<typeof setTimeout> | undefined;
   #onAbort: (() => void) | undefined;
   #ended = 0;
@@ -756,9 +758,14 @@ class Session {
       this.#send(decision.command);
       return this.#log({ event: "challenge_rejected", from, format, reason: decision.reason, detail: decision.detail });
     }
+    // The server says a challenge again when it is sent twice. To reject the second would cancel the first, whose battle is starting.
+    if (this.#accepting && !this.#stopping) {
+      this.#saidAgain = event;
+      return;
+    }
     const open = [...this.#battles.values()].filter((b) => b.result === "unfinished").length;
     // One accept at a time: the battle it makes shows only at `|init|battle`.
-    const busy = open > 0 || this.#accepting || this.#ended >= this.#battlesWanted;
+    const busy = open > 0 || this.#ended >= this.#battlesWanted;
     if (this.#stopping || busy) {
       this.#send(`|/reject ${toId(from)}`);
       const [reason, detail] = this.#stopping
@@ -788,7 +795,11 @@ class Session {
     clearTimeout(this.#acceptTimer);
     const was = this.#accepting;
     this.#accepting = false;
+    const again = this.#saidAgain;
+    this.#saidAgain = undefined;
     if (was && reason !== undefined) this.#log({ event: "accept_abandoned", reason });
+    // No battle came: the challenger may have taken the first challenge back and made another.
+    if (reason === "timeout" && again !== undefined) this.#challenge(again);
   }
 
   /** `|init|battle`: a new channel for the room on this connection; a new battle, or a rejoin. */
