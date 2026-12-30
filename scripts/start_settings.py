@@ -54,6 +54,7 @@ SWITCHES = (
     "--load-beside-checks",
     "--train-beside-checks",
     "--train-before-stream",
+    "--hand-over-early",
     "--early-start-check",
     "--rescore-every-graph",
     REGIMES_TOGETHER,

@@ -655,11 +655,16 @@ def test_a_worker_over_its_limit_encodes_no_more_until_the_attempt_is_voided(
     one = drained(keeper(SpoolDirectory(tmp_path), limit=whole.bytes // 2))
     held = one.held()
     assert 0 < held.bytes <= whole.bytes // 2
-    assert held.bytes == sum(len(blob) for _, blob in one.kept.values())
+    assert held.bytes == sum(len(blob) for _, blob in one.kept.values() if blob is not None)
+    keys, blobs, _ = one.give()
+    assert (len(keys), sum(map(len, blobs))) == (held.episodes, held.bytes)
+    assert one.held() == held  # what the driver has counts as well
     assert held.episodes + held.over_limit == len(parts)
     commit(tmp_path, "").unlink()
     assert one.turn() is False
     assert (one.held(), one.reasons, one.kept) == (early.Held(), {}, {})
+    assert one.give() == ([], [], keys)  # the driver is told what to drop, once
+    assert one.give() == ([], [], [])
     spool(tmp_path, 2, *parts[0])
     assert drained(one).held().episodes == 1
 
