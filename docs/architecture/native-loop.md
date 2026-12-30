@@ -150,8 +150,8 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   written (`mon_rows`, `n_own`, `preview`); the Python side pads into its bucket rows from that. A row is cleared and
   rewritten each time it is parked.
 - **Fail closed.** `RowEncoder::load` refuses an option set outside the native predicate (the encoder's own refusal:
-  `probe-damage/3`, unported options) and, for now, any `candidate_features` including
-  `probe-damage-belief/1` (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
+  `probe-damage/3`, unported options) and every `candidate_features` set with more than the damage rows, as
+  `probe-damage/2` or `probe-outcome/1` (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
   here. A channel that does not end in the seat's request, one whose request differs in kind from the engine's, a line the validator or the reader refuses, a request the encoder cannot read, a missing team or an arena that is
   too small fails the attempt (`AttemptError::Rows`).
 - **The opponent sheet.** With the `opponent_sheet` option the rows carry the sheet block of each request, built from the seat's own channel
