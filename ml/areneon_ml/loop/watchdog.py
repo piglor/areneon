@@ -305,12 +305,18 @@ class Judge:
 
     def count_refused(self, last: int) -> refused_games.Counted:
         """The run's games with a record, to this generation. After a new start the earlier
-        generations are counted again; one that cannot be read is noted and counts none."""
+        generations are counted again. One that lacks records is noted and counts the others; one
+        that cannot be read is noted and counts none."""
         for g in range(1, last + 1):
             if g in self.refused:
                 continue
             try:
                 self.refused[g] = refused_games.count(self._folder(g))
+            except refused_games.MissingRecordsError as exc:
+                self.notes.append(
+                    f"generation {g}: its refused games: its manifest or some records are missing"
+                )
+                self.refused[g] = exc.counted
             except UNREADABLE as exc:
                 self.notes.append(f"generation {g}: its refused games: {type(exc).__name__}")
                 self.refused[g] = refused_games.Counted()

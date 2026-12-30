@@ -91,7 +91,7 @@ def test_a_record_that_is_gone_without_a_list_is_never_counted_as_no_game(tmp_pa
     run_dir, folder, stated = committed(tmp_path)
     record = "refused-games/game-4-aa.json"
     (folder / record).unlink()
-    with pytest.raises(ValueError, match="records of refused games are missing"):
+    with pytest.raises(refused_games.MissingRecordsError):
         refused_games.count(folder)
     write_list(run_dir, {record: stated[record]})
     assert refused_games.count(folder) == refused_games.Counted(1, 0)

@@ -1504,6 +1504,22 @@ def test_a_record_that_cannot_be_read_stops_its_generation_and_is_noted_later(
     assert (state["wrong_list"], state["wrong_list_since_accepted"]) == (1, 1)
 
 
+@pytest.mark.parametrize("manifest", [{"files": {"refused-games/game-9-aa.json": "a"}}, {}, []])
+def test_a_missing_record_stops_its_generation_and_does_not_weaken_the_limit_later(
+    tmp_path: Path, manifest: object
+) -> None:
+    refused(tmp_path / "run", 1, 10, {1: LIST, 2: LIST})
+    folder = tmp_path / "run/generations/g000001"
+    write(folder / layout.MANIFEST, manifest)
+    assert judge(tmp_path).judge() == watchdog.Stop("unreadable_generation", 1)
+    later = judge(tmp_path)
+    later.done, later.calibrated = 1, True
+    refused(tmp_path / "run", 2, 10, {1: LIST})
+    assert later.judge() == watchdog.Stop("wrong_lists", 2)  # with the two that are there
+    note = "generation 1: its refused games: its manifest or some records are missing"
+    assert note in later.notes
+
+
 def test_only_a_person_starts_the_count_of_wrong_lists_again(
     host: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

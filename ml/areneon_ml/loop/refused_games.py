@@ -42,6 +42,15 @@ class Counted:
         return self.wrong_list + self.refused_choice > 0
 
 
+class MissingRecordsError(ValueError):
+    """Records that a generation's manifest names are not here, or nobody can tell because the
+    manifest cannot be read. ``counted`` has the records that are here."""
+
+    def __init__(self, counted: Counted) -> None:
+        super().__init__("records of refused games are missing")
+        self.counted = counted
+
+
 def _object(path: Path) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
@@ -51,20 +60,23 @@ def _object(path: Path) -> dict[str, Any]:
 
 def count(generation_dir: Path) -> Counted:
     """The games of one committed generation that have a record, or had one before the run was
-    rebuilt without its games. ValueError: a record that its manifest states is not here."""
+    rebuilt without its games. MissingRecordsError: one that its manifest names is not here."""
     absent = left_out(generation_dir.parent.parent, int(generation_dir.name[1:]))
     if absent.files:
         return Counted(absent.wrong_list, absent.refused_choice)
-    stated = _object(generation_dir / MANIFEST)["files"]
-    if any(
-        n.startswith(f"{REFUSED_GAMES}/") and not (generation_dir / n).is_file() for n in stated
-    ):
-        raise ValueError("records of refused games are missing")
     games: dict[str, set[int]] = {}
     for path in (generation_dir / REFUSED_GAMES).glob("*.json"):
         record = _object(path)
         games.setdefault(record["cause"], set()).add(int(record["game"]))
-    return Counted(len(games.get(WRONG_LIST, ())), len(games.get(REFUSED_CHOICE, ())))
+    found = Counted(len(games.get(WRONG_LIST, ())), len(games.get(REFUSED_CHOICE, ())))
+    try:
+        named = list(_object(generation_dir / MANIFEST)["files"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise MissingRecordsError(found) from exc
+    records = [generation_dir / name for name in named if name.startswith(f"{REFUSED_GAMES}/")]
+    if not all(path.is_file() for path in records):
+        raise MissingRecordsError(found)
+    return found
 
 
 def alerts(generation_dir: Path, generation: int) -> list[str]:

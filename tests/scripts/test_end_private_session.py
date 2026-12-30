@@ -258,9 +258,10 @@ def test_the_records_of_refused_games_and_their_count_move_with_a_private_run(
     two = {"refused_choice": 1, "wrong_list": 2, "wrong_list_since_accepted": 2}
     assert counted(session, 2) == (two, [])
 
-    # An older round that came without a record is said, and not taken for one without such games.
+    # An older round that came without a record is said, and its other records still count.
     (session / "generations/g000001/refused-games/game-3-2.json").unlink()
-    assert counted(session, 2)[1] == ["generation 1: its refused games: ValueError"]
+    note = "generation 1: its refused games: its manifest or some records are missing"
+    assert counted(session, 2) == (two | {"refused_choice": 0}, [note])
 
 
 # ---- with real processes that write ----
