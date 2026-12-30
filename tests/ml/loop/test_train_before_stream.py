@@ -257,7 +257,7 @@ def test_one_missing_result_keeps_the_others_for_the_stream(
         return answers[-1]
 
     monkeypatch.setattr(EarlyLoad, "_read_games", ask)
-    early_loop(tmp_path).run(1)
+    early_loop(tmp_path, FinishedPlayer(verdict=beside.wait_for_the_update)).run(1)
     assert answers == [None]
     assert trained_by == ["train-beside"]  # from the stream, with every early result
     assert manifests(tmp_path)["g000001"] == manifests(plain)["g000001"]
