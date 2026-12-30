@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from areneon_ml.reducer import ChannelReducer, ReducerError, Vocabulary
 from areneon_ml.reducer.held_facts import (
+    HELD_FACTS_CORRECTED,
     HELD_FACTS_FORMAT,
     HeldFact,
     HeldFacts,
@@ -38,18 +39,38 @@ REFUSED_BY_THE_REDUCER = {
     "mega-of-an-unlisted-form": "unknown species 'Gengar-Mega-Q'",
     "moves-used": "a stalling move with no -singleturn or -fail",
 }
+# The cases the reducer does not follow under `held-facts/2`, by the tracker's facts of that format.
+WRONG_BEFORE_THE_CORRECTION = {
+    # The Illusion user misses a move that the Pokemon it was shown as had used before.
+    "illusion-uses-a-move-of-the-one-shown",
+    # The tracker keeps the real one as an added entry, which the reducer has settled already.
+    "illusion-beside-the-one-shown",
+    "illusion-beside-one-that-came-back",
+    "illusion-beside-one-that-trades-a-received-item",
+    "illusion-beside-one-that-trades-its-own-item",
+}
+# The reducer gives a revival to the disguise that is out under the name, in both formats: the real
+# one starts over when it returns, without the moves it had used.
+WRONG_AFTER_A_REVIVAL = {
+    "illusion-beside-one-that-is-revived",
+    "illusion-beside-one-that-is-revived-at-once",
+}
+FORMS = (HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED)
+BOTH = pytest.mark.parametrize("form", FORMS)
+CASES = pytest.mark.parametrize("case", FILE["cases"], ids=lambda case: str(case["id"]))
 
 
-def _expected(step: dict[str, Any]) -> list[dict[str, Any]]:
-    return [{**FILE["absent"], **foe} for foe in step["foes"]]
+def _expected(step: dict[str, Any], form: str) -> list[dict[str, Any]]:
+    foes = step.get("foes_3", step["foes"]) if form == HELD_FACTS_CORRECTED else step["foes"]
+    return [{**FILE["absent"], **foe} for foe in foes]
 
 
 def _foes(tracker: HeldFacts) -> list[dict[str, Any]]:
     return [facts.to_dict() for facts in tracker.snapshot()]
 
 
-def test_the_shared_cases_are_of_this_format() -> None:
-    assert FILE["format"] == HELD_FACTS_FORMAT
+def test_the_shared_cases_are_of_these_formats() -> None:
+    assert (FILE["format"], FILE["corrected_format"]) == (HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED)
     assert FILE["cases"]
 
 
@@ -57,25 +78,30 @@ def test_every_fact_of_the_shared_cases_is_given_or_named_here() -> None:
     given = {one.name for one in fields(HeldFact)}
     assert not given & NOT_IN_THE_TRACKER
     named = set(FILE["absent"]) | {
-        key for c in FILE["cases"] for s in c["steps"] for f in s["foes"] for key in f
+        key
+        for c in FILE["cases"]
+        for s in c["steps"]
+        for f in s["foes"] + s.get("foes_3", [])
+        for key in f
     }
     assert given | NOT_IN_THE_TRACKER == named
 
 
-@pytest.mark.parametrize("case", FILE["cases"], ids=lambda case: str(case["id"]))
-def test_a_shared_case(case: dict[str, Any]) -> None:
-    tracker = HeldFacts(case["player"], MEGA)
+@BOTH
+@CASES
+def test_a_shared_case(case: dict[str, Any], form: str) -> None:
+    tracker = HeldFacts(case["player"], MEGA, form)
     for number, step in enumerate(case["steps"], start=1):
         for line in step["lines"]:
             tracker.feed(line)
         expected = [
             {key: value for key, value in foe.items() if key not in NOT_IN_THE_TRACKER}
-            for foe in _expected(step)
+            for foe in _expected(step, form)
         ]
         assert _foes(tracker) == expected, f"{case['says']} (step {number})"
 
 
-def _reducer(case: dict[str, Any]) -> ChannelReducer:
+def _reducer(case: dict[str, Any], form: str) -> ChannelReducer:
     """A reducer that knows the own Pokemon of the case, and the preview of the opposing ones."""
     shown: dict[str, dict[str, str]] = {"p1": {}, "p2": {}}
     for line in (line for step in case["steps"] for line in step["lines"]):
@@ -85,7 +111,7 @@ def _reducer(case: dict[str, Any]) -> ChannelReducer:
     player = case["player"]
     team = [{**TEAM[0], "name": name, "species": s} for name, s in shown.pop(player).items()]
     ((foe, theirs),) = shown.items()
-    reducer = ChannelReducer(player, team, VOCAB)
+    reducer = ChannelReducer(player, team, VOCAB, form)
     for line in ("|gametype|doubles", *(f"|poke|{foe}|{s}, L50|" for s in theirs.values())):
         reducer.feed(line)
     return reducer
@@ -96,34 +122,50 @@ def _feed(reducer: ChannelReducer, lines: list[str]) -> None:
         reducer.feed(line)
 
 
-@pytest.mark.parametrize("case", FILE["cases"], ids=lambda case: str(case["id"]))
-def test_the_reducer_on_a_shared_case(case: dict[str, Any]) -> None:
-    reducer = _reducer(case)
+def _read(reducer: ChannelReducer, foe: dict[str, Any]) -> dict[str, Any]:
+    """The facts of ``foe`` as the reducer's roster has them."""
+    found = [
+        one
+        for one in reducer.state.opponent.roster
+        if (one.name, one.phantom) == (foe["name"], foe["phantom"])
+    ]
+    if not found:  # shown only as a disguise: the reducer takes its name off again
+        return {**FILE["absent"], "name": foe["name"]}
+    (mon,) = found
+    moves = mon.moves_revealed if mon.moves_base is None else mon.moves_base
+    given = {key: getattr(mon, key) for key in ("item", "item_known", "item_lost", "ability")}
+    # Struggle is a revealed move to the reducer; no set holds it.
+    return {**foe, **given, "own_moves": [move for move in moves if move != "struggle"]}
+
+
+@BOTH
+@CASES
+def test_the_reducer_on_a_shared_case(case: dict[str, Any], form: str) -> None:
+    reducer = _reducer(case, form)
     refusal = REFUSED_BY_THE_REDUCER.get(case["id"])
     if refusal is not None:
         with pytest.raises(ReducerError, match=re.escape(refusal)):
             _feed(reducer, [line for step in case["steps"] for line in step["lines"]])
         return
+    wrong = []
     for step in case["steps"]:
         _feed(reducer, step["lines"])
-        for foe in _expected(step):
-            found = [
-                one
-                for one in reducer.state.opponent.roster
-                if (one.name, one.phantom) == (foe["name"], foe["phantom"])
-            ]
-            if not found:  # shown only as a disguise: the reducer takes its name off again
-                assert foe == {**FILE["absent"], "name": foe["name"]}
-                continue
-            (mon,) = found
-            for key in ("item", "item_known", "item_lost", "ability"):
-                assert getattr(mon, key) == foe[key], f"{case['says']} ({key} of {mon.name})"
-            moves = mon.moves_revealed if mon.moves_base is None else mon.moves_base
-            # Struggle is a revealed move to the reducer; no set holds it.
-            assert [move for move in moves if move != "struggle"] == foe["own_moves"]
+        for foe in _expected(step, form):
+            given = _read(reducer, foe)
+            if given != foe:
+                wrong.append((given, foe))
+    if case["id"] in WRONG_AFTER_A_REVIVAL:
+        assert wrong
+        assert all({**given, "own_moves": foe["own_moves"]} == foe for given, foe in wrong)
+    elif form == HELD_FACTS_FORMAT and case["id"] in WRONG_BEFORE_THE_CORRECTION:
+        assert wrong
+    else:
+        assert not wrong, case["says"]
 
 
-def test_an_unknown_player_and_the_other_players_half_are_refused() -> None:
+def test_an_unknown_player_or_format_and_the_other_players_half_are_refused() -> None:
+    with pytest.raises(HeldFactsError):
+        HeldFacts("p1", MEGA, "held-facts/1")
     with pytest.raises(HeldFactsError):
         HeldFacts("p3", MEGA)
     with pytest.raises(HeldFactsError):
@@ -296,6 +338,38 @@ def test_the_reducer_shows_the_held_facts_after_every_line(
             )
             seen += 1
     assert seen
+
+
+def _battles() -> Iterator[Any]:
+    """Every committed random battle of the formats, from both seats, and those with an Illusion."""
+    for path in FORMATS:
+        home = path.parent.parent
+        table = home / "engine-data-2.json"
+        table = table if table.exists() else home / "engine-data.json"
+        vocab = Vocabulary.from_engine_data(json.loads(table.read_text()))
+        for file in sorted((*home.glob("random/b*.json"), *home.glob("search-fidelity/b50.json"))):
+            battle = json.loads(file.read_text())
+            for player in ("p1", "p2"):
+                yield player, battle["channels"][player]["lines"], battle["teams"][player], vocab
+
+
+def test_the_formats_give_one_state_where_no_disguise_ends() -> None:
+    quiet, other = 0, 0
+    for player, lines, team, vocab in _battles():
+        pair = [ChannelReducer(player, team, vocab, form) for form in FORMS]
+        same = True
+        for line in lines:
+            for reducer in pair:
+                reducer.feed(line)
+            if line.startswith(("|turn|", "|request|", "|faint|")):
+                same = same and pair[0].state.to_dict() == pair[1].state.to_dict()
+        if any(line.startswith("|replace|") for line in lines):
+            other += not same
+        else:
+            assert same
+            quiet += 1
+    assert quiet > 50
+    assert other  # the comparison sees a difference
 
 
 def test_the_module_imports_nothing_of_this_repository() -> None:

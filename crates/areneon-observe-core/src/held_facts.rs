@@ -24,6 +24,8 @@ use crate::reducer::text::{Class, Fail, Id, Name, Res, Text, name_of, put, refus
 
 /// The format of the derivation, as the reference states it.
 pub const FORMAT: &str = "held-facts/2";
+/// The format after [`HeldFacts::correct_illusion`].
+pub const CORRECTED_FORMAT: &str = "held-facts/3";
 /// Positions a side holds (`a` to `c`).
 pub const LETTERS: usize = 3;
 /// Names of the opposing side (the six, and the shown names an Illusion adds).
@@ -87,6 +89,8 @@ struct Entry {
     /// In an item swap, before the line that says what it got: what is said of its item in between is said of the
     /// received one.
     swapping: bool,
+    /// It had got an item from elsewhere before its last item swap: what it gave away says nothing of its set.
+    given: bool,
     /// The items that acted, and in which action.
     early: (u32, FixedVec<Act, ACTS>),
     /// The next item that ends is a berry eaten again.
@@ -147,6 +151,9 @@ enum Change {
         by: By,
     },
     Had(Id),
+    /// Corrected, for `Had`: the entry it is applied to has a say too, not only the one shown then: it may have got an
+    /// item before.
+    Traded(Id),
     Ate(Id),
 }
 
@@ -169,6 +176,7 @@ impl Change {
             | Change::Chews
             | Change::Gets { .. }
             | Change::Had(_)
+            | Change::Traded(_)
             | Change::Ate(_) => Part::Item,
             _ => Part::Ability,
         }
@@ -203,7 +211,8 @@ struct Occupant {
     /// Its entry among the named ones; `None` for a phantom, whose entry is `own`.
     named: Option<usize>,
     own: Entry,
-    /// What was known of the name before this appearance, and what the lines said since.
+    /// What was known of the name before this appearance (corrected: with what was said since of a phantom beside it that
+    /// has left), and what the lines said since.
     before: Entry,
     changes: FixedVec<Said, CHANGES>,
 }
@@ -349,12 +358,18 @@ impl Entry {
                 (self.item, self.known, self.lost) = (None, true, true);
             }
             Change::Swaps => {
+                self.given = self.received;
                 (self.item, self.known, self.lost) = (None, false, false);
                 (self.received, self.swapping, self.ended) = (true, true, None);
             }
             Change::Chews => self.chewing = true,
             Change::Gets { item, by } => self.gets(item, by, said.action),
             Change::Had(item) => self.built_with(item),
+            Change::Traded(item) => {
+                if !self.given {
+                    self.built_with(item);
+                }
+            }
             Change::Ate(item) => self.ate = Some(item),
         }
         Ok(())
@@ -508,6 +523,8 @@ pub struct HeldFacts<'a> {
     /// A Fling whose item has not ended yet.
     flying: bool,
     changed: bool,
+    /// [`HeldFacts::correct_illusion`].
+    corrected: bool,
 }
 
 impl<'a> HeldFacts<'a> {
@@ -533,7 +550,20 @@ impl<'a> HeldFacts<'a> {
             action: 0,
             flying: false,
             changed: false,
+            corrected: false,
         })
+    }
+
+    /// Follow [`CORRECTED_FORMAT`] from here on, before the first line: the reveal of a disguise gives the Pokemon it was
+    /// shown as what the lines said of that Pokemon while both were out.
+    pub const fn correct_illusion(&mut self) {
+        self.corrected = true;
+    }
+
+    /// Whether the tracker follows [`CORRECTED_FORMAT`].
+    #[must_use]
+    pub const fn corrected(&self) -> bool {
+        self.corrected
     }
 
     // -- who a reference names ---------------------------------------------------------------------------------------
@@ -653,6 +683,74 @@ impl<'a> HeldFacts<'a> {
             .map_err(|_| Fail::Cap(Field::Actives))
     }
 
+    /// The place of the other Pokemon that is shown under the name of `one`, if either of the two is a phantom.
+    fn beside(&self, one: &Occupant) -> Option<usize> {
+        self.field.as_slice().iter().position(|other| {
+            other.letter != one.letter
+                && other.name == one.name
+                && other.named.is_none() != one.named.is_none()
+        })
+    }
+
+    /// The phantom that leaves was the real one if the Pokemon shown first turns out to be the disguise: that is when
+    /// `before` is read.
+    fn phantom_leaves(&mut self, one: &Occupant, leave: &Said) -> Res {
+        let mega = self.mega;
+        let first = self.beside(one).and_then(|at| self.field.get_mut(at));
+        let Some(first) = first else {
+            return Ok(());
+        };
+        for said in one.changes.as_slice() {
+            first.before.apply(said, mega)?;
+        }
+        first.before.apply(leave, mega)
+    }
+
+    /// The Pokemon shown first, the named one `at`, was the disguise: the phantom beside it is the real one.
+    fn phantom_is_real(&mut self, shown: &Occupant, at: usize) -> Res {
+        let Some(place) = self.beside(shown) else {
+            return Ok(());
+        };
+        let Some(twin) = self.field.get_mut(place) else {
+            return Ok(());
+        };
+        twin.named = Some(at);
+        twin.before = shown.before;
+        let changes = twin.changes;
+        let real = Found {
+            named: Some(at),
+            occupant: Some(place),
+        };
+        for said in changes.as_slice() {
+            self.apply(real, said)?;
+        }
+        Ok(())
+    }
+
+    /// A revival names a Pokemon off the field, so never the disguise: the real one may be the phantom, or have left while
+    /// the disguise was out.
+    fn revive_real(&mut self, text: &str) -> Res {
+        let Some((None, name)) = self.refer(text) else {
+            return Ok(());
+        };
+        let said = Said {
+            change: Change::Revive,
+            action: self.action,
+        };
+        let mega = self.mega;
+        for one in self.field.as_mut_slice() {
+            if one.name.as_str() != name {
+                continue;
+            }
+            one.before.fainted = false;
+            if one.named.is_none() {
+                one.own.apply(&said, mega)?;
+                one.keep(said)?;
+            }
+        }
+        Ok(())
+    }
+
     fn enter(&mut self, text: &str, species: Id) -> Res {
         let Some((Some(letter), name)) = self.refer(text) else {
             return Ok(());
@@ -667,7 +765,10 @@ impl<'a> HeldFacts<'a> {
                 action: self.action,
             };
             self.apply(previous, &leave)?;
-            self.field.remove_at(at);
+            let left = self.field.remove_at(at);
+            if let Some(one) = left.filter(|one| self.corrected && one.named.is_none()) {
+                self.phantom_leaves(&one, &leave)?;
+            }
         }
         let at = self.by_name(name)?;
         let phantom = self.occupant_of(at).is_some();
@@ -698,8 +799,13 @@ impl<'a> HeldFacts<'a> {
         };
         let shown = self.field.get(place).copied().unwrap_or_default();
         if shown.name.as_str() != name {
-            if let Some(one) = shown.named.and_then(|at| self.named.get_mut(at)) {
-                one.entry = shown.before;
+            if let Some(first) = shown.named {
+                if let Some(one) = self.named.get_mut(first) {
+                    one.entry = shown.before;
+                }
+                if self.corrected {
+                    self.phantom_is_real(&shown, first)?;
+                }
             }
             let at = self.by_name(name)?;
             let real = Found {
@@ -802,7 +908,12 @@ impl<'a> HeldFacts<'a> {
                 first
             };
             if !received && other.as_str() != line.who() {
-                self.say(other.as_str(), Change::Had(item))?;
+                let gave = if self.corrected {
+                    Change::Traded
+                } else {
+                    Change::Had
+                };
+                self.say(other.as_str(), gave(item))?;
             }
             let by = By::Swap;
             return self.say(line.who(), Change::Gets { item, by });
@@ -960,6 +1071,9 @@ impl<'a> HeldFacts<'a> {
     fn effect(&mut self, line: &Line<'_>) -> Res {
         if line.kind == "-heal" && self.entry(line.who())?.is_some_and(|one| one.fainted) {
             self.say(line.who(), Change::Revive)?;
+        }
+        if self.corrected && line.kind == "-heal" {
+            self.revive_real(line.who())?;
         }
         if line.kind == "-activate" {
             let cause = to_id(line.arg(1))?;
