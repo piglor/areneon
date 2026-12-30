@@ -166,6 +166,24 @@ def test_a_failed_check_leaves_the_learner_and_the_run_as_they_were(
     assert manifests(tmp_path) == manifests(plain)
 
 
+def test_a_failed_play_that_took_the_link_away_ends_the_update_quietly(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def fails(out: Path) -> None:
+        wait_for_the_update(out)
+        for link in (tmp_path / "native").glob(".stream-*"):
+            link.unlink()
+        wait_for_the_reader()
+        raise LoopError("the play failed")
+
+    loop = ahead_loop(tmp_path, fails)
+    with pytest.raises(LoopError, match="the play failed"):
+        loop.run(1)
+    assert loop._learner is not None
+    assert loop._learner.generation == 0
+    assert "Traceback" not in capfd.readouterr().err
+
+
 def test_a_failed_check_ends_an_update_that_still_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

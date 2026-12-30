@@ -48,8 +48,9 @@ class TrainAhead:
         if self._thread is not None:
             raise TrainAheadError("an update beside the checks starts once")
         self._games = games
-        self._thread = threading.Thread(target=self._run, name="train-beside", daemon=True)
-        self._thread.start()
+        thread = threading.Thread(target=self._run, name="train-beside", daemon=True)
+        thread.start()
+        self._thread = thread  # only a started one: to whoever looks, it runs or has ended
 
     def _run(self) -> None:
         learner = self._learner

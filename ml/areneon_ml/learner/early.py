@@ -486,8 +486,12 @@ class _Ahead:
             self._voided()
 
     def _deleted(self) -> bool:
-        """Whether the link is the stream's last name: a move of the attempt keeps its own."""
-        return self._link.stat().st_nlink == 1
+        """Whether the link is the stream's last name: a move of the attempt keeps its own. A play
+        that failed may have taken the link as well."""
+        try:
+            return self._link.stat().st_nlink == 1
+        except FileNotFoundError:
+            return True
 
     def take(self, path: Path, manifest: dict[str, Any]) -> _Read | None:
         """What was read, if it was this file and this TrainingSet; waits for a read under way."""
