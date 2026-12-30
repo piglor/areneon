@@ -3,7 +3,7 @@
 // in the way that kind says. A fault that every held-facts reader shares would show here as a difference no kind explains.
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createHeldFacts, type HeldFacts } from "../src/held-facts.ts";
+import { createHeldFacts, HELD_FACTS_CORRECTED, type HeldFacts } from "../src/held-facts.ts";
 import { ENGINE_DATA, fixtures, FORMAT_DIR, fullDex, loadInterpreter, readJson, ROOT } from "./support.ts";
 
 type Item = readonly [item: string | null, known: boolean, lost: boolean];
@@ -169,4 +169,36 @@ describe("the held facts against the shared reader's item and ability", () => {
     expect(compare(some, (fact) => (fact.item_lost ? { ...fact, item_lost: false } : fact)).unexplained.length).toBeGreaterThan(0);
     expect(compare(some, (fact) => (fact.ability === null ? fact : { ...fact, ability: "stall" })).unexplained.length).toBeGreaterThan(0);
   }, 120_000);
+});
+
+describe("the corrected held facts against the shared reader once a disguise has ended", () => {
+  interface Case {
+    id: string;
+    steps: { lines: string[] }[];
+  }
+  /** What the two say of the Pokemon of that name at the end of a shared case: the reader's rows are the name's own, then the added ones. */
+  const end = (id: string, name: string) => {
+    const lines = (readJson(join(ROOT, "fixtures", "held-facts", "cases.json")).cases as Case[]).find((one) => one.id === id)!.steps.flatMap((step) => step.lines);
+    const shown = [...new Map(lines.map((line) => line.split("|")).filter(([, kind, who]) => (kind === "switch" || kind === "replace") && who!.startsWith("p2")).map(([, , who, details]) => [who!.slice(5), details!.split(",")[0]!])).values()];
+    const channel = ["|gametype|doubles", ...shown.map((species) => `|poke|p2|${species}, L50|`), ...lines];
+    const { roster } = loadInterpreter().interpretChannel("p1", channel, fullDex()).frames.at(-1)!.state.opponent as { roster: any[] };
+    const tracker = createHeldFacts("p1", { mega_abilities }, HELD_FACTS_CORRECTED);
+    for (const line of lines) tracker.feed(line);
+    return { reader: roster.filter((mon) => mon.name === name), held: tracker.snapshot().filter((one) => one.name === name) };
+  };
+
+  it("the reader leaves out a move of the Illusion user that the Pokemon it was shown as had used before", () => {
+    const { reader, held } = end("illusion-uses-a-move-of-the-one-shown", "Zoroark");
+    expect(reader.map((mon) => mon.moves_revealed)).toEqual([["nightdaze"]]);
+    expect(held.map((one) => one.own_moves)).toEqual([["nightdaze", "crunch"]]);
+  });
+
+  it("the reader keeps the real one as an added entry, and its name with what was known before the disguise", () => {
+    const { reader, held } = end("illusion-beside-the-one-shown", "Snorlax");
+    expect(reader.map((mon) => [mon.phantom === true, mon.item, mon.item_lost])).toEqual([
+      [false, "leftovers", false],
+      [true, null, true],
+    ]);
+    expect(held.map((one) => [one.phantom, one.item, one.item_lost])).toEqual([[false, null, true]]);
+  });
 });

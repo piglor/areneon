@@ -49,9 +49,17 @@
 // tells the two apart. A reader of a team that may hold an Illusion user has to allow for that.
 // A second entry under a name that is already on the field is a `phantom`. A fainted Pokemon that enters
 // again without a revival was an Illusion user: the name starts over with nothing known.
+// `held-facts/3` only: if the Pokemon shown first turns out to be the disguise, the phantom beside it was the real one. The reveal then
+// gives the name what the lines said of that phantom, also when it has left since. Before the reveal nothing says which is which.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
 export const HELD_FACTS_FORMAT = "held-facts/2";
+/**
+ * The format with the Illusion rule corrected: the reveal of a disguise gives the Pokemon it was shown as what the lines said of that
+ * Pokemon while both were out. It has to be asked for; everything that names no format gets `HELD_FACTS_FORMAT`.
+ */
+export const HELD_FACTS_CORRECTED = "held-facts/3";
+export type HeldFactsFormat = typeof HELD_FACTS_FORMAT | typeof HELD_FACTS_CORRECTED;
 
 /** Data of the pinned engine, passed by the caller. */
 export interface HeldFactsData {
@@ -110,6 +118,8 @@ interface Entry {
   received: boolean;
   /** In an item swap, before the line that says what it got: what is said of its item in between is said of the received one. */
   swapping: boolean;
+  /** It had got an item from elsewhere before its last item swap: what it gave away says nothing of its set. */
+  given: boolean;
   /** The items that acted in an action, which a line may still say were handed over before: whether each ended, and what was known before it. */
   early: { action: number; acts: readonly Act[] };
   /** The next item that ends is a berry eaten again. */
@@ -149,6 +159,8 @@ type Change =
   /** `by`: how it came. A used item is followed by Symbiosis; a thief holds nothing; the rest name what is held from then on. */
   | { do: "gets"; item: string; by: "swap" | "theft" | "symbiosis" | "return" }
   | { do: "had"; item: string }
+  /** `held-facts/3` for `had`: the entry it is applied to has a say too, not only the one shown then: it may have got an item before. */
+  | { do: "traded"; item: string }
   | { do: "ate"; item: string }
   | { do: "shows"; ability: string }
   | { do: "borrows"; ability: string | null; replaced: string | null };
@@ -160,12 +172,15 @@ interface Occupant {
   name: string;
   entry: Entry;
   phantom: boolean;
-  /** What was known of the name before this appearance, and what the lines said since. */
+  /**
+   * What was known of the name before this appearance (`held-facts/3`: with what was said since of a phantom beside it that has left), and
+   * what the lines said since.
+   */
   before: Entry;
   changes: Said[];
 }
 
-const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: { action: 0, acts: [] }, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, called: [], ownMoves: [], fainted: false });
+const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, given: false, early: { action: 0, acts: [] }, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, called: [], ownMoves: [], fainted: false });
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const REF = /^(p[12])([a-c])?: (.*)$/;
@@ -181,9 +196,10 @@ const ILLUSION = "illusion";
 const STRUGGLE = "struggle";
 
 /** Follow the opposing side of `player` through that player's own channel. */
-export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsTracker {
+export function createHeldFacts(player: string, data: HeldFactsData, format: HeldFactsFormat = HELD_FACTS_FORMAT): HeldFactsTracker {
   if (player !== "p1" && player !== "p2") throw new HeldFactsError("held-facts: no such player");
   const side = player === "p1" ? "p2" : "p1";
+  const corrected = format === HELD_FACTS_CORRECTED;
   const named = new Map<string, Entry>();
   const field = new Map<string, Occupant>();
   /** The two Pokemon of the last item swap: who they are and whether each had got an item before it. */
@@ -283,6 +299,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         [entry.item, entry.known, entry.lost] = [null, true, true];
         return;
       case "swaps":
+        entry.given = entry.received;
         [entry.item, entry.known, entry.lost, entry.received, entry.swapping, entry.ended] = [null, false, false, true, true, null];
         return;
       case "copies":
@@ -303,6 +320,9 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         return got(entry, change);
       case "had":
         entry.ownItem ??= change.item;
+        return;
+      case "traded":
+        if (!entry.given) entry.ownItem ??= change.item;
         return;
       case "ate":
         entry.ate = change.item;
@@ -349,11 +369,32 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
     found.occupant?.changes.push(said);
   }
 
+  /** The other Pokemon on the field that is shown under the name of `one`; its entry is the name's when `one` is a phantom. */
+  const beside = (one: Occupant): Occupant | undefined => [...field.values()].find((other) => other !== one && other.name === one.name && other.phantom !== one.phantom);
+
+  /** A revival names a Pokemon off the field, so never the disguise: the real one may be the phantom, or have left while the disguise was out. */
+  function reviveReal(text: string): void {
+    const who = ref(text);
+    if (who === null || who.letter !== undefined) return;
+    for (const one of [...field.values()].filter((shown) => shown.name === who.name)) {
+      one.before.fainted = false;
+      if (!one.phantom) continue;
+      const said = { do: "revive", action } as const;
+      apply(one.entry, said);
+      one.changes.push(said);
+    }
+  }
+
   function enter(text: string, species: string): void {
     const who = ref(text);
     if (who?.letter === undefined) return;
     const previous = field.get(who.letter);
-    if (previous !== undefined) apply(previous.entry, { do: "leave", action });
+    if (previous !== undefined) {
+      apply(previous.entry, { do: "leave", action });
+      const first = corrected && previous.phantom ? beside(previous) : undefined;
+      // It was the real one if the first turns out to be the disguise: that is when `before` is read.
+      if (first !== undefined) for (const change of [...previous.changes, { do: "leave", action } as const]) apply(first.before, change);
+    }
     field.delete(who.letter);
     let entry = byName(who.name);
     const phantom = [...field.values()].some((one) => one.entry === entry);
@@ -370,6 +411,11 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
     if (who?.letter === undefined || shown === undefined) return;
     if (shown.name !== who.name) {
       if (!shown.phantom) named.set(shown.name, shown.before);
+      const real = corrected && !shown.phantom ? beside(shown) : undefined;
+      if (real !== undefined) {
+        [real.entry, real.phantom, real.before] = [shown.before, false, { ...shown.before }];
+        for (const change of real.changes) apply(real.entry, change);
+      }
       const entry = byName(who.name);
       const before = { ...entry };
       for (const change of shown.changes) apply(entry, change);
@@ -395,7 +441,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
     if (from === undefined || source === "abilityfrisk") return say(who, { do: "holds", item: name, effect: false });
     if (SWAPS.includes(source)) {
       const other = swap.find((one) => one.who !== who);
-      if (other !== undefined && swap.length === 2 && !other.received) say(other.who, { do: "had", item: name });
+      if (other !== undefined && swap.length === 2 && !other.received) say(other.who, { do: corrected ? "traded" : "had", item: name });
       return say(who, { do: "gets", item: name, by: "swap" });
     }
     say(of, { do: "loses", item: name });
@@ -488,6 +534,7 @@ export function createHeldFacts(player: string, data: HeldFactsData): HeldFactsT
         if (kind === "move" && from !== undefined) say(who, { do: "called", move: toId(args[1] ?? "") });
         else if (kind === "move" && toId(args[1] ?? "") !== STRUGGLE) say(who, { do: "uses", move: toId(args[1] ?? ""), still: parts.includes("[still]") });
         if (kind === "-heal" && ref(who) !== null && find(who)?.entry.fainted === true) say(who, { do: "revive" });
+        if (corrected && kind === "-heal") reviveReal(who);
         if (kind === "-activate" && SWAPS.includes(toId(args[1] ?? "")) && of !== undefined) {
           swap = [who, of].map((one) => ({ who: one, received: find(one)?.entry.received ?? true }));
           for (const one of [who, of]) say(one, { do: "swaps" });
