@@ -87,6 +87,16 @@ def test_the_refused_games_count_on_without_their_records(tmp_path: Path) -> Non
     assert refused_games.count(folder) == whole
 
 
+def test_a_record_that_is_gone_without_a_list_is_never_counted_as_no_game(tmp_path: Path) -> None:
+    run_dir, folder, stated = committed(tmp_path)
+    record = "refused-games/game-4-aa.json"
+    (folder / record).unlink()
+    with pytest.raises(refused_games.MissingRecordsError):
+        refused_games.count(folder)
+    write_list(run_dir, {record: stated[record]})
+    assert refused_games.count(folder) == refused_games.Counted(1, 0)
+
+
 @pytest.mark.parametrize(
     "text",
     [
