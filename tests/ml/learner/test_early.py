@@ -25,7 +25,7 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.training import TrainingStreamError, stream_episodes
 from areneon_ml.learner import early, parallel
 from areneon_ml.learner.data import LearnerDataError, trajectories
-from areneon_ml.learner.early import EarlyLoad, Look, SpoolDirectory
+from areneon_ml.learner.early import EarlyLoad, Follow, Look, SpoolDirectory
 
 from tests.ml.learner.support import POLICY, stream_of
 from tests.ml.learner.test_parallel import damaged, encoders, examples_of, same, write
@@ -791,7 +791,7 @@ def beside(tmp_path: Path, started: list[EarlyLoad]) -> Beside:
     marker.write_text("left by a killed run")
     link.write_text("left by a killed run")
     load = begin(started, SpoolDirectory(out), coded)
-    load.follow(marker, link)
+    load.follow(Follow(marker, link))
     return Beside(out, load, text, manifest, coded, marker, link)
 
 

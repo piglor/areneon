@@ -28,7 +28,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
@@ -319,6 +319,10 @@ class _Keeper:
             self.kept[key] = (hashlib.sha256(body).hexdigest(), blob)
             self.bytes += len(blob)
 
+    def key_of(self, episode: str) -> Key | None:
+        """A kept result of the Episode, whichever attempt it is from; None: there is none."""
+        return next((key for key in self.kept if key[1] == episode), None)
+
     def held(self) -> Held:
         reasons = Counter(self.reasons.values())
         return Held(len(self.kept), self.bytes, reasons["refused"], reasons["limit"])
@@ -373,6 +377,10 @@ def _serve(keeper: _Keeper, connection: Connection, parent: int) -> None:
             finish = _now() + ask["finish_s"]
             while _now() < finish and keeper.turn():
                 pass
+            if "ready" in ask:
+                ready = all(key is not None for key in map(keeper.key_of, ask["ready"]))
+                connection.send_bytes(json.dumps(ready).encode())
+                continue
             _hand_over(keeper, connection, ask["path"], ask["episodes"])
             return
     except Exception as error:
@@ -382,12 +390,19 @@ def _serve(keeper: _Keeper, connection: Connection, parent: int) -> None:
         raise SystemExit(1) from None
 
 
-def _hand_over(keeper: _Keeper, connection: Connection, path: str, asked: list[Any]) -> None:
+def _hand_over(keeper: _Keeper, connection: Connection, path: str | None, asked: list[Any]) -> None:
     held = keeper.bytes
-    given, reasons = keeper.answer(path, [(e, start, end) for e, start, end in asked])
+    given: list[Key] = []
+    reasons: dict[str, str] = {}
+    if path is None:  # no stream yet: whoever takes the results compares their digests with it
+        found = [keeper.key_of(episode) for episode, _, _ in asked]
+        given = [key for key in found if key is not None]
+    else:
+        given, reasons = keeper.answer(path, [(e, start, end) for e, start, end in asked])
     errors = Counter(name for key, name in keeper.errors.items() if key[1] in reasons)
     head = {
         "given": [episode for _, episode in given],
+        "digests": [keeper.kept[key][0] for key in given],
         "reasons": reasons,
         "errors": errors,
         "bytes": held,
@@ -410,28 +425,53 @@ class _Read:
     joined: list[Trajectory] | None = None
 
 
+@dataclass
+class _Games:
+    """The results of a generation's Episodes, taken over before their stream was written."""
+
+    #: In the order of the stream that is to come.
+    episodes: list[str]
+    #: The SHA-256 of the lines each result was made from.
+    digests: dict[str, str]
+    pieces: list[_Piece]
+    joined: list[Trajectory]
+    report: EarlyReport
+
+
+class Follow(NamedTuple):
+    """The files between the play side and the reader: a word it leaves, and a free name on the
+    file system of what the word is about."""
+
+    marker: Path
+    link: Path
+
+
 class _Ahead:
     """Reads the stream while the generation's checks still run, in a thread of the driver.
 
-    The play side leaves word in ``marker`` once an attempt's stream is written. A link keeps that
-    file while the attempt is moved or voided. What was read counts only if the load phase asks for
-    the same file and the same TrainingSet; it asks only after every check has passed. The thread
-    starts no process. Whatever goes wrong here costs time and nothing else.
+    The play side leaves word in ``stream.marker`` once an attempt's stream is written. A link
+    keeps that file while the attempt is moved or voided. What was read counts only if the load
+    phase asks for the same file and the same TrainingSet; it asks only after every check has
+    passed. The thread starts no process. Whatever goes wrong here costs time and nothing else.
+
+    With ``games``, the play side also leaves word when the attempt's last game is finished, and
+    ``then`` gets the trajectories at that moment if the workers have them all. They count only
+    once the stream is there and holds exactly the bytes they were made from.
     """
 
     def __init__(
         self,
         load: EarlyLoad,
-        marker: Path,
-        link: Path,
+        stream: Follow,
+        games: Follow | None,
         then: Callable[[list[Trajectory]], None] | None,
         voided: Callable[[], None] | None,
     ) -> None:
         self._load = load
         self._then = then
         self._voided = voided
-        self._marker = marker
-        self._link = link
+        self._stream = stream
+        self._games = games
         self._stop = threading.Event()
         self._found: tuple[os.stat_result, dict[str, Any], _Read] | None = None
         self._clear()
@@ -439,24 +479,85 @@ class _Ahead:
         self._thread.start()
 
     def _clear(self) -> None:
-        self._marker.unlink(missing_ok=True)
-        self._link.unlink(missing_ok=True)
+        for follow in (self._stream, self._games):
+            if follow is not None:
+                follow.marker.unlink(missing_ok=True)
+                follow.link.unlink(missing_ok=True)
 
     def _run(self) -> None:
-        while not self._marker.exists():
+        begun = None if self._games is None or self._then is None else self._begin(self._games)
+        if self._written(begun):
+            self._follow_stream(begun)
+
+    def _written(self, begun: _Games | None) -> bool:
+        """Wait for the stream; False if it is not to be read here."""
+        while not self._stream.marker.exists():
+            if begun is not None and self._games is not None and _deleted(self._games.link):
+                self._undo()
+                return False
+            if self._stop.wait(MARKER_SECONDS):
+                return False
+        return True
+
+    def _follow_stream(self, begun: _Games | None) -> None:
+        link = self._stream.link
+        with self._timed("load_beside"):
+            played = json.loads(self._stream.marker.read_bytes())
+            os.link(played["stream_path"], link)
+            seen = link.stat()
+            manifest = played["training_set"]
+            if begun is not None:
+                read = self._load._confirm(begun, link, manifest)
+            else:
+                read = self._load._read(link, manifest, FINISH_SECONDS)
+                if read.early is not None and len(read.early) == len(read.spans):
+                    read.joined = self._load._join(read, [], manifest)
+                read.report.beside = True
+            if read is not None:
+                self._found = (seen, manifest, read)
+        if self._found is None:
+            if begun is not None:
+                self._undo()
+            return
+        joined = self._found[2].joined
+        if self._then is None or joined is None or self._stop.is_set():
+            return
+        if begun is None:
+            if _deleted(link):
+                return
+            self._then(joined)
+        while not _deleted(link):
             if self._stop.wait(MARKER_SECONDS):
                 return
+        self._undo()
+
+    def _begin(self, games: Follow) -> _Games | None:
+        """Wait for the last game, take the results over and give them away; None if the stream is
+        to be read as without this."""
+        while not games.marker.exists():
+            if self._stream.marker.exists() or self._stop.wait(MARKER_SECONDS):
+                return None
+        found = None
+        with self._timed("load_games"):
+            finished = json.loads(games.marker.read_bytes())
+            episodes = finished["episodes"]
+            # The attempt's own file of its first Episode: it goes when the attempt is voided. A
+            # game that was not played natively has none: its Episode is read from the stream.
+            with suppress(FileNotFoundError):
+                os.link(Path(finished["spool"]) / f"{episodes[0]}.jsonl", games.link)
+                found = self._load._read_games(episodes)
+        if found is None:
+            return None
+        assert self._then is not None  # or nobody waits for the last game
+        self._then(found.joined)
+        return found
+
+    @contextmanager
+    def _timed(self, phase: str) -> Iterator[None]:
+        """One phase of the log. An error in it ends the phase and nothing else."""
         began, cpu = time.monotonic_ns(), time.thread_time_ns()
         try:
-            played = json.loads(self._marker.read_bytes())
-            os.link(played["stream_path"], self._link)
-            seen = self._link.stat()
-            manifest = played["training_set"]
-            read = self._load._read(self._link, manifest, FINISH_SECONDS)
-            if read.early is not None and len(read.early) == len(read.spans):
-                read.joined = self._load._join(read, [], manifest)
-            read.report.beside = True
-            self._found = (seen, manifest, read)
+            yield
         except Exception as error:
             # Only the class: a message may hold a value of the Episode. The load phase reads the
             # stream itself and says what is wrong with it.
@@ -464,34 +565,16 @@ class _Ahead:
             sys.stderr.flush()
         phase_log.record(
             "loop",
-            "load_beside",
+            phase,
             stopwatch.ms(time.thread_time_ns() - cpu),
             stopwatch.ms(time.monotonic_ns() - began),
         )
-        if self._then is not None and self._found is not None:
-            self._hand_over(self._then, self._found[2].joined)
 
-    def _hand_over(
-        self, then: Callable[[list[Trajectory]], None], joined: list[Trajectory] | None
-    ) -> None:
-        """Give the trajectories away, and say so if the attempt they are from is voided."""
-        if joined is None or self._stop.is_set() or self._deleted():
-            return
-        then(joined)
-        while not self._deleted():
-            if self._stop.wait(MARKER_SECONDS):
-                return
+    def _undo(self) -> None:
+        """What was given away counts no more: its attempt is voided, or its stream is another."""
         self._found = None
         if self._voided is not None:
             self._voided()
-
-    def _deleted(self) -> bool:
-        """Whether the link is the stream's last name: a move of the attempt keeps its own. A play
-        that failed may have taken the link as well."""
-        try:
-            return self._link.stat().st_nlink == 1
-        except FileNotFoundError:
-            return True
 
     def take(self, path: Path, manifest: dict[str, Any]) -> _Read | None:
         """What was read, if it was this file and this TrainingSet; waits for a read under way."""
@@ -513,6 +596,15 @@ class _Ahead:
         self._thread.join()
         self._found = None
         self._clear()
+
+
+def _deleted(link: Path) -> bool:
+    """Whether the link is the file's last name: a move of the attempt keeps its own. A play that
+    failed may have taken the link as well."""
+    try:
+        return link.stat().st_nlink == 1
+    except FileNotFoundError:
+        return True
 
 
 class EarlyLoad:
@@ -572,18 +664,19 @@ class EarlyLoad:
 
     def follow(
         self,
-        marker: Path,
-        link: Path,
+        stream: Follow,
         then: Callable[[list[Trajectory]], None] | None = None,
         voided: Callable[[], None] | None = None,
+        games: Follow | None = None,
     ) -> None:
-        """Read the stream as soon as the play side names it in ``marker``, beside the checks that
-        follow the games. ``link`` is a name on the stream's file system that is free to use. Call
-        it once, after ``start``. ``then`` gets the trajectories if the whole stream was read there:
-        the list that ``trajectories`` returns when the play ends with this stream. ``voided`` is
-        called after it if the play side deletes the stream, as it does with an attempt that a
-        check has voided, before it plays another."""
-        self._ahead = _Ahead(self, marker, link, then, voided)
+        """Read the stream as soon as the play side names it in ``stream.marker``, beside the checks
+        that follow the games. Call it once, after ``start``. ``then`` gets the trajectories if the
+        whole stream was read there: the list that ``trajectories`` returns when the play ends with
+        this stream. With ``games``, ``then`` gets that list already when the attempt's last game is
+        finished, before the stream is written, if every Episode is encoded by then. ``voided`` is
+        called after ``then`` if the stream turns out to hold other bytes, or if the play side
+        deletes the attempt, as it does when a check has voided it, before it plays another."""
+        self._ahead = _Ahead(self, stream, games, then, voided)
 
     def close(self) -> None:
         """End and reap every worker, with what it holds; safe at any time, and twice."""
@@ -674,23 +767,70 @@ class EarlyLoad:
             report.loaded = {"apart": report.episodes}
             return _Read(spans, report, None)
         known = set(manifest["episode_hashes"])
-        asked = [s for s in spans if s.episode in known]
-        return _Read(spans, report, self._collect(path, asked, report, finish_s))
+        asked = [(s.episode, s.start, s.end) for s in spans if s.episode and s.episode in known]
+        return _Read(spans, report, self._collect(path, asked, report, finish_s, {}))
+
+    def _read_games(self, episodes: list[str]) -> _Games | None:
+        """The results of these Episodes in this order, before their stream is written. None, with
+        the workers as they were, if one of them has no result in ``FINISH_SECONDS``."""
+        workers = len(self._connections)
+        shares: list[list[str]] = [[] for _ in range(workers)]
+        for episode in episodes:
+            shares[worker_of(episode, workers)].append(episode)
+        ask = [{"ready": share, "finish_s": FINISH_SECONDS} for share in shares]
+        pairs = list(zip(self.processes, self._connections, strict=True))
+        sent = [_send(*pair, question) for pair, question in zip(pairs, ask, strict=True)]
+        # Every answer is read, or the next question to that worker would get this one's.
+        answers = [_receive(*pair) if ok else None for pair, ok in zip(pairs, sent, strict=True)]
+        if any(answer is None or json.loads(answer) is not True for answer in answers):
+            return None
+        report = EarlyReport(len(episodes), limit_bytes=self._limit, workers=workers, beside=True)
+        digests: dict[str, str] = {}
+        found = self._collect(None, [(e, 0, 0) for e in episodes], report, 0.0, digests)
+        if len(found) != len(episodes):
+            return None
+        pieces = [found[episode] for episode in episodes]
+        joined = parallel.merge_pieces(pieces)
+        return None if joined is None else _Games(episodes, digests, pieces, joined, report)
+
+    def _confirm(self, games: _Games, path: Path, manifest: dict[str, Any]) -> _Read | None:
+        """The games as the read of the stream they are now in; None if it is not made of exactly
+        their bytes. The file and the TrainingSet are checked as when the stream is read."""
+        spans = stream_episodes(path, manifest, self.options.private_pool)
+        if [span.episode for span in spans] != games.episodes:
+            return None
+        with path.open("rb") as handle:
+            for span, episode in zip(spans, games.episodes, strict=True):
+                lines = handle.read(span.end - span.start)  # the spans cover the file in its order
+                if hashlib.sha256(lines).hexdigest() != games.digests[episode]:
+                    return None
+        parallel.check_pieces(games.pieces, manifest, self.options.private_pool)
+        return _Read(spans, games.report, {}, games.joined)
 
     def _collect(
-        self, path: Path, spans: list[EpisodeSpan], report: EarlyReport, finish_s: float
+        self,
+        path: Path | None,
+        spans: list[tuple[str, int, int]],
+        report: EarlyReport,
+        finish_s: float,
+        digests: dict[str, str],
     ) -> dict[str | None, _Piece]:
-        """The early results the workers still hold for these Episodes, counted in ``report``."""
+        """The early results the workers still hold for these Episodes (with their first and last
+        byte in the stream at ``path``, if there is one), counted in ``report``; ``digests`` gets
+        the SHA-256 of the lines each was made from."""
         workers = len(self._connections)
         asked: list[list[tuple[str, int, int]]] = [[] for _ in range(workers)]
         for span in spans:
-            assert span.episode is not None  # it is one of the manifest's
-            asked[worker_of(span.episode, workers)].append((span.episode, span.start, span.end))
+            asked[worker_of(span[0], workers)].append(span)
         sent = [
             _send(
                 worker,
                 connection,
-                {"path": str(path), "episodes": episodes, "finish_s": finish_s},
+                {
+                    "path": None if path is None else str(path),
+                    "episodes": episodes,
+                    "finish_s": finish_s,
+                },
             )
             for worker, connection, episodes in zip(
                 self.processes, self._connections, asked, strict=True
@@ -711,6 +851,7 @@ class EarlyLoad:
             errors.update(head["errors"])
             report.held_bytes += head["bytes"]
             report.cpu_ms += head["cpu_ms"]
+            digests.update(zip(head["given"], head["digests"], strict=True))
             for position, episode in enumerate(head["given"]):
                 blob = _receive(worker, connection)
                 if blob is None:

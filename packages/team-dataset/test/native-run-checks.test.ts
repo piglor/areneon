@@ -42,7 +42,7 @@ it("runs the two checks after the play at once when the standing file says so, a
   for (const name of ["PYTHON", "PYTHONPATH", "DATA"]) vi.stubEnv(`ARENEON_NINJASK_${name}`, "/nowhere");
   const state = { ledger: ledgerOf([{ count: 60, entities: entitiesOf(traceNamed("x")) }], poolHash(pool)), routing: { routing_format: 1, tier: "provisional", experiment_arm: false }, events: [], committed: [], journaled: [], last_committed: 0 };
   const run = nativeRunnerWith({ audit: () => ({ digest: () => Promise.resolve(""), close: () => Promise.resolve() }), wave_host: () => scriptedHost([]) as never });
-  for (const change of [{}, { parallel_checks: false }, { parallel_checks: true }, { check_processes: 3 }, { played: join(scratch, "played.json") }, { rescore_every_graph: true }]) {
+  for (const change of [{}, { parallel_checks: false }, { parallel_checks: true }, { check_processes: 3 }, { played: join(scratch, "played.json"), finished: join(scratch, "finished.json") }, { rescore_every_graph: true }]) {
     const context = { engine, config, generation: 1, pair: { preview: "a".repeat(64), battle: "b".repeat(64) }, policy_id: `policy:${"c".repeat(64)}`, routed_policy_id: `policy:${"d".repeat(64)}`, client: {}, pool, out: "/nowhere", state: { ...state, ...change }, native_wave: {}, batch1: () => ({}) };
     await expect(run(context as never)).rejects.toThrow("only the input is wanted");
   }
@@ -57,6 +57,10 @@ it("runs the two checks after the play at once when the standing file says so, a
   asked[4]?.on_played?.(played as never);
   expect(readdirSync(scratch)).toEqual(["played.json"]);
   expect(JSON.parse(readFileSync(join(scratch, "played.json"), "utf8"))).toEqual(played);
+  expect(asked.map((input) => input.on_finished !== undefined)).toEqual([false, false, false, false, true, false]);
+  const finished = { attempt: 1, spool: "/nowhere/spool", episodes: ["b", "a"] };
+  asked[4]?.on_finished?.(finished);
+  expect(JSON.parse(readFileSync(join(scratch, "finished.json"), "utf8"))).toEqual(finished);
   // The re-score looks at every used graph only when the standing file says so.
   expect(asked.map((input) => input.rescore?.every_graph)).toEqual([false, false, false, false, false, true]);
   // With damage rows: threads as many as the parts of each check, which have the engine, the feature set and the teams of this process. One part: this process compares them itself,

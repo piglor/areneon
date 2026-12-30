@@ -198,8 +198,9 @@ def recover_aborted(run_dir: Path) -> int:
                     directory / ABORTED_DELTA,
                     {"after_seq": events[-1]["seq"] + 1, "delta": summary["ledger_delta"]},
                 )
-    # The second is the whole stream of a generation that was read beside its checks.
-    for pattern in (".*-g*.json", ".stream-g*.jsonl"):
+    # The last two keep files of a generation that was trained beside its checks: its whole stream,
+    # and the first Episode of one whose stream was not written yet.
+    for pattern in (".*-g*.json", ".stream-g*.jsonl", ".episode-g*.jsonl"):
         for scratch in directory.glob(pattern):
             scratch.unlink()
     return added

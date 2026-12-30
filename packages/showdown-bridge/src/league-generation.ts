@@ -56,7 +56,7 @@ import { randomLegalActor } from "./random-legal.ts";
 import type { Actor, BattleRecord, ForfeitCause, Player } from "./runner.ts";
 import { importPaste } from "./teams.ts";
 import { stampTeam, type SyntheticTeamHashes, teamHash } from "./team-class.ts";
-import { loadTrainingSet, type Spooled, type StoredEpisode, type TrainSetup, type TrainingSet, writeStoredTrainingStream, writeTrainingStream } from "./training-loader.ts";
+import { loadTrainingSet, type Spooled, type StoredEpisode, type StoredTrainingInput, spoolTheRest, type TrainSetup, type TrainingSet, writeStoredTrainingStream, writeTrainingStream } from "./training-loader.ts";
 import { type ChunkLimits } from "./chunked-file.ts";
 import { readFeatureRows, writeFeatureRows, writePlayRows } from "./feature-recompute.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
@@ -586,6 +586,12 @@ export interface GenerationOptions {
    * for streams under the limit (tests). `writeGeneration` expects it at `<dir>/stream.jsonl`.
    */
   stream_path?: string;
+  /**
+   * With `episodes_dir` and `native.spool`: called with the hashes of the Episodes of the stream, in the stream's order, once
+   * every game is finished, the examples of all of them are in the spool (those of the Showdown games too) and before the stream
+   * is written. A driver can start on them; the stream does not depend on it.
+   */
+  on_finished?: ((episodes: string[]) => void) | undefined;
   /** Chunk size and the string-size limit (a test injects a small one). */
   stream_limits?: ChunkLimits;
   /**
@@ -1572,7 +1578,14 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
     const ownRefs = refs.filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
-    set = await phasedAsync("play", "stream", () => writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...clockedSetup(trainSetupParts(options, config, engine), options.sheet_clock) }, { ...limits, path: streamPath }));
+    const training: StoredTrainingInput = { episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...clockedSetup(trainSetupParts(options, config, engine), options.sheet_clock) };
+    const { on_finished } = options;
+    if (on_finished !== undefined && training.spool !== undefined) {
+      const spooled = { ...training, spool: training.spool };
+      await phasedAsync("play", "spool_rest", () => spoolTheRest(spooled, limits));
+      on_finished(stored.map(({ hash }) => hash).sort());
+    }
+    set = await phasedAsync("play", "stream", () => writeStoredTrainingStream(training, { ...limits, path: streamPath }));
     episodeHashes = refs.map((ref) => ref.hash);
     if (labelsActive(options)) {
       if (options.labels_path === undefined) throw new GenerationError("labels need labels_path");

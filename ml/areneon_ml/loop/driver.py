@@ -41,7 +41,7 @@ from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig, oldest_labels
 from areneon_ml.learner.data import LearnerDataError, Trajectory, trajectories
-from areneon_ml.learner.early import DEFAULT_LIMIT_MB, EarlyLoad, SpoolDirectory
+from areneon_ml.learner.early import DEFAULT_LIMIT_MB, EarlyLoad, Follow, SpoolDirectory
 from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
@@ -376,6 +376,9 @@ class Loop:
         #: ``--train-beside-checks`` (operational): with ``load_beside_checks``, make the update
         #: while those checks still run. Its result is used only once they have passed.
         self.train_beside_checks = False
+        #: ``--train-before-stream`` (operational): with ``train_beside_checks``, start the update
+        #: when the last game is finished. It counts only if the stream holds the same bytes.
+        self.train_before_stream = False
         #: Fetch the teacher draw (``ppo.imitation``) while the generation plays instead of in the
         #: train phase (operational: every file is the same bytes; off keeps the fetch in train).
         self.prefetch_teacher = True
@@ -468,6 +471,8 @@ class Loop:
     def _refuse_training_ahead(self) -> None:
         """``train_beside_checks`` where the update cannot be made from the games alone."""
         if not self.train_beside_checks:
+            if self.train_before_stream:
+                raise ConfigRefusedError("--train-before-stream needs --train-beside-checks")
             return
         if not self.load_beside_checks or not self.early_load_workers:
             raise ConfigRefusedError("--train-beside-checks needs --load-beside-checks")
@@ -737,16 +742,32 @@ class Loop:
             raise LoopError("early loading needs a platform with fork")
         if self.load_beside_checks:
             marker = self._played_marker(generation)
-            link = marker.with_name(f".stream-g{generation:06d}.jsonl")
+            stream = Follow(marker, marker.with_name(f".stream-g{generation:06d}.jsonl"))
             if ahead is None:
-                found.follow(marker, link)
+                found.follow(stream)
             else:
-                found.follow(marker, link, ahead.begin, ahead.close)
+                word = self._finished_marker(generation)
+                games = Follow(word, word.with_name(f".episode-g{generation:06d}.jsonl"))
+                asked = games if self.train_before_stream else None
+                found.follow(stream, ahead.begin, ahead.close, asked)
         return found
 
     def _played_marker(self, generation: int) -> Path:
         """Where the play side leaves word that a stream is written: scratch of the run."""
         return summary_dir(self.run_dir.resolve()) / f".played-g{generation:06d}.json"
+
+    def _words_asked(self, generation: int) -> dict[str, str]:
+        """What the play side is to leave word of, and where."""
+        asked = {}
+        if self.load_beside_checks:
+            asked["played"] = str(self._played_marker(generation))
+        if self.train_before_stream:
+            asked["finished"] = str(self._finished_marker(generation))
+        return asked
+
+    def _finished_marker(self, generation: int) -> Path:
+        """Where the play side leaves word that the last game is finished: scratch of the run."""
+        return summary_dir(self.run_dir.resolve()) / f".finished-g{generation:06d}.json"
 
     def _play_and_train(  # noqa: PLR0915
         self,
@@ -1010,8 +1031,7 @@ class Loop:
             "rescore_every_graph": self.native.rescore_every_graph,
         }
         standing |= {name: True for name, given in asked.items() if given}
-        if self.load_beside_checks:
-            standing["played"] = str(self._played_marker(generation))
+        standing |= self._words_asked(generation)
         if self.native.check_processes > 1:
             standing["check_processes"] = self.native.check_processes
         if self.native.rows_check_threads is not None:
