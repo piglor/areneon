@@ -110,7 +110,7 @@ describe("runCli (the A2 sparring entry point)", () => {
     });
     expect(options.team.map((set) => set.species)).toHaveLength(6);
     // The first line is for a person: where to go, under which name, and whom to challenge. `localhost`, never 127.0.0.1.
-    expect(f.out[0]).toBe("Open http://localhost:8123 in your browser, take the name Sparring Human, and challenge Areneon-bot-abc123 to " + engine.sim.Dex.formats.get(FORMAT).name + ". Ctrl-C stops everything.");
+    expect(f.out[0]).toBe("Open http://localhost:8123 in your browser, take the name Sparring Human, and challenge Areneon-bot-abc123 to " + engine.sim.Dex.formats.get(FORMAT).name + ", not to the entry that ends in (Bo3). Ctrl-C stops everything.");
     expect(JSON.parse(f.out[1] as string)).toMatchObject({ event: "ready", client: "http://localhost:8123", bot: "Areneon-bot-abc123", server_pid: 4242, policy_id: "actor-rule@a2" });
     expect(options.policy).toBeUndefined();
     expect(JSON.parse(f.out[2] as string)).toEqual({ event: "logged_in", name: "Areneon-bot-abc123" });
@@ -400,16 +400,16 @@ describe("runCli with a trained network", () => {
     }
   });
 
-  it("needs no option: the newest trained network, a synthetic team and the name Challenger", async () => {
+  it("needs no option: the newest trained network, a synthetic team and the name Areneon-human", async () => {
     const looked: unknown[] = [];
     const f = fake({ newestRun: (...asked) => (looked.push(asked), "/repo/.tmp/runs/newest") });
     expect(await runCli([], f.deps)).toBe(0);
     expect(looked).toEqual([[FORMAT, false]]);
     expect(f.calls[1]).toBe("network /repo/.tmp/runs/newest newest - sample 5e55");
     expect(f.err[0]).toBe("Loading the network of the run newest (this can take a minute)...");
-    expect(f.bot[0]).toMatchObject({ challenger: "Challenger", format: FORMAT });
+    expect(f.bot[0]).toMatchObject({ challenger: "Areneon-human", format: FORMAT });
     expect(f.bot[0]?.team).toHaveLength(6);
-    expect(f.out[0]).toContain("take the name Challenger");
+    expect(f.out[0]).toContain("take the name Areneon-human");
   });
 
   it("looks for a private run only with --private-run, and does not name it", async () => {

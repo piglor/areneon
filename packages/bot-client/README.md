@@ -15,13 +15,13 @@ The format is `[Gen 9 Champions] VGC 2026 Reg M-D` (id `gen9championsvgc2026regm
    pnpm play
    ```
 
-   The bot plays the newest trained network it finds in `.tmp/runs`, with a team made up for testing. You play under the name `Challenger`. To change that: `pnpm play --challenger Ana --team <bot-team.txt> --run-dir <folder of a training run>`. Do not take the name of your real Showdown account.
+   The bot plays the newest trained network it finds in `.tmp/runs`, with a team made up for testing. You play under the name `Areneon-human`. To change that: `pnpm play --challenger Ana --team <bot-team.txt> --run-dir <folder of a training run>`. Take a name nobody has registered on Pokémon Showdown: for a registered one the client asks for its password. Do not take the name of your real account.
 
    If there is no trained network, the program says so, and the bot always plays the first legal choice. That is enough to try the setup.
 3. When it is ready, it prints what to do:
 
    ```text
-   Open http://localhost:8000 in your browser, take the name Challenger, and challenge Areneon-bot-78be5a to [Gen 9 Champions] VGC 2026 Reg M-D. Ctrl-C stops everything.
+   Open http://localhost:8000 in your browser, take the name Areneon-human, and challenge Areneon-bot-78be5a to [Gen 9 Champions] VGC 2026 Reg M-D, not to the entry that ends in (Bo3). Ctrl-C stops everything.
    ```
 
    Open exactly that address. If the browser asks whether the page may connect to your local network or to this device, allow it (section 2).
@@ -40,7 +40,7 @@ pnpm play --challenger <YourName> --team <bot-team.txt> --run-dir <training-run>
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--challenger NAME` | The name you play under: the only user whose challenge the bot accepts. | `Challenger` |
+| `--challenger NAME` | The name you play under: the only user whose challenge the bot accepts. | `Areneon-human` |
 | `--team PASTE` | The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | a synthetic team |
 | `--run-dir DIR` | A training run's directory. The bot plays its trained network; the directory is only read. | the run in `.tmp/runs` that finished a generation last |
 | `--no-network` | The bot plays the first legal choice every time. | |

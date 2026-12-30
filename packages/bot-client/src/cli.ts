@@ -52,8 +52,8 @@ export interface CliDeps {
   stderr(line: string): void;
 }
 
-/** The name the person plays under when they choose none. */
-export const DEFAULT_NAME = "Challenger";
+/** The name the person plays under when they choose none. The web client asks a password for a registered name, so it is one nobody had registered. */
+export const DEFAULT_NAME = "Areneon-human";
 
 export const USAGE = `usage: a2-bot [--challenger NAME] [--team PASTE]
               [--run-dir DIR] [--private-run] [--generation N] [--member ID] [--likeliest]
@@ -317,7 +317,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     // guards the local network lets no other page ask for the connection.
     const client = `http://localhost:${port}`;
     const formatName = deps.engine.sim.Dex.formats.get(format as string).name;
-    deps.stdout(`Open ${client} in your browser, take the name ${challenger}, and challenge ${name} to ${formatName}. Ctrl-C stops everything.`);
+    deps.stdout(`Open ${client} in your browser, take the name ${challenger}, and challenge ${name} to ${formatName}, not to the entry that ends in (Bo3). Ctrl-C stops everything.`);
     deps.stdout(
       json({
         event: "ready",
