@@ -61,6 +61,28 @@ def test_decisions_that_do_not_fit_keep_the_default_path(tmp_path: Path) -> None
     same_run("anchor", None, tmp_path, 1)
 
 
+def test_a_device_without_room_for_the_store_keeps_the_default_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The budget allows it and the device does not: other programs hold memory there too."""
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise torch.cuda.OutOfMemoryError("no room")
+
+    case = CASES["plain"]()
+    plain, report, _ = run(case, None, tmp_path)
+    monkeypatch.setattr(ResidentQueries, "_append", full, raising=False)
+    kept, report_kept, _ = run(case, None, tmp_path, BIG)
+    assert report == report_kept
+    assert {passes["store"] for passes in kept.last_passes().values()} == {"too_big"}
+    assert kept._resident_used == 0
+    for role in ROLES:
+        for one, other in zip(
+            plain.networks[role].parameters(), kept.networks[role].parameters(), strict=True
+        ):
+            assert torch.equal(one, other)
+
+
 def test_a_budget_must_be_positive() -> None:
     with pytest.raises(LearnerError, match="resident budget"):
         Learner(tiny_config(), networks(tiny_config()), CPU, resident_bytes=0)
