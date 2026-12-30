@@ -15,7 +15,7 @@ import {
 } from "../src/index.ts";
 import { battle, serverFrame } from "./frames.ts";
 import { fixtureTeam, FORMAT, freePort, TEAM_FIXTURES } from "./local-battle.ts";
-import { importPaste } from "@areneon/showdown-bridge";
+import { importPaste, type PokemonSet } from "@areneon/showdown-bridge";
 
 // The session loop against a scripted server on the in-memory transport.
 // The battle frames are the recorded engine battle (fixtures/bot-client/frames,
@@ -225,23 +225,57 @@ describe("runA2Bot: challenges (ADR-005 §2, §4)", () => {
     expect(t.sent.at(-1)).toBe("|/accept sparringhuman");
   });
 
+  it("asks for its team at each accept: the next battle has it, and one that runs keeps its own", async () => {
+    let team = structuredClone(own);
+    const other = importPaste(engine, TEAM_FIXTURES.paste("legal-opponent.txt"));
+    const asked: string[] = [];
+    const ended: string[] = [];
+    const lead = (sets: PokemonSet[]) => sets[0]?.species ?? "";
+    const run = await start({
+      battles: 3,
+      team: () => team,
+      policy: { policy_id: "p", decide: async (question) => (asked.push(lead(question.team)), { choice: question.legal.choices[0] as string }) },
+      onBattle: (_record, played) => ended.push(lead(played)),
+    });
+    const t = run.t();
+    login(t);
+    const [first, second] = [lead(team), lead(other)];
+    t.push(challengeFrom(HUMAN));
+    // The same team again needs no new /utm.
+    expect(t.sent.filter((line) => line.startsWith("|/utm"))).toHaveLength(1);
+    team = structuredClone(other);
+    preview(t);
+    await vi.waitFor(() => expect(asked).toEqual([first]));
+    t.push(room("|tie"));
+    t.push(challengeFrom(HUMAN));
+    expect(t.sent.slice(-2)).toEqual([`|/utm ${engine.sim.Teams.pack(team)}`, "|/accept sparringhuman"]);
+    t.push(INIT.replace(ROOM, `${ROOM}2`));
+    t.push(room("|tie").replace(ROOM, `${ROOM}2`));
+    expect(ended).toEqual([first, second]);
+  });
+
   it("accepts one challenge until its battle starts, and takes an accept that never starts as failed", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const run = await start({ battles: 3, acceptTimeoutMs: 1_000 });
     const t = run.t();
     login(t);
     t.push(challengeFrom(HUMAN));
+    // The server says a challenge again when it is sent twice: to reject that would cancel the one just accepted.
     t.push(challengeFrom(HUMAN));
-    expect(t.sent.slice(2)).toEqual(["|/accept sparringhuman", "|/reject sparringhuman"]);
-    expect(run.events("challenge_rejected").at(-1)).toMatchObject({ reason: "busy" });
+    expect(t.sent.slice(2)).toEqual(["|/accept sparringhuman"]);
+    expect(run.events("challenge_rejected")).toEqual([]);
     vi.advanceTimersByTime(1_001);
     expect(run.events("accept_abandoned")).toEqual([{ event: "accept_abandoned", reason: "timeout" }]);
+    // No battle came of it, so what was said meanwhile may be a new challenge.
+    expect(t.sent.slice(2)).toEqual(["|/accept sparringhuman", "|/accept sparringhuman"]);
+    vi.advanceTimersByTime(1_001);
+    expect(t.sent.slice(2)).toHaveLength(2);
     t.push(challengeFrom(HUMAN));
     expect(t.sent.at(-1)).toBe("|/accept sparringhuman");
     // The battle starting ends the wait: no abandoned accept, and the next challenge is busy for the open battle.
     t.push(INIT);
     vi.advanceTimersByTime(5_000);
-    expect(run.events("accept_abandoned")).toHaveLength(1);
+    expect(run.events("accept_abandoned")).toHaveLength(2);
     t.push(challengeFrom(HUMAN));
     expect(t.sent.at(-1)).toBe("|/reject sparringhuman");
   });

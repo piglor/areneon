@@ -152,6 +152,26 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(opened.generation).toBe(0);
   }, 60_000);
 
+  it("still decides in the turn a disguised Zoroark stands beside the Pokémon it looks like", async () => {
+    const asked = recordedQuestions().filter(({ channel }) => channel.lines.some((line) => line.startsWith("|turn|")))[1] as ReturnType<typeof recordedQuestions>[number];
+    const { lines } = asked.channel;
+    const standing = lines.findLast((line) => line.startsWith("|switch|p2a: ")) as string;
+    // The Pokémon in the other place comes in as the one that stands there already.
+    const twin = standing.replace("|p2a: ", "|p2b: ");
+    const channel = { ...asked.channel, lines: [...lines.slice(0, -1), twin, lines.at(-1) as string] } as typeof asked.channel;
+    const opened = await openPolicyStep({ engine, snapshot, format: ACTIVE_FORMAT, runDir: run, python: PYTHON, sampling: "argmax", session_key: "00ff" });
+    try {
+      const { choice, candidates } = await opened.decide({ battle: "twin", ...asked, channel, budget_ms: 60_000 });
+      expect(candidates.map((each) => each.choice)).toContain(choice);
+      // The reader holds the second one for the rest of the battle, so a later turn needs an answer as well.
+      const later = { ...channel, lines: [...channel.lines, "|turn|9", lines.at(-1) as string] } as typeof channel;
+      const next = await opened.decide({ battle: "twin", ...asked, channel: later, budget_ms: 60_000 });
+      expect(next.candidates.map((each) => each.choice)).toContain(next.choice);
+    } finally {
+      await opened.close();
+    }
+  }, 120_000);
+
   describe("and a run marked private", () => {
     let root: string;
     let marked: string;

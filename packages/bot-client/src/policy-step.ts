@@ -13,6 +13,7 @@ import {
   decodeRequest,
   type Engine,
   type EvaluationClient,
+  type FeatureConfigs,
   type OwnChoice,
   type PlayerChannel,
   type PlaySettings,
@@ -114,6 +115,8 @@ export function policyStep(options: PolicyStepOptions): PolicyStep {
   const { client, features, sheet } = pair;
   const resolved = resolveFormat(engine, format, snapshot);
   const { manifest } = resolved;
+  // A person can bring what no training team has, such as a Zoroark in disguise, and still wants an answer in that turn.
+  const live: FeatureConfigs | undefined = features === undefined ? undefined : { ...features, take_flagged: true };
   let game: Game | undefined;
   let games = 0;
 
@@ -128,6 +131,7 @@ export function policyStep(options: PolicyStepOptions): PolicyStep {
   const newGame = ({ battle, channel, team: given }: PolicyStepInput): Game => {
     const team = asPlayed(given);
     const made: Game = { battle, answer: undefined, before: client.beginGame(), actor: undefined as unknown as Actor };
+    const previewed = channel.lines.filter((line) => line.startsWith(`|poke|${channel.player === "p1" ? "p2" : "p1"}|`)).length;
     // One forward pass gives the shares, the value and the draw: the actor's question goes out as an `evaluate` query.
     const asking: PolicyClient = {
       featureSet: client.featureSet ?? null,
@@ -135,7 +139,10 @@ export function policyStep(options: PolicyStepOptions): PolicyStep {
       ask: async (name, query) => {
         const { sampling: asked } = query;
         const pick = asked.kind === "sample" ? { u: asked.u, ...(asked.temperature_ppm === undefined ? {} : { temperature_ppm: asked.temperature_ppm }), ...(asked.truncation === undefined ? {} : { truncation: asked.truncation }) } : undefined;
-        const { prior_ppm, value_ppm, choice: drawn } = await client.evaluate(name, { ...query, sampling: { kind: "evaluate", ...(pick === undefined ? {} : { pick }) } });
+        // The reader keeps the second of two alike Pokémon as an entry after the previewed ones; the network has a place for those only.
+        const { opponent_sheet: seen } = query;
+        const sheeted = seen === undefined ? {} : { opponent_sheet: { ...seen, slots: seen.slots.slice(0, previewed) as typeof seen.slots } };
+        const { prior_ppm, value_ppm, choice: drawn } = await client.evaluate(name, { ...query, ...sheeted, sampling: { kind: "evaluate", ...(pick === undefined ? {} : { pick }) } });
         const candidates = query.candidates.map(({ choice, pending }, i) => ({ choice, pending, share_ppm: prior_ppm[i] as number }));
         const choice = drawn ?? candidates.reduce((best, next) => (next.share_ppm > best.share_ppm ? next : best)).choice;
         made.answer = { candidates, value_ppm, choice };
@@ -157,7 +164,7 @@ export function policyStep(options: PolicyStepOptions): PolicyStep {
       policy_id,
       sampling,
       ...(play === undefined || sampling === "argmax" ? {} : { play }),
-      ...(features === undefined ? {} : { features: { configs: features } }),
+      ...(live === undefined ? {} : { features: { configs: live } }),
       ...(sheet === undefined ? {} : { sheet: { builder: createSheetBuilder(sheet, sheetRegimeOf(manifest.showdown_commit, manifest.format_id)) } }),
       engine,
     });

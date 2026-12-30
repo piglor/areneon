@@ -166,6 +166,12 @@ export interface FeatureConfigs {
    * made at) and this checkout computes `from`; the dispatch (`feature-build.ts`) labels the rows with `to`. Nothing else about the rows changes.
    */
   rebound?: { from: string; to: string };
+  /**
+   * Live play only: build the rows of a request although the reader flagged a line since the one before. The state is the one the
+   * reader goes on with, so the next request reads it anyway; without the rows a player has no answer for this turn. Absent, as in
+   * training and evaluation: such a request is refused.
+   */
+  take_flagged?: true;
   /** Test seam: the probe (default `probeMechanics`). */
   probe?: (context: MechanicsContext, query: ParsedMechanicsQuery) => ProbeOutcome;
   /** Test seam (the negative control of the invariance test): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */
@@ -319,7 +325,7 @@ export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: R
     allFlags.push({ index, line, reason });
     if (index > since) flags.push({ index, line, reason });
   });
-  if (flags.length > 0) throw new FeatureBuildError("reader_flagged");
+  if (flags.length > 0 && configs.take_flagged !== true) throw new FeatureBuildError("reader_flagged");
   // `allFlags`: every flagged line of the game so far (the belief refuses while any is on record; the damage rows only mind the newest).
   return { view, state: reader.snapshot(), allFlags };
 }

@@ -6,14 +6,24 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRuntimeCopy, launch } from "@areneon/local-server";
-import { ACTIVE_FORMAT, agentRefusalCode, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, agentRefusalCode, assertOwnerSession, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
 import { runCli } from "../src/cli.ts";
 import { newestRun } from "../src/newest-run.ts";
 import { openPolicyStep } from "../src/policy-step.ts";
 import { runA2Bot } from "../src/session.ts";
+import { mainCheckout, madeUpTeams, teamInput } from "../src/team-menu.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 const engine = loadEngine();
+const atTerminal = process.stdin.isTTY && process.stdout.isTTY;
+/** The owner's own team files, for the owner's own terminal only. */
+let folder: string | undefined;
+try {
+  assertOwnerSession();
+  folder = join(mainCheckout(REPO), "private-data", "bot-teams");
+} catch {
+  // An agent's session, or no terminal: the menu, if there is one, has the made-up teams only.
+}
 const code = await runCli(process.argv.slice(2), {
   engine,
   snapshot: loadRulesSnapshot(engine.commit),
@@ -24,6 +34,7 @@ const code = await runCli(process.argv.slice(2), {
   openPolicy: (options) => openPolicyStep({ ...options, python: join(REPO, ".venv", "bin", "python") }),
   newestRun: (format, privateRun) => newestRun(REPO, format, privateRun),
   agentSession: agentRefusalCode(process.env) !== null,
+  menu: atTerminal ? (format) => ({ input: teamInput(process.stdin), madeUp: madeUpTeams(engine, format), ...(folder === undefined ? {} : { folder }) }) : undefined,
   defaultTeam: join(REPO, "fixtures", "teams", ACTIVE_FORMAT, "legal-synthetic.txt"),
   sessionKey: () => randomBytes(16).toString("hex"),
   onSignal(handler) {

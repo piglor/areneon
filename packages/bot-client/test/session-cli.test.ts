@@ -1,13 +1,22 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { LaunchOptions, LocalServer, RuntimeCopyOptions } from "@areneon/local-server";
 import { ACTIVE_OPEN_FORMAT, loadEngine, loadRulesSnapshot, type PokemonSet } from "@areneon/showdown-bridge";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type CliDeps, runCli, USAGE } from "../src/cli.ts";
+import { madeUpTeams, teamInput } from "../src/team-menu.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult, DecisionRecord } from "../src/index.ts";
 import { FORMAT, freePort, groupAlive, playRecordedBattle, startLocalServer, TEAM_FIXTURES, tempDir } from "./local-battle.ts";
+
+/** Pokémon the network is taken not to know: every legal one has data today. */
+const strangers = vi.hoisted(() => [] as string[]);
+vi.mock("../src/policy-step.ts", async (load) => ({
+  ...(await load<object>()),
+  unknownPokemon: (_engine: unknown, _format: string, team: PokemonSet[]) => team.map((set) => set.species).filter((species) => strangers.includes(species)),
+}));
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
@@ -61,7 +70,7 @@ function fake(overrides: Partial<CliDeps> = {}): Fake {
     runBot: async (options) => {
       bot.push(options);
       options.onLog?.({ event: "logged_in", name: options.name });
-      options.onBattle?.(RECORD);
+      options.onBattle?.(RECORD, teamOf(options));
       return { battles: [RECORD] };
     },
     onSignal(h) {
@@ -95,6 +104,9 @@ function fake(overrides: Partial<CliDeps> = {}): Fake {
   return { deps, out, err, calls, bot, files, dirs, signal: (name) => handler(name) };
 }
 
+/** The team the bot would start its next battle with. */
+const teamOf = ({ team }: A2BotOptions): PokemonSet[] => (typeof team === "function" ? team() : team);
+
 describe("runCli (the A2 sparring entry point)", () => {
   it("launches the server, runs the bot as a live match, records its battles, then stops the server", async () => {
     const f = fake();
@@ -109,7 +121,7 @@ describe("runCli (the A2 sparring entry point)", () => {
       format: FORMAT,
       mode: "live_match",
     });
-    expect(options.team.map((set) => set.species)).toHaveLength(6);
+    expect(teamOf(options).map((set) => set.species)).toHaveLength(6);
     // The first line is for a person: where to go, under which name, and whom to challenge. `localhost`, never 127.0.0.1.
     expect(f.out[0]).toBe("Open http://localhost:8123 in your browser, take the name Sparring Human, and challenge Areneon-bot-abc123 to " + engine.sim.Dex.formats.get(FORMAT).name + ", not to the entry that ends in (Bo3). Ctrl-C stops everything.");
     expect(JSON.parse(f.out[1] as string)).toMatchObject({ event: "ready", client: "http://localhost:8123", bot: "Areneon-bot-abc123", server_pid: 4242, policy_id: "actor-rule@a2" });
@@ -157,7 +169,7 @@ describe("runCli (the A2 sparring entry point)", () => {
     const unfinished = { room: "battle-x-2", result: "unfinished", ots: "idle", ots_failure: null, fatal: null } as A2BattleRecord;
     const f = fake({
       runBot: async (options) => {
-        options.onBattle?.(RECORD);
+        options.onBattle?.(RECORD, teamOf(options));
         return { battles: [RECORD, unfinished] };
       },
     });
@@ -263,8 +275,8 @@ describe("runCli (the A2 sparring entry point)", () => {
     const failed = { room: "battle-x-6", ots: "forfeited", fatal: null, ots_failure: { reason: "showteam", detail: "|showteam|p2" } } as A2BattleRecord;
     const f = fake({
       runBot: (options) => {
-        options.onBattle?.(unfinished as unknown as A2BattleRecord);
-        options.onBattle?.(failed);
+        options.onBattle?.(unfinished as unknown as A2BattleRecord, teamOf(options));
+        options.onBattle?.(failed, teamOf(options));
         return Promise.reject(new RangeError("boom"));
       },
     });
@@ -373,6 +385,100 @@ describe("the a2-bot process", () => {
   );
 });
 
+describe("runCli at a terminal: the menu of the bot's team", () => {
+  /** A person who types `lines`; what is typed later goes through `type`. */
+  const person = (...lines: string[]) => {
+    const keys = new PassThrough();
+    const type = (line: string) => void keys.write(`${line}\n`);
+    lines.forEach(type);
+    const menu: CliDeps["menu"] = (format) => ({ input: teamInput(keys), madeUp: madeUpTeams(engine, format) });
+    return { menu, type, keys };
+  };
+  const ARGS = ["--challenger", "h", "--no-network"];
+
+  it("asks for the team, says which one the bot has, and takes another between battles", async () => {
+    const { menu, type } = person("2");
+    const seen: string[][] = [];
+    const f = fake({
+      menu,
+      runBot: async (options) => {
+        const names = () => void seen.push(teamOf(options).map((set) => set.species));
+        names();
+        options.onLog?.({ event: "decision", room: "battle-x-1", decision: {} as never });
+        type("t");
+        await vi.waitFor(() => expect(f.out.filter((line) => line.startsWith("Which team"))).toHaveLength(2));
+        // What comes while the question is open waits for the answer.
+        options.onLog?.({ event: "battle_started", room: "battle-x-1" });
+        options.onLog?.({ event: "challenge_rejected", from: "x", format: "x", reason: "challenger", detail: "x" });
+        expect(f.out.at(-1)).toContain("keep made up: Tyranitar");
+        options.onBattle?.(RECORD, teamOf(options));
+        type("1");
+        await vi.waitFor(() => expect(f.out.some((line) => line.includes("It counts from the next battle"))).toBe(true));
+        names();
+        return { battles: [RECORD] };
+      },
+    });
+    expect(await runCli(ARGS, f.deps)).toBe(0);
+    expect(seen.map(([first]) => first)).toEqual(["Tyranitar", "Venusaur"]);
+    expect(f.out.some((line) => line.startsWith("The bot's team: made up: Tyranitar"))).toBe(true);
+    // The bot's choices stay out of the terminal of the person it plays against.
+    expect(f.out.some((line) => line.includes('"decision"'))).toBe(false);
+    expect(f.out.at(-2)).toBe("The bot's team: made up: Venusaur, Charizard, Blastoise, Pikachu, Snorlax, Gengar. To change it, type t and press Enter.");
+    const asked = f.out.findIndex((line) => line.includes("It counts from the next battle"));
+    expect(f.out.findIndex((line) => line.includes("battle_started"))).toBeGreaterThan(asked);
+    expect(f.err).toContain("The bot refused a challenge from another name: it plays only against the name given above. Choose that name in the client.");
+  });
+
+  it("does not ask when --team names one, but takes another later", async () => {
+    const { menu } = person();
+    const f = fake({ menu });
+    expect(await runCli([...ARGS, "--team", TEAM], f.deps)).toBe(0);
+    expect(f.out.some((line) => line.startsWith("Which team"))).toBe(false);
+    expect(f.out.some((line) => line.startsWith("The bot's team: your file "))).toBe(true);
+  });
+
+  it("goes on with the team it has, and shuts down as always, when the menu breaks between battles", async () => {
+    let asked = 0;
+    const input = { ...teamInput(new PassThrough()), next: async () => { asked += 1; throw new Error("a secret team"); } };
+    const f = fake({ menu: () => ({ input, madeUp: madeUpTeams(engine, FORMAT) }) });
+    expect(await runCli([...ARGS, "--team", TEAM], f.deps)).toBe(0);
+    expect(asked).toBe(1);
+    expect(f.err).toContain("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.");
+    expect([...f.err, ...f.out].join()).not.toContain("a secret team");
+    expect(f.calls.slice(-2)).toEqual(["untrap", "stop"]);
+  });
+
+  it("starts nothing when the person leaves the question", async () => {
+    const { menu, keys } = person();
+    keys.end();
+    const ended = fake({ menu });
+    expect(await runCli(ARGS, ended.deps)).toBe(0);
+    expect(ended.calls).toEqual(["trap", "untrap"]);
+    const stopped = fake({ menu: person().menu });
+    const code = runCli(ARGS, stopped.deps);
+    await vi.waitFor(() => expect(stopped.out.length).toBeGreaterThan(0));
+    stopped.signal("SIGINT");
+    expect(await code).toBe(0);
+    expect(stopped.calls).toEqual(["trap", "untrap"]);
+  });
+
+  it("asks again for a team with a Pokémon the network does not know, and refuses one that --team names", async () => {
+    strangers.push("Venusaur");
+    try {
+      const f = fake({ menu: person("1", "2").menu });
+      expect(await runCli(["--run-dir", "/run"], f.deps)).toBe(0);
+      expect(f.out).toContain("  - the network does not know Venusaur: give the bot a team without it");
+      expect(teamOf(f.bot[0] as A2BotOptions)[0]?.species).toBe("Tyranitar");
+      const named = fake();
+      expect(await runCli(["--run-dir", "/run", "--team", TEAM], named.deps)).toBe(1);
+      expect(named.err).toContain("a2-bot failed: the network does not know Venusaur: give the bot a team without it");
+      expect(named.calls).toEqual(["trap", "untrap"]);
+    } finally {
+      strangers.length = 0;
+    }
+  });
+});
+
 describe("runCli with a trained network", () => {
   const ARGS = ["--challenger", "h", "--team", TEAM, "--run-dir", "/run"];
 
@@ -394,8 +500,9 @@ describe("runCli with a trained network", () => {
       openPolicy: async () => ({ policy_id: "policy:fake", generation: 7, decide: async ({ team }: { team: PokemonSet[] }) => (teams.push(team), { choice: "x" }), close: async () => undefined }) as never,
     });
     expect(await runCli(ARGS, f.deps)).toBe(0);
-    await f.bot[0]?.policy?.decide({ room: "battle-x-1", budget_ms: 1_000 } as never);
-    for (const team of [f.bot[0]?.team, teams[0]]) {
+    const given = teamOf(f.bot[0] as A2BotOptions);
+    await f.bot[0]?.policy?.decide({ room: "battle-x-1", team: given, budget_ms: 1_000 } as never);
+    for (const team of [given, teams[0]]) {
       expect(team?.map((set) => set.level)).toEqual([50, 50, 50, 50, 50, 50]);
       expect(team?.every((set) => set.name !== "")).toBe(true);
     }
@@ -409,7 +516,7 @@ describe("runCli with a trained network", () => {
     expect(f.calls[1]).toBe("network /repo/.tmp/runs/newest newest - sample 5e55");
     expect(f.err[0]).toBe("Loading the network of the run newest (this can take a minute)...");
     expect(f.bot[0]).toMatchObject({ challenger: "Areneon-human", format: FORMAT });
-    expect(f.bot[0]?.team).toHaveLength(6);
+    expect(teamOf(f.bot[0] as A2BotOptions)).toHaveLength(6);
     expect(f.out[0]).toContain("take the name Areneon-human");
   });
 
@@ -427,6 +534,23 @@ describe("runCli with a trained network", () => {
       expect(f.err[0]).toContain("--private-run is refused in an agent session");
       expect(f.calls).toEqual([]);
     }
+  });
+
+  it("reads no team and no run below private-data/ in an agent's session, and names the option only", async () => {
+    const readFile = (): string => { throw new Error("read"); };
+    const secret = "/x/private-data/bot-teams/secret.txt";
+    for (const [option, argv] of [["team", ["--no-network", "--team", secret]], ["run-dir", ["--run-dir", "/x/private-data/runs/secret"]]] as const) {
+      const f = fake({ agentSession: true, readFile });
+      expect(await runCli([...argv], f.deps)).toBe(2);
+      expect(f.err[0]).toContain(`--${option} leads into private-data/, which is for your own terminal only`);
+      expect(f.err.join()).not.toContain("secret");
+      expect(f.calls).toEqual([]);
+    }
+    const found = fake({ agentSession: true, newestRun: () => "/x/private-data/runs/secret" });
+    expect(await runCli([], found.deps)).toBe(2);
+    expect(found.calls).toEqual([]);
+    const own = fake({ readFile: () => readFileSync(TEAM, "utf8") });
+    expect(await runCli(["--no-network", "--team", secret], own.deps)).toBe(0);
   });
 
   it("plays without a network when told to, and says so when it found none", async () => {
@@ -487,7 +611,7 @@ describe("runCli with a trained network", () => {
   it("says after each battle how many choices were the network's", async () => {
     const played = (...outcomes: string[]) => ({ ...RECORD, result: "win", decisions: outcomes.map((outcome) => ({ policy: { policy_id: "p", outcome } })) }) as unknown as A2BattleRecord;
     const of = async (record: A2BattleRecord) => {
-      const f = fake({ runBot: async (options) => (options.onBattle?.(record), { battles: [record] }) });
+      const f = fake({ runBot: async (options) => (options.onBattle?.(record, teamOf(options)), { battles: [record] }) });
       await runCli(ARGS, f.deps);
       return f.err.find((line) => line.includes("for the bot"));
     };
@@ -534,7 +658,7 @@ describe("runCli: the bot's own Episode (ADR-009 slice f)", () => {
   });
 
   const run = (record: A2BattleRecord, overrides: Partial<CliDeps> = {}, extra: string[] = []) => {
-    const f = fake({ runBot: async (options) => (options.onBattle?.(record), { battles: [record] }), ...overrides });
+    const f = fake({ runBot: async (options) => (options.onBattle?.(record, teamOf(options)), { battles: [record] }), ...overrides });
     return runCli(["--challenger", "h", "--no-network", "--team", TEAM, ...extra], f.deps).then((code) => ({ f, code }));
   };
 
