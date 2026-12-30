@@ -45,7 +45,7 @@ from .errors import (
     UnknownLineError,
     VocabularyError,
 )
-from .held_facts import HeldFacts
+from .held_facts import HELD_FACTS_FORMAT, HeldFacts
 from .history import HistoryTracker
 from .sheet import SheetMon, parse_sheet
 from .state import STAT_KEYS, BattleState, PokemonState, Recent, SideState, zero_boosts
@@ -194,6 +194,8 @@ class _Disguise:
 
     index: int  # the roster entry the position is bound to
     before: PokemonState | None  # that entry before the switch-in (None: created by it)
+    # The own moves used since the switch-in, in the order of use (corrected held facts only).
+    used: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -266,7 +268,13 @@ def _integer(text: str, line: _Line) -> int:
 
 
 class _Reducer:
-    def __init__(self, player: str, team: Sequence[Mapping[str, Any]], vocab: Vocabulary) -> None:
+    def __init__(
+        self,
+        player: str,
+        team: Sequence[Mapping[str, Any]],
+        vocab: Vocabulary,
+        held_facts: str = HELD_FACTS_FORMAT,
+    ) -> None:
         if player not in ("p1", "p2"):
             raise MalformedLineError(f"unsupported player {player!r}")
         self.vocab = vocab
@@ -275,7 +283,7 @@ class _Reducer:
         self.state.opponent = SideState(player="p2" if player == "p1" else "p1")
         self._preview_own: set[int] = set()
         self._team = team
-        self._held = HeldFacts(player, vocab.form_abilities)
+        self._held = HeldFacts(player, vocab.form_abilities, held_facts)
         # By (player, position letter): the name the position shows, and its unsettled disguise.
         self._shown: dict[tuple[str, str], str] = {}
         self._disguise: dict[tuple[str, str], _Disguise] = {}
@@ -1203,7 +1211,8 @@ class _Reducer:
             ),
             None,
         )
-        self._carry(shown, disguise.before, real, letter)
+        used = None if real.own or not self._held.corrected else disguise.used
+        self._carry(shown, disguise.before, real, letter, used)
         if added is not None:
             # The added entry was the Illusion user; the entry shown first is real as it stands.
             self._end_pair(side, added)
@@ -1235,9 +1244,16 @@ class _Reducer:
         return restored
 
     def _carry(
-        self, shown: PokemonState, before: PokemonState, real: PokemonState, letter: str | None
+        self,
+        shown: PokemonState,
+        before: PokemonState,
+        real: PokemonState,
+        letter: str | None,
+        used: Sequence[str] | None = None,
     ) -> None:
-        """Move what `shown` gained since `before` (the entry at the switch-in) to `real`."""
+        """Move what `shown` gained since `before` (the entry at the switch-in) to `real`.
+
+        `used`: the moves since then, when those that `before` had too count (corrected facts)."""
         real.hp_num, real.hp_den = shown.hp_num, shown.hp_den
         real.status, real.fainted = shown.status, shown.fainted
         if real.own and (shown.item, shown.item_known, shown.item_lost) != (
@@ -1258,10 +1274,10 @@ class _Reducer:
         real.derived = dict(shown.derived)
         real.types = None if shown.types is None else list(shown.types)
         real.temp_species, real.ability_suppressed = shown.temp_species, shown.ability_suppressed
+        if used is None:
+            used = [move for move in shown.moves_revealed if move not in before.moves_revealed]
         real.moves_revealed = real.moves_revealed + [
-            move
-            for move in shown.moves_revealed
-            if move not in real.moves_revealed and move not in before.moves_revealed
+            move for move in used if move not in real.moves_revealed
         ]
         real.called = shown.called
         real.recent = copy.deepcopy(shown.recent)
@@ -1363,7 +1379,11 @@ class _Reducer:
                 shown = f"{'own' if side is self.state.own else 'opponent'}:{letter}"
         self._require_stall_outcome(line)
         self._actor = mon  # a called move (`[from]`) is still its user's
-        self._reveal_move(mon, move, line)
+        if self._reveal_move(mon, move, line) and self._held.corrected and mon.moves_base is None:
+            user, position, _ = self._ref(line.args[0], line)
+            disguise = self._disguise.get((user.player, position or ""))
+            if disguise is not None and move not in disguise.used:
+                disguise.used.append(move)
         if "from" in line.tags and line.tags["from"] != "lockedmove":
             return  # not the Pokemon's own action: a called, reflected or copied move
         if self.vocab.stall_moves is None:
@@ -1376,8 +1396,8 @@ class _Reducer:
             self._stalling_player = self._ref(line.args[0], line)[0].player
 
     @staticmethod
-    def _reveal_move(mon: PokemonState, move: str, line: _Line) -> None:
-        """A move no other effect called is the Pokemon's own.
+    def _reveal_move(mon: PokemonState, move: str, line: _Line) -> bool:
+        """A move no other effect called is the Pokemon's own: whether this one is.
 
         A called move that goes on in the next turn (a charge, a rampage) names its caller no more
         when a choice item forbids it. Such a line has no animation (`[still]`), as the first turn
@@ -1386,13 +1406,14 @@ class _Reducer:
         if "from" in line.tags:
             if not mon.own and move not in mon.called:
                 mon.called = (*mon.called, move)
-            return
+            return False
         if "still" in line.tags and move in mon.called:
-            return
+            return False
         if move != STRUGGLE:  # which no set holds: it does not end what was called
             mon.called = ()
         if move not in mon.moves_revealed:
             mon.moves_revealed.append(move)
+        return True
 
     def _faint(self, line: _Line) -> None:
         _arity(line, 1, 1)
