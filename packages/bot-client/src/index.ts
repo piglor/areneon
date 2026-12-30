@@ -94,3 +94,15 @@ export {
   type WatchdogOptions,
   type WatchdogReason,
 } from "./watchdog.ts";
+export {
+  type BotTeam,
+  changeTeamOnRequest,
+  chooseBotTeam,
+  type MadeUpTeam,
+  madeUpTeams,
+  readBotTeam,
+  type TeamInput,
+  teamInput,
+  type TeamMenuOptions,
+  teamStatus,
+} from "./team-menu.ts";

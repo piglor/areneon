@@ -15,9 +15,10 @@ The format is `[Gen 9 Champions] VGC 2026 Reg M-D` (id `gen9championsvgc2026regm
    pnpm play
    ```
 
-   The bot plays the newest trained network it finds in `.tmp/runs`, with a team made up for testing. You play under the name `Areneon-human`. To change that: `pnpm play --challenger Ana --team <bot-team.txt> --run-dir <folder of a training run>`. Take a name nobody has registered on Pokémon Showdown: for a registered one the client asks for its password. Do not take the name of your real account.
+   The bot plays the newest trained network it finds in `.tmp/runs`, with the team you choose. You play under the name `Areneon-human`. To change that: `pnpm play --challenger Ana --run-dir <folder of a training run>`. Take a name nobody has registered on Pokémon Showdown: for a registered one the client asks for its password. Do not take the name of your real account.
 
    If there is no trained network, the program says so, and the bot always plays the first legal choice. That is enough to try the setup.
+   Then it asks which team the bot should play with (see "The bot's team" below). Enter takes the first one.
 3. When it is ready, it prints what to do:
 
    ```text
@@ -46,7 +47,7 @@ pnpm play --challenger <YourName> --team <bot-team.txt> --run-dir <training-run>
 | Option | Meaning | Default |
 |---|---|---|
 | `--challenger NAME` | The name you play under: the only user whose challenge the bot accepts. | `Areneon-human` |
-| `--team PASTE` | The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | a synthetic team |
+| `--team PASTE` | The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | at a terminal the program asks; otherwise a synthetic team |
 | `--run-dir DIR` | A training run's directory. The bot plays its trained network; the directory is only read. | the run in `.tmp/runs` that finished a generation last |
 | `--no-network` | The bot plays the first legal choice every time. | |
 | `--private-run` | Also take a run that learned on real teams (see "A private run" below). | such a run is refused |
@@ -69,6 +70,22 @@ When the server is up, the program prints the line for you (see the quick start)
 `policy_id` and `generation` say which network plays. `session_key` is the random key of this session's draws.
 
 The bot's name is `Areneon-bot-` plus six random hex characters, new for each start. The lines after it (`connected`, `logged_in`, one per battle event) are the operator log. They show what the bot did, not what the server sent: a line the bot's channel did not keep appears as its kind only.
+
+### The bot's team
+
+At a terminal the program shows a numbered list and takes a number or a letter, then Enter:
+
+- **A number:** a made-up team, or one of your own files.
+- **`p`:** paste a team as Showdown exports it, then press Enter on an empty line. If the bot can play with it, you may type a name to keep it for next time. Enter alone does not keep it.
+- **`r`:** a random made-up team. You see which one only in the battle.
+
+If a team is not allowed, the program gives the game's reason and asks again.
+
+**To change the team between battles,** type `t` and press Enter. You need no restart. A battle that is running keeps its team; the new one counts from the next battle you start. After each battle the program says which team the bot has.
+
+**Your own team files** are the `.txt` files in `private-data/bot-teams/` of the main checkout, also when you start the program from another worktree. Kept teams go there too, readable for you alone. The list shows only the files' names, and a coding agent's session sees none of them. Teams the bot plays with are in the battle's record as well, which stays in `private-data/` (section 7).
+
+The bot learns nothing about your own team from this. At a terminal the log leaves out the bot's choices, because you play against it; the battle's record has them.
 
 ### The network
 
