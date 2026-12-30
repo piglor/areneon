@@ -126,6 +126,8 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/backend-admission/reader-invalid/full-short-battles.json",
       "v1/backend-admission/reader-invalid/kinds-not-query-kind.json",
       "v1/backend-admission/reader-invalid/kinds-on-query-kind.json",
+      "v1/backend-admission/reader-invalid/made-with-query-level.json",
+      "v1/backend-admission/reader-invalid/made-with-unsorted-builds.json",
       "v1/backend-admission/reader-invalid/missing-revocation.json",
       "v1/backend-admission/reader-invalid/nineteen-exercising.json",
       "v1/backend-admission/reader-invalid/other-pin.json",

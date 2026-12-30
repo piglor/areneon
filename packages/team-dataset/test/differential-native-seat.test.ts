@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { ACTIVE_FORMAT, goldenTeamVocabulary, loadEngine, loadRulesSnapshot, nativeLedgerPath, teamFixtures } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
@@ -7,7 +9,7 @@ import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { sha256Jcs, type Json } from "@areneon/differential";
 import { jcs } from "@areneon/showdown-bridge";
-import { ADMISSION_FLOOR, freshSpec, recordFreshShard, shardText, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/differential-native-seat.ts";
+import { ADMISSION_FLOOR, freshSpec, recordFreshShard, shardText, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, seatTableFiles, seatTablesSha256, type SeatAdmission, SeatAdmissionError } from "../src/differential-native-seat.ts";
 
 const BACKEND = "a".repeat(40);
 const LEDGER = readFileSync(new URL(`../../../${nativeLedgerPath(ACTIVE_FORMAT, "probe-ledger")}`, import.meta.url), "utf8");
@@ -76,6 +78,15 @@ describe("the native seat admission record", () => {
     // a ledger for another pinned engine
     expect(() => readSeatAdmission(line(record({ showdown_commit: "9".repeat(40) })), { ...expected, showdown_commit: "9".repeat(40) })).toThrow(/does not verify/);
   });
+  it("names the tables the seat read: other tables are refused, and a record from before it named them stays readable", () => {
+    const [own, other] = ["d".repeat(64), "e".repeat(64)];
+    const naming = line(record({ seat_tables_sha256: own }));
+    expect(readSeatAdmission(naming, { ...expected, seat_tables: own }).admitted).toBe(true);
+    expect(() => readSeatAdmission(naming, { ...expected, seat_tables: other })).toThrow(/other seat tables/);
+    expect(() => readSeatAdmission(naming, expected)).toThrow(/other seat tables/);
+    expect(() => readSeatAdmission(line(record({ seat_tables_sha256: null as never })), { ...expected, seat_tables: own })).toThrow(/other seat tables/);
+    expect(readSeatAdmission(line(record()), { ...expected, seat_tables: own })).toEqual(record());
+  });
   it("refuses a changed hash, another version, another fresh draw, another rule, and many lines", () => {
     expect(() => readSeatAdmission(line(record(), "0".repeat(64)), expected)).toThrow(/hash/);
     expect(() => readSeatAdmission(line(record()), { ...expected, backend_commit: "c".repeat(40) })).toThrow(/version/);
@@ -83,6 +94,32 @@ describe("the native seat admission record", () => {
     expect(() => readSeatAdmission(line(record({ rule: "other" as never })), expected)).toThrow(/another backend/);
     expect(() => readSeatAdmission(line(record()) + line(record()), expected)).toThrow(/one line/);
     expect(() => readSeatAdmission(line(record({ decisions: -1 })), expected)).toThrow(/negative/);
+  });
+});
+
+describe("the hash of the seat's tables", () => {
+  it("changes with one byte of any table, and with nothing else", () => {
+    const root = new URL("../../..", import.meta.url).pathname;
+    const files = Object.entries(seatTableFiles(root));
+    expect(files.map(([role]) => role).sort()).toEqual(["assumed_config", "assumed_names", "baseline", "cosmetic_forms", "engine_data", "mechanics", "reader_names", "team_vocabulary", "volatile_copy"]);
+    const copy = mkdtempSync(join(tmpdir(), "areneon-seat-tables-"));
+    try {
+      const restore = (file: string) => {
+        mkdirSync(dirname(join(copy, file)), { recursive: true });
+        cpSync(join(root, file), join(copy, file));
+      };
+      for (const [, file] of files) restore(file);
+      const whole = seatTablesSha256(copy);
+      expect(whole).toBe(seatTablesSha256(root));
+      for (const [role, file] of files) {
+        appendFileSync(join(copy, file), " ");
+        expect(seatTablesSha256(copy), role).not.toBe(whole);
+        restore(file);
+      }
+      expect(seatTablesSha256(copy)).toBe(whole);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 });
 

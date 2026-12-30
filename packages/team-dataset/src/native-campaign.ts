@@ -70,6 +70,11 @@ export interface CampaignSource {
    * They are a corpus of their own, beside the fresh one and never part of it. Absent: a fresh battle, and the line is today's bytes.
    */
   targeted?: { format: string; list_sha256: string };
+  /**
+   * The hash over the comparing sources (`ledgerSourcesHash`) of the checkout that recorded and compared the battle, so that battles of
+   * different code never meet in a ledger. Absent in the battles of the check with a run's own model, which make no ledger, and in older lines.
+   */
+  sources_sha256?: string;
 }
 
 /** The identity of a shown-species table, as a campaign source names it: the JCS SHA-256 of its `shown_as`. */
@@ -91,6 +96,8 @@ export interface ActorMixRecord {
 export interface CampaignBattle {
   source: CampaignSource;
   index: number;
+  /** The engine build that played it (`buildHash`). Beside the source, not in it: the parts of a corpus may be played on machines with builds of their own. */
+  build_sha256?: string;
   battle_id: string;
   /** The battle's own format; only in a corpus that has open-sheet battles. */
   format_id?: string;
@@ -385,6 +392,8 @@ export interface CampaignLedgerInput {
   check_met?: boolean;
   /** The exception the pair played by: a full ledger names it. */
   pair_exception?: NonNullable<BackendAdmission["pair_exception"]>;
+  /** The comparing sources and the engine builds of the ledger's parts. */
+  made_with?: NonNullable<BackendAdmission["made_with"]>;
   /** Regression corpora (committed battles) already tallied, never admission evidence. */
   regression?: readonly BattleCorpus[];
   /** Holds every battle to the corpus (`battleVerifier`); a gap-free run of indices is not enough. */
@@ -424,7 +433,7 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
   }
   const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
   const tier = ledgerTier({ battles: compared.length, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix, check_met: input.check_met });
-  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier, audits: input.audits, ...(tier === "full" && input.pair_exception !== undefined ? { pair_exception: input.pair_exception } : {}) });
+  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier, audits: input.audits, ...(tier === "full" && input.pair_exception !== undefined ? { pair_exception: input.pair_exception } : {}), ...(input.made_with === undefined ? {} : { made_with: input.made_with }) });
   const standing = newStanding(ledger);
   const native = compared.filter((b) => routeGame(standing, b.base).route === "native").length;
   return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / compared.length) };

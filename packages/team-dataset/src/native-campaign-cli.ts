@@ -39,6 +39,7 @@ import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { campaignEvidence, type PairCampaignPart, readPairCampaignState } from "./pair-campaign-files.ts";
+import { assertComparingCode, buildHash, ledgerSourcesHash, madeWith, reviewedBuilds } from "./native-campaign-made-with.ts";
 import { checkOfLedger, checkOne, checkPairTestSources, pairException, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
 import { OWN_MODEL_MIXES, ownModelCheckResult } from "./native-check-two.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
@@ -187,6 +188,8 @@ export interface ShardPorts {
   /** The same two over the open-sheet format's export, for a corpus that has open-sheet battles: an engine process holds one format. */
   open?: { natural: BattleBackend; forced: BattleBackend };
   classes: ReturnType<typeof loadInteractionClasses>;
+  /** The engine build that plays them, for a corpus that names its comparing code. */
+  build_sha256?: string | undefined;
   /** The corpus every battle of this run is drawn from. */
   source: CampaignSource;
   /** The shown-species table the source names (`shown_species`); absent when it names none. */
@@ -220,7 +223,9 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
   const { tries } = ports;
   if (tries !== undefined && from !== 0) throw new CampaignError("the targeted battles start at the first one");
   const done = new Map<number, CampaignLine>();
-  for (const b of readShard(out, true)) {
+  const before = readShard(out, true);
+  assertComparingCode(before, ports.source.sources_sha256);
+  for (const b of before) {
     if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format, turn cap or shown-species table differ): not resumed`);
     if ((tries === undefined ? b.index : b.index % tries.length) % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
     if (b.index < from) throw new CampaignError(`${out} holds battle ${b.index}, which is below the first battle ${from}`);
@@ -248,7 +253,8 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
     const openFormat = ports.source.actor_mix?.open_format;
     const engines = openFormat !== undefined && trace.format_id === openFormat ? ports.open : ports;
     if (engines === undefined) throw new CampaignError("an open-sheet battle needs the engines of the open-sheet format");
-    const battle = campaignBattle(ports.source, index, trace, ports.classes, engines.natural, engines.forced, ms, ports.shown, blocks, targeted);
+    const { source, index: at, ...facts } = campaignBattle(ports.source, index, trace, ports.classes, engines.natural, engines.forced, ms, ports.shown, blocks, targeted);
+    const battle: CampaignBattle = { source, index: at, ...(ports.build_sha256 === undefined ? {} : { build_sha256: ports.build_sha256 }), ...facts };
     appendFileSync(out, `${JSON.stringify(battle)}\n`);
     done.set(index, battle);
     written += 1;
@@ -369,6 +375,9 @@ export interface CampaignSeams {
   belief?: BeliefFeaturesFactory;
   /** The hash of a stand-in backend's build (default: that of the native module the command names). */
   native_sha256?: string;
+  /** The hash the lines name a stand-in backend's build by (default: that of the build the command names), and the reviewed builds (default: the committed list). */
+  build_sha256?: string;
+  reviewed_builds?: readonly string[];
 }
 
 type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
@@ -478,10 +487,17 @@ function makeRefusals(engine: Engine, { pool, dataset_hash }: ReturnType<typeof 
   return said(verdicts, false);
 }
 
-/** What a campaign in this checkout plays with: the engine commit it pins, and one hash over the built module and its data. */
+/** What a campaign in this checkout plays with: the engine commit it pins, and one hash over the built module and its data (by where they lie here, and wherever they lie: `build_sha256`, which a ledger names). */
 export interface CampaignHost {
   fork_commit: string;
   native_sha256: string;
+  build_sha256: string;
+}
+
+/** The hash of the build a step plays with; a stand-in backend has one of its own. */
+function buildOf(values: Values, repoRoot: string, seams: CampaignSeams): string {
+  const built = builtModule(repoRoot);
+  return seams.build_sha256 ?? (seams.native === undefined ? buildHash({ module: values["native-module"] ?? built.module, data: values["native-data"] ?? built.data }) : sha256Jcs("stand-in"));
 }
 
 /** One hash over a built module and its data; what a start leaves behind is no part of it. */
@@ -495,7 +511,7 @@ function nativeHash(repoRoot: string, built: { module: string; data: string }): 
 
 /** The `host` step, for a command that starts shards: this file alone knows the engine's name and place. */
 export function campaignHost(repoRoot: string): CampaignHost {
-  return { fork_commit: PINNED_NINJASK_COMMIT, native_sha256: nativeHash(repoRoot, builtModule(repoRoot)) };
+  return { fork_commit: PINNED_NINJASK_COMMIT, native_sha256: nativeHash(repoRoot, builtModule(repoRoot)), build_sha256: buildHash(builtModule(repoRoot)) };
 }
 
 export async function runCampaign(argv: readonly string[], repoRoot: string, log: (line: string) => void = () => undefined, seams: CampaignSeams = {}): Promise<unknown> {
@@ -563,11 +579,15 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const testSources = mode === "shard" || tests === undefined ? undefined : checkPairTestSources(tests, { ...(t1 === undefined ? {} : { t1 }), ...(t2 === undefined ? {} : { t2 }), ...(t3 === undefined ? {} : { t3 }) });
   // The engine's shown-species table: a hidden forme (Greninja-Bond, printed as Greninja) exercises the set's species, so its evidence counts.
   const shown: ShownTable = { shown_as: shownSpecies(FORMAT) };
-  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, draws: rule.scripted_draws, ...(openFormat === undefined ? {} : { open_format: openFormat }), ...(tests === undefined ? {} : { pair_tests_sha256: sha256Jcs(tests as unknown as Json) }) } }) };
+  // The battles of the check with the run's own model make no ledger, and a run does not check the comparing code.
+  const sources_sha256 = own ? undefined : ledgerSourcesHash(repoRoot);
+  const build_sha256 = own || mode === "coverage" ? undefined : buildOf(values, repoRoot, seams);
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, draws: rule.scripted_draws, ...(openFormat === undefined ? {} : { open_format: openFormat }), ...(tests === undefined ? {} : { pair_tests_sha256: sha256Jcs(tests as unknown as Json) }) } }), ...(sources_sha256 === undefined ? {} : { sources_sha256 }) };
   /** The targeted battles in `files`, held to their corpus; an unplayable one is recorded again. */
   const targetedFrom = async (files: string, wanted: number) => {
     const targeted = targetedOf(engine, source, pool, maxTurns, seams.targeted_limit);
     const lines = files.split(",").flatMap((file) => readShard(file));
+    assertComparingCode(lines, sources_sha256);
     // Before anything slow: no battle is missing, whatever shard file it was in.
     const coverage = targetedCoverage(targeted.drawn, lines.map((b) => ({ index: b.index, ...(isUnplayable(b) || b.targeted === undefined ? {} : { targeted: b.targeted }) })), wanted, targeted.reasons.reasons);
     const reasons_sha256 = targeted.reasons.sha256;
@@ -589,7 +609,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     const natural = nativeOf(engine, values, repoRoot, seams, "natural");
     const forced = nativeOf(engine, values, repoRoot, seams, "forced");
     try {
-      return { written: await runShard({ record: targeted.record, progress: targeted.progress, natural, forced, classes, source: targeted.source, shown, tries: triesOf(targeted.drawn), log }, [k, s], battles, values.out, count("from", values.from, 0)) };
+      return { written: await runShard({ record: targeted.record, progress: targeted.progress, natural, forced, classes, build_sha256, source: targeted.source, shown, tries: triesOf(targeted.drawn), log }, [k, s], battles, values.out, count("from", values.from, 0)) };
     } finally {
       natural.close();
       forced.close();
@@ -610,7 +630,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"], seams.belief);
       const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker, openFormat, draws);
-      const written = await runShard({ record, progress, natural, forced, ...(open === undefined ? {} : { open }), classes, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
+      const written = await runShard({ record, progress, natural, forced, ...(open === undefined ? {} : { open }), classes, build_sha256, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
       // Over every line of the shard, the ones an earlier process wrote included. A shard above the limit says so and is no evidence: the ledger refuses such battles.
       const blocks = pairBlocks(rule, source, readShard(values.out));
       if (blocks?.valid === false) log(`shard ${k}/${s}: INVALID, the belief refused ${blocks.refused} of ${blocks.requests} opponent sheet blocks`);
@@ -647,6 +667,8 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   assertCampaignPassed(values, shardFiles, t3 ?? [], source);
   // Before anything slow: a pair that played too often without its sheet is no evidence of how it plays with one.
   const taken = fresh.filter((b) => b.index < battles);
+  const targetedLines = (values["targeted-shards"]?.split(",") ?? []).flatMap((file) => readShard(file));
+  const made_with = madeWith([...taken, ...targetedLines], { sources_sha256: sources_sha256 as string, own_build: build_sha256 as string, reviewed: seams.reviewed_builds ?? reviewedBuilds(repoRoot, fork), own_plays: values.regression === true });
   const blocks = pairBlocks(rule, source, taken);
   if (blocks?.valid === false) throw new CampaignError(`the belief refused ${blocks.refused} of the pair's ${blocks.requests} opponent sheet blocks, more than the native check rule allows: no ledger`);
   // An unplayable claim is never trusted: each is recorded again here, and must crash with the same engine error (#1539).
@@ -672,13 +694,14 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const audits = auditHashes(forkDir);
   const check = checkOne(rule, source, taken, classes, audits, tests, testSources);
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : checkOfLedger(check, sha256Jcs(rule as unknown as Json))), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : checkOfLedger(check, sha256Jcs(rule as unknown as Json))), audits, made_with, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));
   const sum = (pick: (b: CampaignBattle) => number): number => fresh.filter((b): b is CampaignBattle => !isUnplayable(b) && b.index < battles).reduce((n, b) => n + pick(b), 0);
   const report = {
     admission_hash: admissionHash(ledger),
     tier: ledger.tier,
     audits: ledger.audits,
+    made_with,
     fresh: { ...(battleCorpusSummary(corpus) as object), entities: undefined },
     // The battles the referee could not play (re-recorded above): they hold their slot, and are no compared, equal or exercising battle.
     unplayable_battles: unplayableBattles(fresh, battles),

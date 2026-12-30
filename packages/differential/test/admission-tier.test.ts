@@ -45,6 +45,33 @@ describe("the minimum fresh battles per tier", () => {
   });
 });
 
+describe("what a ledger was made with", () => {
+  const made_with = { sources_sha256: "6".repeat(64), builds: ["7".repeat(64), "8".repeat(64)] as [string, ...string[]] };
+  const tallies = () => [freshWith({ battles: 20_000 })];
+  const ledgerOf = (made?: typeof made_with) => buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "provisional", audits: AUDITS, tallies: tallies(), ...(made === undefined ? {} : { made_with: made }) });
+  it("is in the ledger, its hash, its lines and its routing form; absent keeps the bytes", () => {
+    const ledger = ledgerOf(made_with);
+    expect(ledger.made_with).toEqual(made_with);
+    expect(ledgerOf()).not.toHaveProperty("made_with");
+    expect(routingForm(ledgerOf())).not.toHaveProperty("made_with");
+    expect(admissionHash(ledger)).not.toBe(admissionHash(ledgerOf()));
+    expect(readAdmissionLines(admissionLines(ledger), { showdown_commit: PIN })).toEqual(ledger);
+    verifyLedger(ledger, tallies());
+    const form = routingForm(ledger);
+    expect(form.made_with).toEqual(made_with);
+    expect(readRoutingForm(routingFormLines(form), { showdown_commit: PIN })).toEqual(form);
+    const { made_with: _hidden, ...silent } = form;
+    expect(() => checkRoutingForm(silent, ledger)).toThrow("not the one the ledger gives");
+    for (const wrong of [null, { ...made_with, more: 1 }, { ...made_with, sources_sha256: "x" }, { ...made_with, builds: [] }, { ...made_with, builds: "x" }, { ...made_with, builds: [1] }, { ...made_with, builds: [...made_with.builds].reverse() }]) expect(() => readRoutingForm(routingFormLines({ ...form, made_with: wrong } as never), { showdown_commit: PIN })).toThrow("the header's made_with");
+  });
+  it("goes only with a battle-step ledger, its builds sorted and unique", () => {
+    const ledger = ledgerOf(made_with);
+    expect(() => read(doctor(ledger, (c) => c.made_with.builds.reverse()))).toThrow("builds must be sorted and unique");
+    expect(() => read(doctor(ledger, (c) => (c.made_with.builds = [])))).toThrow("invalid BackendAdmission");
+    expect(() => buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [], made_with })).toThrow("only a battle-step ledger");
+  });
+});
+
 describe("a pair that missed a mark and was allowed by name", () => {
   const POLICY = `policy:${"a".repeat(64)}`;
   const exception = { policy_id: POLICY, test: "t3_distance_ppm" as const, needed_ppm: 200_000, found_ppm: 190_000, rule_sha256: "5".repeat(64), decision: "ADR-000 E1.1" };

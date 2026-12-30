@@ -27,7 +27,7 @@ use areneon_loop::native_port::NativeProbe;
 use areneon_loop::native_probe::{
     LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
 };
-use areneon_loop::observed::SeatTables;
+use areneon_loop::observed::{SeatTables, seat_tables_sha256};
 use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, Observer};
 use areneon_loop::policy_id::Bucket;
@@ -805,6 +805,9 @@ pub fn damage_maker(
     let ledger = ledger
         .with_form_table(std::path::Path::new(forms), engine)
         .map_err(|_| config_error("the form table does not read for the pinned engine"))?;
+    let mechanics = std::path::Path::new(config_text(&value, "mechanics")?);
+    let tables_sha256 = seat_tables_sha256(root, mechanics)
+        .map_err(|_| config_error("the seat's tables cannot be read"))?;
     let record = SeatAdmission::read(
         std::path::Path::new(admission),
         &AdmissionExpect {
@@ -813,6 +816,7 @@ pub fn damage_maker(
             showdown_commit: engine,
             ledger_sha256: ledger.sha256(),
             forms_sha256: ledger.forms_sha256(),
+            tables_sha256: &tables_sha256,
         },
     )
     .map_err(SetupError::DamageAware)?;
@@ -826,7 +830,7 @@ pub fn damage_maker(
     if teams.len() != pool {
         return Err(config_error("team_sets is one team per team of the pool"));
     }
-    let blockers = read_ko_blockers(std::path::Path::new(config_text(&value, "mechanics")?))
+    let blockers = read_ko_blockers(mechanics)
         .map_err(|_| config_error("the mechanics config cannot be read"))?;
     let spec = ProcessSpec {
         bin: config_text(&value, "probe_bin")?.into(),

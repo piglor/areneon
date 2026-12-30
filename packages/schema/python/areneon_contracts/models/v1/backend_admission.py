@@ -121,6 +121,24 @@ class Corpus(BaseModel):
     """
 
 
+class MadeWith(BaseModel):
+    """
+    Battle-step ledgers only (a minor change within v1, absent keeps every byte and hash): what the ledger was made with. The step that makes a ledger and the check of a new one hold it to their checkout; a run is bound by admission_hash and does not.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    sources_sha256: Hash
+    """
+    One hash over the reviewed list of source and data files that record, enumerate, compare and count battles.
+    """
+    builds: Annotated[list[Hash], Field(max_length=64, min_length=1)]
+    """
+    The hash of every engine build that played a part, ascending (reader rule: unique).
+    """
+
+
 class PairException(BaseModel):
     """
     Full battle-step ledgers only (a minor change within v1, absent keeps every byte and hash): the fresh corpus's learned pair missed one mark of its own tests and played by a decision that names it. The test is not passed; the ledger says so here (reader rules: tier full, the pair is in the fresh corpus's actor_mix, the figure is below the mark).
@@ -299,3 +317,4 @@ class BackendAdmission(BaseModel):
     Battle-step ledgers only: the sorted SHA-256 attestation hashes of the targeted scenario corpus, the hint-site audit and the sort-site audit (reader rule: sorted and unique; admission needs exactly three).
     """
     pair_exception: PairException | MISSING = MISSING
+    made_with: MadeWith | MISSING = MISSING
