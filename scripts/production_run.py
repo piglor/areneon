@@ -5,7 +5,8 @@
   .venv/bin/python -m scripts.production_run write config/production/FILE.json --experiment DECLARATION --match RESULT --match RESULT
 
 A declaration (`config/production/`) says what of the production run is decided. What is not decided yet is `null` there or
-stands under `open`, with what it waits for: the sheet experiment (E1), the engine pin, a trial on the machine, or the owner.
+stands under `open`, with what it waits for: the sheet experiment (E1), the engine pin, the engine's
+check, a trial on the machine, or the owner.
 `open` prints that list; its exit code is 1 while there is one.
 
 `write` makes the run config and the watchdog's limits in `.tmp/production/`, and refuses while anything is open. It also
