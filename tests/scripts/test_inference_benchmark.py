@@ -17,7 +17,7 @@ from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 from areneon_ml.native_play import setup
-from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.native_play.inference import BucketedInference, InferenceError, token_rows_of
 
 from scripts import inference_benchmark as ib
 from scripts import learner_benchmark as lb
@@ -184,6 +184,84 @@ def test_the_sweep_runs_the_real_inference_on_cpu_and_the_budget_skips() -> None
     assert record["environment"]["commit"] == "c" * 40
     assert "what-if" in record["precision_note"]
     json.dumps(record)
+
+
+def test_a_decision_with_more_pokemon_rows_than_the_fixed_shape_is_left_out_and_counted() -> None:
+    _, _, pool, networks, fillers = tiny()
+    token_rows = token_rows_of(networks)
+    long = [q for q in pool["battle"] if q.mon_cat.shape[0] > token_rows]
+    assert long, "the corpus holds decisions that the service refuses"
+    kept, left_out = ib.servable(pool, token_rows)
+    assert left_out == {"battle": len(long), "preview": 0}
+    assert len(kept["battle"]) == len(pool["battle"]) - len(long)
+    inference = BucketedInference(
+        networks, fillers, torch.device("cpu"), candidate_widths=(1024,), rows=1
+    )
+    with pytest.raises(InferenceError, match="more Pok"):
+        inference.prepare("battle", 0, long[:1])
+    assert all(q.mon_cat.shape[0] <= token_rows for q in kept["battle"])
+
+
+def shapes(rows: tuple[int, ...], none_of: str = "", **more: Any) -> list[dict[str, Any]]:
+    _, _, pool, networks, fillers = tiny()
+    kept, _ = ib.servable({**pool, none_of: []} if none_of else pool, token_rows_of(networks))
+    return ib.compare_rows(
+        rows=rows, networks=networks, fillers=fillers, device=torch.device("cpu"), pool=kept,
+        widths=(16, 1024), most=5, served=2, repeats=1, warmup=0, **more,
+    )  # fmt: skip
+
+
+def test_each_row_count_is_compared_with_the_first_on_the_same_decisions() -> None:
+    seen: list[dict[str, Any]] = []
+    entries = shapes((4, 2), progress=seen.append)
+    assert seen == entries
+    battle = [e for e in entries if e["role"] == "battle" and e["candidate_width"] == 16]
+    assert [(e["rows"], e["against_rows"]) for e in battle] == [(4, None), (4, 4), (2, 4)]
+    assert all(e["served_ms"] > 0 and e["graph_ms"] is None for e in battle)
+    # The first row count again, in a new set-up: what the machine does without any change.
+    assert battle[1]["bit_equal"] is True
+    assert battle[1]["max_action_change"] == 0
+    assert all(1 <= e["compared"] <= 5 for e in battle[1:])
+
+
+def test_a_width_no_decision_uses_is_timed_and_says_that_nothing_was_compared() -> None:
+    found = shapes((2, 1), none_of="preview")
+    entries = [e for e in found if e["role"] == "preview" and e["candidate_width"] == 16]
+    assert [e["compared"] for e in entries] == [0, 0, 0]
+    assert all("bit_equal" not in e and e["served_ms"] > 0 for e in entries)
+
+
+def test_the_widest_bucket_never_gets_more_rows_than_the_service_gives_it() -> None:
+    assert ib.shape_rows((512, 256, 128, 64), 384) == (512, 256, 128, 64)
+    assert ib.shape_rows((512, 256, 128, 64), 1024) == (128, 64)
+
+
+def test_a_difference_is_found_and_measured() -> None:
+    _, _, pool, _, _ = tiny()
+    queries = ib.fit_rows(pool["battle"], 16, 2)
+    probs = torch.zeros(2, 16)
+    probs[:, 0] = 1.0
+    same = (torch.zeros(2, 16), torch.zeros(2), probs)
+    moved = probs.clone()
+    moved[0, 0], moved[0, 1] = 0.75, 0.25
+    found = ib.difference(same, (same[0], same[1], moved), queries)
+    assert found["bit_equal"] is False
+    assert found["max_action_change"] == 0.25
+    assert found["mean_action_change"] == 0.125
+    assert ib.difference(same, same, queries)["bit_equal"] is True
+
+
+def test_the_cli_compares_row_counts(tmp_path: Path) -> None:
+    out = tmp_path / "r.json"
+    code = ib.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--rows", "2", "1",
+         "--decisions", "1", "--repeats", "1", "--warmup", "0", "--compare-rows",
+         "--widths", "16"]
+    )  # fmt: skip
+    assert code == 0
+    record = json.loads(out.read_text())
+    assert {e["candidate_width"] for e in record["results"]} == {16}
+    assert record["queries_left_out_per_role"]["battle"] > 0
 
 
 def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:

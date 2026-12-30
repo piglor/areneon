@@ -29,6 +29,18 @@ or H100, not a T4; elsewhere its entries read ``unsupported``): the same forward
 the fp32 outputs on the same queries (largest absolute difference of the logits of the real
 candidates, of the values and of the probabilities, and how often the best candidate agrees).
 
+``--compare-rows`` asks another question: what does a replay cost with fewer rows, and does a
+decision get the same bits? For each role and each candidate width of the service (``--widths``)
+the first of ``--rows`` is measured twice and every other one once, in fp32. Each entry has the
+GPU time of the graph (``graph_ms``), the time of a replay that carries ``--served`` decisions
+(``served_ms``), and how far the same decisions' outputs are from those of the first row count:
+``bit_equal``, the largest differences, and ``max_action_change`` and ``mean_action_change``:
+half the summed difference of a decision's probabilities, a bound on how often another action
+is drawn.
+
+A decision with more Pokémon rows than the fixed shape holds (an Illusion) is left out, because
+the service refuses it as well; the record counts them.
+
 ``python -m scripts.inference_benchmark --help``, from the repo root, runs the same sweep.
 """
 
@@ -42,6 +54,7 @@ import statistics
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -53,8 +66,14 @@ from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 from areneon_ml.native_play import setup
-from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index, make_buckets
-from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.native_play.buckets import (
+    DEFAULT_CANDIDATE_BUCKETS,
+    WIDE_FROM,
+    WIDE_ROWS,
+    bucket_index,
+    make_buckets,
+)
+from areneon_ml.native_play.inference import BucketedInference, token_rows_of
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM, tempered_masked_softmax
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
@@ -113,6 +132,14 @@ def role_queries(
     for trajectory in steps:
         pool[trajectory.role] += [step.query for step in trajectory.steps]
     return config, game, pool
+
+
+def servable(
+    pool: Mapping[str, Sequence[EncodedQuery]], token_rows: int
+) -> tuple[dict[str, list[EncodedQuery]], dict[str, int]]:
+    """The queries that fit the fixed Pokémon rows of a replay, and how many of each role do not."""
+    kept = {r: [q for q in qs if q.mon_cat.shape[0] <= token_rows] for r, qs in pool.items()}
+    return kept, {role: len(pool[role]) - len(kept[role]) for role in pool}
 
 
 def role_width(queries: Sequence[EncodedQuery], widths: Sequence[int]) -> int:
@@ -354,6 +381,107 @@ def run_rows(  # noqa: PLR0913
     return entries
 
 
+def shape_rows(rows: Sequence[int], width: int) -> tuple[int, ...]:
+    """The row counts to compare at ``width``: never more than the service gives that width."""
+    most = WIDE_ROWS if width >= WIDE_FROM else max(rows)
+    return tuple(dict.fromkeys(min(count, most) for count in rows))
+
+
+def difference(
+    reference: Outputs, other: Outputs, queries: Sequence[EncodedQuery]
+) -> dict[str, Any]:
+    """Whether the outputs of the same queries are the same bits, and how far apart they are."""
+    change = (other[2] - reference[2]).abs().sum(dim=1) / 2
+    return {
+        "bit_equal": all(torch.equal(a, b) for a, b in zip(reference, other, strict=True)),
+        "queries_with_a_difference": int((other[2] != reference[2]).any(dim=1).sum()),
+        "max_action_change": float(change.max()),
+        "mean_action_change": float(change.mean()),
+        **accuracy(reference, other, queries),
+    }
+
+
+def all_outputs(
+    inference: BucketedInference, role: str, queries: Sequence[EncodedQuery]
+) -> Outputs:
+    """The outputs of ``queries`` from the only bucket of ``inference``, in full replays."""
+    rows = inference.buckets[0].rows
+    parts = [
+        inference.forward_rows(role, 0, queries[at : at + rows])
+        for at in range(0, len(queries), rows)
+    ]
+    logits, values, probabilities = zip(*parts, strict=True)
+    return torch.cat(logits), torch.cat(values), torch.cat(probabilities)
+
+
+def compare_rows(  # noqa: PLR0913
+    *,
+    rows: Sequence[int],
+    networks: Mapping[str, PolicyNetwork],
+    fillers: Mapping[str, EncodedQuery],
+    device: torch.device,
+    pool: Mapping[str, Sequence[EncodedQuery]],
+    widths: Sequence[int],
+    most: int,
+    served: int,
+    repeats: int,
+    warmup: int,
+    clock: Callable[[], float] = time.perf_counter,
+    progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
+) -> list[dict[str, Any]]:
+    """Every row count at every width against the first one; see the module docstring.
+
+    At most ``most`` different decisions are compared, the ones the service gives that width. A
+    replay is timed with ``served`` of them, or with the filler query where no decision has it.
+    """
+    make_buckets(widths)  # refuses widths that are no bucket set
+    entries: list[dict[str, Any]] = []
+    for index, width in enumerate(widths):
+        counts = shape_rows(rows, width)
+        low = widths[index - 1] if index else 0
+        own = {
+            role: [q for q in pool[role] if low < q.pending.shape[0] <= width][:most]
+            for role in ROLES
+        }
+        reference: dict[str, Outputs] = {}
+        for turn, count in enumerate((counts[0], *counts)):
+            gc.collect()
+            reset_peak(device)
+            inference = BucketedInference(
+                networks, fillers, device, candidate_widths=(width,), rows=count
+            )
+            for role in ROLES:
+                timed = (own[role] or [fillers[role]])[: min(served, count)]
+                seconds = median_seconds(
+                    partial(inference.forward_rows, role, 0, timed),
+                    device,
+                    repeats,
+                    warmup,
+                    clock,
+                )
+                entry: dict[str, Any] = {
+                    "role": role,
+                    "candidate_width": width,
+                    "rows": count,
+                    "against_rows": counts[0] if turn else None,
+                    "graph_ms": graph_milliseconds(inference, role, 0, 50),
+                    "served": len(timed),
+                    "served_ms": seconds * 1000,
+                    "compared": len(own[role]),
+                    "status": "ok",
+                }
+                if own[role]:
+                    outputs = all_outputs(inference, role, own[role])
+                    if turn:
+                        entry |= difference(reference[role], outputs, own[role])
+                    else:
+                        reference[role] = outputs
+                entries.append(entry)
+                progress(entry)
+            del inference
+    return entries
+
+
 def run_sweep(  # noqa: PLR0913
     *,
     commit: str,
@@ -364,12 +492,16 @@ def run_sweep(  # noqa: PLR0913
     repeats: int = 20,
     warmup: int = 3,
     budget_seconds: float | None = None,
+    compare: Sequence[int] | None = None,
+    most: int = 512,
+    served: int = 36,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
 ) -> dict[str, Any]:
     """The sweep over bucket sizes; the results record, ready to write.
 
-    Bucket sizes still waiting when ``budget_seconds`` has passed are recorded as skipped.
+    Bucket sizes still waiting when ``budget_seconds`` has passed are recorded as skipped. With
+    ``compare`` (candidate widths) the record holds ``compare_rows`` instead.
     """
     config, game, pool = role_queries(decisions, model, device_name)
     device = configure_learner(config)
@@ -378,11 +510,18 @@ def run_sweep(  # noqa: PLR0913
         for role, seed in (("preview", config.init_preview), ("battle", config.init_battle))
     }
     fillers = setup.fillers(networks, game)
+    pool, left_out = servable(pool, token_rows_of(networks))
     widths = {role: role_width(pool[role], DEFAULT_CANDIDATE_BUCKETS) for role in ROLES}
     torch.manual_seed(0)
     started = clock()
     results: list[dict[str, Any]] = []
-    for size in rows:
+    if compare is not None:
+        results = compare_rows(
+            rows=rows, networks=networks, fillers=fillers, device=device, pool=pool,
+            widths=compare, most=most, served=served, repeats=repeats, warmup=warmup,
+            clock=clock, progress=progress,
+        )  # fmt: skip
+    for size in rows if compare is None else ():
         if budget_seconds is not None and clock() - started > budget_seconds:
             found: list[dict[str, Any]] = [{"rows": size, "status": "skipped_time_budget"}]
         else:
@@ -406,6 +545,7 @@ def run_sweep(  # noqa: PLR0913
         "model": model,
         "environment": lb.environment(device, commit),
         "synthetic_queries_per_role": {role: len(pool[role]) for role in ROLES},
+        "queries_left_out_per_role": left_out,
         "candidate_width_per_role": widths,
         "repeats": repeats,
         "warmup": warmup,
@@ -428,6 +568,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--repeats", type=int, default=20)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--budget-seconds", type=float, default=None)
+    parser.add_argument("--compare-rows", action="store_true")
+    parser.add_argument("--widths", type=int, nargs="+", default=list(DEFAULT_CANDIDATE_BUCKETS))
+    parser.add_argument("--most", type=int, default=512, help="decisions compared at each width")
+    parser.add_argument("--served", type=int, default=36, help="decisions in a timed replay")
     args = parser.parse_args(argv)
     record = run_sweep(
         commit=lb.head_commit(),
@@ -438,6 +582,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         repeats=args.repeats,
         warmup=args.warmup,
         budget_seconds=args.budget_seconds,
+        compare=args.widths if args.compare_rows else None,
+        most=args.most,
+        served=args.served,
         progress=lambda e: print(json.dumps(e)),
     )
     args.out.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
