@@ -281,6 +281,9 @@ pub struct AdmissionExpect<'a> {
     pub ledger_sha256: &'a str,
     /// SHA-256 of the engine's form table the record was made under; empty for a record made without one (no Mega Evolution named).
     pub forms_sha256: &'a str,
+    /// The hash of the tables this seat reads (`observed::seat_tables_sha256`). A record that names its tables is held to it; one
+    /// made before records named them is not.
+    pub tables_sha256: &'a str,
 }
 
 /// A verified admission record of the native `damage-aware@v3` seat: the one line `{record, record_hash}` that
@@ -348,7 +351,7 @@ impl SeatAdmission {
     ///
     /// # Errors
     /// [`DamageAwareError::AdmissionRefused`] for a record that is not one line `{record, record_hash}`, does not hash to its hash,
-    /// is of another rule, backend version, ledger or engine, or whose counts do not admit.
+    /// is of another rule, backend version, ledger, engine or tables, or whose counts do not admit.
     pub fn parse(text: &str, expect: &AdmissionExpect<'_>) -> Result<Self, DamageAwareError> {
         let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
         let [line] = lines.as_slice() else {
@@ -387,6 +390,12 @@ impl SeatAdmission {
             .unwrap_or("");
         if forms != expect.forms_sha256 {
             return Err(refused("the record was made under another form table"));
+        }
+        if record
+            .get("seat_tables_sha256")
+            .is_some_and(|tables| tables.as_str() != Some(expect.tables_sha256))
+        {
+            return Err(refused("the record was made with other seat tables"));
         }
         let mut differences: u64 = 0;
         for path in [
@@ -923,6 +932,7 @@ mod tests {
             showdown_commit: COMMIT,
             ledger_sha256: "ledger",
             forms_sha256: "",
+            tables_sha256: "tables",
         }
     }
 
@@ -1056,6 +1066,18 @@ mod tests {
         );
         check(|r| r["shadow"] = Value::Null, "missing");
         check(|r| r["routing"]["abstained"] = 3.into(), "not an object");
+    }
+
+    #[test]
+    fn a_record_that_names_its_tables_is_held_to_them() {
+        let named = |value: Value| {
+            SeatAdmission::parse(&record_line(|r| r["seat_tables_sha256"] = value), &expect())
+        };
+        assert!(named("tables".into()).is_ok());
+        assert!(why(named("others".into())).contains("other seat tables"));
+        assert!(why(named(Value::Null)).contains("other seat tables"));
+        // a record from before the field stays an admission
+        assert!(SeatAdmission::parse(&record_line(|_| {}), &expect()).is_ok());
     }
 
     #[test]

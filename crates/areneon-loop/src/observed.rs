@@ -24,8 +24,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use areneon_observe::assumed_driver::AssumedTables;
+use areneon_observe::assumed_driver::{AssumedFiles, AssumedTables};
 use areneon_observe::cache::{LegalityCache, Source, Verdict};
+use areneon_observe::jcs::canonicalize;
 use areneon_observe::public_driver::{DATA_FILE, refused_before_reading, with_request};
 use areneon_observe_core::CoreError;
 use areneon_observe_core::assumed::{Answer, Ask, Machine, MonFacts};
@@ -34,6 +35,7 @@ use areneon_observe_core::line::Line;
 use areneon_observe_core::player_view::Seat;
 use areneon_observe_core::public::{POSITIONS, PublicData, PublicReader, VolatileCopy};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::active;
 use crate::damage_aware::{Actor, Counts, Decision, Defect, Move, Phase, Revealed, Scoring};
@@ -142,6 +144,41 @@ fn read_json(root: &Path, file: &str) -> Result<Value, ObservedError> {
     let text = fs::read_to_string(root.join(file))
         .map_err(|e| ObservedError::Data(format!("{file}: {e}")))?;
     serde_json::from_str(&text).map_err(|e| ObservedError::Data(format!("{file}: {e}")))
+}
+
+/// One hash over the tables a seat reads under `root` and the mechanics config at `mechanics`: SHA-256 of the canonical JSON of
+/// each table's SHA-256 by its name. `seatTablesSha256` of `packages/team-dataset/src/differential-native-seat.ts` gives the same.
+///
+/// # Errors
+/// A table cannot be read, or the format's files cannot be named.
+pub fn seat_tables_sha256(root: &Path, mechanics: &Path) -> Result<String, ObservedError> {
+    let assumed = AssumedFiles::active(root).map_err(|e| ObservedError::Data(e.to_string()))?;
+    let cosmetic = active::fixture_file("cosmetic-forms.json").map_err(ObservedError::Data)?;
+    let sha256 = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let mut tables = serde_json::Map::new();
+    for (name, file) in [
+        ("assumed_config", root.join(assumed.config)),
+        ("assumed_names", root.join(assumed.names)),
+        ("baseline", root.join(BASELINE_FILE)),
+        ("cosmetic_forms", root.join(cosmetic)),
+        ("engine_data", root.join(engine_data_file()?)),
+        ("mechanics", mechanics.to_path_buf()),
+        ("reader_names", root.join(DATA_FILE)),
+        ("team_vocabulary", root.join(assumed.vocabulary)),
+        ("volatile_copy", root.join(volatile_copy_file()?)),
+    ] {
+        let bytes =
+            fs::read(&file).map_err(|e| ObservedError::Data(format!("{}: {e}", file.display())))?;
+        tables.insert(name.to_owned(), Value::String(sha256(&bytes)));
+    }
+    let text =
+        canonicalize(&Value::Object(tables)).map_err(|e| ObservedError::Data(format!("{e:?}")))?;
+    Ok(sha256(text.as_bytes()))
 }
 
 fn table_of(
@@ -1171,6 +1208,29 @@ mod tests {
             SeatTables::load(Path::new("/nonexistent-root")),
             Err(ObservedError::Data(_))
         ));
+    }
+
+    #[test]
+    fn the_tables_hash_reads_every_table_and_the_given_mechanics() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mechanics = root.join(format!(
+            "config/mechanics/{}.json",
+            active::format_id().expect("format")
+        ));
+        let hash = seat_tables_sha256(&root, &mechanics).expect("a hash");
+        assert_eq!(hash.len(), 64);
+        assert_eq!(seat_tables_sha256(&root, &mechanics).expect("a hash"), hash);
+        let other = seat_tables_sha256(&root, &root.join(BASELINE_FILE)).expect("a hash");
+        assert_ne!(other, hash);
+        for (root, mechanics) in [
+            (root.as_path(), Path::new("/nonexistent-mechanics")),
+            (Path::new("/nonexistent-root"), mechanics.as_path()),
+        ] {
+            assert!(matches!(
+                seat_tables_sha256(root, mechanics),
+                Err(ObservedError::Data(_))
+            ));
+        }
     }
 
     #[test]

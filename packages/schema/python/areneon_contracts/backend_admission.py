@@ -191,8 +191,20 @@ def _check_exception(ledger: dict[str, Any]) -> None:
         raise AdmissionError("a pair_exception's figure is below the mark it missed")
 
 
+def _check_made_with(ledger: dict[str, Any]) -> None:
+    """The comparing sources and the engine builds a new battle-step ledger was made with."""
+    made = ledger.get("made_with")
+    if made is None:
+        return
+    if ledger["level"] != "battle-step":
+        raise AdmissionError("only a battle-step ledger names what it was made with")
+    if made["builds"] != sorted(set(made["builds"])):
+        raise AdmissionError("made_with: builds must be sorted and unique")
+
+
 def _check_tier(ledger: dict[str, Any]) -> None:
     _check_exception(ledger)
+    _check_made_with(ledger)
     corpora = ledger["corpora"]
     if ledger["level"] == "mechanics-query":
         if (

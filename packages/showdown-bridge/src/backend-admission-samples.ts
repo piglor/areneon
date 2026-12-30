@@ -83,6 +83,9 @@ function excepted(): Record<string, unknown> {
   return l;
 }
 
+/** What a new battle-step ledger was made with: one hash over the comparing sources, and the builds that played its parts. */
+const MADE_WITH = { sources_sha256: "e5".repeat(32), builds: ["f6".repeat(32), "f7".repeat(32)] };
+
 function change(base: () => Record<string, unknown>, fn: (copy: any) => void): Record<string, unknown> {
   const copy = base();
   fn(copy);
@@ -100,8 +103,11 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/battle-step-provisional": battleStep(),
       "backend-admission/battle-step-actor-mix": change(battleStep, (c) => (c.corpora[1].actor_mix = ["policy:" + "ab".repeat(32), "random-legal@v1", "uniform-all"])),
       "backend-admission/full-with-exception": excepted(),
+      "backend-admission/battle-step-made-with": change(battleStep, (c) => (c.made_with = MADE_WITH)),
     },
     invalid: {
+      "backend-admission/made-with-no-build": change(battleStep, (c) => (c.made_with = { ...MADE_WITH, builds: [] })),
+      "backend-admission/made-with-no-sources": change(battleStep, (c) => (c.made_with = { builds: MADE_WITH.builds })),
       "backend-admission/exception-other-test": change(excepted, (c) => (c.pair_exception.test = "t2_games")),
       "backend-admission/exception-no-decision": change(excepted, (c) => delete c.pair_exception.decision),
       "backend-admission/exception-list": change(excepted, (c) => (c.pair_exception = [c.pair_exception])),
@@ -121,6 +127,8 @@ export function backendAdmissionSamples(): { valid: Cases; invalid: Cases; reade
       "backend-admission/fractional-battles": change(battleStep, (c) => (c.corpora[1].battles = 1.5)),
     },
     readerInvalid: {
+      "backend-admission/made-with-unsorted-builds": change(battleStep, (c) => (c.made_with = { ...MADE_WITH, builds: [...MADE_WITH.builds].reverse() })),
+      "backend-admission/made-with-query-level": change(admitted, (c) => (c.made_with = MADE_WITH)),
       "backend-admission/exception-at-the-mark": change(excepted, (c) => (c.pair_exception.found_ppm = 200_000)),
       "backend-admission/exception-of-another-pair": change(excepted, (c) => (c.pair_exception.policy_id = "policy:" + "cd".repeat(32))),
       "backend-admission/exception-provisional": change(excepted, (c) => (c.tier = "provisional")),

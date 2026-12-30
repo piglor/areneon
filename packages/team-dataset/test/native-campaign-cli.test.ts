@@ -12,6 +12,7 @@ import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/dif
 import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource, shownSpeciesHash, targetedCorpus, UNPLAYABLE_ENGINE_ERROR } from "../src/native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
 import { assertBuildRecord, assertForkCheckout, assertJudged, campaignHost, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
+import { ledgerSourcesHash } from "../src/native-campaign-made-with.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 import { armPool, parsePoolSpec, PoolSpecError } from "../src/native-engine-arm-cli.ts";
@@ -447,7 +448,7 @@ describe("the teams the native engine refuses", () => {
     await runCampaign(["shard", ...base, "--shard", "0/1", "--battles", "1", "--out", join(d, "s.jsonl")], ROOT, undefined, none);
     const [line] = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     // The source names the engine's shown-species table the exercised species were read with (a hidden forme exercises the set's species).
-    expect(line?.source).toEqual({ fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30, shown_species: shownSpeciesHash({ shown_as: shownSpecies(FORMAT) }) });
+    expect(line?.source).toEqual({ fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30, shown_species: shownSpeciesHash({ shown_as: shownSpecies(FORMAT) }), sources_sha256: ledgerSourcesHash(ROOT) });
     // The ledger re-derives the verdicts: shards drawn with no refusal do not stand under a verdict that refuses some.
     await expect(runCampaign(["ledger", ...base, "--shards", join(d, "s.jsonl"), "--battles", "1", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
     // A line read without the table (an older shard: the species as shown) is another corpus: the two readings never mix in a ledger.
@@ -533,7 +534,7 @@ describe("the host step, by which a command that starts shards learns what it pl
     at("data/format/x.json", "{}");
     const host = campaignHost(root);
     expect(await runCampaign(["host"], root)).toEqual(host);
-    expect(Object.keys(host)).toEqual(["fork_commit", "native_sha256"]);
+    expect(Object.keys(host)).toEqual(["fork_commit", "native_sha256", "build_sha256"]);
     expect(host.fork_commit).toBe(PINNED_NINJASK_COMMIT);
     expect(host.native_sha256).toMatch(/^[0-9a-f]{64}$/);
     // what a start leaves behind is no part of it; another build, or other data, is another hash

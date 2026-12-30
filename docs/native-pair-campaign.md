@@ -135,3 +135,25 @@ node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-campaign
   --pair-tests-health pair-tests.health.json --pair-tests-evaluation progress/g<generation, six digits>/progress.json \
   --pair-tests-shards tests/shard-000.jsonl,... --shards <all shards of both parts>
 ```
+
+## What a ledger was made with
+
+Every battle line names the comparing code (one hash over the files of `config/differential/ledger-sources.v1.json`) and the engine
+build that played it. The ledger takes both over as `made_with`. The ledger step refuses:
+
+- a battle recorded or compared by other code than its own checkout's. So keep one checkout for the whole campaign: after a change of a
+  listed file, its battles cannot go on, and a ledger is made at the commit the battles were played at.
+- a battle of an engine build that is neither the step's own nor in `config/differential/native-builds.v1.json`. For a part played on
+  another machine, run `node packages/team-dataset/scripts/native-campaign.ts host` there and add its `fork_commit` and `build_sha256`
+  to that list, in a reviewed change.
+
+CI holds a new ledger to the same two before it is merged; every build in it must then be on the list. The same by hand:
+
+```bash
+node packages/team-dataset/scripts/native-campaign-ledger-asset.ts check-new --form <routing form>
+```
+
+A run does not check this. A ledger made before it names nothing and stays valid. A test follows the TypeScript imports of every
+listed file: a file they load is on the list, or named in `packages/team-dataset/test/native-campaign-made-with.test.ts` with the
+reason why it cannot change a ledger. A data file that is read by its path is not seen by that test: when the recording or the
+comparison starts to read one, add it to the list in a new version.

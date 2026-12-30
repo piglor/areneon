@@ -8,11 +8,15 @@
 // module reads (`readSeatAdmission`). The backend version is the areneon commit of the code under test and the vendored fork's commit
 // the native probe is built from: a new commit is a new corpus, never a reused one.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { jcs } from "@areneon/showdown-bridge";
 import { freshCorpusId, freshSeed, readAdmissionLines, sha256Jcs, type Json } from "@areneon/differential";
 import {
+  ACTIVE_FORMAT,
   type DamageAwareConfig,
   type Engine,
+  engineDataPath,
   type GameSpec,
   type GamesRecord,
   type GenerationTeamPool,
@@ -27,6 +31,8 @@ import {
   type RulesSnapshot,
   type TeamVocabulary,
 } from "@areneon/showdown-bridge";
+
+const REPO = new URL("../../..", import.meta.url).pathname;
 
 export const NATIVE_SEAT_KIND = "native-damage-aware";
 /** Bumped when the seat's port or the way a decision is compared changes (a new fresh corpus follows from it). */
@@ -144,6 +150,8 @@ export interface SeatAdmission {
   ledger_sha256: string;
   /** SHA-256 of the bytes of the engine's form table the run named Mega formes by (#1687); absent when the run named none. */
   form_table_sha256?: string;
+  /** The hash of the tables the seat read (`seatTablesSha256`); absent in a record made before it was written. */
+  seat_tables_sha256?: string;
   showdown_commit: string;
   fresh: ReturnType<typeof seatFresh>;
   games: number;
@@ -160,6 +168,31 @@ export interface SeatAdmission {
   min_decisions: number;
   admitted: boolean;
 }
+
+/**
+ * The files the seat reads its tables from, by what they are, relative to the repository root: what `seat_tables_sha256` of the
+ * Rust seat reads (CI compares the two hashes).
+ */
+export function seatTableFiles(root: string, format: string = ACTIVE_FORMAT): Record<string, string> {
+  const golden = (name: string): string => `fixtures/showdown/${format}/${name}`;
+  const vocabulary = golden("team-vocabulary.json");
+  const { showdown_commit } = JSON.parse(readFileSync(join(root, vocabulary), "utf8")) as { showdown_commit: string };
+  return {
+    assumed_config: `config/baselines/damage-aware.v1.${showdown_commit.slice(0, 8)}.json`,
+    assumed_names: golden("assumed-set-names.json"),
+    baseline: "config/baselines/damage-aware.v3.json",
+    cosmetic_forms: golden("cosmetic-forms.json"),
+    engine_data: relative(REPO, engineDataPath(format)),
+    mechanics: `config/mechanics/${format}.json`,
+    reader_names: "fixtures/native-observation/public-view/data.json",
+    team_vocabulary: vocabulary,
+    volatile_copy: `ml/areneon_ml/reducer/data/volatile-copy.${format}.json`,
+  };
+}
+
+/** One hash over the seat's tables: SHA-256 of the canonical JSON of each table's SHA-256 by its name. */
+export const seatTablesSha256 = (root: string, format: string = ACTIVE_FORMAT): string =>
+  sha256Jcs(Object.fromEntries(Object.entries(seatTableFiles(root, format)).map(([name, file]) => [name, createHash("sha256").update(readFileSync(join(root, file))).digest("hex")])));
 
 /** Total differences of every kind: an admission has none. */
 export const seatDifferences = (r: SeatAdmission): number => r.choice_differences + r.count_differences + r.query_sequence_differences + r.structure_differences + r.queries.differing + r.shadow.differences;
@@ -183,10 +216,11 @@ export function nativeParticipated(r: SeatAdmission): boolean {
  * canonical JSON, the fresh corpus is the version's own, the ledger the run routed by is the file given (`ledger`: its bytes hash to
  * `ledger_sha256`, and it is read in full as a `BackendAdmission` of the vendored fork's commit and the pinned engine, so a doctored
  * ledger is refused), and `admitted` is what the floors say: zero differences of any kind, at least `ADMISSION_FLOOR` decisions, and
- * evidence that the native probe took part (`nativeParticipated`). The record's `min_decisions` may be lower than the floor (a smoke
+ * evidence that the native probe took part (`nativeParticipated`). A record that names the tables its seat read is held to
+ * `seat_tables`, the hash of this checkout's; one made before that has no such field and is read as before. The record's `min_decisions` may be lower than the floor (a smoke
  * run) but then it is not admitted.
  */
-export function readSeatAdmission(text: string, expected: { backend_commit: string; probe_commit: string; showdown_commit: string; ledger: string; form_table?: string }): SeatAdmission {
+export function readSeatAdmission(text: string, expected: { backend_commit: string; probe_commit: string; showdown_commit: string; ledger: string; form_table?: string; seat_tables?: string }): SeatAdmission {
   const lines = text.split("\n").filter((line) => line !== "");
   if (lines.length !== 1) throw new SeatAdmissionError("an admission record is one line");
   const wrapped = JSON.parse(lines[0] as string) as { record: SeatAdmission; record_hash: string };
@@ -197,6 +231,7 @@ export function readSeatAdmission(text: string, expected: { backend_commit: stri
   if (createHash("sha256").update(expected.ledger).digest("hex") !== r.ledger_sha256) throw new SeatAdmissionError("the record was made under another ledger");
   const forms = expected.form_table === undefined ? undefined : createHash("sha256").update(expected.form_table).digest("hex");
   if (r.form_table_sha256 !== forms) throw new SeatAdmissionError("the record was made under another form table");
+  if (r.seat_tables_sha256 !== undefined && r.seat_tables_sha256 !== expected.seat_tables) throw new SeatAdmissionError("the record was made with other seat tables");
   try {
     readAdmissionLines(expected.ledger, { showdown_commit: expected.showdown_commit });
   } catch (error) {

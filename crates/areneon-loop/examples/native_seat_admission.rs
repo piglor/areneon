@@ -39,7 +39,7 @@ use areneon_loop::native_port::Routed;
 use areneon_loop::native_probe::{
     Gated, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
 };
-use areneon_loop::observed::SeatTables;
+use areneon_loop::observed::{SeatTables, seat_tables_sha256};
 use areneon_loop::replay::{
     Cross, RecordedTransport, Shared, mismatches, play_game, play_game_shadowed, read_games,
 };
@@ -139,7 +139,9 @@ fn run() -> Result<ExitCode, String> {
         timeout: Duration::from_secs(120),
         start: START_TIMEOUT,
     };
-    let blockers = read_ko_blockers(Path::new(flag("mechanics")?))?;
+    let mechanics = Path::new(flag("mechanics")?);
+    let blockers = read_ko_blockers(mechanics)?;
+    let tables_sha256 = seat_tables_sha256(&root, mechanics).map_err(|e| e.to_string())?;
     let ninjask_commit = flag("ninjask-commit")?.clone();
     let backend_commit = flag("backend-commit")?.clone();
     let showdown_commit = flag("showdown-commit")?.clone();
@@ -262,6 +264,7 @@ fn run() -> Result<ExitCode, String> {
             "probe_commit": ninjask_commit,
         },
         "ledger_sha256": ledger.sha256(),
+        "seat_tables_sha256": tables_sha256,
         "showdown_commit": showdown_commit,
         "fresh": fresh,
         "games": totals.games,
