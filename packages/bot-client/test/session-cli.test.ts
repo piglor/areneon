@@ -79,6 +79,7 @@ function fake(overrides: Partial<CliDeps> = {}): Fake {
       };
     },
     newestRun: () => undefined,
+    agentSession: false,
     defaultTeam: TEAM,
     sessionKey: () => "5e55",
     makeDir: (dir, mode) => dirs.push([dir, mode]),
@@ -419,6 +420,15 @@ describe("runCli with a trained network", () => {
     expect(f.err[0]).toBe("Loading the network of the private run (this can take a minute)...");
   });
 
+  it("refuses a private run in an agent's session before it looks for one", async () => {
+    for (const argv of [["--private-run"], ["--private-run", "--run-dir", "/run"]]) {
+      const f = fake({ agentSession: true, newestRun: () => { throw new Error("looked"); } });
+      expect(await runCli(argv, f.deps)).toBe(2);
+      expect(f.err[0]).toContain("--private-run is refused in an agent session");
+      expect(f.calls).toEqual([]);
+    }
+  });
+
   it("plays without a network when told to, and says so when it found none", async () => {
     const told = fake({ newestRun: () => "/repo/.tmp/runs/newest" });
     expect(await runCli(["--no-network"], told.deps)).toBe(0);
@@ -456,6 +466,7 @@ describe("runCli with a trained network", () => {
     expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(0);
     expect(f.err).toEqual([
       "The bot refused a challenge: it plays single battles with closed team sheets only. Choose the format named above and untick Best-of-3.",
+      "The bot refused a challenge from another name: it plays only against the name given above. Choose that name in the client.",
       "battle-x-1: the team sheets were opened, so the bot gave the battle up: it plays with closed team sheets only.",
     ]);
   });

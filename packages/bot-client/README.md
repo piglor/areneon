@@ -30,7 +30,7 @@ The format is `[Gen 9 Champions] VGC 2026 Reg M-D` (id `gen9championsvgc2026regm
    2. **Team.** Open "Teambuilder", "New Team", "Import from text or URL", paste a team, "Save", and select the format `[Champions] VGC 2026 Reg M-D`. The menus leave out "Gen 9". `fixtures/teams/gen9championsvgc2026regmd/legal-opponent.txt` is a team you can use.
    3. **Challenge.** On "Home", press "Find a user", enter the bot's name, press "Open", then "Challenge". Choose `[Champions] VGC 2026 Reg M-D`, **not** the entry that ends in `(Bo3)`, and leave the box "Best-of-" unticked.
 
-   If the client says that the bot "rejected the challenge", it was one of those two. The format goes back to "Random Battle" after a refusal, so choose it again.
+   If the client says that the bot "rejected the challenge", it was one of those two, or your name is not the one from the printed line. The terminal says which. The format goes back to "Random Battle" after a refusal, so choose it again.
 5. Press Ctrl-C in the terminal when you are done.
 
 If something is missing, the program says what in one line (`a2-bot failed: ...`) and stops.

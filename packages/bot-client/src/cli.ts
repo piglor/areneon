@@ -30,6 +30,8 @@ export interface CliDeps {
   openPolicy(options: Omit<OpenPolicyStepOptions, "python">): Promise<OpenedPolicyStep>;
   /** The run that finished a generation for `format` last, among the usual places (`newestRun`): the private ones only when asked for. */
   newestRun(format: string, privateRun: boolean): string | undefined;
+  /** Whether an agent's session runs the program: it gets no private run, and does not even look for one. */
+  agentSession: boolean;
   /** The bot's team when none is named: a legal synthetic one for the active regulation. */
   defaultTeam: string;
   /** A fresh random key for the session's draws. */
@@ -115,6 +117,7 @@ const plain = (error: unknown): string => (error instanceof Error ? error.messag
 const forThePerson = (entry: SessionLog): string | undefined => {
   if (entry.event === "challenge_rejected" && entry.reason === "format")
     return "The bot refused a challenge: it plays single battles with closed team sheets only. Choose the format named above and untick Best-of-3.";
+  if (entry.event === "challenge_rejected" && entry.reason === "challenger") return "The bot refused a challenge from another name: it plays only against the name given above. Choose that name in the client.";
   if (entry.event === "ots_failure" && entry.reason === "showteam") return `${entry.room}: the team sheets were opened, so the bot gave the battle up: it plays with closed team sheets only.`;
   return undefined;
 };
@@ -175,11 +178,14 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   const out = values.out ?? deps.defaultOutDir;
   const { generation: generationText, member } = values;
   const teamPath = values.team ?? (format === ACTIVE_FORMAT ? deps.defaultTeam : undefined);
-  const runDir = values["run-dir"] ?? (noNetwork || format === undefined ? undefined : deps.newestRun(format, privateRun));
+  const agentAsksPrivate = privateRun && deps.agentSession;
+  const runDir = values["run-dir"] ?? (noNetwork || agentAsksPrivate || format === undefined ? undefined : deps.newestRun(format, privateRun));
   const asksForNetwork = values["run-dir"] !== undefined || generationText !== undefined || member !== undefined || values.likeliest || privateRun;
   const problem =
     !Number.isInteger(port) || port < 1 || port > 65535
         ? `--port must be an integer from 1 to 65535, not ${portText}`
+        : agentAsksPrivate
+          ? "--private-run is refused in an agent session: start it yourself in a terminal"
         : noNetwork && asksForNetwork
           ? "--no-network goes with no option that chooses a network"
         : runDir === undefined && asksForNetwork

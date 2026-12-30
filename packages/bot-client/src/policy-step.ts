@@ -240,7 +240,13 @@ export async function openPolicyStep(options: OpenPolicyStepOptions): Promise<Op
   if (private_root !== undefined) assertPrivateRun(runDir, private_root);
   if (!existsSync(python)) throw new PolicyStepError(`the Python environment is missing (${python}): run "make setup" first`);
   if (!existsSync(join(runDir, "run-config.json"))) throw new PolicyStepError(`${runDir} is not a training run: it has no run-config.json`);
-  const trained = (JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")) as { format_id?: unknown }).format_id;
+  let trained: unknown;
+  try {
+    trained = (JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")) as { format_id?: unknown }).format_id;
+  } catch {
+    // Without the cause: a parse error quotes the file.
+    throw new PolicyStepError("the run's run-config.json cannot be read");
+  }
   if (trained !== format) throw new PolicyStepError(`the network was trained for ${String(trained)}, and the battle is ${format}`);
   const generation = options.generation ?? newestGeneration(runDir);
   try {
@@ -250,7 +256,7 @@ export async function openPolicyStep(options: OpenPolicyStepOptions): Promise<Op
     const policy_id = sampling === "sample" ? identity.policy_id : policyId(identity.checkpoints, "argmax", {}, identity.features_hash ?? undefined);
     const step = policyStep({ engine, snapshot, format, pair, policy_id, ...(identity.play === null ? {} : { play: identity.play }), sampling, session_key });
     if (private_root === undefined) return { ...step, generation };
-    const decide: PolicyStep["decide"] = (input) => step.decide(input).catch((error: Error) => Promise.reject(new PolicyStepError(withoutHashes(error.message))));
+    const decide: PolicyStep["decide"] = (input) => step.decide(input).catch((error: Error) => Promise.reject(error instanceof PolicyStepLateError ? error : new PolicyStepError(withoutHashes(error.message))));
     return { ...step, decide, generation };
   } catch (error) {
     // Without the cause: it holds the first wording.

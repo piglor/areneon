@@ -17,8 +17,12 @@ function finishedAt(dir: string, format: string): number | undefined {
   return undefined;
 }
 
-/** The run directly below `root` that finished a generation for `format` last. Undefined if there is none. */
-export function newestRun(root: string, format: string): string | undefined {
+/**
+ * The run that finished a generation for `format` last, among those directly in `repo`'s `.tmp/runs`, or in its
+ * `private-data/runs` for a private run. Undefined if there is none.
+ */
+export function newestRun(repo: string, format: string, privateRun: boolean): string | undefined {
+  const root = join(repo, privateRun ? "private-data" : ".tmp", "runs");
   let names: string[];
   try {
     names = readdirSync(root).sort();

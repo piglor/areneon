@@ -706,6 +706,7 @@ export {
 } from "./teacher-generation.ts";
 export { runTeacherCli } from "./teacher-cli.ts";
 export {
+  agentRefusalCode,
   assertGuardedChild,
   assertOwnerSession,
   OWNER_SESSION_REFUSALS,

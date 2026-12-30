@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRuntimeCopy, launch } from "@areneon/local-server";
-import { ACTIVE_FORMAT, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, agentRefusalCode, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
 import { runCli } from "../src/cli.ts";
 import { newestRun } from "../src/newest-run.ts";
 import { openPolicyStep } from "../src/policy-step.ts";
@@ -22,7 +22,8 @@ const code = await runCli(process.argv.slice(2), {
   launch,
   runBot: runA2Bot,
   openPolicy: (options) => openPolicyStep({ ...options, python: join(REPO, ".venv", "bin", "python") }),
-  newestRun: (format, privateRun) => newestRun(join(REPO, privateRun ? "private-data" : ".tmp", "runs"), format),
+  newestRun: (format, privateRun) => newestRun(REPO, format, privateRun),
+  agentSession: agentRefusalCode(process.env) !== null,
   defaultTeam: join(REPO, "fixtures", "teams", ACTIVE_FORMAT, "legal-synthetic.txt"),
   sessionKey: () => randomBytes(16).toString("hex"),
   onSignal(handler) {

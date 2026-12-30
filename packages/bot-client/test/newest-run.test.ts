@@ -20,19 +20,25 @@ describe("newestRun", () => {
           utimesSync(join(at, "generations", name, "manifest.json"), when, when);
         }
       };
-      const root = join(dir, "runs");
-      expect(newestRun(root, F)).toBeUndefined();
-      mkdirSync(root);
-      expect(newestRun(root, F)).toBeUndefined();
+      const root = join(dir, ".tmp", "runs");
+      expect(newestRun(dir, F, false)).toBeUndefined();
+      mkdirSync(root, { recursive: true });
+      expect(newestRun(dir, F, false)).toBeUndefined();
       make(join(root, "a"), F, { g000000: 10, g000001: 500, g000002: null });
       make(join(root, "b"), F, { g000000: 400 });
       make(join(root, "other-format"), "gen9y", { g000000: 900 });
       make(join(root, "unfinished"), F, { g000000: null });
       mkdirSync(join(root, "no-run"));
-      expect(newestRun(root, F)).toBe(join(root, "a"));
+      expect(newestRun(dir, F, false)).toBe(join(root, "a"));
       make(join(dir, "elsewhere"), F, { g000000: 600 });
       symlinkSync(join(dir, "elsewhere"), join(root, "linked"));
-      expect(newestRun(root, F)).toBe(join(root, "linked"));
+      expect(newestRun(dir, F, false)).toBe(join(root, "linked"));
+      // A private run is found only when asked for, and then nothing else is.
+      expect(newestRun(dir, F, true)).toBeUndefined();
+      const own = join(dir, "private-data", "runs", "own");
+      make(own, F, { g000000: 990 });
+      expect(newestRun(dir, F, false)).toBe(join(root, "linked"));
+      expect(newestRun(dir, F, true)).toBe(own);
     } finally {
       remove();
     }

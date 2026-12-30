@@ -1,14 +1,14 @@
 // The policy step with a real, tiny, random network behind the real worker. Needs the project's Python environment (skipped without
 // it, unless ARENEON_REQUIRE_PYTHON_WORKER=1, which the typescript CI job sets).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACTIVE_FORMAT, activeFormatSample, createSheetBuilder, engineDataPath, goldenTeamVocabulary, loadEngine, loadRulesSnapshot, policyActor, type PokemonSet, type PolicyQueryInput, resolveFormat, sheetRegimeOf, stampTeam, type StampedTeam, teamHash, withTurnChoice, decodeRequest } from "@areneon/showdown-bridge";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { openFrozenPair, readPairIdentity } from "@areneon/team-dataset/frozen-pair";
-import { type A2BattleRecord, openPolicyStep, type OpenedPolicyStep, runA2Bot, type SessionLog } from "../src/index.ts";
+import { type A2BattleRecord, openPolicyStep, type OpenedPolicyStep, PolicyStepLateError, runA2Bot, type SessionLog } from "../src/index.ts";
 import { playedTeam } from "../src/a2-episode.ts";
 import { DATASETS_DIR } from "../../team-dataset/src/fixtures.ts";
 import { verifiedDatasetHash } from "../../team-dataset/src/dataset-hash.ts";
@@ -195,6 +195,8 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
         const failed = opened.decide({ ...question, battle: "failing", team: question.team.map((set) => ({ ...set, item: "ab".repeat(32) })) });
         await expect(failed).rejects.toThrow("(hash)");
         await expect(failed).rejects.not.toThrow(/[0-9a-f]{12}/);
+        // Out of time stays out of time.
+        await expect(opened.decide({ ...question, battle: "late", budget_ms: 0 })).rejects.toBeInstanceOf(PolicyStepLateError);
       } finally {
         await opened.close();
       }
@@ -231,6 +233,10 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       const hash = "c0ffee".repeat(10) + "abcd";
       writeFileSync(path, JSON.stringify({ ...(JSON.parse(whole) as object), private_pool: { snapshot_hash: hash, wrong: hash } }));
       try {
+        writeFileSync(`${path}.whole`, readFileSync(path));
+        writeFileSync(path, `{"snapshot_hash": ${hash}`);
+        await expect(open(marked, root)).rejects.toThrow(/^the run's run-config.json cannot be read$/);
+        renameSync(`${path}.whole`, path);
         const error = await open(marked, root).then(() => undefined, (e: Error) => e);
         expect(error?.message).toMatch(/^the network of generation 1 cannot be used: /);
         expect(error?.message).not.toMatch(/[0-9a-f]{12}/);
