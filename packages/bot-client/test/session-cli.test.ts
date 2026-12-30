@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -440,12 +441,39 @@ describe("runCli at a terminal: the menu of the bot's team", () => {
   it("goes on with the team it has, and shuts down as always, when the menu breaks between battles", async () => {
     let asked = 0;
     const input = { ...teamInput(new PassThrough()), next: async () => { asked += 1; throw new Error("a secret team"); } };
-    const f = fake({ menu: () => ({ input, madeUp: madeUpTeams(engine, FORMAT) }) });
+    const broke = "The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.";
+    const f = fake({
+      menu: () => ({ input, madeUp: madeUpTeams(engine, FORMAT) }),
+      runBot: async (options) => {
+        await vi.waitFor(() => expect(f.err).toContain(broke));
+        options.onBattle?.(RECORD, teamOf(options));
+        return { battles: [RECORD] };
+      },
+    });
     expect(await runCli([...ARGS, "--team", TEAM], f.deps)).toBe(0);
     expect(asked).toBe(1);
-    expect(f.err).toContain("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.");
     expect([...f.err, ...f.out].join()).not.toContain("a secret team");
+    // The line after a battle no longer offers what the menu cannot do.
+    const status = f.out.filter((line) => line.startsWith("The bot's team: "));
+    expect(status[0]).toContain("To change it, type t");
+    expect(status.at(-1)).toBe("The bot's team: your file legal-synthetic.txt.");
     expect(f.calls.slice(-2)).toEqual(["untrap", "stop"]);
+  });
+
+  it("no longer offers another team once the terminal's input has ended", async () => {
+    const { menu, keys } = person();
+    const f = fake({
+      menu,
+      runBot: async (options) => {
+        keys.end();
+        await vi.waitFor(() => {
+          options.onBattle?.(RECORD, teamOf(options));
+          expect(f.out.at(-1)).toBe("The bot's team: your file legal-synthetic.txt.");
+        });
+        return { battles: [RECORD] };
+      },
+    });
+    expect(await runCli([...ARGS, "--team", TEAM], f.deps)).toBe(0);
   });
 
   it("starts nothing when the person leaves the question", async () => {
@@ -549,6 +577,18 @@ describe("runCli with a trained network", () => {
     const found = fake({ agentSession: true, newestRun: () => "/x/private-data/runs/secret" });
     expect(await runCli([], found.deps)).toBe(2);
     expect(found.calls).toEqual([]);
+    const folder = mkdtempSync(join(tmpdir(), "own-run-"));
+    try {
+      writeFileSync(join(folder, "run-config.json"), "{}");
+      symlinkSync("/x/private-data/secret", join(folder, "games"));
+      const linked = fake({ agentSession: true });
+      expect(await runCli(["--run-dir", folder], linked.deps)).toBe(2);
+      expect(linked.err[0]).toContain("--run-dir holds something that leads into private-data/");
+      expect(linked.err.join()).not.toContain("secret");
+      expect(linked.calls).toEqual([]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
     const own = fake({ readFile: () => readFileSync(TEAM, "utf8") });
     expect(await runCli(["--no-network", "--team", secret], own.deps)).toBe(0);
   });
