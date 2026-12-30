@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { LocalServer, LaunchOptions, RuntimeCopy, RuntimeCopyOptions } from "@areneon/local-server";
 import {
@@ -28,6 +28,10 @@ export interface CliDeps {
   runBot(options: A2BotOptions): Promise<A2SessionResult>;
   /** Loads a trained network (`openPolicyStep`). */
   openPolicy(options: Omit<OpenPolicyStepOptions, "python">): Promise<OpenedPolicyStep>;
+  /** The run that finished a generation for `format` last, among the usual places (`newestRun`): the private ones only when asked for. */
+  newestRun(format: string, privateRun: boolean): string | undefined;
+  /** The bot's team when none is named: a legal synthetic one for the active regulation. */
+  defaultTeam: string;
   /** A fresh random key for the session's draws. */
   sessionKey(): string;
   /** Registers `handler` for SIGINT and SIGTERM; returns the unregister function. */
@@ -48,21 +52,28 @@ export interface CliDeps {
   stderr(line: string): void;
 }
 
-export const USAGE = `usage: a2-bot --challenger NAME --team PASTE
-              [--run-dir DIR [--private-run] [--generation N] [--member ID] [--likeliest]]
+/** The name the person plays under when they choose none. */
+export const DEFAULT_NAME = "Challenger";
+
+export const USAGE = `usage: a2-bot [--challenger NAME] [--team PASTE]
+              [--run-dir DIR] [--private-run] [--generation N] [--member ID] [--likeliest]
+              [--no-network]
               [--format ID] [--port N] [--runtime-root DIR] [--out DIR]
 
 Starts the pinned Showdown server on 127.0.0.1 and the A2 sparring bot on it.
-The bot accepts a Bo1 challenge from NAME only. Ctrl-C stops the bot and the server.
+The bot accepts a Bo1 challenge from NAME only (default ${DEFAULT_NAME}). Ctrl-C stops
+the bot and the server. Without --team the bot has a synthetic team.
 
-With --run-dir the bot plays the trained network of that training run: its
+The bot plays the trained network of the training run --run-dir, by default the
+run below .tmp/runs that finished a generation last: its
 newest finished generation, or --generation N (and --member ID of a run that
 trains several). It draws its moves from the network's probabilities, as in
 training; --likeliest makes it take the likeliest move every time. If the
 network is late or fails, the bot plays the first legal choice and says so.
-Without --run-dir every move is the first legal choice.
+With --no-network, or when there is no run, every move is the first legal choice.
 --private-run also takes a run that learned on real teams: only from a folder
-below private-data/ of this checkout, and not in an agent's session.
+below private-data/ of this checkout (by default the newest in private-data/runs),
+and not in an agent's session.
 
 Each battle, finished or not, is stored as one JSON record (the bot's own
 channel and decisions) in --out, default private-data/a2 (mode 0700, files
@@ -147,6 +158,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         member: { type: "string" },
         likeliest: { type: "boolean", default: false },
         "private-run": { type: "boolean", default: false },
+        "no-network": { type: "boolean", default: false },
       },
       strict: true,
     }));
@@ -154,21 +166,24 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     deps.stderr(`${(error as Error).message}\n${USAGE}`);
     return 2;
   }
-  const { challenger, team: teamPath, port: portText } = values;
+  const { port: portText, "private-run": privateRun, "no-network": noNetwork } = values;
+  const challenger = values.challenger ?? DEFAULT_NAME;
   // A2 plays closed-sheet formats only (decideChallenge refuses an open one), so the default is the active regulation's format when the snapshot has it, else the only closed format.
   const formats = Object.entries(deps.snapshot.formats).filter(([, spec]) => teamSheetsOf(spec) === "closed").map(([id]) => id);
   const format = values.format ?? (formats.includes(ACTIVE_FORMAT) ? ACTIVE_FORMAT : formats.length === 1 ? formats[0] : undefined);
   const port = Number(portText);
   const out = values.out ?? deps.defaultOutDir;
   const { generation: generationText, member } = values;
-  const runDir = values["run-dir"];
+  const teamPath = values.team ?? (format === ACTIVE_FORMAT ? deps.defaultTeam : undefined);
+  const runDir = values["run-dir"] ?? (noNetwork || format === undefined ? undefined : deps.newestRun(format, privateRun));
+  const asksForNetwork = values["run-dir"] !== undefined || generationText !== undefined || member !== undefined || values.likeliest || privateRun;
   const problem =
-    challenger === undefined || teamPath === undefined
-      ? "--challenger and --team are required"
-      : !Number.isInteger(port) || port < 1 || port > 65535
+    !Number.isInteger(port) || port < 1 || port > 65535
         ? `--port must be an integer from 1 to 65535, not ${portText}`
-        : runDir === undefined && (generationText !== undefined || member !== undefined || values.likeliest || values["private-run"])
-          ? "--generation, --member, --likeliest and --private-run need --run-dir"
+        : noNetwork && asksForNetwork
+          ? "--no-network goes with no option that chooses a network"
+        : runDir === undefined && asksForNetwork
+          ? `there is no trained run in ${privateRun ? "private-data/runs" : ".tmp/runs"}: name its folder with --run-dir`
         : generationText !== undefined && !/^\d{1,6}$/.test(generationText)
           ? `--generation must be a whole number, not ${generationText}`
         : format === undefined
@@ -177,6 +192,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
             ? `--format ${format} is an open-sheet format: the bot client has no confirmready path and plays closed-sheet formats only`
             : within(deps.repoRoot, out) && !within(deps.privateDataDir, out)
               ? `--out ${out} is inside the checkout: records of a private battle go under private-data/ only`
+              : teamPath === undefined
+                ? `--team is required for --format ${format}`
               : undefined;
   if (problem !== undefined) {
     deps.stderr(`${problem}\n${USAGE}`);
@@ -261,12 +278,13 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   try {
     const team = readTeam(deps, format as string, teamPath as string);
     let policy: SessionPolicy | undefined;
+    if (runDir === undefined && !noNetwork) deps.stderr("No trained network was found in .tmp/runs, so the bot plays the first legal choice every time. Name a run's folder with --run-dir.");
     const sampling = values.likeliest ? "argmax" : "sample";
     const session_key = deps.sessionKey();
     if (runDir !== undefined) {
       const unknown = unknownPokemon(deps.engine, format as string, team);
       if (unknown.length > 0) throw new Error(`the network does not know ${unknown.join(", ")}: give the bot a team without it`);
-      deps.stderr("Loading the network (this can take a minute)...");
+      deps.stderr(`Loading the network of ${privateRun ? "the private run" : `the run ${basename(runDir)}`} (this can take a minute)...`);
       step = await deps.openPolicy({
         engine: deps.engine,
         snapshot: deps.snapshot,
@@ -299,7 +317,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     // guards the local network lets no other page ask for the connection.
     const client = `http://localhost:${port}`;
     const formatName = deps.engine.sim.Dex.formats.get(format as string).name;
-    deps.stdout(`Open ${client} in your browser, take the name ${challenger as string}, and challenge ${name} to ${formatName}. Ctrl-C stops everything.`);
+    deps.stdout(`Open ${client} in your browser, take the name ${challenger}, and challenge ${name} to ${formatName}. Ctrl-C stops everything.`);
     deps.stdout(
       json({
         event: "ready",
@@ -318,7 +336,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       snapshot: deps.snapshot,
       url,
       name,
-      challenger: challenger as string,
+      challenger: challenger,
       format: format as string,
       team,
       ...(policy === undefined ? {} : { policy }),

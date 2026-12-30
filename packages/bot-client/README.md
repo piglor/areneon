@@ -9,19 +9,19 @@ The format is `[Gen 9 Champions] VGC 2026 Reg M-D` (id `gen9championsvgc2026regm
 ## Quick start
 
 1. Install what the project needs, once: run `make setup` in the repository's folder.
-2. Start the server and the bot. `Ana` is the name you will play under; pick any name that is not your real Showdown account.
+2. Start the server and the bot:
 
    ```bash
-   node packages/bot-client/scripts/a2-bot.ts --challenger Ana \
-     --team fixtures/teams/gen9championsvgc2026regmd/legal-synthetic.txt \
-     --run-dir <folder of a training run>
+   pnpm play
    ```
 
-   `--run-dir` gives the bot a trained network. Leave it out to try the setup without one: the bot then always plays the first legal choice.
-3. The first line it prints tells you what to do:
+   The bot plays the newest trained network it finds in `.tmp/runs`, with a team made up for testing. You play under the name `Challenger`. To change that: `pnpm play --challenger Ana --team <bot-team.txt> --run-dir <folder of a training run>`. Do not take the name of your real Showdown account.
+
+   If there is no trained network, the program says so, and the bot always plays the first legal choice. That is enough to try the setup.
+3. When it is ready, it prints what to do:
 
    ```text
-   Open http://localhost:8000 in your browser, take the name Ana, and challenge Areneon-bot-78be5a to [Gen 9 Champions] VGC 2026 Reg M-D. Ctrl-C stops everything.
+   Open http://localhost:8000 in your browser, take the name Challenger, and challenge Areneon-bot-78be5a to [Gen 9 Champions] VGC 2026 Reg M-D. Ctrl-C stops everything.
    ```
 
    Open exactly that address. If the browser asks whether the page may connect to your local network or to this device, allow it (section 2).
@@ -35,14 +35,15 @@ If something is missing, the program says what in one line (`a2-bot failed: ...`
 One command starts the pinned Showdown server and the bot together. From the repository root, after `make setup` (it builds the pinned Showdown):
 
 ```bash
-node packages/bot-client/scripts/a2-bot.ts --challenger <YourName> --team <bot-team.txt> --run-dir <training-run>
+pnpm play --challenger <YourName> --team <bot-team.txt> --run-dir <training-run>
 ```
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--challenger NAME` | Required. The only user whose challenge the bot accepts. | none |
-| `--team PASTE` | Required. The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | none |
-| `--run-dir DIR` | A training run's directory. The bot plays its trained network; the directory is only read. | the first legal choice |
+| `--challenger NAME` | The name you play under: the only user whose challenge the bot accepts. | `Challenger` |
+| `--team PASTE` | The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | a synthetic team |
+| `--run-dir DIR` | A training run's directory. The bot plays its trained network; the directory is only read. | the run in `.tmp/runs` that finished a generation last |
+| `--no-network` | The bot plays the first legal choice every time. | |
 | `--private-run` | Also take a run that learned on real teams (see "A private run" below). | such a run is refused |
 | `--generation N` | Which generation of that run. An older one still works after the run has deleted its games. | the newest finished one |
 | `--member ID` | Which network of a run that trains several; such a run needs it. | none |
@@ -52,7 +53,7 @@ node packages/bot-client/scripts/a2-bot.ts --challenger <YourName> --team <bot-t
 | `--runtime-root DIR` | Where the verified runtime copy of the server is made. | `<repo>/.local-server/runtime` |
 | `--out DIR` | Where battle records go (see section 7). | `private-data/a2` |
 
-The program has no `--help`: an unknown option, or a missing required one, prints the usage text and exits with code 2. Other exit codes: 0 stopped, 1 failed (a failed start, a fatal session error, or a record that could not be stored).
+The program has no `--help`: an unknown or impossible option prints the usage text and exits with code 2. Other exit codes: 0 stopped, 1 failed (a failed start, a fatal session error, or a record that could not be stored).
 
 When the server is up, the program prints the line for you (see the quick start) and then one JSON line:
 
@@ -78,9 +79,10 @@ A run that learned on real teams is marked private, and so are its networks: the
 
 ```bash
 chmod 700 private-data/runs/<run>
-node packages/bot-client/scripts/a2-bot.ts --challenger Ana --team <bot-team.txt> \
-  --run-dir private-data/runs/<run> --private-run
+pnpm play --private-run
 ```
+
+This takes the newest run in `private-data/runs`; name another with `--run-dir`.
 
 - The run's folder must be below `private-data/` of this repository. It must be the folder itself, not a link to it, and only you may be able to open it (mode 0700).
 - Start it yourself in a terminal. A session of a coding agent is refused.
@@ -172,7 +174,7 @@ If a run was killed hard (for example with SIGKILL) and left a server behind:
 - Rejoin during Team Preview. If the connection drops after the Team Preview request but before its timer snapshot, the server does not send the snapshot again, so the re-sent request has no timer state and a decision budget of 0. The Open Team Sheets decline does not take that budget: it waits for the bot's own confirmation line for `declineWaitMs` (default 5 s) from the moment it is sent, here the receipt of the re-sent request, and the battle goes on once the line arrives. The same window applies when the watchdog answers a preview whose snapshot never came. The preview choice is still held until the confirmation line, and if the line does not come within the window the bot forfeits (`ots_failure: not_confirmed`). With a snapshot nothing changes: the window is the preview `policy_budget_ms` from the request's receipt. The 5 s is not read from the timer, which is unknown without a snapshot: it is one server tick, and the turn timer keeps running during it.
 - Unanswered request at a reconnect. If the connection drops while the network is deciding, it goes on under the same deadline and its choice is sent once the server has sent the request again. If the connection drops before the request's timer snapshot has come, the rejoin re-sends it but the server does not replay its `|inactive|` timer line, so the decision is first made on the rejoin with no timer snapshot (a budget of 0, answered at once). The battle plays on and its record is kept, but the decision is marked `rejoin_without_snapshot`, the session logs an `incident` event (`rejoin_without_timer_snapshot`) and no Episode is written: `a2Episode` refuses it with an `A2EpisodeError` whose `code` is `rejoin_without_timer_snapshot` (the CLI prints `no Episode: ...`). This is deliberate (ADR-008 Errata E1b): a deadline record cannot be invented, the earlier connection's snapshot would be stale, and the Episode contract is not changed for it. The battle is for sparring and analysis only, never training data. A drop after the bot has chosen, or while the opponent is choosing, is not affected: the Episode is written as for any battle.
 - A fatal error (a refused choice it cannot classify, an enumerator defect, no connection after 5 attempts) forfeits the open battles, hands each unfinished battle to `onBattle` and then ends the run with exit code 1. Every such battle is stored by the usual rules (private-data only for an `ots_failure`, modes 0700/0600, room-name check). Its record has `fatal` set to the error's class name (never its message). A record can be incomplete: before the bot's first request it has no `player` and no channel, and if the channel of the connection that was open cannot be built, `fatal.channel_complete` is false and `channels` lacks that last connection.
-- Without `--run-dir` the bot always plays the first legal choice: a check of the setup, not a strong player.
+- Without a trained network the bot always plays the first legal choice: a check of the setup, not a strong player.
 - The bot has no network for older regulations: a network trained before the inputs changed is refused at the start.
 
 ### Earlier evidence (spike, predates this runtime)

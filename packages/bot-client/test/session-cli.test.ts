@@ -78,6 +78,8 @@ function fake(overrides: Partial<CliDeps> = {}): Fake {
         close: async () => void calls.push("network closed"),
       };
     },
+    newestRun: () => undefined,
+    defaultTeam: TEAM,
     sessionKey: () => "5e55",
     makeDir: (dir, mode) => dirs.push([dir, mode]),
     writeFile: (path, data, mode) => files.push([path, JSON.parse(data) as A2BattleRecord, mode]),
@@ -95,7 +97,7 @@ function fake(overrides: Partial<CliDeps> = {}): Fake {
 describe("runCli (the A2 sparring entry point)", () => {
   it("launches the server, runs the bot as a live match, records its battles, then stops the server", async () => {
     const f = fake();
-    const code = await runCli(["--challenger", "Sparring Human", "--team", TEAM, "--port", "8123"], f.deps);
+    const code = await runCli(["--challenger", "Sparring Human", "--no-network", "--team", TEAM, "--port", "8123"], f.deps);
     expect(code).toBe(0);
     expect(f.calls).toEqual(["trap", "copy default", "launch /copy 8123", "untrap", "stop"]);
     const [options] = f.bot as [A2BotOptions];
@@ -120,7 +122,7 @@ describe("runCli (the A2 sparring entry point)", () => {
 
   it("passes the runtime root, record directory, data class and format through", async () => {
     const f = fake();
-    const argv = ["--challenger", "h", "--team", TEAM, "--format", FORMAT];
+    const argv = ["--challenger", "h", "--no-network", "--team", TEAM, "--format", FORMAT];
     expect(await runCli([...argv, "--runtime-root", "/rt", "--out", "/out"], f.deps)).toBe(0);
     expect(f.calls).toContain("copy /rt");
     expect(f.calls).toContain("launch /copy 8000");
@@ -140,7 +142,7 @@ describe("runCli (the A2 sparring entry point)", () => {
         return { battles: [] };
       },
     });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(0);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(0);
     const dropped = f.out.filter((line) => line.includes('"dropped"'));
     expect(dropped.map((line) => JSON.parse(line))).toEqual([
       { event: "dropped", room: "battle-x-1", kind: "|unknownkind" },
@@ -158,7 +160,7 @@ describe("runCli (the A2 sparring entry point)", () => {
         return { battles: [RECORD, unfinished] };
       },
     });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(0);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(0);
     expect(f.files.map(([path]) => path)).toEqual([
       "/repo/private-data/a2/battle-x-1-1234.json",
       "/repo/private-data/a2/battle-x-2-1234.json",
@@ -170,7 +172,7 @@ describe("runCli (the A2 sparring entry point)", () => {
     const f = fake({
       runBot: async () => ({ battles: [bad("../../etc/x"), bad("battle-Up"), bad("lobby"), bad("battle-ok-9")] }),
     });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(1);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(1);
     expect(f.files.map(([path]) => path)).toEqual(["/repo/private-data/a2/battle-ok-9-1234.json"]);
     const refusals = f.err.filter((line) => !line.includes("no Episode"));
     expect(refusals).toHaveLength(3);
@@ -183,7 +185,7 @@ describe("runCli (the A2 sparring entry point)", () => {
         throw "disk full";
       },
     });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(1);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(1);
     expect(f.err).toEqual(['record battle-x-1 not stored: "disk full"']);
     expect(f.calls.at(-1)).toBe("stop");
   });
@@ -192,7 +194,7 @@ describe("runCli (the A2 sparring entry point)", () => {
     const failed = { room: "battle-x-3", ots: "forfeited", fatal: null, ots_failure: { reason: "showteam", detail: "|showteam|p2" } } as A2BattleRecord;
     const run = (extra: string[]) => {
       const f = fake({ runBot: async () => ({ battles: [failed] }) });
-      return runCli(["--challenger", "h", "--team", TEAM, ...extra], f.deps).then(
+      return runCli(["--challenger", "h", "--no-network", "--team", TEAM, ...extra], f.deps).then(
         () => f,
       );
     };
@@ -211,13 +213,13 @@ describe("runCli (the A2 sparring entry point)", () => {
   ])("writes the record of %s under private-data only", async (_name, fields) => {
     const record = { room: "battle-x-7", ...fields } as A2BattleRecord;
     const f = fake({ runBot: async () => ({ battles: [record] }) });
-    await runCli(["--challenger", "h", "--team", TEAM, "--out", "/elsewhere"], f.deps);
+    await runCli(["--challenger", "h", "--no-network", "--team", TEAM, "--out", "/elsewhere"], f.deps);
     expect(f.files.map(([path]) => path)).toEqual(["/repo/private-data/a2/battle-x-7-1234.json"]);
     expect(f.err[0]).toContain("may hold the opponent's team sheet");
   });
 
   it("refuses an --out inside the checkout unless it is under private-data (every record is private)", async () => {
-    const argv = ["--challenger", "h", "--team", TEAM];
+    const argv = ["--challenger", "h", "--no-network", "--team", TEAM];
     for (const out of ["/repo/records", "/repo", "/repo/private-data/../records"]) {
       const f = fake();
       expect(await runCli([...argv, "--out", out], f.deps)).toBe(2);
@@ -239,7 +241,7 @@ describe("runCli (the A2 sparring entry point)", () => {
           options.signal?.addEventListener("abort", () => done({ battles: [] }));
         }),
     });
-    const running = runCli(["--challenger", "h", "--team", TEAM], f.deps);
+    const running = runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps);
     await expect.poll(() => aborted).toBeDefined();
     f.signal("SIGINT");
     expect(await running).toBe(0);
@@ -250,7 +252,7 @@ describe("runCli (the A2 sparring entry point)", () => {
 
   it("stops the server when the bot fails, and reports the failure", async () => {
     const f = fake({ runBot: () => Promise.reject(new RangeError("boom")) });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(1);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(1);
     expect(f.err).toEqual(["a2-bot failed: boom"]);
     expect(f.calls.slice(-2)).toEqual(["untrap", "stop"]);
   });
@@ -265,7 +267,7 @@ describe("runCli (the A2 sparring entry point)", () => {
         return Promise.reject(new RangeError("boom"));
       },
     });
-    expect(await runCli(["--challenger", "h", "--team", TEAM, "--out", "/srv/records"], f.deps)).toBe(1);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM, "--out", "/srv/records"], f.deps)).toBe(1);
     expect(f.files.map(([path]) => path)).toEqual([
       "/repo/private-data/a2/battle-x-5-1234.json",
       "/repo/private-data/a2/battle-x-6-1234.json",
@@ -281,17 +283,15 @@ describe("runCli (the A2 sparring entry point)", () => {
         throw "unreadable";
       },
     });
-    expect(await runCli(["--challenger", "h", "--team", "nope"], f.deps)).toBe(1);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", "nope"], f.deps)).toBe(1);
     expect(f.err).toEqual(["a2-bot failed: cannot read the team file nope: unreadable"]);
     expect(f.calls).toEqual(["trap", "untrap"]);
   });
 
   it.each([
-    [["--team", TEAM], "--challenger and --team are required"],
-    [["--challenger", "h"], "--challenger and --team are required"],
-    [["--challenger", "h", "--team", TEAM, "--data-class", "synthetic"], "Unknown option '--data-class'"],
-    [["--challenger", "h", "--team", TEAM, "--port", "0"], "--port must be an integer from 1 to 65535"],
-    [["--challenger", "h", "--team", TEAM, "--port", "x"], "--port must be an integer"],
+    [["--challenger", "h", "--no-network", "--team", TEAM, "--data-class", "synthetic"], "Unknown option '--data-class'"],
+    [["--challenger", "h", "--no-network", "--team", TEAM, "--port", "0"], "--port must be an integer from 1 to 65535"],
+    [["--challenger", "h", "--no-network", "--team", TEAM, "--port", "x"], "--port must be an integer"],
     [["--challenger", "h", "--bogus"], "Unknown option '--bogus'"],
   ])("refuses %j as usage", async (argv, message) => {
     const f = fake();
@@ -304,20 +304,20 @@ describe("runCli (the A2 sparring entry point)", () => {
   it("defaults to the active regulation's format when the snapshot holds it beside another", async () => {
     const two = { ...snapshot, formats: { ...snapshot.formats, other: snapshot.formats[FORMAT] } } as typeof snapshot;
     const f = fake({ snapshot: two });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(0);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(0);
   });
 
   it("needs --format when the rules snapshot has more than one and none is the active one", async () => {
     const spec = snapshot.formats[FORMAT];
     const two = { ...snapshot, formats: { other: spec, another: spec } } as typeof snapshot;
     const f = fake({ snapshot: two });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(2);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(2);
     expect(f.err[0]).toContain("--format is required: the rules snapshot has 2 closed-sheet formats");
   });
 
   it("refuses the open-sheet Bo3 format as usage (no confirmready path)", async () => {
     const f = fake();
-    expect(await runCli(["--challenger", "h", "--team", TEAM, "--format", ACTIVE_OPEN_FORMAT], f.deps)).toBe(2);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM, "--format", ACTIVE_OPEN_FORMAT], f.deps)).toBe(2);
     expect(f.err[0]).toContain("is an open-sheet format");
     expect(f.calls).toEqual([]);
   });
@@ -347,7 +347,7 @@ describe("the a2-bot process", () => {
       const out = tempDir("cli-out");
       const child = spawn(
         process.execPath,
-        [SCRIPT, "--challenger", "Nobody Here", "--team", TEAM].concat(
+        [SCRIPT, "--no-network", "--challenger", "Nobody Here", "--team", TEAM].concat(
           ["--port", String(await freePort()), "--runtime-root", runtime.dir, "--out", out.dir],
         ),
         { stdio: ["ignore", "pipe", "pipe"] },
@@ -400,6 +400,42 @@ describe("runCli with a trained network", () => {
     }
   });
 
+  it("needs no option: the newest trained network, a synthetic team and the name Challenger", async () => {
+    const looked: unknown[] = [];
+    const f = fake({ newestRun: (...asked) => (looked.push(asked), "/repo/.tmp/runs/newest") });
+    expect(await runCli([], f.deps)).toBe(0);
+    expect(looked).toEqual([[FORMAT, false]]);
+    expect(f.calls[1]).toBe("network /repo/.tmp/runs/newest newest - sample 5e55");
+    expect(f.err[0]).toBe("Loading the network of the run newest (this can take a minute)...");
+    expect(f.bot[0]).toMatchObject({ challenger: "Challenger", format: FORMAT });
+    expect(f.bot[0]?.team).toHaveLength(6);
+    expect(f.out[0]).toContain("take the name Challenger");
+  });
+
+  it("looks for a private run only with --private-run, and does not name it", async () => {
+    const f = fake({ newestRun: (_format, privateRun) => (privateRun ? "/repo/private-data/runs/mine" : undefined) });
+    expect(await runCli(["--private-run"], f.deps)).toBe(0);
+    expect(f.calls[1]).toContain("network /repo/private-data/runs/mine");
+    expect(f.err[0]).toBe("Loading the network of the private run (this can take a minute)...");
+  });
+
+  it("plays without a network when told to, and says so when it found none", async () => {
+    const told = fake({ newestRun: () => "/repo/.tmp/runs/newest" });
+    expect(await runCli(["--no-network"], told.deps)).toBe(0);
+    expect(told.bot[0]?.policy).toBeUndefined();
+    expect(told.err.filter((line) => line.includes("network"))).toEqual([]);
+    const none = fake();
+    expect(await runCli([], none.deps)).toBe(0);
+    expect(none.err.filter((line) => line.includes("network"))).toEqual(["No trained network was found in .tmp/runs, so the bot plays the first legal choice every time. Name a run's folder with --run-dir."]);
+  });
+
+  it("needs a team for a format that is not the active one", async () => {
+    const spec = snapshot.formats[FORMAT];
+    const f = fake({ snapshot: { ...snapshot, formats: { other: spec } } as typeof snapshot });
+    expect(await runCli([], f.deps)).toBe(2);
+    expect(f.err[0]).toContain("--team is required for --format other");
+  });
+
   it("takes a generation, a member and the likeliest move", async () => {
     const f = fake();
     expect(await runCli([...ARGS, "--generation", "12", "--member", "m1", "--likeliest"], f.deps)).toBe(0);
@@ -417,7 +453,7 @@ describe("runCli with a trained network", () => {
         return { battles: [] };
       },
     });
-    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(0);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", TEAM], f.deps)).toBe(0);
     expect(f.err).toEqual([
       "The bot refused a challenge: it plays single battles with closed team sheets only. Choose the format named above and untick Best-of-3.",
       "battle-x-1: the team sheets were opened, so the bot gave the battle up: it plays with closed team sheets only.",
@@ -456,8 +492,9 @@ describe("runCli with a trained network", () => {
   });
 
   it.each([
-    [["--challenger", "h", "--team", TEAM, "--generation", "3"], "--generation, --member, --likeliest and --private-run need --run-dir"],
-    [["--challenger", "h", "--team", TEAM, "--private-run"], "--generation, --member, --likeliest and --private-run need --run-dir"],
+    [["--generation", "3"], "there is no trained run in .tmp/runs: name its folder with --run-dir"],
+    [["--private-run"], "there is no trained run in private-data/runs: name its folder with --run-dir"],
+    [["--no-network", "--likeliest"], "--no-network goes with no option that chooses a network"],
     [[...ARGS, "--generation", "last"], "--generation must be a whole number, not last"],
   ])("refuses %j", async (argv, message) => {
     const f = fake();
@@ -468,7 +505,7 @@ describe("runCli with a trained network", () => {
   it("refuses a team the format does not allow before anything starts", async () => {
     const f = fake();
     const path = join(TEAM_FIXTURES.dir, "illegal-item-clause.txt");
-    expect(await runCli(["--challenger", "h", "--team", path], f.deps)).toBe(1);
+    expect(await runCli(["--challenger", "h", "--no-network", "--team", path], f.deps)).toBe(1);
     expect(f.err[0]).toContain(`the team in ${path} is not allowed in ${FORMAT}: `);
     expect(f.calls).toEqual(["trap", "untrap"]);
   });
@@ -487,7 +524,7 @@ describe("runCli: the bot's own Episode (ADR-009 slice f)", () => {
 
   const run = (record: A2BattleRecord, overrides: Partial<CliDeps> = {}, extra: string[] = []) => {
     const f = fake({ runBot: async (options) => (options.onBattle?.(record), { battles: [record] }), ...overrides });
-    return runCli(["--challenger", "h", "--team", TEAM, ...extra], f.deps).then((code) => ({ f, code }));
+    return runCli(["--challenger", "h", "--no-network", "--team", TEAM, ...extra], f.deps).then((code) => ({ f, code }));
   };
 
   it("stores a finished battle as a private sparring Episode beside its record, under private-data only", async () => {
