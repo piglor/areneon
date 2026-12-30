@@ -5,7 +5,7 @@
 
 use core::fmt::Write;
 
-use crate::capacity::{DERIVED, MOVES, ROSTER, VOLATILES};
+use crate::capacity::{DERIVED, MOVES, MOVES_REVEALED, ROSTER, VOLATILES};
 use crate::error::Field;
 use crate::fixed::{FixedStr, FixedVec};
 use crate::held_facts::HeldFacts;
@@ -94,6 +94,8 @@ struct Disguise {
     index: usize,
     /// That entry before the switch-in (`None`: created by it).
     before: Option<Mon>,
+    /// The own moves used since the switch-in, in the order of use (corrected held facts only).
+    used: FixedVec<Id, MOVES_REVEALED>,
 }
 
 /// `_Pair`: the same Pokemon shown in two positions (one of the two is an Illusion user).
@@ -411,6 +413,11 @@ impl<'a> Reducer<'a> {
     }
 
     // ---- access ----
+
+    /// Follow `held-facts/3` (`HeldFacts::correct_illusion`), before the first line.
+    pub const fn correct_illusion(&mut self) {
+        self.held.correct_illusion();
+    }
 
     /// The reduced state and both sides (own first), which the encoder reads.
     #[must_use]
@@ -1406,10 +1413,11 @@ impl<'a> Reducer<'a> {
                 }
             }
             if let [user] = users.as_slice() {
-                self.carry(owner, owner_before, (0, *user), None)?;
+                self.carry(owner, owner_before, (0, *user), None, None)?;
                 let disguise = Disguise {
                     index: pair.owner,
                     before: Some(owner_before),
+                    used: FixedVec::new(),
                 };
                 self.settle_owned(0, disguise, pair)?;
             }
@@ -1616,9 +1624,14 @@ impl<'a> Reducer<'a> {
                 Disguise {
                     index,
                     before: Some(*self.mon((s, index))?),
+                    used: FixedVec::new(),
                 }
             }
-            None => Disguise { index, before },
+            None => Disguise {
+                index,
+                before,
+                used: FixedVec::new(),
+            },
         };
         let r = (s, index);
         let previous = self.side(s)?.slots.get(letter).copied().flatten();
@@ -1809,8 +1822,16 @@ impl<'a> Reducer<'a> {
         Ok(disguise.index)
     }
 
-    /// `_carry`: move what `shown` gained since `before` (the entry at the switch-in) to `real`.
-    fn carry(&mut self, shown: Mon, before: Mon, real: MonRef, letter: Option<usize>) -> Res {
+    /// `_carry`: move what `shown` gained since `before` (the entry at the switch-in) to `real`. `used`: the moves since
+    /// then, when those that `before` had too count (corrected held facts).
+    fn carry(
+        &mut self,
+        shown: Mon,
+        before: Mon,
+        real: MonRef,
+        letter: Option<usize>,
+        used: Option<&FixedVec<Id, MOVES_REVEALED>>,
+    ) -> Res {
         let mon = self.mon_mut(real)?;
         mon.hp_num = shown.hp_num;
         mon.hp_den = shown.hp_den;
@@ -1840,8 +1861,9 @@ impl<'a> Reducer<'a> {
         mon.temp_species = shown.temp_species;
         mon.ability_suppressed = shown.ability_suppressed;
         let held = mon.moves_revealed;
-        for id in shown.moves_revealed.as_slice() {
-            if !held.as_slice().contains(id) && !before.moves_revealed.as_slice().contains(id) {
+        for id in used.unwrap_or(&shown.moves_revealed).as_slice() {
+            let had = used.is_none() && before.moves_revealed.as_slice().contains(id);
+            if !held.as_slice().contains(id) && !had {
                 push(&mut mon.moves_revealed, Field::Moves, *id)?;
             }
         }
@@ -1857,7 +1879,13 @@ impl<'a> Reducer<'a> {
     fn settle_owned(&mut self, s: usize, disguise: Disguise, pair: Pair) -> Res {
         let twin = *self.mon((s, pair.phantom))?;
         let restored = self.restore(s, disguise)?;
-        self.carry(twin, pair.phantom_before, (s, restored), twin.active_slot)?;
+        self.carry(
+            twin,
+            pair.phantom_before,
+            (s, restored),
+            twin.active_slot,
+            None,
+        )?;
         let mon = self.mon_mut((s, restored))?;
         mon.name = twin.name;
         mon.species = twin.species;
@@ -1898,7 +1926,8 @@ impl<'a> Reducer<'a> {
         };
         let added = self.pair_added(s, disguise.index);
         let owned = self.pair_owned(s, disguise.index);
-        self.carry(shown, before, (s, real), Some(letter))?;
+        let used = (self.held.corrected() && !shown.own).then_some(disguise.used);
+        self.carry(shown, before, (s, real), Some(letter), used.as_ref())?;
         let mut at = real;
         if let Some(pair) = added {
             // The added entry was the Illusion user; the entry shown first is real as it stands.
@@ -2232,7 +2261,10 @@ impl<'a> Reducer<'a> {
         self.require_stall_outcome()?;
         self.actor = Some(Held::Live(r));
         let from = p.tag("from");
-        self.reveal_move(r, move_id, p)?;
+        let own_move = self.reveal_move(r, move_id, p)?;
+        if own_move && self.held.corrected() && self.mon(r)?.moves_base.is_none() {
+            self.note_used(p.arg(0), move_id)?;
+        }
         if from.is_some_and(|tag| tag != "lockedmove") {
             return Ok(());
         }
@@ -2260,7 +2292,8 @@ impl<'a> Reducer<'a> {
     /// charge, a rampage) names its caller no more when a choice item forbids it. Such a line has no animation
     /// (`[still]`), as the first turn of a chosen charge has: it says nothing if that move was
     /// called since the Pokemon entered or last chose one, whatever else was called in between (Magic Bounce).
-    fn reveal_move(&mut self, r: MonRef, move_id: Id, p: &Parsed<'_>) -> Res {
+    /// Whether this one is.
+    fn reveal_move(&mut self, r: MonRef, move_id: Id, p: &Parsed<'_>) -> Res<bool> {
         let place = self.vocab.moves.binary_search(&move_id.as_str());
         let Some(place) = place.ok().and_then(|at| u16::try_from(at).ok()) else {
             return index_error();
@@ -2270,10 +2303,10 @@ impl<'a> Reducer<'a> {
             if !mon.own && !mon.called.as_slice().contains(&place) {
                 push(&mut mon.called, Field::Moves, place)?;
             }
-            return Ok(());
+            return Ok(false);
         }
         if p.tag("still").is_some() && mon.called.as_slice().contains(&place) {
-            return Ok(());
+            return Ok(false);
         }
         if move_id.as_str() != STRUGGLE {
             // No set holds Struggle: it does not end what was called.
@@ -2282,7 +2315,14 @@ impl<'a> Reducer<'a> {
         if !mon.moves_revealed.as_slice().contains(&move_id) {
             push(&mut mon.moves_revealed, Field::Moves, move_id)?;
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// The Pokemon shown at the position `who` names has used `move_id`, an own move.
+    fn note_used(&mut self, who: &str, move_id: Id) -> Res {
+        let (s, letter, _) = self.ref_of(who)?;
+        let slot = letter.and_then(|at| self.disguise.get_mut(s)?.get_mut(at)?.as_mut());
+        slot.map_or(Ok(()), |one| add_id(&mut one.used, Field::Moves, move_id))
     }
 
     fn faint(&mut self, p: &Parsed<'_>) -> Res {

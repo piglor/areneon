@@ -94,6 +94,7 @@ export {
   type WatchdogOptions,
   type WatchdogReason,
 } from "./watchdog.ts";
+export { assertOwnPaths, assertOwnRun } from "./own-paths.ts";
 export {
   type BotTeam,
   changeTeamOnRequest,

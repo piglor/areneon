@@ -9,7 +9,7 @@ import { newStanding, runShadow, type ShadowInput, type ShadowReport } from "@ar
 import { activeFormatSample, actorRule, GOLDEN_FORMAT, loadEngine, type PolicyClient, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { NativeGenerationAborted, type PlayedStream, playNativeGeneration } from "../src/native-generation.ts";
+import { type FinishedGames, NativeGenerationAborted, type PlayedStream, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 import type { RescoreInput, RescoreWorker } from "../src/native-rescore.ts";
 import { ReplayPool } from "../src/native-wave-pool.ts";
@@ -74,6 +74,7 @@ interface Change {
   worker?: () => RescoreWorker;
   max_attempts?: number;
   on_played?: (played: PlayedStream) => void;
+  on_finished?: (finished: FinishedGames) => void;
 }
 const play = (name: string, change: Change = {}) => {
   const out = join(dir, name);
@@ -96,6 +97,7 @@ const play = (name: string, change: Change = {}) => {
     ...(change.parallel === undefined ? {} : { parallel_checks: change.parallel }),
     ...(change.processes === undefined ? {} : { check_processes: change.processes }),
     ...(change.on_played === undefined ? {} : { on_played: change.on_played }),
+    ...(change.on_finished === undefined ? {} : { on_finished: change.on_finished }),
   });
 };
 /** Every file of a directory with the hash of its bytes. */
@@ -218,6 +220,32 @@ describe("word of a stream that is written", () => {
       await play(`${name}-not`, { corrupt, parallel });
       expect(files(name)).toEqual(files(`${name}-not`));
     }
+  }, 300_000);
+});
+
+describe("word of games that are finished", () => {
+  it("comes once for each attempt, before its stream is written, with the Episodes in the stream's order and their examples as the stream then holds them, and changes no file", async () => {
+    const happened: string[] = [];
+    const told: { finished: FinishedGames; written: boolean; lines: string }[] = [];
+    const corrupt = (attempt: number): boolean => attempt === 1; // the shadow voids the first attempt
+    const change = { corrupt, parallel: true }; // half of the games are played on Showdown
+    const body = (path: string): string => readFileSync(path, "utf8").split("\n").slice(1).join("\n");
+    const run = await play("finished", {
+      ...change,
+      on_played: () => void happened.push("stream written"),
+      on_finished: (finished) => {
+        happened.push("games finished");
+        told.push({ finished, written: existsSync(join(finished.spool, "..", "stream.jsonl")), lines: finished.episodes.map((hash) => body(join(finished.spool, `${hash}.jsonl`))).join("") });
+      },
+    });
+    expect(run.summary.committed_attempt).toBe(2);
+    expect(run.summary.native.routed_games).toBeGreaterThan(0);
+    expect(happened).toEqual(["games finished", "stream written", "games finished", "stream written"]);
+    expect(told.map(({ finished, written }) => [finished.attempt, written])).toEqual([[1, false], [2, false]]);
+    expect(told[1]?.finished.episodes).toEqual((JSON.parse(readFileSync(join(dir, "finished", "training-set.json"), "utf8")) as { episode_hashes: string[] }).episode_hashes);
+    expect(told[1]?.lines).toBe(readFileSync(join(dir, "finished", "stream.jsonl"), "utf8"));
+    await play("finished-not", change);
+    expect(files("finished")).toEqual(files("finished-not"));
   }, 300_000);
 });
 

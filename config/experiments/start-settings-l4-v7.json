@@ -1,0 +1,19 @@
+{
+  "format": "start-settings/1",
+  "basis": "For one L4 with 12 CPUs. The settings of start-settings-l4-v6, and the update starts when the last game is finished, from the results the early load workers handed over during the games, while the stream is written and the checks run. It counts only if the stream then holds the same bytes and every check passes. The games, the weights and the learner state are the same. The gain is calculated, not measured: about 46 s a round against v6. Not to be used in a run before a session has measured it. Other settings go into a new file.",
+  "start_settings": {
+    "--native-play": "colab-l4-6-writers-6-threads-v3",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "3",
+    "--rows-check-threads": "4",
+    "--parallel-checks": true,
+    "--load-beside-checks": true,
+    "--early-start-check": true,
+    "--regimes-together": true,
+    "--needed-trap-scenarios": true,
+    "--train-beside-checks": true,
+    "--train-before-stream": true,
+    "--hand-over-early": true
+  }
+}

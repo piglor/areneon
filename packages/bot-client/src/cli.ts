@@ -15,6 +15,7 @@ import {
 } from "@areneon/showdown-bridge";
 import { SERVER_TIMER_TICK } from "./deadline.ts";
 import { a2Episode, A2EpisodeError, ACTOR_RULE_POLICY_ID, type A2EpisodeOptions, timerRulesOf } from "./a2-episode.ts";
+import { assertOwnPaths, assertOwnRun } from "./own-paths.ts";
 import { type OpenedPolicyStep, type OpenPolicyStepOptions, unknownPokemon } from "./policy-step.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult, SessionLog, SessionPolicy } from "./session.ts";
 import { type BotTeam, changeTeamOnRequest, chooseBotTeam, type TeamMenuOptions, teamStatus } from "./team-menu.ts";
@@ -31,7 +32,7 @@ export interface CliDeps {
   openPolicy(options: Omit<OpenPolicyStepOptions, "python">): Promise<OpenedPolicyStep>;
   /** The run that finished a generation for `format` last, among the usual places (`newestRun`): the private ones only when asked for. */
   newestRun(format: string, privateRun: boolean): string | undefined;
-  /** Whether an agent's session runs the program: it gets no private run, and does not even look for one. */
+  /** Whether an agent's session runs the program: it gets no private run, does not even look for one, and reads no team or run below a `private-data/`. */
   agentSession: boolean;
   /**
    * What the menu of the bot's team needs, for a format. Present only when a person sits at a terminal: then the program asks for
@@ -83,7 +84,8 @@ network is late or fails, the bot plays the first legal choice and says so.
 With --no-network, or when there is no run, every move is the first legal choice.
 --private-run also takes a run that learned on real teams: only from a folder
 below private-data/ of this checkout (by default the newest in private-data/runs),
-and not in an agent's session.
+and not in an agent's session. There --team and --run-dir may not lead into any
+private-data/ either.
 
 Each battle, finished or not, is stored as one JSON record (the bot's own
 channel and decisions) in --out, default private-data/a2 (mode 0700, files
@@ -192,11 +194,23 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   const agentAsksPrivate = privateRun && deps.agentSession;
   const runDir = values["run-dir"] ?? (noNetwork || agentAsksPrivate || format === undefined ? undefined : deps.newestRun(format, privateRun));
   const asksForNetwork = values["run-dir"] !== undefined || generationText !== undefined || member !== undefined || values.likeliest || privateRun;
+  /** The rule a path breaks in an agent's session, before anything of it is read. */
+  const notForAgents = ((): string | undefined => {
+    try {
+      assertOwnPaths({ team: values.team, "run-dir": runDir }, !deps.agentSession);
+      assertOwnRun("run-dir", runDir, !deps.agentSession);
+      return undefined;
+    } catch (error) {
+      return plain(error);
+    }
+  })();
   const problem =
     !Number.isInteger(port) || port < 1 || port > 65535
         ? `--port must be an integer from 1 to 65535, not ${portText}`
         : agentAsksPrivate
           ? "--private-run is refused in an agent session: start it yourself in a terminal"
+        : notForAgents !== undefined
+          ? notForAgents
         : noNetwork && asksForNetwork
           ? "--no-network goes with no option that chooses a network"
         : runDir === undefined && asksForNetwork
@@ -308,6 +322,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   };
   let server: LocalServer | undefined;
   let changing: Promise<void> | undefined;
+  /** Whether the person can still change the bot's team. */
+  let changeable = true;
   let step: OpenedPolicyStep | undefined;
   try {
     const refuse = (team: PokemonSet[]): string | undefined => {
@@ -372,7 +388,10 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     );
     if (menu !== undefined) {
       deps.stdout(teamStatus(state.now));
-      changing = changeTeamOnRequest({ ...menu, refuse }, state, asking);
+      // What broke may hold a team's text, so it is not shown.
+      changing = changeTeamOnRequest({ ...menu, refuse }, state, asking).catch(() => warn("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.")).finally(() => {
+        changeable = false;
+      });
     }
     const result = await deps.runBot({
       engine: deps.engine,
@@ -394,7 +413,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       onBattle: (record, team) => {
         store(record, team);
         // The team is read when the line is shown: the person may be choosing another one now.
-        const status = (): void => deps.stdout(teamStatus(state.now));
+        const status = (): void => deps.stdout(teamStatus(state.now, changeable));
         if (menu !== undefined) void (held === undefined ? status() : held.push(status));
       },
     });

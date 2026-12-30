@@ -239,7 +239,7 @@ async function keep({ print, input }: TeamMenuOptions, folder: string, text: str
 }
 
 /** Which team the bot has, and how to change it. */
-export const teamStatus = (now: BotTeam): string => `The bot's team: ${now.label}. To change it, type t and press Enter.`;
+export const teamStatus = (now: BotTeam, changeable = true): string => `The bot's team: ${now.label}.${changeable ? " To change it, type t and press Enter." : ""}`;
 
 /**
  * Reads the terminal while the bot runs, until the input ends: `t` opens the menu. `asking` wraps the menu, so that the caller can

@@ -20,6 +20,9 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 HELD_FACTS_FORMAT = "held-facts/2"
+# The Illusion rule corrected: the reveal of a disguise gives the Pokemon it was shown as what the
+# lines said of that Pokemon while both were out. It has to be asked for.
+HELD_FACTS_CORRECTED = "held-facts/3"
 
 _NON_ID = re.compile(r"[^a-z0-9]")
 _REF = re.compile(r"(p[12])([a-c])?: (.*)")
@@ -35,7 +38,7 @@ _POSITIONS = {"0": "a", "1": "b", "2": "c"}
 
 
 class HeldFactsError(ValueError):
-    """The tracker is asked for an unknown player or fed the other player's half."""
+    """The tracker is asked for an unknown player or format, or fed the other player's half."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +83,9 @@ class _Entry:
     # In an item swap, before the line that says what it got: what is said of its item in between is
     # said of the received one.
     swapping: bool = False
+    # It had got an item from elsewhere before its last item swap: what it gave away says nothing of
+    # its set.
+    given: bool = False
     # The items that acted, and in which action.
     early: tuple[int, tuple[_Act, ...]] = (0, ())
     chewing: bool = False  # the next item that ends is a berry eaten again
@@ -116,7 +122,8 @@ class _Occupant:
     name: str
     entry: _Entry
     phantom: bool
-    # What was known of the name before this appearance, and what the lines said since.
+    # What was known of the name before this appearance (corrected: with what was said since of a
+    # phantom beside it that has left), and what the lines said since.
     before: _Entry
     changes: list[_Change] = field(default_factory=list)
 
@@ -156,11 +163,16 @@ class HeldFacts:
 
     ``mega_abilities`` gives the ability id of each Mega form by species id; a form that is not in
     it has an unknown ability. More forms than the Mega ones may be there: only a Mega Evolution
-    reads it."""
+    reads it. ``form`` is `HELD_FACTS_FORMAT` or `HELD_FACTS_CORRECTED`."""
 
-    def __init__(self, player: str, mega_abilities: Mapping[str, str]) -> None:
+    def __init__(
+        self, player: str, mega_abilities: Mapping[str, str], form: str = HELD_FACTS_FORMAT
+    ) -> None:
         if player not in ("p1", "p2"):
             raise HeldFactsError("held-facts: no such player")
+        if form not in (HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED):
+            raise HeldFactsError("held-facts: no such format")
+        self.corrected = form == HELD_FACTS_CORRECTED
         self._side = "p2" if player == "p1" else "p1"
         self._mega = mega_abilities
         self._named: dict[str, _Entry] = {}
@@ -231,12 +243,18 @@ class HeldFacts:
             case "gets":
                 self._gets(entry, change)
             case "swaps":
+                entry.given = entry.received
                 entry.item, entry.known, entry.lost = None, False, False
                 entry.received, entry.swapping, entry.ended = True, True, None
             case "chews":
                 entry.chewing = True
             case "had":
                 self._built_with(entry, change.value)
+            case (
+                "traded"
+            ):  # corrected: this entry may have got an item before, not only the one shown
+                if not entry.given:
+                    self._built_with(entry, change.value)
             case _:  # "ate"
                 entry.ate = change.value
 
@@ -356,6 +374,31 @@ class HeldFacts:
 
     # -- the field -------------------------------------------------------------------------------
 
+    def _beside(self, one: _Occupant) -> _Occupant | None:
+        """The other Pokemon on the field that is shown under the name of ``one``, if either of the
+        two is a phantom."""
+        return next(
+            (
+                other
+                for other in self._field.values()
+                if other is not one and other.name == one.name and other.phantom != one.phantom
+            ),
+            None,
+        )
+
+    def _revive_real(self, text: str) -> None:
+        """A revival names a Pokemon off the field, so never the disguise: the real one may be the
+        phantom, or have left while the disguise was out."""
+        who = self._ref(text)
+        if who is None or who[0] is not None:
+            return
+        for one in self._field.values():
+            if one.name == who[1]:
+                one.before.fainted = False
+                if one.phantom:
+                    one.changes.append(_Change("revive", action=self._action))
+                    self._apply(one.entry, one.changes[-1])
+
     def _enter(self, text: str, species: str) -> None:
         letter, name = self._ref(text) or (None, "")
         if letter is None:
@@ -363,6 +406,12 @@ class HeldFacts:
         previous = self._field.pop(letter, None)
         if previous is not None:
             self._apply(previous.entry, _Change("leave"))
+            first = self._beside(previous) if self.corrected and previous.phantom else None
+            if first is not None:
+                # It was the real one if the first turns out to be the disguise: that is when
+                # `before` is read.
+                for change in (*previous.changes, _Change("leave")):
+                    self._apply(first.before, change)
         entry = self._by_name(name)
         phantom = any(one.entry is entry for one in self._field.values())
         if phantom:
@@ -381,6 +430,12 @@ class HeldFacts:
         if shown.name != name:
             if not shown.phantom:
                 self._named[shown.name] = shown.before
+                twin = self._beside(shown) if self.corrected else None
+                if twin is not None:  # the phantom was the real one
+                    twin.entry, twin.phantom = shown.before, False
+                    twin.before = replace(shown.before)
+                    for change in twin.changes:
+                        self._apply(twin.entry, change)
             entry = self._by_name(name)
             before = replace(entry)
             for change in shown.changes:
@@ -429,7 +484,7 @@ class HeldFacts:
         if cause in _SWAPS:
             other = next((one for one in self._swap if one[0] != line.who), None)
             if other is not None and not other[1]:
-                self._say(other[0], _Change("had", item))
+                self._say(other[0], _Change("traded" if self.corrected else "had", item))
             self._say(line.who, _Change("gets", item, by="swap"))
             return
         self._say(line.of, _Change("loses", item))
@@ -539,6 +594,8 @@ class HeldFacts:
             healed = self._entry(line.who)
             if healed is not None and healed.fainted:
                 self._say(line.who, _Change("revive"))
+            if self.corrected:
+                self._revive_real(line.who)
         if line.kind == "-activate":
             cause = _to_id(line.arg(1))
             if cause in _SWAPS and line.of is not None:

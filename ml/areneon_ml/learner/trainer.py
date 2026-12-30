@@ -18,6 +18,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import statistics
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
@@ -56,6 +57,10 @@ from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, shared_
 
 class LearnerError(ValueError):
     """The learner cannot be built or run as asked."""
+
+
+class Halted(Exception):
+    """The update was ended before its next minibatch (``Learner.halt``)."""
 
 
 class Placement(Protocol):
@@ -605,6 +610,9 @@ class Learner:
         self.generator = torch.Generator(device="cpu")
         self.generator.manual_seed(config.learner_seed)
         self.generation = 0
+        #: Set by whoever runs an update that may not be wanted: once it is set, the update ends
+        #: with ``Halted`` at its next minibatch, with the weights half-way.
+        self.halt: threading.Event | None = None
         # Millionths used by the newest update; set only under a linear schedule (it is stored in
         # the learner-state sidecar then, and nowhere otherwise).
         self.last_rate_micro: int | None = None
@@ -808,22 +816,30 @@ class Learner:
         return size if self.micro_batch is None else min(size, self.micro_batch)
 
     def _resident(self, steps: Sequence[Step]) -> ResidentQueries | None:
-        """The decisions held on the device, or ``None`` when the budget is off or too small."""
+        """The decisions held on the device, or ``None`` when the budget is off or too small, or
+        the device has no room for them."""
         if self.resident_bytes is None or not steps:
             return None
         # One budget for every store alive in this update (a table keeps its role's until the
-        # update ends), checked from the widths before anything is allocated.
+        # update ends), checked from the row counts before anything is allocated.
         try:
-            store = ResidentQueries(
+            store: ResidentQueries | None = ResidentQueries(
                 [s.query for s in steps], self.device, self.resident_bytes - self._resident_used
             )
         except ResidentBudgetError:
+            return None
+        except torch.cuda.OutOfMemoryError:
+            store = None  # given back below: the handler's traceback holds the half-built store
+        if store is None:
+            torch.cuda.empty_cache()
             return None
         self._resident_used += store.nbytes
         return store
 
     def _count_pass(self, role: str, table: _Table, index: Sequence[int]) -> None:
         """Count one minibatch of a role, as the passes it goes through the network in."""
+        if self.halt is not None and self.halt.is_set():
+            raise Halted
         found = self._passes.get(role)
         if found is None:
             unused = "off" if self.resident_bytes is None else "too_big"
