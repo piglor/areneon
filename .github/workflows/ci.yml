@@ -24,7 +24,7 @@ concurrency:
 
 env:
   # Shard counts. The matrices below list the same shards, and the merge jobs fail if one is missing.
-  PYTHON_SHARDS: "8"
+  PYTHON_SHARDS: "10"
   TS_SHARDS: "12"
   # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
   NATIVE_LEDGER_SUFFIX: a2eddd7d-aec85fc1
@@ -197,12 +197,12 @@ jobs:
     needs: scope
     if: needs.scope.outputs.py == 'true'
     runs-on: ubuntu-24.04
-    # A shard takes about 15 minutes; a slow runner has taken 1.6 times as long. Anything near this is stuck.
+    # A shard takes about 15 minutes; a slow runner has taken 1.8 times as long. Anything near this is stuck, or the weights are old.
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
