@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from multiprocessing.connection import Connection
@@ -419,8 +419,15 @@ class _Ahead:
     starts no process. Whatever goes wrong here costs time and nothing else.
     """
 
-    def __init__(self, load: EarlyLoad, marker: Path, link: Path) -> None:
+    def __init__(
+        self,
+        load: EarlyLoad,
+        marker: Path,
+        link: Path,
+        then: Callable[[list[Trajectory]], None] | None,
+    ) -> None:
         self._load = load
+        self._then = then
         self._marker = marker
         self._link = link
         self._stop = threading.Event()
@@ -448,6 +455,8 @@ class _Ahead:
                 read.joined = self._load._join(read, [], manifest)
             read.report.beside = True
             self._found = (seen, manifest, read)
+            if self._then is not None and read.joined is not None and not self._stop.is_set():
+                self._then(read.joined)
         except Exception as error:
             # Only the class: a message may hold a value of the Episode. The load phase reads the
             # stream itself and says what is wrong with it.
@@ -537,11 +546,14 @@ class EarlyLoad:
             raise
         return load
 
-    def follow(self, marker: Path, link: Path) -> None:
+    def follow(
+        self, marker: Path, link: Path, then: Callable[[list[Trajectory]], None] | None = None
+    ) -> None:
         """Read the stream as soon as the play side names it in ``marker``, beside the checks that
         follow the games. ``link`` is a name on the stream's file system that is free to use. Call
-        it once, after ``start``."""
-        self._ahead = _Ahead(self, marker, link)
+        it once, after ``start``. ``then`` gets the trajectories if the whole stream was read there:
+        the list that ``trajectories`` returns when the play ends with this stream."""
+        self._ahead = _Ahead(self, marker, link, then)
 
     def close(self) -> None:
         """End and reap every worker, with what it holds; safe at any time, and twice."""

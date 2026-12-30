@@ -18,6 +18,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import statistics
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
@@ -56,6 +57,10 @@ from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, shared_
 
 class LearnerError(ValueError):
     """The learner cannot be built or run as asked."""
+
+
+class Halted(Exception):
+    """The update was ended before its next minibatch (``Learner.halt``)."""
 
 
 class Placement(Protocol):
@@ -605,6 +610,9 @@ class Learner:
         self.generator = torch.Generator(device="cpu")
         self.generator.manual_seed(config.learner_seed)
         self.generation = 0
+        #: Set by whoever runs an update that may not be wanted: once it is set, the update ends
+        #: with ``Halted`` at its next minibatch, with the weights half-way.
+        self.halt: threading.Event | None = None
         # Millionths used by the newest update; set only under a linear schedule (it is stored in
         # the learner-state sidecar then, and nowhere otherwise).
         self.last_rate_micro: int | None = None
@@ -824,6 +832,8 @@ class Learner:
 
     def _count_pass(self, role: str, table: _Table, index: Sequence[int]) -> None:
         """Count one minibatch of a role, as the passes it goes through the network in."""
+        if self.halt is not None and self.halt.is_set():
+            raise Halted
         found = self._passes.get(role)
         if found is None:
             unused = "off" if self.resident_bytes is None else "too_big"
