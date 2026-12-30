@@ -24,7 +24,9 @@ stops there and not after all hours are paid.
 A new ledger names the comparing code and the engine builds of all its battles (see "What a ledger was made with"). So settle
 this before the first battle, for the scripted part too:
 
-1. **One commit for the whole campaign.** Play every part, and make the ledger, at the same commit of this repository.
+1. **One commit for all battles.** Play every part at one commit of this repository. Make the ledger at that commit, or at a later one
+   that changes no file of the source list (`config/differential/ledger-sources.v1.json`). Adding a build to the reviewed list (3) is
+   such a change.
 2. **No battles from before.** Battles whose lines name no comparing code (`sources_sha256`), or another one, cannot be continued,
    and make no ledger here. They can only be used at the commit they were played at.
 3. **The engine builds on the reviewed list.** Add each build that exists already, such as the one on the learned pair's machine, to
@@ -160,8 +162,8 @@ node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-campaign
 Every battle line names the comparing code (one hash over the files of `config/differential/ledger-sources.v1.json`) and the engine
 build that played it. The ledger takes both over as `made_with`. The ledger step refuses:
 
-- a battle recorded or compared by other code than its own checkout's. So keep one checkout for the whole campaign: after a change of a
-  listed file, its battles cannot go on, and a ledger is made at the commit the battles were played at.
+- a battle recorded or compared by other code than its own checkout's. So play the whole campaign at one commit: after a change of a
+  listed file, its battles cannot go on, and make a ledger only at a commit with the listed files as they were.
 - a battle of an engine build that is neither the step's own nor in `config/differential/native-builds.v1.json`. For a part played on
   another machine, run `node packages/team-dataset/scripts/native-campaign.ts host` there and add its `fork_commit` and `build_sha256`
   to that list, in a reviewed change.
