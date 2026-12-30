@@ -149,15 +149,16 @@ def test_a_failed_check_ends_an_update_that_still_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     began = threading.Event()
-    reached: list[None] = []
+    halted: list[bool] = []
     real = Learner._count_pass
 
     def slow(self: Learner, *args: Any) -> None:
-        reached.append(None)
         began.set()
         halt = self.halt
         assert halt is not None
-        assert halt.wait(WAIT)  # the checks fail while this minibatch is worked on
+        halted.append(halt.wait(WAIT))  # the checks fail while this minibatch is worked on
+        if not halted[-1]:
+            raise RuntimeError("nobody ended the update")
         real(self, *args)
 
     monkeypatch.setattr(Learner, "_count_pass", slow)
@@ -169,7 +170,7 @@ def test_a_failed_check_ends_an_update_that_still_runs(
     loop = ahead_loop(tmp_path, fails)
     with pytest.raises(LoopError, match="shadow differs"):
         loop.run(1)
-    assert len(reached) == 1
+    assert halted == [True]
     assert threads("train-beside") == []
 
 
