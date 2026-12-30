@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.gamedata import GameData
@@ -21,6 +22,7 @@ from areneon_ml.native_play.inference import BucketedInference, InferenceError, 
 
 from scripts import inference_benchmark as ib
 from scripts import learner_benchmark as lb
+from tests.ml.loop.support import make_loop
 
 NOTEBOOK = lb.ROOT / "notebooks" / "inference-benchmark.ipynb"
 
@@ -262,6 +264,101 @@ def test_the_cli_compares_row_counts(tmp_path: Path) -> None:
     record = json.loads(out.read_text())
     assert {e["candidate_width"] for e in record["results"]} == {16}
     assert record["queries_left_out_per_role"]["battle"] > 0
+
+
+def test_a_changed_best_candidate_counts_apart_when_the_two_were_almost_equal() -> None:
+    _, _, pool, _, _ = tiny()
+    queries = ib.fit_rows(pool["battle"], 16, 2)
+    probs = torch.zeros(2, 16)
+    probs[0, :2] = torch.tensor([0.6, 0.4])
+    probs[1, :2] = torch.tensor([0.500001, 0.499999])
+    found = ib.difference(
+        (torch.zeros(2, 16), torch.zeros(2), probs),
+        (torch.zeros(2, 16), torch.zeros(2), probs[:, [1, 0, *range(2, 16)]]),
+        queries,
+    )
+    assert (found["best_changed"], found["best_changed_close"]) == (1, 1)
+
+
+def test_the_cpu_comparison_finds_a_moved_probability_and_another_draw() -> None:
+    alone = [torch.tensor([0.5, 0.5]), torch.tensor([1.0, 0.0])]
+    probs = torch.zeros(ib.RESCORED_EVERY + 1, 4)
+    probs[0, :2] = torch.tensor([0.5, 0.5])
+    probs[ib.RESCORED_EVERY, :2] = torch.tensor([1.0, 0.0])
+    same = (probs, torch.zeros(len(probs)), probs)
+    assert ib.against_the_cpu(alone, same) == {
+        "cpu_compared": 2, "cpu_max_ppm": 0, "cpu_differing": 0,
+    }  # fmt: skip
+    moved = probs.clone()
+    moved[ib.RESCORED_EVERY, :2] = torch.tensor([0.0, 1.0])
+    found = ib.against_the_cpu(alone, (moved, same[1], moved))
+    assert (found["cpu_max_ppm"], found["cpu_differing"]) == (1_000_000, 1)
+
+
+def test_the_whole_adds_the_widths_up_and_keeps_the_worst() -> None:
+    def entry(rows: int, against: int | None, compared: int, change: float) -> dict[str, Any]:
+        measured = {
+            "bit_equal": change == 0, "mean_action_change": change, "best_changed": 1,
+            "best_changed_close": 0, "max_abs_probability_difference": change,
+            "max_abs_value_difference": change,
+        }  # fmt: skip
+        facts = {"rows": rows, "against_rows": against, "compared": compared}
+        return facts | (measured if against and compared else {})
+
+    entries = [
+        entry(512, None, 30, 0), entry(512, 512, 30, 0), entry(64, 512, 30, 0.1),
+        entry(128, None, 10, 0), entry(128, 128, 10, 0), entry(64, 128, 10, 0.5),
+        entry(64, 512, 0, 0),
+    ]  # fmt: skip
+    first, small, unseen = ib.whole(entries, (512, 64, 32))
+    assert (first["compared"], first["bit_equal"]) == (40, True)
+    assert (small["compared"], small["bit_equal"], small["best_changed"]) == (40, False, 2)
+    assert small["expected_changed_actions"] == pytest.approx(8.0)
+    assert small["mean_action_change"] == pytest.approx(0.2)
+    assert small["max_abs_value_difference"] == 0.5
+    assert unseen == {"rows": 32, "compared": 0}
+
+
+@pytest.fixture(scope="module")
+def played(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    found = tmp_path_factory.mktemp("run")
+    make_loop(found).run(1)
+    return found
+
+
+def compare_the_round(played: Path, out: Path, *widths: str) -> dict[str, Any]:
+    ib.main(
+        ["--out", str(out), "--device", "cpu", "--rows", "4", "2", "--repeats", "1",
+         "--warmup", "0", "--compare-rows", "--run-dir", str(played), "--widths", *widths]
+    )  # fmt: skip
+    found: dict[str, Any] = json.loads(out.read_text())
+    return found
+
+
+def test_every_decision_of_a_played_generation_is_compared_with_the_networks_that_played_it(
+    played: Path, tmp_path: Path
+) -> None:
+    record = compare_the_round(played, tmp_path / "r.json", "16", "1024")
+    _, _, pool, networks = ib.round_queries(played, 1, "cpu")
+    left_out = sum(record["queries_left_out_per_role"].values())
+    decisions = sum(record["synthetic_queries_per_role"].values())
+    assert decisions + left_out == sum(map(len, pool.values()))
+    first = json.loads((played / "generations/g000000/manifest.json").read_text())["checkpoints"]
+    game = setup.load_game()
+    assert {r: checkpoint_id(checkpoint_bytes(networks[r], game)) for r in ROLES} == first
+    same, fewer = record["whole"]
+    assert same["compared"] == fewer["compared"] == decisions > 0
+    assert same["bit_equal"] is True
+    assert same["expected_changed_actions"] == 0
+    assert same["cpu_compared"] > 0
+    assert same["cpu_max_ppm"] <= 5
+
+
+def test_a_decision_that_no_width_holds_is_an_error(played: Path, tmp_path: Path) -> None:
+    with pytest.raises(ib.BenchmarkError, match="every decision"):
+        compare_the_round(played, tmp_path / "r.json", "1")
+    with pytest.raises(SystemExit):
+        ib.main(["--run-dir", str(played)])
 
 
 def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:

@@ -36,7 +36,14 @@ GPU time of the graph (``graph_ms``), the time of a replay that carries ``--serv
 (``served_ms``), and how far the same decisions' outputs are from those of the first row count:
 ``bit_equal``, the largest differences, and ``max_action_change`` and ``mean_action_change``:
 half the summed difference of a decision's probabilities, a bound on how often another action
-is drawn.
+is drawn. ``best_changed`` counts the decisions with another best candidate whose two best were
+more than 10 ppm apart, ``best_changed_close`` the others.
+
+With ``--run-dir`` and ``--generation`` the decisions are those of that played generation, all of
+them (``--most`` does not apply), and the networks are the ones that played it. One decision in a
+hundred is then also scored alone on the CPU, as a generation's re-score does: ``cpu_max_ppm`` is
+the largest difference of a probability and ``cpu_differing`` counts the draws that end in another
+action. ``whole`` in the record adds the widths up for each row count, for both roles.
 
 A decision with more Pokémon rows than the fixed shape holds (an Illusion) is left out, because
 the service refuses it as well; the record counts them.
@@ -48,21 +55,25 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import gc
 import json
 import statistics
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 import torch
-from areneon_ml.learner.config import RunConfig
+from areneon_ml.learner.config import RunConfig, read_run_config
+from areneon_ml.learner.data import trajectories
 from areneon_ml.learner.trainer import configure_learner, to_device
-from areneon_ml.model.batch import Batch
-from areneon_ml.model.encoder import EncodedQuery
+from areneon_ml.loop import layout
+from areneon_ml.model.batch import Batch, collate
+from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 from areneon_ml.native_play import setup
@@ -82,6 +93,8 @@ from scripts import learner_benchmark as lb
 PRECISIONS = ("fp32", "bf16")
 DEFAULT_ROWS = (1, 8, 32, 128, 512, 2048)
 RESULT_FORMAT = 1
+CLOSE = 10e-6  # two best candidates that are nearer than this may change places by rounding
+RESCORED_EVERY = 100  # the re-score of a generation takes one decision in a hundred as well
 BenchmarkError = lb.BenchmarkError
 
 
@@ -140,6 +153,31 @@ def servable(
     """The queries that fit the fixed Pokémon rows of a replay, and how many of each role do not."""
     kept = {r: [q for q in qs if q.mon_cat.shape[0] <= token_rows] for r, qs in pool.items()}
     return kept, {role: len(pool[role]) - len(kept[role]) for role in pool}
+
+
+def round_queries(
+    run_dir: Path, generation: int, device_name: str, processes: int = 1
+) -> tuple[RunConfig, GameData, dict[str, list[EncodedQuery]], dict[str, PolicyNetwork]]:
+    """A played generation's decisions and the networks that played them. Only reads the run."""
+    config = read_run_config(layout.read_json(run_dir / "run-config.json"))
+    config = dataclasses.replace(config, device=device_name)
+    game = GameData.from_table(json.loads(engine_data_path(ACTIVE_FORMAT).read_text()))
+    played = layout.generation_dir(run_dir, generation)
+    training_set = layout.read_json(played / "training-set.json")
+    found = trajectories(
+        played / "stream.jsonl",
+        training_set,
+        {role: Encoder(game, config.model.encoder) for role in ROLES},
+        training_set["behaviour_policy_id"],
+        processes,
+        routed_behaviour_policy_id=training_set.get("routed_behaviour_policy_id"),
+    )
+    pool: dict[str, list[EncodedQuery]] = {role: [] for role in ROLES}
+    for trajectory in found:
+        pool[trajectory.role] += [step.query for step in trajectory.steps]
+    before = layout.read_json(layout.generation_dir(run_dir, generation - 1) / "manifest.json")
+    ids = before["checkpoints"]
+    return config, game, pool, setup.load_pair(run_dir, ids["preview"], ids["battle"], game)
 
 
 def role_width(queries: Sequence[EncodedQuery], widths: Sequence[int]) -> int:
@@ -391,14 +429,70 @@ def difference(
     reference: Outputs, other: Outputs, queries: Sequence[EncodedQuery]
 ) -> dict[str, Any]:
     """Whether the outputs of the same queries are the same bits, and how far apart they are."""
-    change = (other[2] - reference[2]).abs().sum(dim=1) / 2
+    change = (other[2].double() - reference[2].double()).abs().sum(dim=1) / 2
+    best, second = reference[2].topk(2, dim=1).values.T
+    # argmax over the probabilities: padding has exactly 0, so it is never the best
+    moved = reference[2].argmax(dim=1) != other[2].argmax(dim=1)
+    clear = best - second > CLOSE
     return {
         "bit_equal": all(torch.equal(a, b) for a, b in zip(reference, other, strict=True)),
         "queries_with_a_difference": int((other[2] != reference[2]).any(dim=1).sum()),
         "max_action_change": float(change.max()),
         "mean_action_change": float(change.mean()),
+        "best_changed": int((moved & clear).sum()),
+        "best_changed_close": int((moved & ~clear).sum()),
         **accuracy(reference, other, queries),
     }
+
+
+def alone_on_the_cpu(network: PolicyNetwork, queries: Sequence[EncodedQuery]) -> list[torch.Tensor]:
+    """The probabilities of every ``RESCORED_EVERY``th decision, each in a forward of its own."""
+    return [scored_forward(network, collate([q]), "fp32")[2][0] for q in queries[::RESCORED_EVERY]]
+
+
+def against_the_cpu(alone: Sequence[torch.Tensor], other: Outputs) -> dict[str, Any]:
+    """How far the same decisions are from the CPU's, in ppm, and how many draws differ."""
+    draws = torch.rand(len(alone), generator=torch.Generator().manual_seed(0), dtype=torch.float64)
+    largest = differing = 0
+    for turn, (mine, draw) in enumerate(zip(alone, draws, strict=True)):
+        theirs = other[2][turn * RESCORED_EVERY][: len(mine)]
+        ppm = [(p.double() * 1_000_000).round() for p in (mine, theirs)]
+        largest = max(largest, int((ppm[0] - ppm[1]).abs().max()))
+        first, second = (int((p.cumsum(0) <= draw * p.sum()).sum()) for p in ppm)
+        differing += first != second
+    return {"cpu_compared": len(alone), "cpu_max_ppm": largest, "cpu_differing": differing}
+
+
+def whole(entries: Sequence[Mapping[str, Any]], rows: Sequence[int]) -> list[dict[str, Any]]:
+    """Each row count over all widths and both roles. The first one is its own repeat; a width that
+    never gets that many rows counts with the most it gets."""
+    out = []
+    for count in rows:
+        of = [
+            e
+            for e in entries
+            if e["compared"]
+            and e["against_rows"] is not None
+            and e["rows"] == min(count, e["against_rows"])
+        ]
+        total: dict[str, Any] = {"rows": count, "compared": sum(e["compared"] for e in of)}
+        if of:
+            changed = sum(e["mean_action_change"] * e["compared"] for e in of)
+            total |= {
+                "bit_equal": all(e["bit_equal"] for e in of),
+                "mean_action_change": changed / total["compared"],
+                "expected_changed_actions": changed,
+            }
+            for name in ("best_changed", "best_changed_close", "cpu_compared", "cpu_differing"):
+                total[name] = sum(e.get(name, 0) for e in of)
+            for name in (
+                "max_abs_probability_difference",
+                "max_abs_value_difference",
+                "cpu_max_ppm",
+            ):
+                total[name] = max(e.get(name, 0) for e in of)
+        out.append(total)
+    return out
 
 
 def all_outputs(
@@ -422,20 +516,23 @@ def compare_rows(  # noqa: PLR0913
     device: torch.device,
     pool: Mapping[str, Sequence[EncodedQuery]],
     widths: Sequence[int],
-    most: int,
+    most: int | None,
     served: int,
     repeats: int,
     warmup: int,
+    rescore: bool = False,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
 ) -> list[dict[str, Any]]:
     """Every row count at every width against the first one; see the module docstring.
 
-    At most ``most`` different decisions are compared, the ones the service gives that width. A
-    replay is timed with ``served`` of them, or with the filler query where no decision has it.
+    At most ``most`` different decisions are compared (None: all), the ones the service gives that
+    width, and with ``rescore`` some of them with the CPU. A replay is timed with ``served`` of
+    them, or with the filler query where no decision has it.
     """
     make_buckets(widths)  # refuses widths that are no bucket set
     entries: list[dict[str, Any]] = []
+    on_cpu = {role: deepcopy(networks[role]).cpu().eval() for role in ROLES} if rescore else {}
     for index, width in enumerate(widths):
         counts = shape_rows(rows, width)
         low = widths[index - 1] if index else 0
@@ -443,6 +540,7 @@ def compare_rows(  # noqa: PLR0913
             role: [q for q in pool[role] if low < q.pending.shape[0] <= width][:most]
             for role in ROLES
         }
+        alone = {role: alone_on_the_cpu(on_cpu[role], own[role]) for role in on_cpu}
         reference: dict[str, Outputs] = {}
         for turn, count in enumerate((counts[0], *counts)):
             gc.collect()
@@ -474,6 +572,8 @@ def compare_rows(  # noqa: PLR0913
                     outputs = all_outputs(inference, role, own[role])
                     if turn:
                         entry |= difference(reference[role], outputs, own[role])
+                        if rescore:
+                            entry |= against_the_cpu(alone[role], outputs)
                     else:
                         reference[role] = outputs
                 entries.append(entry)
@@ -495,6 +595,8 @@ def run_sweep(  # noqa: PLR0913
     compare: Sequence[int] | None = None,
     most: int = 512,
     served: int = 36,
+    played: tuple[Path, int] | None = None,
+    processes: int = 1,
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[dict[str, Any]], None] = lambda _entry: None,
 ) -> dict[str, Any]:
@@ -503,12 +605,16 @@ def run_sweep(  # noqa: PLR0913
     Bucket sizes still waiting when ``budget_seconds`` has passed are recorded as skipped. With
     ``compare`` (candidate widths) the record holds ``compare_rows`` instead.
     """
-    config, game, pool = role_queries(decisions, model, device_name)
-    device = configure_learner(config)
-    networks = {
-        role: init_network(role, game, config.model, seed)
-        for role, seed in (("preview", config.init_preview), ("battle", config.init_battle))
-    }
+    if played is not None:
+        config, game, pool, networks = round_queries(*played, device_name, processes)
+        device = configure_learner(config)
+    else:
+        config, game, pool = role_queries(decisions, model, device_name)
+        device = configure_learner(config)
+        networks = {
+            role: init_network(role, game, config.model, seed)
+            for role, seed in (("preview", config.init_preview), ("battle", config.init_battle))
+        }
     fillers = setup.fillers(networks, game)
     pool, left_out = servable(pool, token_rows_of(networks))
     widths = {role: role_width(pool[role], DEFAULT_CANDIDATE_BUCKETS) for role in ROLES}
@@ -518,9 +624,13 @@ def run_sweep(  # noqa: PLR0913
     if compare is not None:
         results = compare_rows(
             rows=rows, networks=networks, fillers=fillers, device=device, pool=pool,
-            widths=compare, most=most, served=served, repeats=repeats, warmup=warmup,
-            clock=clock, progress=progress,
+            widths=compare, most=most if played is None else None, served=served,
+            repeats=repeats, warmup=warmup, rescore=played is not None, clock=clock,
+            progress=progress,
         )  # fmt: skip
+        reached = sum(e["compared"] for e in results if e["against_rows"] is None)
+        if played is not None and reached != sum(len(pool[role]) for role in ROLES):
+            raise BenchmarkError("the widths do not hold every decision of the generation")
     for size in rows if compare is None else ():
         if budget_seconds is not None and clock() - started > budget_seconds:
             found: list[dict[str, Any]] = [{"rows": size, "status": "skipped_time_budget"}]
@@ -546,6 +656,7 @@ def run_sweep(  # noqa: PLR0913
         "environment": lb.environment(device, commit),
         "synthetic_queries_per_role": {role: len(pool[role]) for role in ROLES},
         "queries_left_out_per_role": left_out,
+        **({} if compare is None else {"whole": whole(results, rows)}),
         "candidate_width_per_role": widths,
         "repeats": repeats,
         "warmup": warmup,
@@ -572,7 +683,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--widths", type=int, nargs="+", default=list(DEFAULT_CANDIDATE_BUCKETS))
     parser.add_argument("--most", type=int, default=512, help="decisions compared at each width")
     parser.add_argument("--served", type=int, default=36, help="decisions in a timed replay")
+    parser.add_argument("--run-dir", type=Path, help="take a played generation's decisions")
+    parser.add_argument("--generation", type=int, default=1)
+    parser.add_argument("--load-processes", type=int, default=1)
     args = parser.parse_args(argv)
+    if args.run_dir is not None and not args.compare_rows:
+        parser.error("--run-dir is only for --compare-rows")
     record = run_sweep(
         commit=lb.head_commit(),
         device_name=args.device,
@@ -585,6 +701,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         compare=args.widths if args.compare_rows else None,
         most=args.most,
         served=args.served,
+        played=None if args.run_dir is None else (args.run_dir, args.generation),
+        processes=args.load_processes,
         progress=lambda e: print(json.dumps(e)),
     )
     args.out.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
