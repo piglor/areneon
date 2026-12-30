@@ -25,7 +25,12 @@ The format is `[Gen 9 Champions] VGC 2026 Reg M-D` (id `gen9championsvgc2026regm
    ```
 
    Open exactly that address. If the browser asks whether the page may connect to your local network or to this device, allow it (section 2).
-4. In the client, choose your name, make or load a team for the format, find the bot by its name and challenge it. **Untick Best-of-3.** Decline the team sheets if you are asked.
+4. In the client:
+   1. **Name.** Press "Choose name" and enter the name from the printed line. A popup then says that your IP is locked "due to being a proxy". That is normal here: press "OK".
+   2. **Team.** Open "Teambuilder", "New Team", "Import from text or URL", paste a team, "Save", and select the format `[Champions] VGC 2026 Reg M-D`. The menus leave out "Gen 9". `fixtures/teams/gen9championsvgc2026regmd/legal-opponent.txt` is a team you can use.
+   3. **Challenge.** On "Home", press "Find a user", enter the bot's name, press "Open", then "Challenge". Choose `[Champions] VGC 2026 Reg M-D`, **not** the entry that ends in `(Bo3)`, and leave the box "Best-of-" unticked.
+
+   If the client says that the bot "rejected the challenge", it was one of those two. The format goes back to "Random Battle" after a refusal, so choose it again.
 5. Press Ctrl-C in the terminal when you are done.
 
 If something is missing, the program says what in one line (`a2-bot failed: ...`) and stops.
@@ -105,7 +110,7 @@ Chrome asks before a public web page may connect to your own computer or network
 - Only `https` pages can ask. A page without `https` is [refused without a question](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access).
 - A page that itself comes from `localhost` needs no permission. That is why the self-built client is the way out.
 
-This is from Chrome's documentation and the server's code. **Nobody has tried it with this program in a real browser yet.**
+The part about the permission is from Chrome's documentation. The official client was tried with this program in Chrome with the permission already given, so what Chrome's question looks like was not seen.
 
 The battle traffic stays on `127.0.0.1`. With the official client the page itself is fetched from Smogon's static hosting, so Smogon sees your IP address; the self-built client avoids that. The local server itself makes no outbound requests (its `noNetRequests` setting is on).
 
@@ -115,20 +120,20 @@ The server sets `forcetimer`, `autosavereplays` off and `logchallenges` off, so 
 
 ### The proxy-lock popup
 
-The local server marks every `127.0.0.1` connection as a proxy and locks it. You will probably see a popup saying your IP is locked due to being a proxy, and a lock symbol next to your name; the bot gets the same popup, and its operator log shows it as a `server_message` line. This is the pinned server's behaviour for loopback connections. Challenges, accepting, the Open Team Sheets decline and choices still work. This is checked with the bot against itself on the launched server (`packages/bot-client/test/session.local-server.test.ts`) and noted in the session-loop ticket (#757); it is not checked with a human client (see "Not verified" below). The earlier human-versus-bot match (section 6) predates this runtime and did not record the popup. Close the popup and carry on.
+The local server marks every `127.0.0.1` connection as a proxy and locks it. After you choose your name, a popup says "Your IP (127.0.0.1) is currently locked due to being a proxy", and your user card and the bot's say "Locked". Press "OK"; the popup can come back if you leave it open. Challenges, choices and the refusal of the team sheets still work. The bot gets the same popup, and its operator log shows it as a `server_message` line.
 
 ## 3. Challenge the bot
 
 1. Challenge the bot by its name (from the `ready` line).
-2. Choose exactly `[Gen 9 Champions] VGC 2026 Reg M-D`, with your own team.
-3. **Untick Best-of-3 before you send the challenge.** The client defaults this format to Best-of-3. The bot does not play Bo3. From the server code (not tested with a Bo3 challenge or a human client), a Bo3 challenge reaches the bot under a format id with a custom rule appended, which is not an id in the rules snapshot, so the bot rejects it. The `(Bo3)` format is refused the same way.
+2. Choose `[Gen 9 Champions] VGC 2026 Reg M-D`, with your own team. The client's menu calls it `[Champions] VGC 2026 Reg M-D`.
+3. **Play a single game.** Do not take the entry that ends in `(Bo3)`, and leave the box "Best-of-" below "Don't allow spectators" unticked, as it is at first. The bot refuses both. The client then says only that the bot rejected the challenge; the reason is in the terminal.
 4. The name you challenge from must be the one in `--challenger` (compared by Showdown user id: case, spaces and punctuation do not matter). A challenge from any other user is rejected.
 
 The bot rejects, and says why in the operator log (`challenge_rejected`), any challenge that is not a plain battle challenge, comes from another user, or whose format id is not the plain `gen9championsvgc2026regmd` id. It plays one battle at a time: a challenge made during a battle is rejected as `busy`.
 
 ## 4. Open team sheets
 
-Closed Team Sheet is the point of this format: Areneon plays it with the sheets declined (ADR-003, ADR-005 §2). The bot sends `/rejectopenteamsheets` on its first Team Preview request and never `/acceptopenteamsheets`. It sends its preview choice only after the server has confirmed its rejection. **You should decline too** (do not click Accept on the sheet prompt).
+Closed Team Sheet is the point of this format: Areneon plays it with the sheets declined (ADR-003, ADR-005 §2). The bot sends `/rejectopenteamsheets` on its first Team Preview request and never `/acceptopenteamsheets`. It sends its preview choice only after the server has confirmed its rejection. The bot does this within about two seconds, and the battle's chat then says that it "rejected open team sheets". You need to do nothing. In a narrow window the chat is behind a "Chat" button.
 
 - If you decline, or do not answer: neither side's sheet is shown.
 - If you accept: the bot's rejection still stands and the server does not show the sheets, because it shows them only when every player accepted. The battle plays on without sheets. This follows the server code; it has not been tried with a human client.
@@ -183,4 +188,4 @@ ADR-005 gate 1 (Met, 2026-10-18) and its evidence S11 record the owner's human-v
 
 ### Not verified
 
-Everything above the client was run: the launch, the `ready` line, the proxy-lock popup on the bot's own connection, Ctrl-C stopping the server, and (in the tests) full Bo1 Reg M-D battles with the OTS decline, one of them played by a tiny random network. No human client was used. The client-side details (the browser's local network permission, what the challenge dialog and the sheet prompt look like, the popup on a human connection, Windows reaching WSL2 with the current CLI, a Bo3 challenge being refused) are from the server code, the ADR and ticket notes, not from a real client of this runtime.
+A person has not played against this program yet. An automated run of the official web client in Chrome has: the name, the popup, making a team, the challenge, both refusals, Team Preview, a few turns and a forfeit went as described above, and a trained network made all of the bot's choices. Not seen: Chrome's own question about the local network (the permission was given beforehand), a client on Windows with the server in WSL2, and what happens if you accept the team sheets.
