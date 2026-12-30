@@ -19,6 +19,25 @@ writes beside it, into `<run-dir>.campaign/`. Before it plays anything it refuse
 After the sample it looks once whether a file names the machine's user or a home directory. Such a file could not be saved, so it
 stops there and not after all hours are paid.
 
+## Before a campaign
+
+A new ledger names the comparing code and the engine builds of all its battles (see "What a ledger was made with"). So settle
+this before the first battle, for the scripted part too:
+
+1. **One commit for the whole campaign.** Play every part, and make the ledger, at the same commit of this repository.
+2. **No battles from before.** Battles whose lines name no comparing code (`sources_sha256`), or another one, cannot be continued,
+   and make no ledger here. They can only be used at the commit they were played at.
+3. **The engine builds on the reviewed list.** Add each build that exists already, such as the one on the learned pair's machine, to
+   `config/differential/native-builds.v1.json` before the campaign starts, in a reviewed change:
+
+   ```bash
+   node packages/team-dataset/scripts/native-campaign.ts host   # on the machine that has the build: fork_commit and build_sha256
+   ```
+
+   The `native-campaign` workflow makes its own build in each run, so that one is not known before. Its shard lines name it
+   (`build_sha256`). Add it when the shards are there: before the ledger step if that step runs with another build, and in any case
+   before the ledger is merged. The list is not part of the comparing code, so a change of it does not end the campaign.
+
 ## Running it
 
 First the time it will take. This plays a small sample, prints the hours and ends:
