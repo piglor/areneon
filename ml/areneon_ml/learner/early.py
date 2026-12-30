@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from multiprocessing.connection import Connection
@@ -419,8 +419,17 @@ class _Ahead:
     starts no process. Whatever goes wrong here costs time and nothing else.
     """
 
-    def __init__(self, load: EarlyLoad, marker: Path, link: Path) -> None:
+    def __init__(
+        self,
+        load: EarlyLoad,
+        marker: Path,
+        link: Path,
+        then: Callable[[list[Trajectory]], None] | None,
+        voided: Callable[[], None] | None,
+    ) -> None:
         self._load = load
+        self._then = then
+        self._voided = voided
         self._marker = marker
         self._link = link
         self._stop = threading.Event()
@@ -459,6 +468,30 @@ class _Ahead:
             stopwatch.ms(time.thread_time_ns() - cpu),
             stopwatch.ms(time.monotonic_ns() - began),
         )
+        if self._then is not None and self._found is not None:
+            self._hand_over(self._then, self._found[2].joined)
+
+    def _hand_over(
+        self, then: Callable[[list[Trajectory]], None], joined: list[Trajectory] | None
+    ) -> None:
+        """Give the trajectories away, and say so if the attempt they are from is voided."""
+        if joined is None or self._stop.is_set() or self._deleted():
+            return
+        then(joined)
+        while not self._deleted():
+            if self._stop.wait(MARKER_SECONDS):
+                return
+        self._found = None
+        if self._voided is not None:
+            self._voided()
+
+    def _deleted(self) -> bool:
+        """Whether the link is the stream's last name: a move of the attempt keeps its own. A play
+        that failed may have taken the link as well."""
+        try:
+            return self._link.stat().st_nlink == 1
+        except FileNotFoundError:
+            return True
 
     def take(self, path: Path, manifest: dict[str, Any]) -> _Read | None:
         """What was read, if it was this file and this TrainingSet; waits for a read under way."""
@@ -537,11 +570,20 @@ class EarlyLoad:
             raise
         return load
 
-    def follow(self, marker: Path, link: Path) -> None:
+    def follow(
+        self,
+        marker: Path,
+        link: Path,
+        then: Callable[[list[Trajectory]], None] | None = None,
+        voided: Callable[[], None] | None = None,
+    ) -> None:
         """Read the stream as soon as the play side names it in ``marker``, beside the checks that
         follow the games. ``link`` is a name on the stream's file system that is free to use. Call
-        it once, after ``start``."""
-        self._ahead = _Ahead(self, marker, link)
+        it once, after ``start``. ``then`` gets the trajectories if the whole stream was read there:
+        the list that ``trajectories`` returns when the play ends with this stream. ``voided`` is
+        called after it if the play side deletes the stream, as it does with an attempt that a
+        check has voided, before it plays another."""
+        self._ahead = _Ahead(self, marker, link, then, voided)
 
     def close(self) -> None:
         """End and reap every worker, with what it holds; safe at any time, and twice."""

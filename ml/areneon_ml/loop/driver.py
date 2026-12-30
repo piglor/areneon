@@ -40,13 +40,13 @@ from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_c
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig, oldest_labels
-from areneon_ml.learner.data import LearnerDataError, trajectories
+from areneon_ml.learner.data import LearnerDataError, Trajectory, trajectories
 from areneon_ml.learner.early import DEFAULT_LIMIT_MB, EarlyLoad, SpoolDirectory
 from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
-from areneon_ml.learner.trainer import Learner, configure_learner
+from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
 from areneon_ml.loop import layout, refused_games, teacher_prefetch, training_teams
 from areneon_ml.loop.audit_schedule import Programs, audit_setting
 from areneon_ml.loop.backend_events import (
@@ -122,6 +122,7 @@ from areneon_ml.loop.routed_id import routed_policy_id_of
 from areneon_ml.loop.sheet_cost import sheet_cost
 from areneon_ml.loop.sheet_regimes import manifests_problem
 from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
+from areneon_ml.loop.train_ahead import TrainAhead
 from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start
 from areneon_ml.model.encoder import Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
@@ -372,6 +373,9 @@ class Loop:
         #: ``--load-beside-checks`` (operational): with early load workers, read the stream while
         #: the checks after the games still run. Used only once they have passed.
         self.load_beside_checks = False
+        #: ``--train-beside-checks`` (operational): with ``load_beside_checks``, make the update
+        #: while those checks still run. Its result is used only once they have passed.
+        self.train_beside_checks = False
         #: Fetch the teacher draw (``ppo.imitation``) while the generation plays instead of in the
         #: train phase (operational: every file is the same bytes; off keeps the fetch in train).
         self.prefetch_teacher = True
@@ -450,6 +454,7 @@ class Loop:
                 "cuda_graphs and --learner-shared-parts exclude each other: a graph is captured "
                 "for one shape, and those of shared parts follow the decisions"
             )
+        self._refuse_training_ahead()
         with layout.run_lock(self.run_dir):
             try:
                 return self._run_locked(generations)
@@ -459,6 +464,20 @@ class Loop:
                 close = getattr(self.player, "close", None)
                 if close is not None:
                     close()
+
+    def _refuse_training_ahead(self) -> None:
+        """``train_beside_checks`` where the update cannot be made from the games alone."""
+        if not self.train_beside_checks:
+            return
+        if not self.load_beside_checks or not self.early_load_workers:
+            raise ConfigRefusedError("--train-beside-checks needs --load-beside-checks")
+        if self._cuda_graphs:
+            raise ConfigRefusedError("--train-beside-checks does not go with CUDA graphs")
+        if self.config.ppo.imitation is not None or self.config.ppo.search_distill is not None:
+            raise ConfigRefusedError(
+                "--train-beside-checks: this update also needs labels or a teacher, which are "
+                "read after the checks"
+            )
 
     def _run_locked(self, generations: int) -> RunResult:
         self._last = generations
@@ -680,14 +699,17 @@ class Loop:
                 ],
             )
         early = None
+        ahead = TrainAhead(learner, self.config.threads) if self.train_beside_checks else None
         try:
             with phase_log.phase("loop", "start_loaders"):
-                early = self._early_load(previous.generation + 1)
-            return self._play_and_train(previous, result, pending, early)
+                early = self._early_load(previous.generation + 1, ahead)
+            return self._play_and_train(previous, result, pending, early, ahead)
         finally:
             with phase_log.phase("loop", "end_loaders"):
                 if early is not None:
                     early.close()
+                if ahead is not None:
+                    ahead.close()  # after the reader, which may still start it
                 teacher_prefetch.finish(teacher, pending)
 
     def _label_options(self) -> dict[str, Any]:
@@ -700,7 +722,7 @@ class Loop:
             "aux_opponent": ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
         }
 
-    def _early_load(self, generation: int) -> EarlyLoad | None:
+    def _early_load(self, generation: int, ahead: TrainAhead | None = None) -> EarlyLoad | None:
         """The workers that encode this generation's Episodes while it plays, when asked for."""
         if not self.early_load_workers:
             return None
@@ -715,7 +737,11 @@ class Loop:
             raise LoopError("early loading needs a platform with fork")
         if self.load_beside_checks:
             marker = self._played_marker(generation)
-            found.follow(marker, marker.with_name(f".stream-g{generation:06d}.jsonl"))
+            link = marker.with_name(f".stream-g{generation:06d}.jsonl")
+            if ahead is None:
+                found.follow(marker, link)
+            else:
+                found.follow(marker, link, ahead.begin, ahead.close)
         return found
 
     def _played_marker(self, generation: int) -> Path:
@@ -728,6 +754,7 @@ class Loop:
         result: RunResult,
         pending: PendingFetch | None,
         early: EarlyLoad | None = None,
+        ahead: TrainAhead | None = None,
     ) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
@@ -791,13 +818,8 @@ class Loop:
         finally:
             if timed:
                 stopwatch.disable()
-        if self.device.type == "cuda":
-            torch.cuda.reset_peak_memory_stats(self.device)
         with timing.phase("train"):
-            try:
-                report = learner.train(found, labels, teacher)
-            except torch.cuda.OutOfMemoryError as error:
-                raise LearnerMemoryError(self._memory_words()) from error
+            report = self._update(generation, ahead, found, labels, teacher)
         if self.device.type == "cuda":
             timing.peak_memory = int(torch.cuda.max_memory_allocated(self.device))
             timing.peak_reserved = int(torch.cuda.max_memory_reserved(self.device))
@@ -866,6 +888,31 @@ class Loop:
         return words
 
     # -- native generations (N7 S7f) -----------------------------------------
+
+    def _update(
+        self,
+        generation: int,
+        ahead: TrainAhead | None,
+        found: list[Trajectory],
+        labels: list[LabelStep] | None,
+        teacher: TeacherSet | None,
+    ) -> TrainReport:
+        """The learner's update on ``found``: the one made beside the checks, or a new one.
+
+        Every check has passed here: the play call has returned, and these are the committed games.
+        ``ahead`` undoes an update that was made from others."""
+        report = None if ahead is None else ahead.report(found)
+        if ahead is not None and report is not None:
+            line = f"trained beside the checks in {ahead.seconds:.0f} s"
+            print(f"generation {generation}: {line}", file=sys.stderr)
+            return report
+        if self.device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(self.device)
+        assert self._learner is not None
+        try:
+            return self._learner.train(found, labels, teacher)
+        except torch.cuda.OutOfMemoryError as error:
+            raise LearnerMemoryError(self._memory_words()) from error
 
     def _play_with_teams(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
         """Play the generation, and record the training teams file it was played with, if any."""
