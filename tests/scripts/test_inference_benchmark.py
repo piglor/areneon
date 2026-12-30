@@ -253,6 +253,27 @@ def test_a_difference_is_found_and_measured() -> None:
     assert ib.difference(same, same, queries)["bit_equal"] is True
 
 
+def test_a_larger_row_count_is_never_answered_with_the_repeat_of_a_smaller_one(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ib.BenchmarkError, match="largest row count comes first"):
+        shapes((2, 4))
+    out = tmp_path / "r.json"
+    ib.main(
+        ["--out", str(out), "--device", "cpu", "--model", "tiny", "--rows", "1", "2",
+         "--decisions", "1", "--repeats", "1", "--warmup", "0", "--compare-rows",
+         "--widths", "16"]
+    )  # fmt: skip
+    record = json.loads(out.read_text())
+    assert [entry["rows"] for entry in record["whole"]] == [2, 1]
+    assert {e["against_rows"] for e in record["results"]} == {None, 2}
+
+
+def test_a_number_that_is_none_is_the_worst() -> None:
+    assert ib.worst([0.0, 2.0]) == 2.0
+    assert ib.worst([0.0, float("nan"), 2.0]) != ib.worst([0.0, float("nan"), 2.0])
+
+
 def test_the_cli_compares_row_counts(tmp_path: Path) -> None:
     out = tmp_path / "r.json"
     code = ib.main(

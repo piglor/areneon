@@ -97,6 +97,30 @@ def test_the_command_prints_the_verdict_and_the_seconds_and_fails_on_a_differenc
     assert json.loads(capsys.readouterr().out)["verdict"] == "different"
 
 
+def test_weights_that_are_no_numbers_are_never_within_rounding(tmp_path: Path) -> None:
+    a = a_run(tmp_path / "a", [START, moved(3, 4)])
+    b = a_run(tmp_path / "b", [START, moved(3, 4.005)])
+    broken = a_run(tmp_path / "c", [START, moved(float("nan"), 4)])
+    ours, theirs = (run / "generations/g000001/manifest.json" for run in (b, broken))
+    facts, nan = json.loads(ours.read_text()), json.loads(theirs.read_text())["checkpoints"]
+    facts["checkpoints"]["preview"] = nan["preview"]  # the Battle network is within the limit
+    ours.write_text(json.dumps(facts))
+    for file in (broken / "checkpoints").iterdir():
+        (b / "checkpoints" / file.name).write_bytes(file.read_bytes())
+    assert compare(a, b, rounding=0.01)["verdict"] == "different"
+
+
+def test_a_run_that_stopped_early_is_no_proof(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rounds = [START, moved(1, 1), moved(2, 1), moved(2, 2)]
+    a, b = a_run(tmp_path / "a", rounds), a_run(tmp_path / "b", rounds[:3])
+    for one, other in ((a, b), (b, a)):
+        assert main([str(one), str(other)]) == 1
+        found = json.loads(capsys.readouterr().out)
+        assert (found["verdict"], found["only_one_run"]) == ("not_all_rounds", [3])
+
+
 def test_too_few_rounds_are_no_proof(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     a = a_run(tmp_path / "a", [START, moved(1, 1)])
     assert main([str(a), str(a)]) == 1

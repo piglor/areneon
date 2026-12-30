@@ -31,9 +31,9 @@ candidates, of the values and of the probabilities, and how often the best candi
 
 ``--compare-rows`` asks another question: what does a replay cost with fewer rows, and does a
 decision get the same bits? For each role and each candidate width of the service (``--widths``)
-the first of ``--rows`` is measured twice and every other one once, in fp32. Each entry has the
+the largest of ``--rows`` is measured twice and every other one once, in fp32. Each entry has the
 GPU time of the graph (``graph_ms``), the time of a replay that carries ``--served`` decisions
-(``served_ms``), and how far the same decisions' outputs are from those of the first row count:
+(``served_ms``), and how far the same decisions' outputs are from those of the largest row count:
 ``bit_equal``, the largest differences, and ``max_action_change`` and ``mean_action_change``:
 half the summed difference of a decision's probabilities, a bound on how often another action
 is drawn. ``best_changed`` counts the decisions with another best candidate whose two best were
@@ -58,6 +58,7 @@ import contextlib
 import dataclasses
 import gc
 import json
+import math
 import statistics
 import time
 from collections import Counter
@@ -463,6 +464,11 @@ def against_the_cpu(alone: Sequence[torch.Tensor], other: Outputs) -> dict[str, 
     return {"cpu_compared": len(alone), "cpu_max_ppm": largest, "cpu_differing": differing}
 
 
+def worst(values: Sequence[float]) -> float:
+    """The largest, or NaN when one of them is: ``max`` alone may drop it."""
+    return next((v for v in values if math.isnan(v)), max(values))
+
+
 def whole(entries: Sequence[Mapping[str, Any]], rows: Sequence[int]) -> list[dict[str, Any]]:
     """Each row count over all widths and both roles. The first one is its own repeat; a width that
     never gets that many rows counts with the most it gets."""
@@ -490,7 +496,7 @@ def whole(entries: Sequence[Mapping[str, Any]], rows: Sequence[int]) -> list[dic
                 "max_abs_value_difference",
                 "cpu_max_ppm",
             ):
-                total[name] = max(e.get(name, 0) for e in of)
+                total[name] = worst([e.get(name, 0) for e in of])
         out.append(total)
     return out
 
@@ -531,6 +537,10 @@ def compare_rows(  # noqa: PLR0913
     them, or with the filler query where no decision has it.
     """
     make_buckets(widths)  # refuses widths that are no bucket set
+    if rows[0] != max(
+        rows
+    ):  # ``whole`` tells a repeat of the first from a count of its own by this
+        raise BenchmarkError("the largest row count comes first: the others are held to it")
     entries: list[dict[str, Any]] = []
     on_cpu = {role: deepcopy(networks[role]).cpu().eval() for role in ROLES} if rescore else {}
     for index, width in enumerate(widths):
@@ -622,6 +632,7 @@ def run_sweep(  # noqa: PLR0913
     started = clock()
     results: list[dict[str, Any]] = []
     if compare is not None:
+        rows = sorted(rows, reverse=True)
         results = compare_rows(
             rows=rows, networks=networks, fillers=fillers, device=device, pool=pool,
             widths=compare, most=most if played is None else None, served=served,

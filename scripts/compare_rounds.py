@@ -10,7 +10,8 @@ Both runs began with the same weights and settings. Every round that both finish
   a limit is chosen before the numbers are seen;
 - `different`: anything else. `other` names the hashes that differ.
 
-The answer for the runs is the worst word of their rounds, or `too_few_rounds` with fewer than `--least` of them. The
+The answer for the runs is the worst word of their rounds. In place of a good one it is `not_all_rounds` when a run has
+rounds that the other has not (`only_one_run`), or `too_few_rounds` with fewer than `--least` of them. The
 exit code is 0 only for `equal` and `within_rounding`.
 
 `--usage` puts two usage records beside each other (`speed_test.PhaseWatch.generations`: the seconds of each phase and
@@ -71,7 +72,7 @@ def compare(before: Path, after: Path, rounding: float | None = None) -> dict[st
                 )
                 apart[role] = float((two - one).norm() / (one - start).norm())
             found["weights_apart"] = apart
-            near = rounding is not None and max(apart.values()) <= rounding
+            near = rounding is not None and all(far <= rounding for far in apart.values())
             if near and "training_set_hash" not in other:
                 found["verdict"] = "within_rounding"
         rounds.append(found)
@@ -79,6 +80,7 @@ def compare(before: Path, after: Path, rounding: float | None = None) -> dict[st
         "verdict": max((r["verdict"] for r in rounds), key=WORDS.index),
         "rounds": rounds,
         "rounding": rounding,
+        "only_one_run": sorted(old.keys() ^ new.keys()),
     }
 
 
@@ -101,7 +103,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     found = compare(args.before, args.after, args.rounding)
     good = found["verdict"] != "different"
-    if good and len(found["rounds"]) < args.least:
+    if good and found["only_one_run"]:
+        found["verdict"], good = "not_all_rounds", False
+    elif good and len(found["rounds"]) < args.least:
         found["verdict"], good = "too_few_rounds", False
     if args.usage is not None:
         found["usage"] = beside(*args.usage)
