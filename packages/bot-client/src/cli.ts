@@ -15,7 +15,7 @@ import {
 } from "@areneon/showdown-bridge";
 import { SERVER_TIMER_TICK } from "./deadline.ts";
 import { a2Episode, A2EpisodeError, ACTOR_RULE_POLICY_ID, type A2EpisodeOptions, timerRulesOf } from "./a2-episode.ts";
-import { assertOwnPaths } from "./own-paths.ts";
+import { assertOwnPaths, assertOwnRun } from "./own-paths.ts";
 import { type OpenedPolicyStep, type OpenPolicyStepOptions, unknownPokemon } from "./policy-step.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult, SessionLog, SessionPolicy } from "./session.ts";
 import { type BotTeam, changeTeamOnRequest, chooseBotTeam, type TeamMenuOptions, teamStatus } from "./team-menu.ts";
@@ -198,6 +198,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   const notForAgents = ((): string | undefined => {
     try {
       assertOwnPaths({ team: values.team, "run-dir": runDir }, !deps.agentSession);
+      assertOwnRun("run-dir", runDir, !deps.agentSession);
       return undefined;
     } catch (error) {
       return plain(error);
@@ -321,6 +322,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   };
   let server: LocalServer | undefined;
   let changing: Promise<void> | undefined;
+  /** Whether the person can still change the bot's team. */
+  let changeable = true;
   let step: OpenedPolicyStep | undefined;
   try {
     const refuse = (team: PokemonSet[]): string | undefined => {
@@ -386,7 +389,10 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     if (menu !== undefined) {
       deps.stdout(teamStatus(state.now));
       // What broke may hold a team's text, so it is not shown.
-      changing = changeTeamOnRequest({ ...menu, refuse }, state, asking).catch(() => warn("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has."));
+      changing = changeTeamOnRequest({ ...menu, refuse }, state, asking).catch(() => {
+        changeable = false;
+        warn("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.");
+      });
     }
     const result = await deps.runBot({
       engine: deps.engine,
@@ -408,7 +414,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       onBattle: (record, team) => {
         store(record, team);
         // The team is read when the line is shown: the person may be choosing another one now.
-        const status = (): void => deps.stdout(teamStatus(state.now));
+        const status = (): void => deps.stdout(teamStatus(state.now, changeable));
         if (menu !== undefined) void (held === undefined ? status() : held.push(status));
       },
     });

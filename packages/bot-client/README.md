@@ -107,7 +107,7 @@ pnpm play --private-run
 This takes the newest run in `private-data/runs`; name another with `--run-dir`.
 
 - The run's folder must be below `private-data/` of this repository. It must be the folder itself, not a link to it, and only you may be able to open it (mode 0700).
-- Start it yourself in a terminal. A session of a coding agent is refused. It is also refused a `--team` or a `--run-dir` that leads into any `private-data/`, directly or through a link.
+- Start it yourself in a terminal. A session of a coding agent is refused. It is also refused a `--team` or a `--run-dir` that leads into any `private-data/`, in any spelling, directly or through a link, and a run with such a link inside. A folder that a link inside the run leads to is not searched further, and hard links are not found.
 - Nothing else changes: the server stays on `127.0.0.1`, and the battles' records stay private (section 7).
 - Messages about the network show `(hash)` in place of any hash.
 

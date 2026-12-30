@@ -1,8 +1,10 @@
-import { readlinkSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 /** The folder that holds what is the person's alone: teams, runs that learned on them, records. */
 const PRIVATE_FOLDER = "private-data";
+/** Whether `path` has the private folder in it, in any spelling: some drives ignore upper and lower case. */
+const isPrivate = (path: string): boolean => path.toLowerCase().split(sep).includes(PRIVATE_FOLDER);
 /** How many links one path may lead through, as on Linux. */
 const LINKS_MAX = 40;
 
@@ -51,7 +53,27 @@ export function assertOwnPaths(paths: Readonly<Record<string, string | undefined
     const full = resolve(path);
     for (const place of [full, leadsTo(path), leadsTo(full)]) {
       if (place === undefined) throw new Error(`--${option} is a link that cannot be followed`);
-      if (place.split(sep).includes(PRIVATE_FOLDER)) throw new Error(`--${option} leads into ${PRIVATE_FOLDER}/, which is for your own terminal only`);
+      if (isPrivate(place)) throw new Error(`--${option} leads into ${PRIVATE_FOLDER}/, which is for your own terminal only`);
     }
+  }
+}
+
+/**
+ * Refuses a training run that holds anything leading into a `private-data` folder, outside the person's own session: its files are read
+ * by name, so a link among them would be followed. A folder without a `run-config.json` is no run and is not searched. A link to another
+ * folder counts by where it leads; that folder is not searched.
+ */
+export function assertOwnRun(option: string, run: string | undefined, ownSession: boolean): void {
+  if (ownSession || run === undefined || !existsSync(join(run, "run-config.json"))) return;
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(run, { recursive: true, withFileTypes: true });
+  } catch {
+    throw new Error(`--${option} cannot be looked through for links into ${PRIVATE_FOLDER}/`);
+  }
+  for (const entry of entries) {
+    const place = entry.isSymbolicLink() ? leadsTo(join(entry.parentPath, entry.name)) : entry.name;
+    if (place === undefined) throw new Error(`--${option} holds a link that cannot be followed`);
+    if (isPrivate(place)) throw new Error(`--${option} holds something that leads into ${PRIVATE_FOLDER}/, which is for your own terminal only`);
   }
 }
