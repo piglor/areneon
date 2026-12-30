@@ -522,6 +522,8 @@ jobs:
           LEDGER_NINJASK=$(head -n 1 "$ledger" | jq -r .header.backend.backend_commit)
           LEDGER_SHOWDOWN=$(head -n 1 "$ledger" | jq -r .header.showdown_commit)
           cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/${fmt}.json" --mechanics config/mechanics/${fmt}.json --ledger config/backends/${fmt}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl --forms fixtures/showdown/${fmt}/form-table.json --ninjask-commit "$LEDGER_NINJASK" --showdown-commit "$LEDGER_SHOWDOWN" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1 2>&1 | tee "$RUNNER_TEMP/seat-smoke.log"
+          # The record names the tables the seat read; the TypeScript reader must find the same hash.
+          test "$(jq -r .record.seat_tables_sha256 "$RUNNER_TEMP/seat-record.json")" = "$(node packages/team-dataset/scripts/differential-native-seat.ts tables)"
           # With the form table every declared Mega Evolution has a name: a refusal as `mega` says the table is missing or lacks a stone.
           if grep -E '^ +unadmitted +[0-9]+ mega$' "$RUNNER_TEMP/seat-smoke.log"; then
             echo "::error::queries that declare a Mega Evolution went to the pinned probe unnamed: the form table is missing or incomplete"

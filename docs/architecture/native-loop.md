@@ -293,7 +293,9 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   `{record, record_hash}` line, admitted only with zero differences, at least 200,000 decisions and evidence that the native probe took
   part: queries compared, answered natively and decisions shadowed all above zero, at least 50% of the queries it was asked answered
   natively (the rest abstained at the layer), and `native:process` abstentions (never started, died) at most 1% of them. The record
-  binds the ledger by `ledger_sha256` and the pinned engine by `showdown_commit`; `LedgerAdmission::read` and `verify` both check
+  binds the ledger by `ledger_sha256`, the pinned engine by `showdown_commit` and the tables the seat reads (engine data, cosmetic forms,
+  baseline, assumed-set tables, mechanics config and the reader's data) by `seat_tables_sha256`: the seat and `verify` refuse a record made
+  with other tables, and still read a record from before the field, which has none; `LedgerAdmission::read` and `verify` both check
   the ledger (its commit, the engine, the 200,000-item fresh floor, no count mismatch, and every entity's flag recomputed from its
   counts; `verify` runs the full `readAdmissionLines`), so a doctored ledger is refused. A query with a declared Mega Evolution
   (either combatant's, or the own action's in a speed order) is routed native only when the form table names its Mega forme and the ledger
