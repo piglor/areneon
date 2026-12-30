@@ -26,7 +26,7 @@ from areneon_ml.learner.data import Trajectory
 from areneon_ml.learner.trainer import Learner, TrainReport
 from areneon_ml.loop import driver
 from areneon_ml.loop.__main__ import main as loop_main
-from areneon_ml.model.batch import _BY_CANDIDATES
+from areneon_ml.model.batch import _GROUPS
 from areneon_ml.model.encoder import EncodedQuery
 
 #: The actions a slot can have: 4 moves with 3 targets each, those with Mega Evolution too, and 2 switches.
@@ -57,7 +57,7 @@ def widened(query: EncodedQuery, candidates: int) -> EncodedQuery:
     wide = {
         field.name: getattr(query, field.name)[index]
         for field in dataclasses.fields(query)
-        if field.name in _BY_CANDIDATES and getattr(query, field.name) is not None
+        if field.name in _GROUPS["candidates"] and getattr(query, field.name) is not None
     }
     if candidates > count and query.kind == "battle":
         pairs = torch.tensor(WIDEST)[torch.arange(candidates) % len(WIDEST)]
