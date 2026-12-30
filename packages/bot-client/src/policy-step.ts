@@ -244,7 +244,8 @@ export async function openPolicyStep(options: OpenPolicyStepOptions): Promise<Op
   if (trained !== format) throw new PolicyStepError(`the network was trained for ${String(trained)}, and the battle is ${format}`);
   const generation = options.generation ?? newestGeneration(runDir);
   try {
-    const identity = readPairIdentity(resolve(runDir), generation, member ?? null, python, engineDataPath(format), undefined, false, private_root !== undefined);
+    // A long run deletes the games and the learner's state of its older generations; the network needs neither.
+    const identity = readPairIdentity(resolve(runDir), generation, member ?? null, python, engineDataPath(format), undefined, true, private_root !== undefined);
     const pair = await openFrozenPair({ engine, runDir, pair: identity, python });
     const policy_id = sampling === "sample" ? identity.policy_id : policyId(identity.checkpoints, "argmax", {}, identity.features_hash ?? undefined);
     const step = policyStep({ engine, snapshot, format, pair, policy_id, ...(identity.play === null ? {} : { play: identity.play }), sampling, session_key });

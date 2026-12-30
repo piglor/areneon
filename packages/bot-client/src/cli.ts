@@ -100,6 +100,14 @@ const json = (value: unknown): string =>
 /** What went wrong, for the person at the terminal: the message alone. */
 const plain = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** What the person has to know of a log entry, in plain words; undefined for the rest. */
+const forThePerson = (entry: SessionLog): string | undefined => {
+  if (entry.event === "challenge_rejected" && entry.reason === "format")
+    return "The bot refused a challenge: it plays single battles with closed team sheets only. Choose the format named above and untick Best-of-3.";
+  if (entry.event === "ots_failure" && entry.reason === "showteam") return `${entry.room}: the team sheets were opened, so the bot gave the battle up: it plays with closed team sheets only.`;
+  return undefined;
+};
+
 /** How the network did in one battle, for the person at the terminal. */
 const networkSummary = (record: A2BattleRecord): string => {
   const own = record.decisions.filter((decision) => decision.policy?.outcome === "answered").length;
@@ -316,7 +324,11 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       ...(policy === undefined ? {} : { policy }),
       mode: "live_match",
       signal: controller.signal,
-      onLog: (entry: SessionLog) => deps.stdout(json(operatorLog(entry))),
+      onLog: (entry: SessionLog) => {
+        deps.stdout(json(operatorLog(entry)));
+        const told = forThePerson(entry);
+        if (told !== undefined) deps.stderr(told);
+      },
       onBattle: (record) => store(record),
     });
     // Battles that did not end (a stop) or whose `onBattle` did not run are stored now.

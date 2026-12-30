@@ -44,7 +44,7 @@ node packages/bot-client/scripts/a2-bot.ts --challenger <YourName> --team <bot-t
 | `--team PASTE` | Required. The bot's team, a PokePaste file in the engine's canonical form. It must be valid for the format, or nothing starts. | none |
 | `--run-dir DIR` | A training run's directory. The bot plays its trained network; the directory is only read. | the first legal choice |
 | `--private-run` | Also take a run that learned on real teams (see "A private run" below). | such a run is refused |
-| `--generation N` | Which generation of that run. | the newest finished one |
+| `--generation N` | Which generation of that run. An older one still works after the run has deleted its games. | the newest finished one |
 | `--member ID` | Which network of a run that trains several; such a run needs it. | none |
 | `--likeliest` | Take the network's likeliest move every time instead of drawing from its probabilities, as training does. | draw |
 | `--format ID` | The format id. | the active regulation's |
@@ -66,7 +66,7 @@ The bot's name is `Areneon-bot-` plus six random hex characters, new for each st
 
 ### The network
 
-The network must have been trained for the format, by a version of the project whose inputs are still the same; the program checks this at the start and refuses another one. It runs on the processor, without a graphics card, and stays loaded between battles. It gets the same inputs as in training, made only from what the bot's own player sees.
+The network must have been trained for the format, by a version of the project whose inputs are still the same; the program checks this at the start and refuses another one. It runs on the processor, without a graphics card, and stays loaded between battles. On a desktop computer a network of the usual size took less than a fifth of a second for each choice, far below the game's clock. It gets the same inputs as in training, made only from what the bot's own player sees.
 
 If the network is late, fails or names a move that is not possible, the bot plays the first legal choice instead. Each such move is marked in the log (`watchdog` or `policy_fallback`) and in the battle's record (`policy.outcome`), and after each battle the program says how many of the bot's choices were the network's.
 
@@ -131,6 +131,8 @@ Closed Team Sheet is the point of this format: Areneon plays it with the sheets 
 - If you decline, or do not answer: neither side's sheet is shown.
 - If you accept: the bot's rejection still stands and the server does not show the sheets, because it shows them only when every player accepted. The battle plays on without sheets. This follows the server code; it has not been tried with a human client.
 - If the bot cannot confirm its own rejection, or a team sheet is shown anyway, the bot forfeits the battle and records why (`ots_failure`: `not_confirmed`, `refused` or `showteam`).
+
+This is so for every network, also one that has no input for a team sheet. Such a network could play on and ignore your sheet, but you would then see the bot's sets while it does not use yours, and the battle would no longer be the closed one it is meant to be. The same goes for the format whose sheets are always open, `(Bo3)`: the bot refuses the challenge, and the terminal says so.
 
 ## 5. The timer
 

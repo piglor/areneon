@@ -406,6 +406,24 @@ describe("runCli with a trained network", () => {
     expect(f.calls[1]).toBe("network /run 12 m1 argmax 5e55");
   });
 
+  it("says in plain words why it refused a Best-of-3 and why it gave a battle with open sheets up", async () => {
+    const f = fake({
+      runBot: async ({ onLog }) => {
+        const from = { event: "challenge_rejected", from: "h", format: "x" } as const;
+        onLog?.({ ...from, reason: "format", detail: "x is an open-sheet format the bot client does not play" });
+        onLog?.({ ...from, reason: "challenger", detail: "x" });
+        onLog?.({ event: "ots_failure", room: "battle-x-1", reason: "showteam", detail: "|showteam|p2" });
+        onLog?.({ event: "ots_failure", room: "battle-x-2", reason: "refused", detail: "x" });
+        return { battles: [] };
+      },
+    });
+    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(0);
+    expect(f.err).toEqual([
+      "The bot refused a challenge: it plays single battles with closed team sheets only. Choose the format named above and untick Best-of-3.",
+      "battle-x-1: the team sheets were opened, so the bot gave the battle up: it plays with closed team sheets only.",
+    ]);
+  });
+
   it("lets a private run in only with --private-run, and only from private-data; its records go where they always go", async () => {
     const asked: Parameters<CliDeps["openPolicy"]>[0][] = [];
     for (const extra of [[], ["--private-run"]]) {

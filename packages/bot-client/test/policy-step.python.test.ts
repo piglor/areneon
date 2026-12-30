@@ -1,7 +1,7 @@
 // The policy step with a real, tiny, random network behind the real worker. Needs the project's Python environment (skipped without
 // it, unless ARENEON_REQUIRE_PYTHON_WORKER=1, which the typescript CI job sets).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -139,6 +139,18 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       await local.stop();
     }
   }, 240_000);
+
+  it("plays an older generation whose learner state the run has deleted", async () => {
+    const pruned = join(dir, "pruned");
+    cpSync(run, pruned, { recursive: true });
+    const older = join(pruned, "generations", "g000000");
+    const state = readdirSync(older).filter((name) => /^learner-\d+\.safetensors$/.test(name));
+    expect(state).toHaveLength(1);
+    rmSync(join(older, state[0] as string));
+    const opened = await openPolicyStep({ engine, snapshot, format: ACTIVE_FORMAT, runDir: pruned, generation: 0, python: PYTHON, sampling: "sample", session_key: "00ff" });
+    await opened.close();
+    expect(opened.generation).toBe(0);
+  }, 60_000);
 
   describe("and a run marked private", () => {
     let root: string;
