@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from areneon_ml.learner import early
+from areneon_ml.learner import early, parallel
 from areneon_ml.learner.early import EarlyLoad
 from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.play import PlayRequest
@@ -154,7 +154,7 @@ def test_a_result_there_is_no_memory_for_costs_only_time(
     loads: list[EarlyLoad],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real = early.parallel.unpack_piece
+    real = parallel.unpack_piece
     failed: list[bool] = []
 
     def unpack(blob: bytes) -> Any:
@@ -163,7 +163,7 @@ def test_a_result_there_is_no_memory_for_costs_only_time(
             raise MemoryError
         return real(blob)
 
-    monkeypatch.setattr(early.parallel, "unpack_piece", unpack)
+    monkeypatch.setattr(parallel, "unpack_piece", unpack)
 
     def during(_out: Path, _games: int) -> None:
         until(lambda: failed and not threads("take-over"))
