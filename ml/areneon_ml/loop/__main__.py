@@ -282,6 +282,14 @@ def _add_beside_checks(run: argparse.ArgumentParser) -> None:
         "Its result stays in memory until they have passed and is thrown away when one fails "
         "(default: off; operational: every hash is the same)",
     )
+    run.add_argument(
+        "--train-before-stream",
+        action="store_true",
+        help="with --train-beside-checks: start the update when the generation's last game is "
+        "finished, before its stream is written. It is thrown away as well when the stream does "
+        "not hold exactly the bytes it was made from (default: off; operational: every hash is "
+        "the same)",
+    )
 
 
 def _add_run(commands: Any) -> None:
@@ -1494,6 +1502,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
         ("--early-load-workers", args.early_load_workers),
         ("--load-beside-checks", args.load_beside_checks),
         ("--train-beside-checks", args.train_beside_checks),
+        ("--train-before-stream", args.train_before_stream),
         ("--early-start-check", args.early_start_check),
         ("--learner-shared-parts", args.learner_shared_parts),
         ("--switch-learner-path", args.switch_learner_path),
@@ -1511,6 +1520,7 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
     loop.load_beside_checks = args.load_beside_checks
     loop.train_beside_checks = args.train_beside_checks
+    loop.train_before_stream = args.train_before_stream
 
 
 def _learner_profile(args: argparse.Namespace) -> None:
@@ -1546,6 +1556,8 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
         raise ConfigRefusedError("--load-beside-checks needs --early-load-workers")
     if args.train_beside_checks and not args.load_beside_checks:
         raise ConfigRefusedError("--train-beside-checks needs --load-beside-checks")
+    if args.train_before_stream and not args.train_beside_checks:
+        raise ConfigRefusedError("--train-before-stream needs --train-beside-checks")
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:

@@ -586,6 +586,11 @@ export interface GenerationOptions {
    * for streams under the limit (tests). `writeGeneration` expects it at `<dir>/stream.jsonl`.
    */
   stream_path?: string;
+  /**
+   * With `episodes_dir`: called with the hashes of the Episodes of the stream, in the stream's order, once every game is
+   * finished and before the stream is written. A driver can start on their examples; the stream does not depend on it.
+   */
+  on_finished?: ((episodes: string[]) => void) | undefined;
   /** Chunk size and the string-size limit (a test injects a small one). */
   stream_limits?: ChunkLimits;
   /**
@@ -1572,6 +1577,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
     const ownRefs = refs.filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
+    options.on_finished?.(stored.map(({ hash }) => hash).sort());
     set = await phasedAsync("play", "stream", () => writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...clockedSetup(trainSetupParts(options, config, engine), options.sheet_clock) }, { ...limits, path: streamPath }));
     episodeHashes = refs.map((ref) => ref.hash);
     if (labelsActive(options)) {
