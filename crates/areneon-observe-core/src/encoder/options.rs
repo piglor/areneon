@@ -33,16 +33,22 @@ pub enum FeatureSetId {
     Damage1,
     Damage2,
     Damage3,
+    /// `/1`'s rows with each Pokemon as it is on the field now.
+    Damage4,
+    /// `/4` with the opponent's sheet in an open-sheet game.
+    DamageSheet1,
     DamageBelief1,
     Outcome1,
 }
 
 impl FeatureSetId {
     /// Every feature set, in the reference's order.
-    pub const ALL: [FeatureSetId; 5] = [
+    pub const ALL: [FeatureSetId; 7] = [
         FeatureSetId::Damage1,
         FeatureSetId::Damage2,
         FeatureSetId::Damage3,
+        FeatureSetId::Damage4,
+        FeatureSetId::DamageSheet1,
         FeatureSetId::DamageBelief1,
         FeatureSetId::Outcome1,
     ];
@@ -54,13 +60,15 @@ impl FeatureSetId {
             FeatureSetId::Damage1 => "probe-damage/1",
             FeatureSetId::Damage2 => "probe-damage/2",
             FeatureSetId::Damage3 => "probe-damage/3",
+            FeatureSetId::Damage4 => "probe-damage/4",
+            FeatureSetId::DamageSheet1 => "probe-damage-sheet/1",
             FeatureSetId::DamageBelief1 => "probe-damage-belief/1",
             FeatureSetId::Outcome1 => "probe-outcome/1",
         }
     }
 
     /// Whether the set carries the four arrays beside `rows` (`rows_of.reads_arrays`: `/2`, `/3` and
-    /// `probe-outcome/1`; the belief set reads `/1`'s rows only, as the reference's `array_names` states).
+    /// `probe-outcome/1`; `/4`, the sheet and the belief set read `/1`'s rows only, as the reference's `array_names` states).
     #[must_use]
     pub const fn reads_arrays(self) -> bool {
         matches!(
@@ -118,14 +126,18 @@ pub struct Options {
 impl Options {
     /// Why the native encoder refuses these options, or `None` when it takes them (no option, or only the ported
     /// `candidate_matchup`, `candidate_target`, `recent_history`, `history_facts` and `candidate_features` with
-    /// `probe-damage/1`, `/2` or `probe-outcome/1`).
+    /// `probe-damage/1`, `/2`, `/4`, `probe-damage-sheet/1` or `probe-outcome/1`).
     #[must_use]
     pub fn refusal(&self) -> Option<&'static str> {
         if let Some(set) = &self.candidate_features {
             match set.id {
                 FeatureSetId::DamageBelief1 => return Some(BELIEF_REFUSED),
                 FeatureSetId::Damage3 => return Some(NOT_SERVED),
-                FeatureSetId::Damage1 | FeatureSetId::Damage2 | FeatureSetId::Outcome1 => {}
+                FeatureSetId::Damage1
+                | FeatureSetId::Damage2
+                | FeatureSetId::Damage4
+                | FeatureSetId::DamageSheet1
+                | FeatureSetId::Outcome1 => {}
             }
         }
         if self.exact_volatiles {
@@ -167,10 +179,12 @@ mod tests {
 
     #[test]
     fn the_feature_sets_have_the_references_ids() {
-        let names: [&str; 5] = [
+        let names: [&str; 7] = [
             "probe-damage/1",
             "probe-damage/2",
             "probe-damage/3",
+            "probe-damage/4",
+            "probe-damage-sheet/1",
             "probe-damage-belief/1",
             "probe-outcome/1",
         ];
@@ -188,6 +202,8 @@ mod tests {
         assert_eq!(reads(FeatureSetId::Damage1), (false, false));
         assert_eq!(reads(FeatureSetId::Damage2), (true, false));
         assert_eq!(reads(FeatureSetId::Damage3), (true, false));
+        assert_eq!(reads(FeatureSetId::Damage4), (false, false));
+        assert_eq!(reads(FeatureSetId::DamageSheet1), (false, false));
         assert_eq!(reads(FeatureSetId::DamageBelief1), (false, false));
         assert_eq!(reads(FeatureSetId::Outcome1), (true, true));
     }
@@ -222,7 +238,11 @@ mod tests {
             let want = match id {
                 FeatureSetId::DamageBelief1 => Some(BELIEF_REFUSED),
                 FeatureSetId::Damage3 => Some(NOT_SERVED),
-                FeatureSetId::Damage1 | FeatureSetId::Damage2 | FeatureSetId::Outcome1 => None,
+                FeatureSetId::Damage1
+                | FeatureSetId::Damage2
+                | FeatureSetId::Damage4
+                | FeatureSetId::DamageSheet1
+                | FeatureSetId::Outcome1 => None,
             };
             assert_eq!(
                 one(Options {

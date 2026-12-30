@@ -1,8 +1,6 @@
 // The campaign's learned-pair mix (#1607, ADR-031 section 2: "a frozen pair's sampled play" among the corpus actors; ADR-031 erratum E31.1
 // asks for the main lineage's play in the full-tier corpus). A run's named generation and member are read by the progress evaluation's
 // rules (verified, read only), its pair is played in sample mode behind a worker by `policyActor`, and the mix is recorded in the shards' source.
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import {
   type Actor,
   type Engine,
@@ -25,6 +23,9 @@ import {
 import type { PrivateTeamSpec } from "@areneon/schema/types/v1/private-team-spec.ts";
 import type { FreshMix, PairActors } from "./differential-battle.ts";
 import { FRESH_MIXES } from "./differential-battle.ts";
+import type { PairIdentity } from "./frozen-pair.ts";
+
+export { PairError, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./frozen-pair.ts";
 
 type Seat = "p1" | "p2";
 
@@ -33,95 +34,6 @@ export const PAIR_MIXES: readonly FreshMix[] = [...FRESH_MIXES, "pair"];
 
 /** The open-sheet format half of the pair's battles are played in: a pair that reads the opponent sheet has one, any other plays closed games only. */
 export const openFormatOfPair = (pair: Pick<PairIdentity, "sheet_hash">): string | undefined => (pair.sheet_hash === undefined ? undefined : ACTIVE_OPEN_FORMAT);
-
-/** Who the pair is: enough to name it again, never a path. */
-export interface PairIdentity {
-  lineage_id: string;
-  run_config_hash: string;
-  generation: number;
-  member: string | null;
-  checkpoints: { preview: string; battle: string };
-  encoder_version: string;
-  /** The run's candidate feature set hash (absent in the policy id when null). */
-  features_hash: string | null;
-  /** The run's `generation.play` (null: temperature 1). */
-  play: { temperature_ppm: number } | null;
-  /** The policy id of the pair's sampled play, exactly the loop's (`areneon_ml.loop.records.policy_id`). */
-  policy_id: string;
-  mode: "sample";
-  /** The source hash of the opponent sheet the pair reads. Absent: it reads none, and the identity is today's bytes. */
-  sheet_hash?: string;
-}
-
-export class PairError extends Error {
-  override name = "PairError";
-}
-
-const HEX64 = /^[0-9a-f]{64}$/;
-
-/**
- * The pair of a run's committed generation, read by the progress evaluation's own rules in Python (`areneon_ml.loop.pair_identity`):
- * the generation's manifest verified against its files, the run config hash, both checkpoint records synthetic and naming the
- * manifest's checkpoints. Nothing under the run directory is written. `python` is the
- * interpreter of the policy worker (an environment with `areneon_ml`). With `engineData` the identity states the encoder version
- * the worker will state at that table: a checkpoint of the old cut is played at this one through the approved encoder rebind (#1636).
- */
-export function readPairIdentity(runDir: string, generation: number, member: string | null, python: string, engineData?: string, encoderRebindDir?: string): PairIdentity {
-  let out: string;
-  try {
-    out = execFileSync(python, ["-I", "-m", "areneon_ml.loop.pair_identity", "--run-dir", runDir, "--generation", String(generation), ...(member === null ? [] : ["--member", member]), ...(engineData === undefined ? [] : ["--engine-data", engineData]), ...(encoderRebindDir === undefined ? [] : ["--encoder-rebind-dir", encoderRebindDir])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {} });
-  } catch (error) {
-    const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
-    throw new PairError(stderr === "" ? "the pair's identity could not be read" : stderr);
-  }
-  let found: unknown;
-  try {
-    found = JSON.parse(out);
-  } catch {
-    throw new PairError("the pair identity the run gave is not JSON");
-  }
-  if (!wellFormed(found) || found.generation !== generation || (found.member ?? null) !== member) throw new PairError("the pair identity the run gave is not well formed");
-  return found;
-}
-
-/** The shape of an identity: what a run's `pair_identity` module prints, whoever hands it over. */
-function wellFormed(found: unknown): found is PairIdentity {
-  const f = found as PairIdentity | null;
-  return (
-    typeof f === "object" &&
-    f !== null &&
-    typeof f.generation === "number" &&
-    HEX64.test(f.checkpoints?.battle ?? "") &&
-    HEX64.test(f.checkpoints?.preview ?? "") &&
-    typeof f.encoder_version === "string" &&
-    /^policy:[0-9a-f]{64}$/.test(f.policy_id) &&
-    f.mode === "sample" &&
-    (f.sheet_hash === undefined || HEX64.test(f.sheet_hash)) &&
-    (f.member === null || typeof f.member === "string")
-  );
-}
-
-/**
- * The identity a run's `pair_identity` module printed, kept in a file (hashes only, no weight and no path): a scripted shard records
- * the corpus's `source`, which names the pair, without the run directory or the worker. The ledger holds every line to the identity
- * it is given, so a file that is not the run's makes another corpus and is refused there, never read as the run's.
- */
-export function readPairIdentityFile(path: string): PairIdentity {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    throw new PairError("the pair identity file cannot be read");
-  }
-  let found: unknown;
-  try {
-    found = JSON.parse(text);
-  } catch {
-    throw new PairError("the pair identity file is not JSON");
-  }
-  if (!wellFormed(found)) throw new PairError("the pair identity file is not well formed");
-  return found;
-}
 
 export interface PairActorOptions {
   engine: Engine;

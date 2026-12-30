@@ -5,9 +5,9 @@
 // Threads end with their process, however it ends, and an idle one does not keep the process alive.
 // A worker is a `data:` module that imports `sheet-service.ts` and only wires messages to it, so no worker script sits outside the coverage gate.
 import { Worker } from "node:worker_threads";
-import { type EpisodeSheets, jcs, type Json, type SheetBuild, type SheetTask, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type BuiltSheets, jcs, type Json, type SheetBuild, type SheetTask, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { type HelperLimits, limitName, loadHelperLimits, watchLimit } from "./native-helper-limits.ts";
-import type { SheetAnswer, SheetRequest, SheetServiceSpec } from "./sheet-service.ts";
+import type { SheetAnswer, SheetRequest, SheetServiceSpec, TrapScenarios } from "./sheet-service.ts";
 
 export class SheetPoolError extends Error {
   override name = "SheetPoolError";
@@ -25,9 +25,8 @@ const workerSource = (module: string): URL =>
       ),
   );
 
-type Built = EpisodeSheets & { ms: number };
 interface Waiting {
-  resolve: (built: Built) => void;
+  resolve: (built: BuiltSheets) => void;
   reject: (error: Error) => void;
 }
 
@@ -103,7 +102,7 @@ export class SheetPool {
   }
 
   /** The blocks of one Episode of `generation`, from the least loaded thread. */
-  build(generation: number, task: SheetTask): Promise<Built> {
+  build(generation: number, task: SheetTask): Promise<BuiltSheets> {
     if (this.#failure !== undefined) return Promise.reject(this.#failure);
     return new Promise((resolve, reject) => {
       const id = this.#next++;
@@ -134,8 +133,16 @@ export async function sharedSheetPool(key: string, make: () => SheetPool): Promi
   return (shared ??= { key, pool: make() }).pool;
 }
 
+/** Which trapping scenarios the rebuild of the sheet blocks plays: `all` (the default) or `needed` (`trap-effects.ts`). A run's start settings say it. */
+export const TRAP_SCENARIOS_ENV = "ARENEON_TRAP_SCENARIOS";
+export function trapScenariosOf(env: Readonly<Record<string, string | undefined>>): TrapScenarios {
+  const asked = env[TRAP_SCENARIOS_ENV] ?? "all";
+  if (asked !== "all" && asked !== "needed") throw new SheetPoolError(`${TRAP_SCENARIOS_ENV} is all or needed`);
+  return asked;
+}
+
 /** Builds the sheet blocks of a generation's writers in `workers` threads, which load while the generation plays. */
-export async function sheetBuild(config: TrainingRunConfig, workers: number, generation: number): Promise<SheetBuild> {
-  const pool = await sharedSheetPool(jcs([workers, config as unknown as Json]), () => new SheetPool(workers, { config }));
+export async function sheetBuild(config: TrainingRunConfig, workers: number, generation: number, scenarios: TrapScenarios = trapScenariosOf(process.env)): Promise<SheetBuild> {
+  const pool = await sharedSheetPool(jcs([workers, scenarios, config as unknown as Json]), () => new SheetPool(workers, { config, scenarios }));
   return (task) => pool.build(generation, task);
 }

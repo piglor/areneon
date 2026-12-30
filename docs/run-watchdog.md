@@ -1,7 +1,8 @@
 # Running under declared limits: the watchdog
 
 `python -m areneon_ml.loop.watchdog` starts a training run and stops it on limits written down before it starts. Use it
-for every run on a rented machine, in place of `python -m areneon_ml.loop run`. It handles public, single-lineage runs.
+for every run on a rented machine, in place of `python -m areneon_ml.loop run`. It handles single-lineage runs on generated
+teams, and runs on the project owner's own teams ([below](#a-run-on-the-owners-teams)).
 
 ## The limits file
 
@@ -43,6 +44,7 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
 | `wrong_lists` | The native engine offered a wrong list of switches in at least 3 games of the run, and in more than 1 in 10,000 of the games it was given (below) |
+| `trap_contradiction` | A run started with `--needed-trap-scenarios`: a trapping scenario that was to be left out showed a flag. The run is not tried again. Start it without that setting, or find out first why the engine's data were wrong ("Leaving out trapping scenarios" in `docs/architecture/native-loop.md`) |
 | `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
 | `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
@@ -60,6 +62,11 @@ Showdown is not stopped for this.
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+It uses the run's own validation teams, each in two games. When they are too few, the limits file can name another dataset of generated
+teams by its hash, `"plateau_teams_hash"`, and the start gives its directory with `--plateau-teams DIR`. A start is refused when that directory
+has no such dataset (`plateau_teams_missing`) or fewer validation teams than `plateau_games` (`plateau_teams_few`), or when
+only the option is given (`plateau_teams_not_declared`). The start does not compute the hash: another dataset of generated teams in that
+directory is refused when the first match is played, and a second match without a score stops the run.
 
 The first alarm of the collapse check stops the run, unless the limits file has one more entry, `"collapse_alarms_in_a_row": 2`.
 Then the same network, Preview or Battle, needs an alarm in two generations in a row, whichever alarm it is, or one at the last of
@@ -165,7 +172,8 @@ find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the h
 
 When the run command fails (a helper that hangs, a dead inference service, a kill), nothing of the generation in flight is
 committed. The watchdog says so in its log with the fault, the generation and the try, and starts the run again after 30
-seconds. It does so in every way of starting it.
+seconds. It does so in every way of starting it. A native host that dies in play is such a failure: the generation is played
+natively again, never on Showdown.
 
 - **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
   supervisor or a reboot. Every new generation gives three
@@ -263,9 +271,11 @@ the run goes on.
 
 A pruned run on the machine still plays, resumes and is pushed. What verifies every generation whole refuses it there:
 `provenance`, adopting its checkpoints, and the delete from the bucket. For those, pull the run: `run-archive.ts pull`
-brings everything back.
+brings everything back. It does not for a run pushed `--without-games`: the bucket never had its `stream.jsonl` and
+`episodes/`, so what is pruned is gone.
 
-The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
+The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned. Give it `--prune-keep` too for one that is
+(`docs/run-host.md`).
 
 ## After a stop
 
@@ -298,3 +308,20 @@ otherwise.
 
 The hours are counted in `watch.json`. A run pulled from the results bucket onto a new machine goes on with them;
 otherwise the count starts again there. Also set the provider's own maximum runtime or budget limit.
+
+## A run on the owner's teams
+
+A run config with `private_pool` starts only when the limits file has one more entry, `"real_teams": true`. `scripts.production_run write` adds it.
+A limits file without it refuses the config (`private_run`), and one with it refuses every other config (`real_teams_other`). The start also needs:
+
+| Refusal | What is needed |
+|---|---|
+| `private_place` | the run directory below `private-data`, open to its owner only, with the run config in it |
+| `owner_start` | the owner's start permit for this run, machine and time; a declared production run; and no held-out team on the machine. The line below says what does not fit |
+| `engines_not_compared` | `engine-comparison.json` in the run directory, from `scripts.compare_engines` at this commit: 10,000 battles or more, none different |
+| `stop_without_owner` | every accepted stop was accepted with `scripts.start_run --accept-stop N` and the owner's permit for stop N, not by renaming its record |
+
+[Your own teams](own-teams.md#on-a-machine-without-your-terminal) has the steps. The watchdog makes the files of such a run readable for their owner only, and
+does not repeat what the run printed before an error. No results push takes such a run, so `max_unpushed_generations` is above its number of
+generations, and `--prune-keep` deletes nothing, so the machine's disk must hold what one session plays. A program that takes the generations home can change that:
+it writes `RUN.push/state.json` and `heartbeat.json` as the push does, naming only generations that are home. All of them stay private, also `watchdog.log`; `scripts.private_status` prints what may be shown.

@@ -79,6 +79,27 @@ def test_the_needs_grow_with_the_plan() -> None:
     ]
 
 
+def test_a_pruned_run_needs_the_disk_of_the_generations_that_stay_whole() -> None:
+    game, spare, small = (
+        NEEDS[name]
+        for name in ("generation_bytes_per_game", "unpruned_generations", "pruned_generation_mib")
+    )
+    long = replace(PLAN, generations=435)
+    pruned = replace(long, prune_keep=3)
+    whole = (3 + spare) * 2304 * game // rh.MIB
+    need = rh.needed_disk_mib(NEEDS, pruned)
+    assert abs(need - (30720 + (whole + (435 - 3 - spare) * small) * 3 // 2)) <= 2
+    # A Colab L4 machine: the whole run does not fit there, the pruned one does.
+    colab = replace(GOOD, disk_free_mib=235 * 1024)
+    assert codes(colab, long) == ["disk_low"]
+    assert codes(colab, pruned) == []
+    # A run that ends before anything is pruned needs what it needed before.
+    short = replace(PLAN, generations=3 + spare)
+    assert rh.needed_disk_mib(NEEDS, replace(short, prune_keep=3)) == rh.needed_disk_mib(
+        NEEDS, short
+    )
+
+
 def test_a_host_without_a_gpu_is_held_to_the_smaller_profile() -> None:
     plan = rh.Plan(1, 64, 1, gpu=False)
     small = replace(GOOD, vcpus=4, ram_mib=15_000, disk_free_mib=40_000, gpus=(), driver_cuda=None)

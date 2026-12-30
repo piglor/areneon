@@ -1,6 +1,7 @@
 // `probe-damage/4` against `probe-damage/1`, row by row over the committed random games, and its forms against the engine's own damage.
 import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createHeldFacts, createInterpreter, factsOf, type PublicMon, type PublicState } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { type BattleDocument, battleDocument, corpusFiles, formatOf, openSheetFiles } from "../scripts/native-rows-ref.ts";
@@ -10,7 +11,7 @@ import { candidateFeatures4, candidateFeatures4G } from "../src/candidate-featur
 import { enumerateCandidates } from "../src/choices.ts";
 import type { PokemonSet } from "../src/engine.ts";
 import { buildFeatures, buildFeaturesG, isFeatureSetId } from "../src/feature-build.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
 import type { ParsedMechanicsQuery } from "../src/mechanics-query.ts";
 import { probeMechanics } from "../src/mechanics-probe.ts";
 import { playerChannel } from "../src/player-channel.ts";
@@ -379,6 +380,27 @@ describe("a Pokemon that has no number", () => {
     expect(memo.unpriced).toEqual({ [cause]: touched.length });
   });
 
+  // Unnerve keeps a foe from eating its berry, so the player sees a burned Pokemon that still holds a Lum Berry. The probe's own battle has no Unnerve: the
+  // berry cures the burn at once, whichever ability is assumed, and no assumed set can hold what was seen.
+  it("theirs, a status that every assumed ability seems to block (a berry kept from curing it): its rows are unsupported, and the seat plays on", () => {
+    const { lines, team } = handmade(GARCHOMP, plainSet("Regice", "Ice Body", ["Protect"]));
+    const request = lines.pop() as string;
+    const seen = (item: string) => [...lines, `|-item|p2a: Regice|${item}|[from] ability: Frisk|[of] p1a: Garchomp`, "|-status|p2a: Regice|brn", request];
+    const rows = (item: string, memo = createFeatureMemo()) => {
+      const { channel, candidates } = input(seen(item), "p1");
+      return { memo, now: rowsOr(() => candidateFeatures4(engine, configs(), channel, team, candidates, memo).rows), before: rowsOr(() => candidateFeatures(engine, configs(), channel, team, candidates).rows) };
+    };
+    const theirs = (row: FeatureRow) => row.target === 1;
+    const [held, other] = [rows("Lum Berry"), rows("Leftovers")];
+    expect(held.before).toBe("assumed_set");
+    expect((held.now as FeatureRow[]).filter(theirs).map(({ kind }) => kind)).toEqual((other.now as FeatureRow[]).filter(theirs).map(() => "unsupported"));
+    expect((held.now as FeatureRow[]).filter((row) => !theirs(row))).toEqual((other.now as FeatureRow[]).filter((row) => !theirs(row)));
+    expect(held.memo.unpriced).toEqual({ no_legal_set: (held.now as FeatureRow[]).filter(theirs).length });
+    // The same burn with an item that cures nothing has its numbers, as before.
+    expect((other.now as FeatureRow[]).filter(theirs).some(({ kind }) => kind === "computed")).toBe(true);
+    expect(other.memo.unpriced).toBeUndefined();
+  });
+
   it("transformed ends it before a form is read, and a form of another species is never this Pokemon's", () => {
     const mon = (change: Partial<PublicMon>): PublicMon => ({ base_species: "ditto", species: "ditto", temp_species: null, volatiles: [], mega: false, ...change }) as unknown as PublicMon;
     expect(unpricedState(mon({ volatiles: ["transform", "typechange"], temp_species: "aegislashblade" }))).toBe("transformed");
@@ -407,6 +429,17 @@ describe("the feature set", () => {
     const run = (query: ParsedMechanicsQuery) => probeMechanics({ engine, config: mechanics, snapshot }, query).result;
     expect(driveSync(buildFeaturesG(engine, bare, channel, team, candidates, createFeatureMemo()), run)).toEqual(made);
     expect(driveSync(candidateFeatures4G(engine, bare, channel, team, candidates), run)).toEqual(made);
+  });
+});
+
+describe("the forms the native twin reads", () => {
+  it("are the ones the engine marks as battle-only, but for one that no Pokemon of the format can become", () => {
+    const table = JSON.parse(readFileSync(join(GOLDEN_DIR, "form-table.json"), "utf8")) as { battle_formes: Record<string, string[]> };
+    const all = (dex.species as unknown as { all(): { id: string; battleOnly?: unknown; isMega?: boolean }[] }).all();
+    const battleOnly = all.filter((one) => one.battleOnly !== undefined && one.isMega !== true).map((one) => one.id);
+    const listed = new Set(Object.values(table.battle_formes).flat());
+    expect(battleOnly.filter((id) => !listed.has(id))).toEqual(["greninjaash"]);
+    expect([...listed].filter((id) => !battleOnly.includes(id))).toEqual([]);
   });
 });
 

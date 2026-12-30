@@ -1,10 +1,10 @@
-//! The played priors of a wave attempt, left for its re-score (`native-priors/1`).
+//! The played priors of a wave attempt, left for its re-score (`native-priors/2`).
 //!
 //! For a deterministic sample of its policy decisions the host writes the probabilities the policy answered with, as integer ppm per
 //! candidate in canonical order, into a file of the attempt's `rescore-priors/<attempt>/` directory (one file per host process, so
 //! writers never interleave). They are the policy's own outputs for its own seats' decisions and nothing else; no record, hash or
 //! identity reads them. `packages/team-dataset/src/native-rescore-priors.ts` reads the format: a header line
-//! `{"format":"native-priors/1"}`, then one `{"game","player","prior_ppm","request_seq"}` line per decision (keys sorted).
+//! `{"format":"native-priors/2"}`, then one `{"game","player","prior_ppm","request_seq"}` line per decision (keys sorted).
 //!
 //! **Which decisions.** The TypeScript re-score takes the decisions with the smallest [`rescore_key`]s (1% of them, at least 256).
 //! The host cannot know the final count, so a [`Keeper`] writes a decision when its key is among the smallest it has seen so far,
@@ -14,8 +14,12 @@
 //! writers (each sees a share of the decisions, so its rank for a member is about that share of the member's rank), it holds with
 //! overwhelming probability, because the keys are SHA-256 and a member's rank in a writer concentrates well under the 2% bound; the tests
 //! show it for a single writer and for an uneven three-writer split of 60,000 decisions. The files stay a small multiple of the sample.
+//!
+//! On top of these the re-score takes the [`GRAPH_SAMPLE`] smallest keys of each inference graph (role and candidate width), so that a rarely
+//! used graph is looked at in every generation. The sink keeps the [`GRAPH_KEEP`] smallest it has seen of each graph for it: twice the
+//! sample, because the host also counts a decision whose pick the engine then refused, which the re-score leaves out.
 
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::fmt::{self, Write as _};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -26,13 +30,13 @@ use sha2::{Digest, Sha256};
 
 use crate::damage_seat::SeatMaker;
 use crate::encode::RowEncoder;
-use crate::engine::Request;
+use crate::engine::{Request, Role};
 use crate::json::Json;
-use crate::policy::Observer;
+use crate::policy::{DEFAULT_BUCKETS, Observer, bucket_for};
 use crate::sampler::Player;
 
 /// The first line of every file, as `PRIORS_FORMAT` in `native-rescore-priors.ts`.
-pub const PRIORS_FORMAT: &str = "native-priors/1";
+pub const PRIORS_FORMAT: &str = "native-priors/2";
 
 /// The domain of the sample's key (`RESCORE_PURPOSE` in `native-rescore.ts`).
 pub const RESCORE_PURPOSE: &str = "native-rescore/1";
@@ -42,6 +46,13 @@ pub const KEEP_FLOOR: u64 = 512;
 
 /// The share of the decisions seen so far that is kept, in ppm (2%).
 pub const KEEP_PPM: u64 = 20_000;
+
+/// The decisions of each inference graph the re-score takes at least (`GRAPH_SAMPLE` in `native-rescore.ts`;
+/// `fixtures/native-loop/graph-widths.json` holds both to one value).
+pub const GRAPH_SAMPLE: u64 = 32;
+
+/// The decisions of each inference graph kept at least.
+pub const GRAPH_KEEP: u64 = 2 * GRAPH_SAMPLE;
 
 /// The sidecar could not be made or written. Carries the rule, never a path or a decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +91,18 @@ pub fn keep_bound(seen: u64) -> u64 {
         .max(KEEP_FLOOR)
 }
 
+/// Hold `key` when it is among the `bound` smallest of `kept` and itself; true when it is.
+fn hold(kept: &mut BinaryHeap<u64>, bound: u64, key: u64) -> bool {
+    if kept.len() as u64 >= bound && kept.peek().is_some_and(|largest| key >= *largest) {
+        return false;
+    }
+    kept.push(key);
+    while kept.len() as u64 > bound {
+        kept.pop();
+    }
+    true
+}
+
 /// The smallest keys seen so far, within [`keep_bound`].
 #[derive(Debug, Default)]
 pub struct Keeper {
@@ -96,17 +119,7 @@ impl Keeper {
     /// Count a decision with `key`; true when it is among the smallest seen so far (it is to be written).
     pub fn offer(&mut self, key: u64) -> bool {
         self.seen += 1;
-        let bound = keep_bound(self.seen);
-        if self.kept.len() as u64 >= bound
-            && self.kept.peek().is_some_and(|largest| key >= *largest)
-        {
-            return false;
-        }
-        self.kept.push(key);
-        while self.kept.len() as u64 > bound {
-            self.kept.pop();
-        }
-        true
+        hold(&mut self.kept, keep_bound(self.seen), key)
     }
 
     /// The decisions offered so far.
@@ -124,6 +137,8 @@ impl Keeper {
 
 struct State {
     keeper: Keeper,
+    /// The smallest keys of each inference graph: the role and the index of its width.
+    graphs: BTreeMap<(Role, Option<usize>), BinaryHeap<u64>>,
     out: Box<dyn Write + Send>,
 }
 
@@ -151,6 +166,7 @@ impl PriorsSink {
         Ok(Self {
             state: Mutex::new(State {
                 keeper: Keeper::new(),
+                graphs: BTreeMap::new(),
                 out,
             }),
         })
@@ -170,14 +186,15 @@ impl PriorsSink {
         Self::new(Box::new(file))
     }
 
-    /// Offer one decision of a policy seat: `key` is its [`rescore_key`] and `probabilities` the policy's answer for its candidates.
-    /// Written (in one call to the file) when the keeper keeps it.
+    /// Offer one decision of a policy seat: `key` is its [`rescore_key`], `role` the network that answered and `probabilities` its
+    /// answer for the candidates. Written (in one call to the file) when the keeper keeps it, or it is among the smallest of its graph.
     ///
     /// # Errors
     /// [`PriorsError`] when the line cannot be written, or an earlier writer panicked.
     pub fn record(
         &self,
         key: u64,
+        role: Role,
         game: u32,
         player: Player,
         request_seq: u32,
@@ -187,7 +204,10 @@ impl PriorsSink {
             .state
             .lock()
             .map_err(|_| PriorsError("a writer panicked"))?;
-        if !state.keeper.offer(key) {
+        // Each is offered the decision, whatever the other says of it.
+        let graph = (role, bucket_for(&DEFAULT_BUCKETS, probabilities.len()));
+        let kept = hold(state.graphs.entry(graph).or_default(), GRAPH_KEEP, key);
+        if !state.keeper.offer(key) && !kept {
             return Ok(());
         }
         let mut line = format!(
@@ -256,7 +276,6 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
-    use crate::engine::{Request, Role};
     use crate::policy::{NULL_DIGEST, NullObserver};
 
     fn fixture(name: &str) -> PathBuf {
@@ -456,8 +475,10 @@ mod tests {
     fn the_file_is_the_bytes_the_typescript_reader_is_tested_with() {
         let out = Shared::default();
         let sink = PriorsSink::new(Box::new(out.clone())).unwrap();
-        sink.record(1, 3, Player::P2, 5, &[0.6, 0.4]).unwrap();
-        sink.record(2, 0, Player::P1, 1, &[1.0]).unwrap();
+        sink.record(1, Role::Battle, 3, Player::P2, 5, &[0.6, 0.4])
+            .unwrap();
+        sink.record(2, Role::Preview, 0, Player::P1, 1, &[1.0])
+            .unwrap();
         assert_eq!(sink.counts(), (2, 2));
         let want = std::fs::read_to_string(fixture("rescore-priors-sample.jsonl")).unwrap();
         assert_eq!(out.text(), want);
@@ -468,23 +489,88 @@ mod tests {
         let out = Shared::default();
         let sink = PriorsSink::new(Box::new(out.clone())).unwrap();
         for i in 0..512_u64 {
-            sink.record(i + 10, 0, Player::P1, 1, &[1.0]).unwrap();
+            sink.record(i + 10, Role::Battle, 0, Player::P1, 1, &[1.0])
+                .unwrap();
         }
         let before = out.text();
-        sink.record(u64::MAX, 0, Player::P2, 9, &[1.0]).unwrap();
+        sink.record(u64::MAX, Role::Battle, 0, Player::P2, 9, &[1.0])
+            .unwrap();
         assert_eq!(out.text(), before);
         assert_eq!(sink.counts(), (513, 512));
+    }
+
+    #[test]
+    fn the_widths_and_the_sample_of_a_graph_are_the_ones_the_re_score_uses() {
+        let text = std::fs::read_to_string(fixture("graph-widths.json")).unwrap();
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let widths: Vec<u64> = document["widths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w.as_u64().unwrap())
+            .collect();
+        assert_eq!(
+            widths,
+            DEFAULT_BUCKETS
+                .map(|b| u64::from(b.max_candidates))
+                .to_vec()
+        );
+        assert_eq!(document["graph_sample"], GRAPH_SAMPLE);
+    }
+
+    #[test]
+    fn the_smallest_keys_of_a_rare_graph_are_written_though_the_keeper_drops_them() {
+        let out = Shared::default();
+        let sink = PriorsSink::new(Box::new(out.clone())).unwrap();
+        // The keeper is full of small keys of one graph, so it takes none of what follows.
+        for i in 0..512_u64 {
+            sink.record(i, Role::Battle, 0, Player::P1, 1, &[1.0])
+                .unwrap();
+        }
+        // Three graphs that differ in width or in role: each writes its own first decisions, however large their keys are.
+        let wide = vec![0.002_f32; 500];
+        let rare = [
+            (Role::Battle, 1, &wide[..]),
+            (Role::Battle, 2, &wide[..20]),
+            (Role::Preview, 3, &wide[..20]),
+        ];
+        for (role, game, probabilities) in rare {
+            for i in 0..100_u32 {
+                sink.record(
+                    1_000_000 - u64::from(i),
+                    role,
+                    game,
+                    Player::P2,
+                    i,
+                    probabilities,
+                )
+                .unwrap();
+            }
+            // Falling keys: each is among the smallest when it is seen. A key above them is not written.
+            sink.record(2_000_000, role, game, Player::P2, 100, probabilities)
+                .unwrap();
+        }
+        let text = out.text();
+        for game in 1..=3 {
+            let lines = text
+                .lines()
+                .filter(|l| l.starts_with(&format!("{{\"game\":{game},")))
+                .count();
+            assert_eq!(lines, 100);
+        }
+        assert_eq!(sink.counts(), (512 + 3 * 101, 512));
     }
 
     #[test]
     fn a_file_is_made_once_per_writer_and_a_failure_is_a_rule() {
         let dir = scratch("create");
         let sink = PriorsSink::create(&dir.join("attempt"), "host-1").unwrap();
-        sink.record(1, 0, Player::P1, 1, &[1.0]).unwrap();
+        sink.record(1, Role::Battle, 0, Player::P1, 1, &[1.0])
+            .unwrap();
         let text = std::fs::read_to_string(dir.join("attempt/host-1.jsonl")).unwrap();
         assert_eq!(
             text,
-            "{\"format\":\"native-priors/1\"}\n{\"game\":0,\"player\":\"p1\",\"prior_ppm\":[1000000],\"request_seq\":1}\n"
+            "{\"format\":\"native-priors/2\"}\n{\"game\":0,\"player\":\"p1\",\"prior_ppm\":[1000000],\"request_seq\":1}\n"
         );
         // A second writer of the same name never shares the file.
         let twice = PriorsSink::create(&dir.join("attempt"), "host-1")
@@ -513,7 +599,7 @@ mod tests {
         );
         let sink = PriorsSink::new(Box::new(Breaks { good: 1 })).unwrap();
         assert_eq!(
-            sink.record(1, 0, Player::P1, 1, &[1.0]),
+            sink.record(1, Role::Battle, 0, Player::P1, 1, &[1.0]),
             Err(PriorsError("the file cannot be written"))
         );
     }
@@ -528,7 +614,7 @@ mod tests {
         })
         .join();
         assert_eq!(
-            sink.record(1, 0, Player::P1, 1, &[1.0]),
+            sink.record(1, Role::Battle, 0, Player::P1, 1, &[1.0]),
             Err(PriorsError("a writer panicked"))
         );
     }

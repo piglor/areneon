@@ -2,7 +2,8 @@
 //
 //   decision-<m>     the view, choices, opponents, draws, and that the decision was the same with the opponent's hidden sets changed;
 //                    for a timed one also how long it and each of its rounds took when it ran alone (the only clock values)
-//   practice-<m>-<r> one round: every choice against the round's guessed opponent, on one battle seed
+//   practice-<m>-<r> one round: every choice against the round's guessed opponent, on one battle seed; null for a choice that the
+//                    design's schedule had dropped by then
 //   scoring-<m>-<s>  every choice against the real opponent on one seed, and the network's own sampling on this and further seeds
 //
 // A decision is made once: a later session reads it back instead of making it again, so another processor cannot change it.
@@ -10,7 +11,7 @@
 
 import type { PokemonSet } from "@areneon/showdown-bridge";
 import type { Decision } from "./decision.ts";
-import { decisionStream, type PracticeDesign, PracticeError, playingOrder, practiceSeed, scoringSeed } from "./design.ts";
+import { decisionStream, type PracticeDesign, PracticeError, playingOrder, practiceSeed, scoringSeed, stagesOf } from "./design.ts";
 import { type GameJob, type GameScore, shownLines } from "./games.ts";
 import type { Ask } from "./jobs.ts";
 import type { MatchupTeams } from "./matchup.ts";
@@ -37,9 +38,20 @@ interface Made extends MatchupTeams {
 
 /** Games of a design that never falls back. */
 export const plannedGames = ({ games, matchups }: PracticeDesign): number =>
-  matchups.length * ((games.network_choices + games.random_choices) * (games.rounds + games.scoring) + games.network_scoring);
+  matchups.length * (stagesOf(games).reduce((sum, stage) => sum + stage.rounds * stage.choices, 0) + (games.network_choices + games.random_choices) * games.scoring + games.network_scoring);
 
-const gamesOf = (row: Row): number => ((row.scores as unknown[] | undefined)?.length ?? 0) + ((row.network as unknown[] | undefined)?.length ?? 0);
+const gamesOf = (row: Row): number => ((row.scores as unknown[] | undefined)?.filter((score) => score !== null).length ?? 0) + ((row.network as unknown[] | undefined)?.length ?? 0);
+
+/**
+ * The choices that stay in: those with the most points over the practice rounds so far, of two equal ones the earlier. A choice that was
+ * dropped before does not come back. The rest have played the same rounds, so their sums compare as their averages do.
+ */
+export function keptChoices(rounds: readonly (readonly (number | null)[])[], choices: number): number[] {
+  const last = rounds.at(-1) ?? [];
+  const sums = last.map((_, c) => rounds.reduce((sum, scores) => sum + (scores[c] ?? 0), 0));
+  const left = [...last.keys()].filter((c) => last[c] !== null);
+  return left.sort((a, b) => (sums[b] as number) - (sums[a] as number) || a - b).slice(0, choices).sort((a, b) => a - b);
+}
 
 export async function runPractice(o: RunOptions): Promise<void> {
   const { design, ask } = o;
@@ -75,22 +87,38 @@ export async function runPractice(o: RunOptions): Promise<void> {
     forfeits: played.flatMap((p) => (p.forfeit === undefined ? [] : [p.forfeit])),
     incidents: played.flatMap((p) => (p.incident === undefined ? [] : [p.incident])),
   });
-  /** The eight choices on one seed. The opponent's own Team Preview choice must not move with ours. */
-  const round = async (m: number, made: Made, against: readonly PokemonSet[], seed: string, game: number): Promise<{ foe_order: string; scores: number[]; forfeits: string[]; incidents: string[] }> => {
-    const played = await Promise.all(made.decision.choices.map(({ order }) => play(m, made, against, seed, game, order)));
-    if (played.some((p, k) => p.incident === undefined && p.own_order !== made.decision.choices[k]?.order)) throw new PracticeError(`matchup ${m}: a chosen Team Preview was not the one played`);
+  /** The choices still in, all of them unless `left` is given, on one seed. The opponent's own Team Preview choice must not move with ours. */
+  const round = async (m: number, made: Made, against: readonly PokemonSet[], seed: string, game: number, left?: readonly number[]): Promise<{ foe_order: string; scores: (number | null)[]; forfeits: string[]; incidents: string[] }> => {
+    const tried = made.decision.choices.flatMap(({ order }, c) => (left?.includes(c) === false ? [] : [{ order, c }]));
+    const played = await Promise.all(tried.map(({ order }) => play(m, made, against, seed, game, order)));
+    if (played.some((p, k) => p.incident === undefined && p.own_order !== tried[k]?.order)) throw new PracticeError(`matchup ${m}: a chosen Team Preview was not the one played`);
     const orders = new Set(played.filter((p) => p.incident === undefined).map((p) => p.foe_order));
     if (orders.size > 1) throw new PracticeError(`matchup ${m}: the opponent's Team Preview changed with our choice`);
-    return { foe_order: [...orders].join(), scores: played.map((p) => p.score2), ...failures(played) };
+    return { foe_order: [...orders].join(), scores: made.decision.choices.map((_, c) => played[tried.findIndex((t) => t.c === c)]?.score2 ?? null), ...failures(played) };
   };
-  const practice = (m: number, made: Made): { id: string; play(): Promise<Row> }[] => {
+  /** The practice rounds that are not finished yet, stage by stage: a stage starts when the one before it is over, because its results
+   * say which choices stay in. `finished` receives each new round. */
+  const practice = async (m: number, made: Made, finished: (row: Row, r: number) => void): Promise<void> => {
     const stream = decisionStream(design.key, m);
     // A decision that could not draw an opponent for every round falls back: its practice games are not played.
-    if (made.decision.opponents.length < games.rounds) return [];
-    return made.decision.opponents.map((guess, r) => {
-      const id = `practice-${m}-${r}`;
-      return { id, play: async () => ({ id, ...(await round(m, made, guess, practiceSeed(stream, r), r)) }) };
-    });
+    if (made.decision.opponents.length < games.rounds) return;
+    const scores: (number | null)[][] = [];
+    for (const stage of stagesOf(games)) {
+      const left = scores.length === 0 ? undefined : keptChoices(scores, stage.choices);
+      const first = scores.length;
+      const played = await Promise.all(
+        made.decision.opponents.slice(first, first + stage.rounds).map(async (guess, k) => {
+          const r = first + k;
+          const id = `practice-${m}-${r}`;
+          const stored = rows.get(id);
+          if (stored !== undefined) return stored;
+          const row = { id, ...(await round(m, made, guess, practiceSeed(stream, r), r, left)) };
+          finished(row, r);
+          return row;
+        }),
+      );
+      scores.push(...played.map((row) => (row as Row).scores as (number | null)[]));
+    }
   };
   const scoring = (m: number, made: Made): { id: string; play(): Promise<Row> }[] =>
     Array.from({ length: games.scoring }, (_, s) => {
@@ -116,13 +144,16 @@ export async function runPractice(o: RunOptions): Promise<void> {
     const start = o.now();
     const decision = await ask({ kind: "decide", matchup: m, view: teams.view });
     const made: Made = { ...teams, decision };
-    let played: Row[] = [];
+    const played: Row[] = [];
     let timing: Record<string, unknown> | undefined;
     if (timed) {
       const decide_ms = Math.round(o.now() - start);
-      const units = await Promise.all(practice(m, made).map(async (unit) => ({ row: await unit.play(), ms: Math.round(o.now() - start) })));
-      played = units.map((unit) => unit.row);
-      timing = { machine: o.machine, processes: o.processes, decide_ms, round_ms: units.map((unit) => unit.ms) };
+      const round_ms: number[] = [];
+      await practice(m, made, (row, r) => {
+        round_ms[r] = Math.round(o.now() - start);
+        played[r] = row;
+      });
+      timing = { machine: o.machine, processes: o.processes, decide_ms, round_ms };
     }
     const hidden_check = await ask({ kind: "hidden-check", matchup: m, teams, decision });
     if (hidden_check === "changed") throw new PracticeError(`matchup ${m}: the decision changed with the opponent's hidden sets`);
@@ -133,8 +164,8 @@ export async function runPractice(o: RunOptions): Promise<void> {
   };
   const complete = async (m: number): Promise<void> => {
     const made = await decided(m, false);
-    const open = [...practice(m, made), ...scoring(m, made)].filter((unit) => !rows.has(unit.id));
-    await Promise.all(open.map(async (unit) => save(await unit.play())));
+    const open = scoring(m, made).filter((unit) => !rows.has(unit.id));
+    await Promise.all([practice(m, made, save), ...open.map(async (unit) => save(await unit.play()))]);
   };
 
   const order = playingOrder(design);

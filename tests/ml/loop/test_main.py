@@ -17,7 +17,7 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import __main__ as module
-from areneon_ml.loop import layout
+from areneon_ml.loop import layout, state_rows
 from areneon_ml.loop.__main__ import EXIT_FAULT, EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
@@ -659,6 +659,28 @@ def test_parallel_checks_are_asked_for_and_only_with_the_native_wave(
     assert [native.parallel_checks for native in made] == [False, True]
 
 
+def test_a_look_at_every_graph_is_asked_for_and_only_with_the_native_wave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    asked = ("--backend-ledger", str(ledger), "--rescore-every-graph")
+    assert main(run(config, tmp_path / "r", 1, *asked)) != 0
+    assert "--rescore-every-graph is for a --native-wave run" in capsys.readouterr().err
+    assert built == []
+    made: list[NativeRun] = []
+    real = NativeRun
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(real(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    main(run(config, tmp_path / "r1", 1, *asked[:2], "--native-wave"))
+    main(run(config, tmp_path / "r2", 1, *asked, "--native-wave"))
+    assert [native.rescore_every_graph for native in made] == [False, True]
+
+
 def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -670,6 +692,14 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
             (("--check-processes", "2"), "--check-processes is for a --native-wave run"),
             (("--native-wave", "--check-processes", "0"), "a whole number from 1 to 8"),
             (("--native-wave", "--check-processes", "9"), "a whole number from 1 to 8"),
+            (("--native-wave", "--rows-check-threads", "4"), "needs --parallel-checks"),
+            *(
+                (
+                    ("--native-wave", "--parallel-checks", "--rows-check-threads", number),
+                    "--rows-check-threads is a whole number from 1 to 8",
+                )
+                for number in ("0", "9")
+            ),
         ]
     ):
         assert main(run(config, tmp_path / f"no{number}", 1, *with_ledger, *flags)) != 0
@@ -685,7 +715,10 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     monkeypatch.setattr(module, "NativeRun", record)
     main(run(config, tmp_path / "r1", 1, *with_ledger, "--native-wave"))
     main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--check-processes", "3"))
-    assert [native.check_processes for native in made] == [1, 3]
+    own = ("--native-wave", "--parallel-checks", "--rows-check-threads", "4")
+    main(run(config, tmp_path / "r3", 1, *with_ledger, *own))
+    assert [native.check_processes for native in made] == [1, 3, 1]
+    assert [native.rows_check_threads for native in made] == [None, None, 4]
 
 
 def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
@@ -876,6 +909,24 @@ def test_the_service_is_refused_for_a_run_whose_policy_workers_are_on_the_gpu() 
 
 
 PROFILE = ROOT / "config/native-play/colab-l4-v1.json"
+
+
+def test_a_start_on_an_older_damage_set_says_so_and_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_node(monkeypatch)
+    monkeypatch.setattr(state_rows, "ACTIVE_FORMAT", tiny_config().format_id)
+    for name, told in (("probe-damage/1", 1), ("probe-damage/4", 0)):
+
+        def rows(raw: dict[str, Any], name: str = name) -> None:
+            raw["model"]["encoder"]["options"] = {
+                "candidate_features": {"feature_set": name, "feature_set_hash": "a" * 64}
+            }
+
+        config = tmp_path / f"{told}.json"
+        config.write_text(json.dumps(edited_config(rows).raw))
+        assert main(run(config, tmp_path / f"r{told}", 0)) == 0
+        assert capsys.readouterr().err.count("WARNING: the damage rows of") == told
 
 
 def test_a_profile_takes_the_place_of_the_typed_settings(

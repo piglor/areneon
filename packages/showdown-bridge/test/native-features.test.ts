@@ -1,7 +1,7 @@
 // Native seats with candidate features (M-B PB, #1539): the pair's seats of a natively played game attach candidate rows to their queries as a
 // Showdown game's do, through a seam of one game, and the game leaves the play-time rows sidecar of every own Episode. The pinned Showdown stands
 // in for the native engine (a stand-in `play` that builds its games from `tools.actors`), as in `league-generation-native.test.ts`.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ import { type Json, jcs } from "../src/canonical-json.ts";
 import { decisionObservations } from "../src/episode-io.ts";
 import { type Engine, loadEngine, type NativeGameRecord, type PokemonSet, type PolicyClient } from "../src/index.ts";
 import { configuredSetHash } from "../src/feature-build.ts";
-import { readFeatureRows } from "../src/feature-recompute.ts";
+import { compareSidecarRows, readFeatureRows } from "../src/feature-recompute.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { type GamePlan, type GenerationOptions, type NativeKept, type NativeTools, featureSetup, planGeneration, playEntries, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
 import { type AssumedSet } from "../src/damage-aware-assumed-set.ts";
@@ -20,15 +20,16 @@ import { runBattle } from "../src/runner.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { exportPaste } from "../src/teams.ts";
 import { teamHash } from "../src/team-class.ts";
-import { episodeFeatureRows } from "../src/training-loader.ts";
+import { episodeFeatureRows, writeStoredTrainingStream } from "../src/training-loader.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import type { PublicMon } from "@areneon/public-state";
 import { mutated } from "./damage-aware-invariance-support.ts";
 import { toId } from "./damage-aware-support.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
 
-// The post-game pass is a no-op here: every rows file this test finds was left by the game itself.
-vi.mock("../src/feature-recompute.ts", async (original) => ({ ...(await original<typeof import("../src/feature-recompute.ts")>()), writeFeatureRows: () => Promise.resolve(0) }));
+// The post-game pass only notes what it was given here: every rows file this test finds was left by the game itself.
+const given = vi.hoisted(() => [] as string[][]);
+vi.mock("../src/feature-recompute.ts", async (original) => ({ ...(await original<typeof import("../src/feature-recompute.ts")>()), writeFeatureRows: (_context: unknown, episodes: readonly { hash: string }[]) => (given.push(episodes.map(({ hash }) => hash)), Promise.resolve(0)) }));
 
 const engine: Engine = loadEngine();
 const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown>; model: { encoder: { options?: unknown } } };
@@ -77,7 +78,7 @@ interface Played {
 }
 
 /** Play every game of the plan on the stand-in native engine (the pair's seats are `tools.actors`'), with the generation options `change`. */
-async function play(name: string, base: ReturnType<typeof featured>, pool: TrainingPool, change: Partial<GenerationOptions> = {}): Promise<Played> {
+async function play(name: string, base: ReturnType<typeof featured>, pool: TrainingPool, change: Partial<GenerationOptions> = {}, lose: (game: number, rows: NativeKept) => void = () => undefined, on_written: () => void = () => undefined): Promise<Played> {
   const out = join(dir, name);
   mkdirSync(join(out, "episodes"), { recursive: true });
   const kept = new Map<number, NativeKept>();
@@ -87,6 +88,7 @@ async function play(name: string, base: ReturnType<typeof featured>, pool: Train
     const finish = tools.finish;
     tools.finish = (game) => {
       const found = finish(game);
+      lose(game, found);
       kept.set(game, found);
       return found;
     };
@@ -123,7 +125,7 @@ async function play(name: string, base: ReturnType<typeof featured>, pool: Train
     episodes_dir: join(out, "episodes"),
     features: base.configs,
     features_dir: join(out, "rows"),
-    native: { route: (plan) => new Set(plan.map((e) => e.game)), play: standIn, writers: 1 },
+    native: { route: (plan) => new Set(plan.map((e) => e.game)), play: standIn, writers: 1, on_written },
     ...change,
   });
   return { entries, kept, records, out };
@@ -166,6 +168,46 @@ describe("a native game with candidate features", () => {
     expect(stats.length).toBe(played.records.size);
     expect(stats.reduce((n, s) => n + s.builds, 0)).toBeGreaterThan(0);
     expect(stats.some((s) => Object.keys(s.queries_per_round).some((size) => Number(size) >= 2))).toBe(true);
+  }, 600_000);
+
+  it("gives the post-game pass only the Episodes whose rows file the game did not leave", async () => {
+    given.length = 0;
+    const whole = await play("no-gap", base, pool);
+    expect(given).toEqual([[]]);
+    // A game that lost the rows of one decision leaves no file for that seat: its Episode, and only that one, is built after the game.
+    const gap = await play("gap", base, pool, {}, (game, rows) => void (game === 0 && rows.p1 !== undefined && (rows.p1 as Map<number, unknown>).delete([...rows.p1.keys()][0] as number)));
+    const own = (played: Played): string[] => played.entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ref.behaviour_policy_id === POLICY).map(({ hash }) => hash);
+    expect(own(gap).sort()).toEqual(own(whole).sort());
+    expect(given[1]).toHaveLength(1);
+    const left = readdirSync(join(gap.out, "rows")).map((name) => name.replace(".rows.json", ""));
+    expect([...left, ...(given[1] as string[])].sort()).toEqual(own(gap).sort());
+  }, 600_000);
+
+  it("trusts no rows file that goes missing or is cut short after the writer closed it: the readers take it for absent and the stream is the same", async () => {
+    given.length = 0;
+    const damaged: string[] = [];
+    const played = await play("damaged", base, pool, {}, undefined, () => {
+      const at = join(dir, "damaged", "rows");
+      const [gone, cut] = readdirSync(at).sort() as [string, string];
+      rmSync(join(at, gone));
+      const text = readFileSync(join(at, cut), "utf8");
+      writeFileSync(join(at, cut), text.slice(0, text.length / 2));
+      damaged.push(gone, cut);
+    });
+    expect(damaged).toHaveLength(2);
+    expect(given).toEqual([[]]); // the writer closed them all, so the pass after the games is given none
+    const episodes = played.entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ref.behaviour_policy_id === POLICY).map(({ hash }) => ({ hash, path: join(played.out, "episodes", `${hash}.json`) }));
+    const rows = join(played.out, "rows");
+    // The check reads the disk: the two are counted as having no usable file, and every other one is compared.
+    const report = await compareSidecarRows({ engine, configs: base.configs, known_synthetic: pool.known_synthetic }, episodes, rows);
+    expect(report).toMatchObject({ episodes: episodes.length, without_sidecar: 2, differences: [] });
+    expect(report.rows).toBeGreaterThan(0);
+    const stream = async (name: string, precomputed?: ReturnType<typeof readFeatureRows>): Promise<string> => {
+      const path = join(played.out, name);
+      await writeStoredTrainingStream({ episodes, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: POLICY, features: { engine, configs: base.configs, ...(precomputed === undefined ? {} : { precomputed }) } }, { path });
+      return readFileSync(path, "utf8");
+    };
+    expect(await stream("with-files.jsonl", readFeatureRows(engine, base.configs, rows))).toBe(await stream("without.jsonl"));
   }, 600_000);
 
   it("keeps the rows to the pair's own seats and hands them over once per game", async () => {

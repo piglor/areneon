@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
-#: The candidate feature sets the game workers build: none so far.
-NATIVE_FEATURE_SETS: tuple[str, ...] = ()
+#: The candidate feature sets the Rust worker builds (``FeatureServing::new``), in its order.
+NATIVE_FEATURE_SETS = ("probe-damage/1", "probe-damage/4", "probe-damage-sheet/1")
 _TAIL = " is refused for native-wave runs (ADR-032 section 7)"
 
 

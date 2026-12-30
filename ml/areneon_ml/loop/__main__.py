@@ -101,6 +101,7 @@ from areneon_ml.loop.native_service import (
     SERVICE_COMMAND,
     WAVE_HOST_COMMAND,
     ServiceCommandError,
+    features_file,
     profiled_flags,
     service_command,
     sheet_flags,
@@ -112,15 +113,26 @@ from areneon_ml.loop.own_model_check import (
     drop_check,
     record_check,
 )
-from areneon_ml.loop.play import SHEET_CONFIG, NodePlayer, PlayError
+from areneon_ml.loop.play import FEATURES_CONFIG, SHEET_CONFIG, NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
+from areneon_ml.loop.state_rows import older_set_words
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 from areneon_ml.loop.teacher import import_teacher
 from areneon_ml.loop.warm_start import WarmStartError, import_clone
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES
+from areneon_ml.private.owner_session import OwnerSessionError
+from areneon_ml.private.private_root import PrivateRootError
+from areneon_ml.private.private_run import (
+    PrivateRunError,
+    ReportPlaceError,
+    guarded_report,
+    guarded_run,
+    is_private_run,
+    play_script,
+)
 from areneon_ml.private.private_test import PrivateTestRequest, private_test_main
 from areneon_ml.progress import evaluation_key as evaluation_key_option
 from areneon_ml.progress.best_response import (
@@ -135,6 +147,7 @@ from areneon_ml.progress.eval_dataset import add_arguments as eval_dataset_argum
 from areneon_ml.progress.eval_dataset import from_values as eval_dataset_from
 from areneon_ml.progress.looks import Look, LookError, append_look, looks_path
 from areneon_ml.progress.modes import ModeError, parse_modes
+from areneon_ml.progress.public_test import SIDES, PublicTestRequest, run_public_test
 from areneon_ml.progress.records import ProgressRecordError
 from areneon_ml.progress.run import (
     DAMAGE_AWARE_VERSIONS,
@@ -229,6 +242,30 @@ def _add_private_test_parser(
     private.add_argument("--worker-python", default=sys.executable, help="CPU torch worker python")
 
 
+def _add_public_test(commands: Any) -> None:
+    """The ``public-test`` command."""
+    test = commands.add_parser(
+        "public-test", help="measure a frozen pair on a snapshot of public tournament teams"
+    )
+    test.add_argument("--run-dir", type=Path, required=True)
+    test.add_argument("--generation", type=int, required=True)
+    test.add_argument("--engine-data", type=Path, required=True)
+    test.add_argument("--snapshot-hash", required=True)
+    test.add_argument("--snapshots-root", type=Path, default=REPO / ".tmp" / "public-teams")
+    test.add_argument("--side", choices=SIDES, default="all")
+    test.add_argument("--max-pairs", type=_positive, help="at most this many pairs of each part")
+    test.add_argument("--opponent-run-dir", type=Path, help="another frozen pair as opponent")
+    test.add_argument("--opponent-generation", type=int)
+    test.add_argument("--out", type=Path, required=True, help="the record goes there; not public")
+    test.add_argument("--node", default="node", help="the node executable")
+    test.add_argument("--worker-python", default=sys.executable, help="CPU torch worker python")
+
+
+def _public_test(args: argparse.Namespace) -> dict[str, object]:
+    named = {k: v for k, v in vars(args).items() if k != "command"}
+    return run_public_test(PublicTestRequest(**named, repo=REPO))
+
+
 def _add_run(commands: Any) -> None:
     """The ``run`` command and its operational flags."""
     run = commands.add_parser("run", help="play, train and freeze generations")
@@ -318,9 +355,10 @@ def _add_run(commands: Any) -> None:
     run.add_argument(
         "--parallel-checks",
         action="store_true",
-        help="with --native-wave: after each generation's games, run the check against Showdown "
-        "and the re-score of a sample of decisions at the same time, not one after the other "
-        "(operational; both must still pass before anything trains)",
+        help="with --native-wave: after each generation's games, run the check against "
+        "Showdown, the re-score of a sample of decisions and, for a pair that reads damage rows, "
+        "the check of a sample of those rows at the same time, not one after the other "
+        "(operational; all must still pass before anything trains)",
     )
     run.add_argument(
         "--early-start-check",
@@ -334,9 +372,27 @@ def _add_run(commands: Any) -> None:
         type=int,
         default=1,
         help="with --native-wave: how many threads replay the games of the check against Showdown "
-        "beside each other, and how many processes score the sample of decisions again "
+        "beside each other, how many processes score the sample of decisions again and how many "
+        "threads check the sample of damage rows, for a pair that reads them "
         f"(1 to {MAX_CHECK_PROCESSES}; default 1; operational; the same games and decisions are "
         "checked and the same things fail; each further one takes memory)",
+    )
+    run.add_argument(
+        "--rows-check-threads",
+        type=int,
+        default=None,
+        help="with --parallel-checks, for a pair that reads damage rows: check the sample of those "
+        "rows on this many threads of its own, from the moment the last native game is written, "
+        "not after the training stream "
+        f"(1 to {MAX_CHECK_PROCESSES}; operational; default: --check-processes threads after the "
+        "stream; the same rows are checked and the same things fail; each thread takes memory)",
+    )
+    run.add_argument(
+        "--rescore-every-graph",
+        action="store_true",
+        help="with --native-wave: score at least 32 decisions of each inference graph a generation "
+        "used again, on top of the 1%% of all its decisions (operational; more is checked and "
+        "nothing else changes; about 2 to 4 s a generation of 2,304 games on an L4, calculated)",
     )
     run.add_argument(
         "--native-workers",
@@ -629,6 +685,7 @@ def _add_owner_and_scripted_parsers(commands: Any) -> None:
     eval_dataset_arguments(commands.choices["progress"])
     evaluation_key_option.add_argument(commands.choices["progress"])
     _add_private_test_parser(commands)
+    _add_public_test(commands)
     _add_scripted_parser(commands)
     _add_best_response_parser(commands)
 
@@ -1052,6 +1109,15 @@ def _versus_spec(args: argparse.Namespace, game: GameData) -> VersusSpec | None:
 def _progress(args: argparse.Namespace) -> dict[str, object]:
     run_dir = args.run_dir.resolve()
     config = read_run_config(layout.read_json(run_dir / layout.CONFIG))
+    if config.data_class != "synthetic" and (args.situational or args.versus_run_dir is not None):
+        raise ProgressError("--situational and --versus-run-dir are not for a run with real teams")
+    root = progress_root(run_dir, args.progress_dir)
+    return guarded_report(config, run_dir, root, lambda: _evaluate(args, run_dir, config, root))
+
+
+def _evaluate(
+    args: argparse.Namespace, run_dir: Path, config: RunConfig, root: Path
+) -> dict[str, object]:
     game = GameData.from_table(json.loads(args.engine_data.read_text(encoding="utf-8")))
     player = NodeProgressPlayer(
         repo=REPO,
@@ -1087,7 +1153,6 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
     except ModeError as exc:
         raise ProgressError(f"--modes: {exc}") from exc
     eval_dataset = eval_dataset_from(args.eval_dataset_dir, args.eval_dataset_hash)
-    root = progress_root(run_dir, args.progress_dir)
     record_games = (
         min(DEFAULT_RECORD_GAMES, args.games) if args.record_games is None else args.record_games
     )
@@ -1267,7 +1332,9 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
         slots = None if profile is None else profile.service_slots
         command = service_command(os.environ, slots)
         ProgramFiles(worker_program(command), REPO).read()
-        sheet_flags(raw, command, Path(SHEET_CONFIG))  # refuses what the play would only find out
+        # Both refuse what the play would only find out.
+        sheet_flags(raw, command, Path(SHEET_CONFIG))
+        features_file(raw, command, Path(FEATURES_CONFIG))
         # A run without a native backend is refused for that, in its own words.
         for backend in raw["generation"].get("backends", []):
             if backend["kind"] != "battle-native":
@@ -1311,6 +1378,23 @@ def _check_units(args: argparse.Namespace) -> None:
         )
 
 
+def _check_switches(args: argparse.Namespace) -> None:
+    """What only the checks after the games of a ``--native-wave`` run can be asked."""
+    for name, given in (
+        ("--parallel-checks", args.parallel_checks),
+        ("--rescore-every-graph", args.rescore_every_graph),
+    ):
+        if given and not args.native_wave:
+            raise ConfigRefusedError(f"{name} is for a --native-wave run")
+    if args.rows_check_threads is not None:
+        if not args.parallel_checks:
+            raise ConfigRefusedError("--rows-check-threads needs --parallel-checks")
+        if not 1 <= args.rows_check_threads <= MAX_CHECK_PROCESSES:
+            raise ConfigRefusedError(
+                f"--rows-check-threads is a whole number from 1 to {MAX_CHECK_PROCESSES}"
+            )
+
+
 def _check_native_wave(
     args: argparse.Namespace, raw: Any, profile: NativeProfile | None = None
 ) -> None:
@@ -1328,8 +1412,7 @@ def _check_native_wave(
         )
     if args.native_routed is not None and not args.native_wave:
         raise ConfigRefusedError("--native-routed is for a --native-wave run")
-    if args.parallel_checks and not args.native_wave:
-        raise ConfigRefusedError("--parallel-checks is for a --native-wave run")
+    _check_switches(args)
     if not 1 <= args.check_processes <= MAX_CHECK_PROCESSES:
         raise ConfigRefusedError(
             f"--check-processes is a whole number from 1 to {MAX_CHECK_PROCESSES}"
@@ -1450,11 +1533,26 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
-    config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
+    raw = json.loads(args.config.read_text(encoding="utf-8"))
+    return guarded_run(
+        raw if isinstance(raw, dict) else {}, args.run_dir, lambda: _train(args, raw)
+    )
+
+
+def _refuse_config(config: RunConfig) -> None:
+    """What a valid run config may still not be started with."""
     if config.run_key.startswith("CHANGE-ME"):
         raise RunConfigError(
             "seeds.run_key is still the CHANGE-ME placeholder: give the run its own name"
         )
+    older = older_set_words(config.raw)
+    if older is not None:
+        sys.stderr.write(f"areneon loop: WARNING: {older}\n")
+
+
+def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
+    config = read_run_config(raw)
+    _refuse_config(config)
     problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
     if problem is not None:
         raise ConfigRefusedError(problem)
@@ -1498,6 +1596,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             _start_of(profile),
             parallel_checks=args.parallel_checks,
             check_processes=args.check_processes,
+            rows_check_threads=args.rows_check_threads,
+            rescore_every_graph=args.rescore_every_graph,
             units=args.native_units,
         )
     else:
@@ -1529,7 +1629,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         inference_cpu=args.inference_cpu,
         generation_timeout_s=args.generation_timeout_minutes * 60.0,
         play_script=(
-            "packages/team-dataset/scripts/play-generation.ts"
+            play_script(REPO)
+            if is_private_run(config.raw)
+            else "packages/team-dataset/scripts/play-generation.ts"
             if config.team_dataset
             else "packages/showdown-bridge/scripts/play-generation.ts"
         ),
@@ -1711,6 +1813,7 @@ _SIMPLE = {
     "progress": _progress,
     "scripted-h2h": _scripted,
     "best-response": _best_response,
+    "public-test": _public_test,
 }
 
 
@@ -1738,7 +1841,8 @@ def _sigterm_as_exit() -> Iterator[None]:
 
 
 def _refusal_code(command: str, error: Exception) -> int:
-    may_pass = not isinstance(error, (RunConfigError, ConfigRefusedError))
+    refusals = (RunConfigError, ConfigRefusedError, OwnerSessionError, PrivateRootError)
+    may_pass = not isinstance(error, refusals)
     return EXIT_FAULT if command == "run" and may_pass else EXIT_REFUSED
 
 
@@ -1798,10 +1902,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             out = _records(args)
-    except PlayError as exc:
+    except (PlayError, PrivateRunError) as exc:
         print(f"areneon_ml.loop: {exc}", file=sys.stderr)
-        return EXIT_PLAY
+        cause = exc.cause if isinstance(exc, PrivateRunError) else exc
+        return EXIT_PLAY if isinstance(cause, PlayError) else _refusal_code(args.command, cause)
     except (
+        OwnerSessionError,
+        PrivateRootError,
+        ReportPlaceError,
         RunConfigError,
         LoopError,
         SwitchError,

@@ -27,7 +27,7 @@ import type { BeliefFeaturesFactory } from "./belief-features.ts";
 import { frozenPairClient, type FrozenPairClientOptions, pairFeatureSetup, pairSheetSetup } from "./progress-cli.ts";
 import type { PolicyClient } from "./policy-worker.ts";
 import type { ProgressPool } from "./progress-evaluation.ts";
-import { pairsAvailable, type PrivateTestTeam, playPrivateTest } from "./private-test.ts";
+import { pairsAvailable, type PrivateTestOptions, type PrivateTestTeam, playPrivateTest } from "./private-test.ts";
 import { PasteDirectorySource } from "./private-team-source.ts";
 import { privateTestAllowed } from "./private-test-record.ts";
 import { checkSalt } from "./private-test-seed.ts";
@@ -256,70 +256,111 @@ async function run(argv: readonly string[], print: (line: string) => void, sourc
   if (loaded.teams.length < 2) throw new PrivateTestRefusal("too_few_teams");
   if (maxPairs !== undefined && maxPairs > pairsAvailable(loaded.teams.length)) throw new PrivateTestRefusal("too_many_pairs");
 
-  const dataFile = need("engine-data");
-  const dataHash = engineDataHash(data);
+  const checkpoints = { preview: need("preview"), battle: need("battle") };
+  return withFrozenPairs(
+    {
+      engine,
+      config,
+      run_dir: need("run-dir"),
+      checkpoints,
+      encoder_version: need("encoder-version"),
+      engine_data_file: need("engine-data"),
+      engine_data_hash: engineDataHash(data),
+      worker_python: need("worker-python"),
+      ...(pairParts === undefined ? {} : { opponent: { run_dir: need("opponent-run-dir"), checkpoints: { preview: pairParts[0] as string, battle: pairParts[1] as string }, encoder_version: need("opponent-encoder-version"), policy_ids: { sample: pairParts[2] as string, argmax: pairParts[3] as string } } }),
+    },
+    sources,
+    seams,
+    async (pairs) => {
+      let result;
+      try {
+        result = await playPrivateTest({
+          engine,
+          config,
+          generation,
+          generation_manifest_sha256: need("generation-manifest-sha256"),
+          checkpoints,
+          policy_ids: { sample: need("policy-id-sample"), argmax: need("policy-id-argmax") },
+          candidate_data_class: candidateClass,
+          ...pairs,
+          ...(damageBudget === undefined ? {} : { damage_aware: { setup: damageAwareSetup(engine, config.format_id), match_budget_ms: damageBudget } }),
+          teams: loaded.teams,
+          source: loaded.source,
+          subset: loaded.subset,
+          salt,
+          ...(maxPairs === undefined ? {} : { max_pairs: maxPairs }),
+          ...(loaded.known_synthetic === undefined ? {} : { known_synthetic: loaded.known_synthetic }),
+        });
+      } catch {
+        throw new PrivateTestRefusal("play_failed"); // an engine, worker or harness text may quote a team: only the code leaves
+      }
+      print(jcs({ record: result.record, wall_ms: result.wall_ms } as unknown as Json));
+      return 0;
+    },
+  );
+}
+
+/** One frozen pair of a run directory. */
+export interface FrozenPair {
+  run_dir: string;
+  checkpoints: { preview: string; battle: string };
+  encoder_version: string;
+}
+
+/** The pair under test, what its worker needs, and another pair as an opponent. */
+export interface FrozenPairs extends FrozenPair {
+  engine: Engine;
+  config: TrainingRunConfig;
+  engine_data_file: string;
+  engine_data_hash: string;
+  worker_python: string;
+  opponent?: FrozenPair & { policy_ids: { sample: string; argmax: string } };
+}
+
+/** Start the workers of the pairs, hand `body` what `playPrivateTest` takes of them, and end the workers. A refusal is a fixed code. */
+export async function withFrozenPairs<T>(
+  pairs: FrozenPairs,
+  sources: Pick<PrivateTestSources, "belief_worlds" | "belief_features">,
+  seams: PrivateTestSeams,
+  body: (pairs: Pick<PrivateTestOptions, "client" | "features" | "sheet" | "opponent_pair">) => Promise<T>,
+): Promise<T> {
+  const { engine, config, opponent } = pairs;
   const { max_line_bytes, handshake_timeout_ms } = config.generation;
-  // The candidate features of the pair (and of the opponent pair, from its own run config); none: nothing changes.
-  let features: ReturnType<typeof pairFeatureSetup>;
-  let opponentFeatures: ReturnType<typeof pairFeatureSetup>;
-  let sheet: ReturnType<typeof pairSheetSetup>;
-  let opponentSheet: ReturnType<typeof pairSheetSetup>;
+  // The candidate features of a pair, from its own run config; none: nothing changes.
+  const start = (pair: FrozenPair, of: TrainingRunConfig) => {
+    const features = pairFeatureSetup(engine, of, sources.belief_worlds, sources.belief_features);
+    const sheet = pairSheetSetup(engine, of, sources.belief_features);
+    const asked: FrozenPairClientOptions = {
+      python: pairs.worker_python, runDir: pair.run_dir, pair: pair.checkpoints, encoderVersion: pair.encoder_version,
+      engineDataFile: pairs.engine_data_file, engineDataHash: pairs.engine_data_hash, max_line_bytes, handshake_timeout_ms,
+      ...(features === undefined ? {} : { features: features.statement }), ...(sheet === undefined ? {} : { sheet: sheet.statement }),
+    };
+    return {
+      client: seams.clientFor === undefined ? frozenPairClient(asked) : seams.clientFor(asked),
+      reads: { ...(features === undefined ? {} : { features: features.configs }), ...(sheet === undefined ? {} : { sheet: sheet.setup }) },
+    };
+  };
+  let own: ReturnType<typeof start>;
+  let other: ReturnType<typeof start> | undefined;
   try {
-    features = pairFeatureSetup(engine, config, sources.belief_worlds, sources.belief_features);
-    sheet = pairSheetSetup(engine, config, sources.belief_features);
-    if (pairParts !== undefined) {
-      const other = readTrainingRunConfig(JSON.parse(readFileSync(join(need("opponent-run-dir"), "run-config.json"), "utf8")));
-      opponentFeatures = pairFeatureSetup(engine, other, sources.belief_worlds, sources.belief_features);
-      opponentSheet = pairSheetSetup(engine, other, sources.belief_features);
-    }
+    own = start(pairs, config);
+    if (opponent !== undefined) other = start(opponent, readTrainingRunConfig(JSON.parse(readFileSync(join(opponent.run_dir, "run-config.json"), "utf8"))));
   } catch {
     throw new PrivateTestRefusal("worker_failed");
   }
-  const clientFor = (pair: { preview: string; battle: string }, runDir: string, encoderVersion: string, setup: NonNullable<typeof features> | null = features ?? null, sheetOf: NonNullable<typeof sheet> | null = sheet ?? null): WorkerClient => {
-    const asked = { python: need("worker-python"), runDir, pair, encoderVersion, engineDataFile: dataFile, engineDataHash: dataHash, max_line_bytes, handshake_timeout_ms, ...(setup === null ? {} : { features: setup.statement }), ...(sheetOf === null ? {} : { sheet: sheetOf.statement }) };
-    return seams.clientFor === undefined ? frozenPairClient(asked) : seams.clientFor(asked);
-  };
-  const checkpoints = { preview: need("preview"), battle: need("battle") };
-  const client = clientFor(checkpoints, need("run-dir"), need("encoder-version"));
-  const opponentCheckpoints = pairParts === undefined ? undefined : { preview: pairParts[0] as string, battle: pairParts[1] as string };
-  const opponentClient = opponentCheckpoints === undefined ? undefined : clientFor(opponentCheckpoints, need("opponent-run-dir"), need("opponent-encoder-version"), opponentFeatures ?? null, opponentSheet ?? null);
   try {
     try {
-      await client.start();
-      await opponentClient?.start();
+      await own.client.start();
+      await other?.client.start();
     } catch {
       throw new PrivateTestRefusal("worker_failed");
     }
-    let result;
-    try {
-      result = await playPrivateTest({
-        engine,
-        config,
-        generation,
-        generation_manifest_sha256: need("generation-manifest-sha256"),
-        checkpoints,
-        policy_ids: { sample: need("policy-id-sample"), argmax: need("policy-id-argmax") },
-        candidate_data_class: candidateClass,
-        client,
-        ...(features === undefined ? {} : { features: features.configs }),
-        ...(sheet === undefined ? {} : { sheet: sheet.setup }),
-        ...(opponentClient === undefined || opponentCheckpoints === undefined || pairParts === undefined
-          ? {}
-          : { opponent_pair: { checkpoints: opponentCheckpoints, policy_ids: { sample: pairParts[2] as string, argmax: pairParts[3] as string }, client: opponentClient, ...(opponentFeatures === undefined ? {} : { features: opponentFeatures.configs }), ...(opponentSheet === undefined ? {} : { sheet: opponentSheet.setup }) } }),
-        ...(damageBudget === undefined ? {} : { damage_aware: { setup: damageAwareSetup(engine, config.format_id), match_budget_ms: damageBudget } }),
-        teams: loaded.teams,
-        source: loaded.source,
-        subset: loaded.subset,
-        salt,
-        ...(maxPairs === undefined ? {} : { max_pairs: maxPairs }),
-        ...(loaded.known_synthetic === undefined ? {} : { known_synthetic: loaded.known_synthetic }),
-      });
-    } catch {
-      throw new PrivateTestRefusal("play_failed"); // an engine, worker or harness text may quote a team: only the code leaves
-    }
-    print(jcs({ record: result.record, wall_ms: result.wall_ms } as unknown as Json));
-    return 0;
+    return await body({
+      client: own.client,
+      ...own.reads,
+      ...(opponent === undefined || other === undefined ? {} : { opponent_pair: { checkpoints: opponent.checkpoints, policy_ids: opponent.policy_ids, client: other.client, ...other.reads } }),
+    });
   } finally {
-    await Promise.allSettled([client.close(), ...(opponentClient === undefined ? [] : [opponentClient.close()])]);
+    await Promise.allSettled([own.client.close(), ...(other === undefined ? [] : [other.client.close()])]);
   }
 }

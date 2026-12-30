@@ -29,9 +29,7 @@ use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
 use areneon_loop::record::NativeGameRecord;
 use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, RoutingLedger, ledger_path};
 use areneon_loop::sampler::Player;
-use areneon_loop::wave::{
-    AttemptError, Config, RecordMode, SamplingMode, Skip, SkipCause, skip_cap,
-};
+use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, Skip, SkipCause};
 use areneon_observe::corpus::{self, Kind};
 use areneon_observe::encoder_driver::{
     EncoderData, Mode, OwnedQuery, decision_kind, queries_records,
@@ -1116,11 +1114,9 @@ fn a_refusal_of_another_class_voids_the_attempt_even_when_games_may_be_skipped()
 }
 
 #[test]
-fn more_skips_than_the_cap_void_the_attempt() {
+fn a_host_names_every_skipped_game_and_leaves_the_cap_to_its_caller() {
     let games = Arc::new(recorded(3));
     let cfg = config(Arc::new(row_encoder(&games)));
-    // three games hold one skip (one in a hundred, at least one): two skipped games are one too many
-    assert_eq!(skip_cap(3), 1);
     let mut h = crowded_host(
         &cfg,
         &games,
@@ -1129,19 +1125,13 @@ fn more_skips_than_the_cap_void_the_attempt() {
         (&[1, 2], Crowd::Moves(PP + 1)),
         true,
     );
-    let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
-    assert_eq!(
-        error,
-        HostError::Attempt(AttemptError::SkipCap { skipped: 2, cap: 1 })
-    );
-    assert!(error.to_string().contains("over the cap of 1"), "{error}");
-}
-
-#[test]
-fn the_cap_is_one_game_in_a_hundred_and_at_least_one() {
-    for (planned, cap) in [(0, 1), (1, 1), (100, 1), (101, 2), (512, 6), (1000, 10)] {
-        assert_eq!(skip_cap(planned), cap, "{planned} games");
-    }
+    let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+    assert_eq!(records.len(), 1);
+    let skipped = [1, 2].map(|plan_index| Skip {
+        plan_index,
+        cause: SkipCause::ReaderCapacity,
+    });
+    assert_eq!(h.skipped(), skipped);
 }
 
 // ---- per-game routing of the opponent sheet ----
@@ -1320,6 +1310,8 @@ fn a_game_the_ledger_does_not_guarantee_fails_the_attempt_and_the_others_are_ser
             "slots {slots}"
         );
         assert!(h.skipped().is_empty(), "slots {slots}");
+        // The run says what the blocks of its rows cost; no part of a record does.
+        assert!(h.stats().sheet_build_ns > 0, "slots {slots}");
         // A plan with a game the ledger does not guarantee fails the attempt loudly, with or without the skip opt-in: the
         // game is never started natively and never dropped (a biased sample).
         for skipping in [false, true] {

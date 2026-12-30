@@ -98,12 +98,13 @@ export function clearProbeCaches(engine: Engine): void {
 
 /**
  * Run `fn` with the engine's trusted format lookup (`formats.get(id, true)`, which `new Battle` and `Battle.fromJSON` call) answered
- * from a per-engine table. A format with custom rules (the scenario's `@@@!rule` id) is a new object every lookup, so the engine
- * rebuilt its rule table for every battle; the kept object carries the table the engine caches on it. The patch is scoped to the call.
+ * from a per-engine table. A format with custom rules (the scenario's `@@@!rule` id) is a new object every lookup, and the engine
+ * stores no rule table on a format that repeals rules, so it would build the table again for every battle: the kept object carries
+ * the table the engine itself built for it, in the field where the engine looks for one. The patch is scoped to the call.
  */
 function withKeptFormats<T>(engine: Engine, fn: () => T): T {
   if (!probeCaches.enabled) return fn();
-  const formats = engine.sim.Dex.formats as unknown as { get: FormatGet };
+  const formats = engine.sim.Dex.formats as unknown as { get: FormatGet; getRuleTable: (format: SimFormat) => SimRuleTable };
   const original = formats.get;
   const table = formatTables.get(engine) ?? new Map<string, SimFormat>();
   formatTables.set(engine, table);
@@ -114,7 +115,8 @@ function withKeptFormats<T>(engine: Engine, fn: () => T): T {
       scenarioCacheStats.format_reused++;
       return kept;
     }
-    const format = original.call(this, name, true);
+    const format: SimFormat & { ruleTable?: SimRuleTable | null } = original.call(this, name, true);
+    format.ruleTable ??= formats.getRuleTable(format);
     scenarioCacheStats.format_resolved++;
     if (table.size >= FORMAT_LIMIT) table.clear();
     table.set(name, format);

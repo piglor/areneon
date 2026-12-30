@@ -101,17 +101,29 @@ class InferenceDevice(BaseModel):
     forced: StrictBool
 
 
-class SheetBlocks(BaseModel):
+class TrapScenarios(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    skipped: Count
+    replayed: Count
+
+
+class SheetCost(BaseModel):
     """
-    The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+    What the opponent sheet cost the generation, for a run whose encoder reads it. blocks counts the blocks built for the pair's decisions while the games were played, on Showdown and natively. play_ms is the time that took, writer_ms the time the writers of natively played games took to build each block again (the ms of sheet_blocks), and load_ms the time the writer of the training stream took to read the saved blocks of the games played on Showdown or to build them again; total_ms is the sum of the three. episodes counts the Episodes of load_ms and rebuilt_episodes those of them whose blocks were built again, for want of a saved file that could be used. All times are milliseconds added up over the threads and processes that did the work, so they are not time on the clock. play_ms holds every attempt of a native generation, writer_ms the committed one. Reading the longer stream in the learner and the larger network input are not in it. Absent when a part of the cost of natively played games was not timed. A diagnostic outside every hash.
     """
 
     model_config = ConfigDict(
         extra="forbid",
     )
-    decisions: Count
-    recomputed: Count
-    ms: Count
+    blocks: Count
+    play_ms: Count
+    writer_ms: Count
+    load_ms: Count
+    total_ms: Count
+    episodes: Count
+    rebuilt_episodes: Count
 
 
 class DeviceMemory(BaseModel):
@@ -261,6 +273,20 @@ class WorkerProfile(BaseModel):
     per_process: Annotated[list[WorkerFigures], Field(max_length=65536, min_length=0)]
 
 
+class SheetBlocks(BaseModel):
+    """
+    The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. scenarios counts the trapping scenarios of those rebuilds, for a run whose start settings let them be left out when the engine's own data rule them out: skipped were not played, replayed would have been left out and were played as a check; absent for any other run. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    decisions: Count
+    recomputed: Count
+    ms: Count
+    scenarios: TrapScenarios | MISSING = MISSING
+
+
 class LearnerPasses(BaseModel):
     """
     Optional, a diagnostic outside every hash: what the learner's minibatches held, one entry for each network that trained. A pass is what goes through the network at once: a minibatch, or a chunk of one with learner_micro_batch. store says whether the role's decisions were held on the learner's device: off (not asked for), held, or too_big (asked for, but over the budget, so they were copied for each pass). candidates is the sum over the passes of their decisions' own candidates, and padded_candidates the same after every decision of a pass is padded to its widest. width is the widest decision of a pass, mean the candidates of a pass over its decisions, rounded down; each with its median (the lower of two) and its largest over the passes.
@@ -360,6 +386,7 @@ class RunMetrics(BaseModel):
     """
     tensor_audit: TensorAudit | MISSING = MISSING
     sheet_blocks: SheetBlocks | MISSING = MISSING
+    sheet_cost: SheetCost | MISSING = MISSING
     device_memory_at_end: DeviceMemory | MISSING = MISSING
     learner_passes: LearnerPasses | MISSING = MISSING
     early_load: EarlyLoad | MISSING = MISSING

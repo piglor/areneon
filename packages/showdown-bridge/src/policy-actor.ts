@@ -14,6 +14,7 @@ import { type AnyCandidateFeatures, buildFeatures, buildFeaturesG, isFeatureSetI
 import type { WaveSeam } from "./probe-batch.ts";
 import { sheetForChannel, type SheetBuilder } from "./belief-features.ts";
 import { sheetSourceFits } from "./sheet-builders.ts";
+import type { SheetClock } from "./sheet-clock.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import { createFeatureMemo, type FeatureBuildCode, FeatureBuildError, type FeatureConfigs, type FeatureMemo } from "./candidate-features.ts";
 import { enumerateCandidates } from "./choices.ts";
@@ -85,6 +86,8 @@ export interface ActorSheet {
   builder: SheetBuilder;
   /** Called with each decision's block as it is attached to the query. Observes only; never changes a byte. */
   record?: (request_seq: number, block: OpponentSheet) => void;
+  /** Times the building of each block. Observes only; never changes a byte. */
+  clock?: SheetClock;
 }
 
 export interface PolicyActorOptions {
@@ -221,7 +224,8 @@ export function policyActor(options: PolicyActorOptions): Actor {
     const sheetStated = client.sheetSource ?? null;
     let opponent_sheet;
     if (sheet !== undefined && sheetStated !== null) {
-      opponent_sheet = timed("e_probe", () => sheetForChannel(sheet.builder, { player, lines: context.channel, team: team.team }));
+      const block = (): OpponentSheet => sheetForChannel(sheet.builder, { player, lines: context.channel, team: team.team });
+      opponent_sheet = timed("e_probe", () => (sheet.clock === undefined ? block() : sheet.clock.play(block)));
       if (!sheetSourceFits(opponent_sheet, sheetStated.feature_set_hash)) throw new PolicyProtocolError("the opponent sheet this side builds is of another source than the worker stated");
       sheet.record?.(identity.request_seq, opponent_sheet);
     }

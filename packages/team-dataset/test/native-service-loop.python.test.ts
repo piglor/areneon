@@ -22,6 +22,7 @@ import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
+import { splitGames } from "../src/run-archive-without-games.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const FORMAT = ACTIVE_FORMAT;
@@ -257,6 +258,14 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(json(persistent, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service" }] });
   });
 
+  it("holds no file that storing the run without its games would not know", () => {
+    for (let g = 0; g <= GENERATIONS; g++) {
+      const { stored, games } = splitGames([...filesOf(join(persistent, "generations", gen(g))).keys()]);
+      expect(stored).toContain("manifest.json");
+      expect(games.includes("stream.jsonl"), gen(g)).toBe(g > 0);
+    }
+  });
+
   it("gives the bytes of the run that starts a play process and a service for each generation", async () => {
     const fresh = join(dir, "fresh");
     await run(fresh, "--per-generation-process");
@@ -265,6 +274,19 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(json(fresh, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service-per-generation" }] });
     expect(new Set(serviceStarts(fresh)).size).toBe(GENERATIONS);
     expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
+  }, 1_800_000);
+
+  it("gives the bytes of the run with the workers and engine threads of either settings file for an L4", async () => {
+    // By their numbers: a service held to a settings file plays on a GPU only.
+    const threads: number[] = [];
+    for (const name of ["colab-l4-6-writers-v3", "colab-l4-6-writers-6-threads-v3"]) {
+      const { native_workers, native_threads } = json<{ native_workers: number; native_threads: number }>(ROOT, "config/native-play", `${name}.json`);
+      const played = join(dir, name);
+      await run(played, "--native-workers", String(native_workers), "--native-threads", String(native_threads));
+      sameRun(played, native_workers);
+      threads.push(json<{ wave: { threads: { rust: number } } }>(played, "native", `${gen(1)}.json`).wave.threads.rust);
+    }
+    expect(threads).toEqual([2, 6]);
   }, 1_800_000);
 
   it("runs the two checks after the games at once, each in two parts, to the same bytes, with the memory guard on", async () => {
@@ -386,24 +408,18 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     sameRun(orphans);
   }, 1_800_000);
 
-  it("completes the generation on Showdown when the inference service of one unit dies in its share, says so and goes on", async () => {
+  it("stops when the inference service of one unit dies in its share, and a new start of the run goes on natively", async () => {
     const failed = join(dir, "failed-unit");
     const { ended, seen, units } = await intoSharesOfTwo(failed);
     const hosts = below((units[0] as Seen).pid).filter(isService);
     expect(hosts.length).toBeGreaterThan(0);
     for (const { pid } of hosts) process.kill(pid, "SIGKILL");
     const { code, stderr } = await ended;
-    expect(code, stderr).toBe(0);
-    const found = summaryOf(failed, 2);
-    expect(found.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
-    expect(found.committed_attempt).toBe(2);
-    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(failed, "generations", gen(g), "league-run.json").native.native_games);
-    expect(nativeGames[0]).toBeGreaterThan(0);
-    expect(nativeGames.slice(1)).toEqual([0, 0]);
-    // The generation before it is the one of the run that nothing happened to.
-    const [ours, theirs] = [persistent, failed].map((runDir) => filesOf(join(runDir, "generations", gen(1)))) as [Map<string, Buffer>, Map<string, Buffer>];
-    for (const [name, bytes] of ours) if (!SERVICE_FILES.includes(name)) expect(theirs.get(name)?.equals(bytes), name).toBe(true);
+    expect(code, stderr).toBe(4);
+    expect(stderr).toContain("the native host failed: ");
     await goneSoon(seen);
+    await run(failed, "--native-units", "2");
+    sameRun(failed);
   }, 1_800_000);
 
   it("plays nothing with a program that is not the worker, and leaves no process behind", async () => {
@@ -479,6 +495,12 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       expect([seen.committed_attempt, seen.events, seen.tensor_audit.mismatched], gen(g)).toEqual([1, [], 0]);
       expect(seen.tensor_audit.checked, gen(g)).toBeGreaterThan(0);
       expect(seen.tensor_audit.mode, gen(g)).toBe(g < SAMPLED_FROM ? "full" : "sampled");
+      // The run's metrics say what the blocks of the generation cost: built by the host, built again by the writers, and loaded for the games Showdown played.
+      const { sheet_cost: cost, sheet_blocks: again } = json<{ sheet_cost: Record<"blocks" | "play_ms" | "writer_ms" | "load_ms" | "total_ms", number>; sheet_blocks: { decisions: number; ms: number } }>(read, "metrics", `${gen(g)}.json`);
+      expect(cost.blocks, gen(g)).toBeGreaterThanOrEqual(again.decisions);
+      expect(cost.writer_ms, gen(g)).toBe(again.ms);
+      expect(cost.play_ms, gen(g)).toBeGreaterThan(0);
+      expect(cost.total_ms, gen(g)).toBe(cost.play_ms + cost.writer_ms + cost.load_ms);
       if (g < SAMPLED_FROM) continue;
       const floor = seen.audit_floor as NonNullable<typeof seen.audit_floor>;
       expect(floor.required).toBe(floor.eligible);
@@ -497,7 +519,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(new Set(gateEvents(read).map((event) => event.pid)).size).toBe(1);
   }, 1_800_000);
 
-  it("moves to Showdown when the run's own service dies in play: the generation completes, the run says so and goes on", async () => {
+  it("stops when the run's own service dies in play, and a new start of the run goes on natively", async () => {
     const broken = join(dir, "broken");
     const { child, ended, seen } = await intoGenerationTwo(broken);
     // From here on the service is asked for games: before, its end is a failed reload, which ends the run.
@@ -515,15 +537,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(found.length).toBeGreaterThan(0);
     for (const { pid } of found) process.kill(pid, "SIGKILL");
     const { code, stderr } = await ended;
-    expect(code, stderr).toBe(0);
-    expect(stderr).toMatch(/WARNING: the run plays on Showdown, which is slow, since generation 2 .*: the native engine's host crashed, hung or answered something invalid/);
-    const summary = json<{ committed_attempt: number; events: { kind: string; cause: string; attempt: number }[]; host_failures: { attempt: number; message: string }[] }>(broken, "native", `${gen(2)}.json`);
-    expect(summary.events.map(({ kind, cause, attempt }) => [kind, cause, attempt])).toEqual([["mode", "host_failure", 1]]);
-    expect(summary.committed_attempt).toBe(2);
-    expect(summary.host_failures).toEqual([{ attempt: 1, message: expect.stringMatching(/the inference service|a worker/) }]);
-    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(broken, "generations", gen(g), "league-run.json").native.native_games);
-    expect(nativeGames[0]).toBeGreaterThan(0);
-    expect(nativeGames.slice(1)).toEqual([0, 0]);
+    expect(code, stderr).toBe(4);
+    expect(stderr).toMatch(/the native host failed: .*(the inference service|a worker)/);
+    expect(stderr).not.toContain("the run plays on Showdown");
     await goneSoon(seen);
+    await run(broken);
+    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(broken, "generations", gen(g), "league-run.json").native.native_games);
+    expect(Math.min(...nativeGames)).toBeGreaterThan(0);
+    expect(json<{ events: unknown[] }>(broken, "native", `${gen(2)}.json`).events).toEqual([]);
   }, 1_800_000);
 });

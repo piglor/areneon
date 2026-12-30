@@ -47,6 +47,7 @@ _FIELDS = {"format", "name", "status", "basis", "machine", "seat_shadow", "audit
 SPEED_VARIABLES = (
     "ARENEON_NATIVE_REGIMES",
     "ARENEON_RINV_CACHE",
+    "ARENEON_TRAP_SCENARIOS",
     "CUBLAS_WORKSPACE_CONFIG",
     "CUDA_VISIBLE_DEVICES",
     "MALLOC_ARENA_MAX",

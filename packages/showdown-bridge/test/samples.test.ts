@@ -45,10 +45,22 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     expect(sampleBytes(reordered)).not.toBe(text);
   });
 
+  // A record that is always private and holds whole games: no committed file may say so, and its tests make it from its public twin.
+  const PRIVATE_TWINS: Record<string, string> = { "progress-evaluation-record-3": "progress-evaluation-record-2", "progress-game-record-2": "progress-game-record" };
+
+  it("gives a private twin the public schema, but for its name, version and class", () => {
+    const schema = (name: string) => JSON.parse(readFileSync(new URL(`${name}.schema.json`, SCHEMAS), "utf8")) as { properties: Record<string, object> };
+    for (const [twin, open] of Object.entries(PRIVATE_TWINS)) {
+      const own = (name: string) => ({ ...schema(name), $id: "", title: "", properties: { ...schema(name).properties, schema_version: {}, data_class: {} } });
+      expect(own(twin)).toEqual(own(open));
+      expect(schema(twin).properties.data_class).toMatchObject({ const: "private" });
+    }
+  });
+
   it("covers every contract, with a valid and an invalid case each", () => {
     const contracts = readdirSync(SCHEMAS).map((f) => f.replace(".schema.json", ""));
     for (const contract of contracts) {
-      for (const kind of ["valid", "invalid"]) {
+      for (const kind of contract in PRIVATE_TWINS ? ["invalid"] : ["valid", "invalid"]) {
         expect(Object.keys(fresh).some((f) => f.startsWith(`v1/${contract}/${kind}/`)), `${contract} ${kind}`).toBe(true);
       }
     }
@@ -105,6 +117,10 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/backend-admission/reader-invalid/battles-above-items.json",
       "v1/backend-admission/reader-invalid/count-mismatch.json",
       "v1/backend-admission/reader-invalid/counts-not-nested.json",
+      "v1/backend-admission/reader-invalid/exception-at-the-mark.json",
+      "v1/backend-admission/reader-invalid/exception-of-another-pair.json",
+      "v1/backend-admission/reader-invalid/exception-provisional.json",
+      "v1/backend-admission/reader-invalid/exception-query-level.json",
       "v1/backend-admission/reader-invalid/fresh-below-minimum.json",
       "v1/backend-admission/reader-invalid/fresh-repeated-items.json",
       "v1/backend-admission/reader-invalid/full-short-battles.json",
@@ -625,6 +641,11 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/run-archive-index/reader-invalid/files-unsorted.json",
       "v1/run-archive-index/reader-invalid/first-with-previous.json",
       "v1/run-archive-index/reader-invalid/later-without-previous.json",
+      "v1/run-archive-index/reader-invalid/left-out-and-archived.json",
+      "v1/run-archive-index/reader-invalid/left-out-learner-state.json",
+      "v1/run-archive-index/reader-invalid/left-out-other-generation.json",
+      "v1/run-archive-index/reader-invalid/left-out-unsafe-path.json",
+      "v1/run-archive-index/reader-invalid/left-out-unsorted.json",
       "v1/run-archive-index/reader-invalid/long-last-segment.json",
       "v1/run-archive-index/reader-invalid/no-manifest.json",
       "v1/run-archive-index/reader-invalid/no-run-config.json",
@@ -848,6 +869,11 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/training-run-config/reader-invalid/population-target-kl-bound-unset.json",
       "v1/training-run-config/reader-invalid/population-warm-start-both.json",
       "v1/training-run-config/reader-invalid/potential-search-distill.json",
+      "v1/training-run-config/reader-invalid/public-teams-no-dataset.json",
+      "v1/training-run-config/reader-invalid/public-teams-population.json",
+      "v1/training-run-config/reader-invalid/public-teams-search-labels.json",
+      "v1/training-run-config/reader-invalid/public-teams-weights-repeated.json",
+      "v1/training-run-config/reader-invalid/public-teams-weights-unsorted.json",
       "v1/training-run-config/reader-invalid/search-distill-config-only.json",
       "v1/training-run-config/reader-invalid/search-distill-features-2.json",
       "v1/training-run-config/reader-invalid/search-distill-labels-only.json",
@@ -1033,6 +1059,11 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     ["v1/training-run-config/reader-invalid/native-backend-probe-alone.json", "battle-native entry comes first"],
     ["v1/training-run-config/reader-invalid/native-backend-probe-first.json", "battle-native entry comes first"],
     ["v1/training-run-config/reader-invalid/native-backend-two-battles.json", "one probe-native entry may follow it"],
+    ["v1/training-run-config/reader-invalid/public-teams-no-dataset.json", "public_teams: needs a team_dataset"],
+    ["v1/training-run-config/reader-invalid/public-teams-population.json", "public_teams: cannot be combined with a population"],
+    ["v1/training-run-config/reader-invalid/public-teams-search-labels.json", "public_teams: cannot be combined with generation.search_labels"],
+    ["v1/training-run-config/reader-invalid/public-teams-weights-repeated.json", "sorted by source_id and unique"],
+    ["v1/training-run-config/reader-invalid/public-teams-weights-unsorted.json", "sorted by source_id and unique"],
     ["v1/training-run-config/reader-invalid/sheet-regimes-same-format.json", "open_format must be another format than format_id"],
     ["v1/training-run-config/reader-invalid/sheet-regimes-belief-source.json", "closed_sheet_source belief is accepted once"],
     ["v1/training-run-config/reader-invalid/sheet-regimes-population.json", "cannot be combined with a population"],

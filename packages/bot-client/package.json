@@ -12,7 +12,9 @@
   },
   "dependencies": {
     "@areneon/local-server": "workspace:*",
-    "@areneon/showdown-bridge": "workspace:*"
+    "@areneon/public-state": "workspace:*",
+    "@areneon/showdown-bridge": "workspace:*",
+    "@areneon/team-dataset": "workspace:*"
   },
   "devDependencies": {
     "@areneon/schema": "workspace:*",

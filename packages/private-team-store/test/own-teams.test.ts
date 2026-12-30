@@ -48,6 +48,7 @@ function world(texts: readonly string[]): { dir: string; run: (args: string[], o
   };
 }
 const records = (dir: string, snapshotHash: string) => readActiveRecords({ engine, formatId: FORMAT_ID, snapshotsDir: join(dir, "snapshots"), snapshotHash });
+const commitmentIn = (out: string): string => at(/Pool commitment: ([0-9a-f]{64})/.exec(out), 1);
 const hashIn = (out: string): string => at(/Snapshot hash: ([0-9a-f]{64})/.exec(out), 1);
 
 afterEach(() => {
@@ -154,6 +155,8 @@ describe("the command", () => {
     const { code, out } = await w.run(["snapshot"]);
     expect(code).toBe(0);
     expect(w.snapshots()).toEqual([hashIn(out)]);
+    // The same teams give the same commitment: the salt is made once.
+    expect(commitmentIn((await w.run(["snapshot"])).out)).toBe(commitmentIn(out));
     expect(readdirSync(join(w.dir, "work"))).toEqual([]);
     const made = await records(w.dir, hashIn(out));
     expect(made).toHaveLength(6);

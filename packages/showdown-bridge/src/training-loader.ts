@@ -24,6 +24,7 @@ import { jcs, jcsFast, type Json } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
+import type { SheetClock } from "./sheet-clock.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
 import type { SheetCounts } from "./sheet-counts.ts";
@@ -202,6 +203,11 @@ export interface TrainingInput {
    * set without it keeps its bytes.
    */
   routed_behaviour_policy_id?: string;
+  /**
+   * The key of a private run (a run on public or own teams beside the generated ones). Then every Episode must be private, carry the stored
+   * private class floor and belong to this very run, and the set is private. Absent, every private Episode is refused.
+   */
+  private_run?: string;
   /** The engine each Episode is read on (the own-team stat check); absent, the live pin. A contract sample names its frozen engine. */
   engine?: Engine;
   /**
@@ -233,6 +239,8 @@ export interface TrainingInput {
      * decision, otherwise the blocks are recomputed here. The same function of the same Episode, so no stream byte depends on it.
      */
     precomputed?: (hash: string, request_seqs: readonly number[]) => readonly NonNullable<TrainingExample["opponent_sheet"]>[] | undefined;
+    /** Times the reading or rebuilding of the blocks and counts the Episodes rebuilt. Observes only; never changes a byte. */
+    clock?: SheetClock;
   };
   /**
    * The formats the run's games may have (ADR-027 5a, only a run with `sheet_regimes`: the closed format and the open one): the loader
@@ -300,9 +308,11 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
   const memo = createFeatureMemo(); // one Episode is one game, as at play time; the memo never changes a byte
   const given = features?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
   const rows = given?.length === episode.decisions.length ? given : undefined;
-  const givenSheets = sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq));
+  const clocked = <T>(work: () => T): T => (sheet?.clock === undefined ? work() : sheet.clock.load(work));
+  const givenSheets = clocked(() => sheet?.precomputed?.(hash, observations.map((o) => o.identity.request_seq)));
   const sheets = givenSheets?.length === episode.decisions.length ? givenSheets : undefined;
   const builder = sheet === undefined || sheets !== undefined ? undefined : createSheetBuilder({ engine: sheet.engine, vocabulary: sheet.vocabulary, port: sheet.port, scenario_id: sheet.scenario_id }, regime);
+  if (sheet !== undefined) sheet.clock?.loaded(sheets === undefined);
   return episode.decisions.flatMap(({ choice }, i) => {
     const observation = observations[i] as TrainingExample["observation"];
     if (only !== undefined && !only.has(observation.identity.request_seq)) return [];
@@ -313,7 +323,7 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
       episode_hash: hash,
       waiting: waiting.get(observation.identity.request_seq),
       ...(features === undefined ? {} : { candidate_features: rows?.[i] ?? featuresOf(episode, observation, hash, features, memo, waiting.get(observation.identity.request_seq)) }),
-      ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: sheetOf(builder, observation, episode) }),
+      ...(sheets !== undefined ? { opponent_sheet: sheets[i] as NonNullable<TrainingExample["opponent_sheet"]> } : builder === undefined ? {} : { opponent_sheet: clocked(() => sheetOf(builder, observation, episode)) }),
     }, true)];
   });
 }
@@ -439,7 +449,7 @@ export async function loadTrainingSet(input: TrainingInput, limits: ChunkLimits 
     if (limits.max_string_chars !== undefined && chars > limits.max_string_chars) {
       throw new TrainingLoaderError(`the stream is over ${limits.max_string_chars} characters: write it with writeTrainingStream, not as one string`);
     }
-  });
+  }, setClass(input));
   return { examples, stream: pieces.join(""), set };
 }
 
@@ -454,7 +464,7 @@ export async function loadTrainingSet(input: TrainingInput, limits: ChunkLimits 
 export async function writeTrainingStream(input: TrainingInput, options: StreamOptions): Promise<TrainingSet> {
   const writer = new ChunkedFileWriter(options.path, options);
   try {
-    const set = await streamTraining(input, memoryFeed(input), options, (_example, line) => writer.write(line));
+    const set = await streamTraining(input, memoryFeed(input), options, (_example, line) => writer.write(line), setClass(input));
     writer.finish();
     return set;
   } finally {
@@ -496,7 +506,7 @@ export interface StoredTrainingInput extends Omit<TrainingInput, "episodes"> {
 export async function writeStoredTrainingStream(input: StoredTrainingInput, options: StreamOptions): Promise<TrainingSet> {
   const writer = new ChunkedFileWriter(options.path, options);
   try {
-    const set = await streamTraining(input, fileFeed(input), options, (_example, line) => writer.write(line));
+    const set = await streamTraining(input, fileFeed(input), options, (_example, line) => writer.write(line), setClass(input));
     writer.finish();
     return set;
   } finally {
@@ -511,9 +521,12 @@ export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[st
 export class Spooled {
   readonly text: string;
   readonly lines: number;
-  constructor(text: string, lines: number) {
+  /** How many candidates each line's decision had, for the lines just made (a copy read back holds none). */
+  readonly candidates: readonly number[];
+  constructor(text: string, lines: number, candidates: readonly number[] = []) {
     this.text = text;
     this.lines = lines;
+    this.candidates = candidates;
   }
 }
 
@@ -527,6 +540,7 @@ export function spoolSetupDigest(setup: {
   features?: TrainSetup["features"] | undefined;
   sheet?: TrainSetup["sheet"] | undefined;
   formats?: readonly string[] | undefined;
+  private_run?: string | undefined;
 }): string {
   const identity = {
     format: SPOOL_FORMAT,
@@ -536,6 +550,7 @@ export function spoolSetupDigest(setup: {
     formats: setup.formats ?? null,
     features: setup.features === undefined ? null : configuredSetHash(setup.features.engine, setup.features.configs),
     sheet: setup.sheet === undefined ? null : { features_hash: setup.sheet.port.features_hash, scenario_id: setup.sheet.scenario_id },
+    ...(setup.private_run === undefined ? {} : { private_run: setup.private_run }),
   };
   return createHash("sha256").update(jcs(identity as unknown as Json), "utf8").digest("hex");
 }
@@ -585,7 +600,7 @@ export function readSpool(path: string, hash: string, setup?: string): string[] 
 }
 
 /** What a trained seat's examples are made from (the training input without its Episodes). */
-export type TrainSetup = Pick<TrainingInput, "known_synthetic" | "behaviour_policy_id" | "routed_behaviour_policy_id" | "features" | "sheet" | "formats">;
+export type TrainSetup = Pick<TrainingInput, "known_synthetic" | "behaviour_policy_id" | "routed_behaviour_policy_id" | "private_run" | "features" | "sheet" | "formats">;
 
 /**
  * The training examples of one Episode, written as `path` (the lines of its part of the stream), from the Episode's one verification
@@ -594,26 +609,28 @@ export type TrainSetup = Pick<TrainingInput, "known_synthetic" | "behaviour_poli
  */
 export async function spoolExamples(verified: { episode: Episode; observations: readonly Observation[] | undefined }, hash: string, setup: TrainSetup, limits: ChunkLimits, path: string): Promise<Spooled> {
   const { episode, observations } = verified;
-  checkTrainingEpisode(episode, hash, setup.behaviour_policy_id, setup.routed_behaviour_policy_id);
+  checkTrainingEpisode(episode, hash, setup.behaviour_policy_id, setup.routed_behaviour_policy_id, setup.private_run);
   const regime = checkRegime(episode, hash, setup.formats);
   const lines: string[] = [];
+  const candidates: number[] = [];
   for (const example of await examplesOf(episode, hash, setup.features, setup.sheet, undefined, observations, regime)) {
     const line = `${jcsFast(example as unknown as Json)}\n`;
     checkStringLength(line, limits, "a stream line");
     lines.push(line);
+    candidates.push((example.candidates as NonNullable<TrainingExample["candidates"]>).length);
   }
   const body = lines.join("");
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, `${jcs({ format: SPOOL_FORMAT, episode_hash: hash, setup: spoolSetupDigest(setup), lines: lines.length, chars: body.length } as unknown as Json)}\n${body}`);
   renameSync(tmp, path);
-  return new Spooled(body, lines.length);
+  return new Spooled(body, lines.length, candidates);
 }
 
-function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, engine }: TrainingInput): EpisodeFeed {
+function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, private_run, engine }: TrainingInput): EpisodeFeed {
   return async function* (evaluated) {
     const accepted = new Map<string, { episode: Episode; observations: readonly Observation[] | undefined }>();
     for (const [index, value] of episodes.entries()) {
-      const { episode, observations } = await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, false, engine);
+      const { episode, observations } = await readTrainingObserved(value, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, false, engine, private_run);
       const hash = await episodeHash(episode, nodeSha256);
       if (evaluated.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is listed in an EvaluationRunManifest: evaluation games never train`);
       if (accepted.has(hash)) throw new TrainingLoaderError(`Episode ${index} (${hash}) is given twice`);
@@ -627,8 +644,8 @@ function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_beh
   };
 }
 
-function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, spool, spooled: inMemory, features, sheet, formats, engine }: StoredTrainingInput): EpisodeFeed {
-  const digest = spoolSetupDigest({ behaviour_policy_id, routed_behaviour_policy_id, features, sheet, formats });
+function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, private_run, spool, spooled: inMemory, features, sheet, formats, engine }: StoredTrainingInput): EpisodeFeed {
+  const digest = spoolSetupDigest({ behaviour_policy_id, routed_behaviour_policy_id, private_run, features, sheet, formats });
   return async function* (evaluated) {
     const seen = new Set<string>();
     for (const [index, { hash }] of episodes.entries()) {
@@ -658,12 +675,14 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
         throw new TrainingLoaderError(`Episode ${index} cannot be read from its file: ${(error as Error).name}`, { cause: error });
       }
       // The file is the parse of its own bytes and nobody else holds it: the reader need not copy it (#1686).
-      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true, engine);
+      const { episode, observations } = await readTrainingObserved(stored, index, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, true, engine, private_run);
       if ((await episodeHash(episode, nodeSha256)) !== hash) throw new TrainingLoaderError(`Episode ${index} is stored under a hash that is not its own`);
       yield [hash, episode, observations];
     }
   };
 }
+
+const setClass = ({ private_run }: Pick<TrainingInput, "private_run">): TrainingSet["data_class"] => (private_run === undefined ? "synthetic" : "private");
 
 /** The checks, the examples in stream order and the TrainingSet; `each` gets every example and its line. */
 export async function streamTraining(
@@ -719,8 +738,8 @@ export async function streamTraining(
   }
   return {
     schema_version: 1,
-    // The highest class of the Episodes: `readTraining` refuses every private Episode, so the public loader's is
-    // synthetic; the private loader (`private-training-loader.ts`) accepts nothing else and says private.
+    // The highest class of the Episodes: without `private_run` every private Episode is refused, so the set is synthetic; with it, as in
+    // the private loader (`private-training-loader.ts`), nothing else is accepted, so it is private.
     data_class,
     episode_hashes: hashes as TrainingSet["episode_hashes"],
     evaluation_manifest_hashes: [...manifestHashes].sort(),
@@ -745,25 +764,33 @@ export async function readTrainingObserved(
   routed_behaviour_policy_id?: string,
   owned = false,
   engine?: Engine,
+  private_run?: string,
 ): Promise<{ episode: Episode; observations: Observation[] | undefined }> {
   const { episode, observations } = await readEpisodeObserved(value, { known_synthetic, owned, ...(engine === undefined ? {} : { engine }) }).catch((error: Error) => {
     throw new TrainingLoaderError(`Episode ${index} is refused: ${error.message}`, { cause: error });
   });
-  checkTrainingEpisode(episode, index, behaviour_policy_id, routed_behaviour_policy_id);
+  checkTrainingEpisode(episode, index, behaviour_policy_id, routed_behaviour_policy_id, private_run);
   return { episode, observations };
 }
 
-/** What makes a checked Episode training data: a league Episode of the trained policy's own seats, synthetic with cc0-synthetic rights, and no class floor. */
-function checkTrainingEpisode(episode: Episode, index: number | string, behaviour_policy_id: string, routed_behaviour_policy_id?: string): void {
+/**
+ * What makes a checked Episode training data: a league Episode of the trained policy's own seats, synthetic with cc0-synthetic rights, and no
+ * class floor; for a private run (`private_run`) a private one with the stored floor, of that run.
+ */
+function checkTrainingEpisode(episode: Episode, index: number | string, behaviour_policy_id: string, routed_behaviour_policy_id?: string, private_run?: string): void {
   const collection = episode.provenance.collection;
   if (collection === undefined) throw new TrainingLoaderError(`Episode ${index} has no collection record: it is not known to be training data`);
   if (collection.kind !== "league") {
     throw new TrainingLoaderError(`Episode ${index} was collected as ${collection.kind}: only a league Episode trains`);
   }
-  if (collection.class_floor !== undefined) {
+  if (private_run !== undefined) {
+    if (episode.data_class !== "private" || collection.class_floor !== "private" || collection.run_id !== private_run) {
+      throw new TrainingLoaderError(`Episode ${index} is not a private Episode of this run: a private run trains on nothing else`, { code: "class_floor" });
+    }
+  } else if (collection.class_floor !== undefined) {
     throw new TrainingLoaderError(`Episode ${index} carries a class floor: it belongs to a private run and never trains a public one`, { code: "class_floor" });
   }
-  if (episode.data_class !== "synthetic" || episode.rights !== "cc0-synthetic") {
+  if (private_run === undefined && (episode.data_class !== "synthetic" || episode.rights !== "cc0-synthetic")) {
     throw new TrainingLoaderError(`Episode ${index} is ${episode.data_class} with ${episode.rights} rights: only synthetic, cc0-synthetic data is loaded`);
   }
   const played = episode.provenance.behaviour_policy_id;

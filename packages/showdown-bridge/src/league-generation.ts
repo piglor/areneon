@@ -21,6 +21,7 @@ import { configuredSetHash, featureSetOf } from "./feature-build.ts";
 import { approvedFeatureSetRebind, FeatureSetRebindError, REBIND_DIR } from "./feature-set-rebind.ts";
 import { BELIEF_EVIDENCE_MODES, type BeliefEvidenceMode, type BeliefFeaturesFactory, type BeliefFeaturesPort, createSheetBuilder, type SheetSetup, sheetStatement } from "./belief-features.ts";
 import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
+import { checkNativeTeams, checkPrivateComponents, classFloor, privateCount, privateRun } from "./private-component.ts";
 import { type SheetByOpponent, sheetCountsByOpponent, teamIsPrivate } from "./sheet-by-opponent.ts";
 import { checkScenario } from "./mechanics-scenario.ts";
 import { activeClosedSheetBelief } from "./closed-sheet-prior.ts";
@@ -59,6 +60,7 @@ import { loadTrainingSet, type Spooled, type StoredEpisode, type TrainSetup, typ
 import { type ChunkLimits } from "./chunked-file.ts";
 import { readFeatureRows, writeFeatureRows, writePlayRows } from "./feature-recompute.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
+import type { SheetClock } from "./sheet-clock.ts";
 import { readSheetBlocks, writePlaySheets } from "./sheet-recompute.ts";
 import type { AnyCandidateFeatures } from "./feature-build.ts";
 import type { TrainingRunConfig } from "./training-run-config.ts";
@@ -75,28 +77,39 @@ export interface TrainingPool {
   /** Every team of the pool, proven synthetic by where it was read from. */
   known_synthetic: SyntheticTeamHashes;
   /**
-   * A private component (ADR-015 erratum E1 item 3): the LAST `count` entries of `teams` and `hashes` are the owner's, none of
-   * them in `known_synthetic`, so `stampTeam` makes each of them `private`. Absent: every team is synthetic and the plan is the old one.
+   * The private components (ADR-015 erratum E1 item 3), in the order of their teams, which are the LAST entries of `teams` and `hashes`: the
+   * owner's, or published by others (`public_teams`), none of them in `known_synthetic`, so `stampTeam` makes each of them `private`. Absent: every team is synthetic and the plan is the old one.
    */
-  private?: PrivateComponent;
+  private?: readonly PrivateComponent[];
 }
 
-/** The private part of a pool: its size, the share of seats that draw from it and the hold-out flag of each of its teams. */
+/** One private part of a pool: whose teams, their number, the share of seats that draw from it and the hold-out flag of each team. */
 export interface PrivateComponent {
+  /** `owner`: the owner's own teams (`private_pool`). `public`: teams other players published (`public_teams`). */
+  source: "owner" | "public";
+  /** The snapshot the teams were read from, as the run config names it. */
+  snapshot_hash: string;
   count: number;
-  /** A seat draws from this component when its `league-team-source/1` draw is below this many permille. */
+  /** A seat draws from this component when its `league-team-source/1` draw is below this many permille, counted on from the components before it. */
   share_permille: number;
   /** One flag per private team, in the pool's order. */
   holdout: readonly boolean[];
+  /** How often each team is drawn against the others, a whole number from 1. Absent: every team equally often. */
+  weights?: readonly number[];
+  /** How many of its training teams were left out because they are nearly a held-out team, or are in another component. A report only. */
+  left_out?: number;
 }
 
-/** What a plan needs of a pool: its size and its private component, if any. */
+/** What a plan needs of a pool: its size and its private components, if any. */
 export interface PoolShape {
   size: number;
-  private?: { count: number; share_permille: number };
+  private?: readonly Pick<PrivateComponent, "count" | "share_permille" | "weights">[];
 }
 
-export const poolShape = (pool: TrainingPool): PoolShape => ({ size: pool.teams.length, ...(pool.private === undefined ? {} : { private: { count: pool.private.count, share_permille: pool.private.share_permille } }) });
+export function poolShape(pool: TrainingPool): PoolShape {
+  if (pool.private === undefined) return { size: pool.teams.length };
+  return { size: pool.teams.length, private: pool.private.map(({ count, share_permille, weights }) => ({ count, share_permille, ...(weights === undefined ? {} : { weights }) })) };
+}
 
 /**
  * The interim team pool (the team generator is ADR-013, not built): the golden
@@ -122,17 +135,9 @@ export function trainingTeamPool(engine: Engine, excludedAbilities: readonly str
   return { teams: hashes.map((hash) => byHash.get(hash) as PokemonSet[]), hashes, known_synthetic: new Set(hashes) };
 }
 
-/**
- * A generation does not play a pool with a private component yet: its Episodes would be written into the public run directory
- * before the loader refuses them. The guard goes with the ticket that writes private outputs to the private root (#1063).
- */
-export function refusePrivatePool(pool: TrainingPool): void {
-  if (pool.private !== undefined) throw new GenerationError("a pool with a private component cannot be played by this generation yet");
-}
-
 /** The sorted hashes of the synthetic teams a plan draws (the cumulative team set): a private team's hash is never in it. */
 export function syntheticDrawnHashes(plan: readonly GamePlan[], pool: TrainingPool): string[] {
-  const syntheticCount = pool.teams.length - (pool.private?.count ?? 0);
+  const syntheticCount = pool.teams.length - privateCount(pool);
   const drawn = new Set<string>();
   for (const entry of plan) for (const player of ["p1", "p2"] as const) if (entry.teams[player] < syntheticCount) drawn.add(pool.hashes[entry.teams[player]] as string);
   return [...drawn].sort();
@@ -142,6 +147,10 @@ export function syntheticDrawnHashes(plan: readonly GamePlan[], pool: TrainingPo
 export interface PoolRequest {
   format_id: string;
   team_dataset?: { path: string; dataset_hash: string };
+  /** The snapshot of public teams drawn beside the dataset; only the source of a training generation reads it. */
+  public_teams?: NonNullable<TrainingRunConfig["public_teams"]>;
+  /** The owner's teams a private run names; only the private run's own source reads it. */
+  private_pool?: NonNullable<TrainingRunConfig["private_pool"]>;
   generation: { excluded_abilities: readonly string[] };
 }
 
@@ -429,6 +438,14 @@ export function planGeneration(config: TrainingRunConfig, generation: number, po
   return plan.map((entry) => ({ ...entry, format_id: formats[entry.game] as string }));
 }
 
+/** The team of a component a draw names: `draw % count`, or with weights as if each team stood in the list as often as its weight says. */
+function weightedIndex({ count, weights }: NonNullable<PoolShape["private"]>[number]): (draw: number) => number {
+  if (weights === undefined) return (draw) => draw % count;
+  if (weights.length !== count || !weights.every((weight) => Number.isSafeInteger(weight) && weight > 0)) throw new RangeError("the private component needs one whole weight from 1 per team");
+  const places = weights.flatMap((weight, index) => Array.from({ length: weight }, () => index));
+  return (draw) => places[draw % places.length] as number;
+}
+
 /**
  * The plan of one run of games from its run key, a generation number and the opponent of each
  * game, in game order (`league-seed/1`; a game's streams depend on those three alone). The pair
@@ -438,12 +455,23 @@ export function planGames(run_key: string, generation: number, pool: number | Po
   if (!Number.isInteger(generation) || generation < 1) throw new RangeError("a generation is numbered from 1");
   const shape: PoolShape = typeof pool === "number" ? { size: pool } : pool;
   if (!Number.isInteger(shape.size) || shape.size < 1) throw new RangeError("the team pool is empty");
-  const component = shape.private;
-  if (component !== undefined && (!Number.isInteger(component.count) || component.count < 1 || component.count >= shape.size)) throw new RangeError("the private component is empty or the synthetic one is");
-  const synthetic = component === undefined ? shape.size : shape.size - component.count;
+  const components = shape.private ?? [];
+  const synthetic = shape.size - privateCount(shape);
+  if (synthetic < 1 || components.some(({ count }) => !Number.isInteger(count) || count < 1)) throw new RangeError("a private component is empty or the synthetic one is");
+  // Each component takes the permille after the ones before it, so one draw decides and a single component draws as it always did.
+  let first = synthetic;
+  let below = 0;
+  const parts = components.map((component) => {
+    const part = { first, below: below + component.share_permille, index: weightedIndex(component) };
+    first += component.count;
+    below = part.below;
+    return part;
+  });
   // The index of a seat's team: within its component, by the existing league-seed/1 draw. Without a private component no further draw is made.
-  const pick = (draw: number, game: number, seat: Player): number =>
-    component !== undefined && privateTeamSource(run_key, generation, game, seat, component.share_permille) ? synthetic + (draw % component.count) : draw % synthetic;
+  const pick = (draw: number, game: number, seat: Player): number => {
+    const part = parts.find((one) => privateTeamSource(run_key, generation, game, seat, one.below));
+    return part === undefined ? draw % synthetic : part.first + part.index(draw);
+  };
   return opponents.map((opponent, game) => {
     const streams = leagueGameStreams(run_key, generation, game);
     return {
@@ -547,6 +575,8 @@ export interface GenerationOptions {
   seam?: WaveSeam;
   /** Called after each game with the counts of each of the pair's seats' sheet builders (blocks built, refusals by code). */
   on_sheet_counts?: (game: number, counts: readonly SheetCounts[]) => void;
+  /** Times the sheet blocks of the games played on Showdown and those of the training stream (a diagnostic; never changes a byte). */
+  sheet_clock?: SheetClock;
   /** The belief port factory of the composition root (`packages/team-dataset`); without it a plan that names `damage-aware@v2` is refused. */
   belief_worlds?: BeliefWorldsFactory | undefined;
   /**
@@ -813,10 +843,11 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
     const builder = createSheetBuilder(options.sheet, sheetRegime);
     builders.push(builder);
     builderSeats.push(player);
-    if (!keepSheets) return { sheet: { builder } };
+    const clock = options.sheet_clock === undefined ? {} : { clock: options.sheet_clock };
+    if (!keepSheets) return { sheet: { builder, ...clock } };
     const kept = new Map<number, OpponentSheet>();
     sheets[player] = kept;
-    return { sheet: { builder, record: (seq: number, block: OpponentSheet) => void kept.set(seq, block) } };
+    return { sheet: { builder, record: (seq: number, block: OpponentSheet) => void kept.set(seq, block), ...clock } };
   };
   const observed = { ...(options.on_answer === undefined ? {} : { on_answer: options.on_answer }), ...(options.seam === undefined ? {} : { seam: options.seam }) };
   const seatFor = (player: Player): PolicySeat => {
@@ -922,6 +953,7 @@ export async function seatEpisodes(record: BattleRecord, teams: Record<Player, n
         known_synthetic: pool.known_synthetic,
         behaviour_policy_id: sides[player],
         collection: { kind: "league", run_id, seed: record.seed, opponent_policy_id: sides[rival(player)] },
+        ...classFloor(pool),
       }),
     );
   }
@@ -940,6 +972,10 @@ function trainSetupParts(options: GenerationOptions, config: TrainingRunConfig, 
     ...formatsOf(config),
   };
 }
+
+/** The stream pass's setup with the run's sheet clock: only this pass loads blocks, the native writers build theirs and are timed apart. */
+const clockedSetup = (setup: ReturnType<typeof trainSetupParts>, clock: SheetClock | undefined): ReturnType<typeof trainSetupParts> =>
+  setup.sheet === undefined || clock === undefined ? setup : { ...setup, sheet: { ...setup.sheet, clock } };
 
 /** The loader's `formats` for a run with `sheet_regimes`: its two formats (nothing for any other run). */
 const formatsOf = (config: TrainingRunConfig): { formats?: string[] } => (config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] });
@@ -964,7 +1000,7 @@ function checkRegimes(options: GenerationOptions, plan: readonly GamePlan[]): Re
  */
 export async function playEntries(options: GenerationOptions, shard: Shard = { index: 0, of: 1 }): Promise<PlayedEntry[]> {
   checkShard(shard);
-  refusePrivatePool(options.pool);
+  checkPrivateComponents(options.pool, options.config);
   checkRoutedId(options);
   const { config, generation, policy_id, client } = options;
   const plan = planGeneration(config, generation, poolShape(options.pool));
@@ -978,6 +1014,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   let natives: GamePlan[] = [];
   if (options.native !== undefined) {
     if (options.routed_policy_id === undefined) throw new GenerationError("the native play seam needs routed_policy_id: the games it routes to Showdown are played under it");
+    checkNativeTeams(pool);
     if (options.labels !== undefined) throw new GenerationError("the native play seam does not support search labels yet");
     checkNativeEpisodesDir(options.episodes_dir);
     const routed = options.native.route(shardGames);
@@ -1004,7 +1041,8 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   };
   // The native wave and writer start first (the writer clears the episodes directory before any routed game writes to it), and the routed
   // games play beside them: both end before this returns, and a failure of either discards the attempt's Episodes.
-  const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal).catch(fail);
+  const rowsWritten = new Set<string>();
+  const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal, rowsWritten).catch(fail);
   const routedRun = playRouted({ options: withRecords, original: options, mine, planned: options.skips_of?.planned ?? shardGames.length, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
   const settled = await Promise.allSettled([nativeRun, routedRun]);
   // The caller's signal outlives this generation (a run reuses one for every generation): nothing of this one stays attached to it.
@@ -1022,9 +1060,10 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
     throw error;
   }
   if (options.features_dir !== undefined && options.features !== undefined && options.episodes_dir !== undefined) {
-    const dir = options.episodes_dir;
-    const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
-    await writeFeatureRows({ engine: options.engine, configs: options.features, known_synthetic: pool.known_synthetic }, own.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) })), options.features_dir, () => options.signal?.aborted === true);
+    const { episodes_dir: dir, features: configs, features_dir } = options;
+    // The native writer has just made the rows files of these Episodes from their verified bytes: reading them all again would only find them good. Whoever reads one later checks it.
+    const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id) && !rowsWritten.has(ref.hash));
+    await phasedAsync("play", "rows_missing", () => writeFeatureRows({ engine: options.engine, configs, known_synthetic: pool.known_synthetic }, own.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) })), features_dir, () => options.signal?.aborted === true));
   }
   if (labelsActive(options) && options.labels_dir !== undefined && options.episodes_dir !== undefined) {
     const dir = options.episodes_dir;
@@ -1345,7 +1384,7 @@ function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: G
 }
 
 /** Play the routed games natively and write their Episodes; returns their entries by game. */
-async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[], signal: AbortSignal): Promise<PlayedEntry[]> {
+async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[], signal: AbortSignal, rowsWritten: Set<string>): Promise<PlayedEntry[]> {
   const { config, policy_id, pool, episodes_dir } = options;
   checkNativeEpisodesDir(episodes_dir);
   const byGame = new Map(plan.map((entry) => [entry.game, entry]));
@@ -1390,9 +1429,9 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   }
   // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
   const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
-  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: manifestOf, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
+  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: manifestOf, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir, written: rowsWritten }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
     ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...formatsOf(config), seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), hashed: native.sheet_hashes === true, ...(native.sheet_build === undefined ? {} : { build: native.sheet_build }) } }),
-    ...(native.spool === undefined ? {} : { train: { setup: { known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, options.engine) }, spool_dir: native.spool, seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), limits: options.stream_limits ?? {}, memory: { into: spooledInMemory.set(native, new Map()).get(native) as Map<string, Spooled>, max_chars: native.spool_memory_chars ?? SPOOL_MEMORY_CHARS } } }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
+    ...(native.spool === undefined ? {} : { train: { setup: { known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...trainSetupParts(options, config, options.engine) }, spool_dir: native.spool, seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), limits: options.stream_limits ?? {}, memory: { into: spooledInMemory.set(native, new Map()).get(native) as Map<string, Spooled>, max_chars: native.spool_memory_chars ?? SPOOL_MEMORY_CHARS } } }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);
   const played = result.games.map(({ plan_index, stored, seats }) => {
     const entry = byGame.get(plan_index) as GamePlan;
@@ -1400,11 +1439,11 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
     const counts = (seats ?? []).flatMap((seat) => (seat.sheet === undefined ? [] : [seat.sheet]));
     if (counts.length > 0) options.on_sheet_counts?.(plan_index, counts);
     const record = finished.get(plan_index) as NativeGameRecord;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const, ...(counts.length === 0 ? {} : { sheet: sumSheetCounts(counts) }) }, episodes: [], stored, ...nativeBaseline(withRecords, native, entry) };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const, ...(record.feature_state === undefined ? {} : { feature_state: record.feature_state }), ...(counts.length === 0 ? {} : { sheet: sumSheetCounts(counts) }) }, episodes: [], stored, ...nativeBaseline(withRecords, native, entry) };
   });
-  const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns }) => {
+  const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns, feature_state }) => {
     const entry = byGame.get(plan_index) as GamePlan;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], stored: [], ...nativeBaseline(withRecords, native, entry, false) };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail }, ...(feature_state === undefined ? {} : { feature_state }) }, episodes: [], stored: [], ...nativeBaseline(withRecords, native, entry, false) };
   });
   // A skipped game keeps its place in the plan's order, with no winner, no turns and no Episode.
   const left = [...skipped].map(([plan_index, cause]) => {
@@ -1487,7 +1526,7 @@ export function watchIdle(live: (() => number) | undefined, activity: { busy: nu
  */
 export async function playGeneration(options: GenerationOptions): Promise<GenerationResult> {
   const { engine, config, generation, policy_id, pool } = options;
-  refusePrivatePool(pool);
+  checkPrivateComponents(pool, config);
   checkRoutedId(options);
   const plan = planGeneration(config, generation, poolShape(pool));
   const regimes = checkRegimes(options, plan);
@@ -1533,7 +1572,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
     const ownRefs = refs.filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
-    set = await phasedAsync("play", "stream", () => writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, engine) }, { ...limits, path: streamPath }));
+    set = await phasedAsync("play", "stream", () => writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...clockedSetup(trainSetupParts(options, config, engine), options.sheet_clock) }, { ...limits, path: streamPath }));
     episodeHashes = refs.map((ref) => ref.hash);
     if (labelsActive(options)) {
       if (options.labels_path === undefined) throw new GenerationError("labels need labels_path");
@@ -1557,7 +1596,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   } else {
     const own = episodes.filter((episode) => ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (own.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
-    const input = { episodes: own, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...(options.features === undefined ? {} : { features: { engine, configs: options.features } }), ...(options.sheet === undefined ? {} : { sheet: options.sheet }), ...formatsOf(config) };
+    const input = { episodes: own, evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...(options.features === undefined ? {} : { features: { engine, configs: options.features } }), ...(options.sheet === undefined ? {} : { sheet: options.sheet }), ...formatsOf(config), ...privateRun(pool, config.seeds.run_key) };
     if (options.stream_path === undefined) {
       ({ stream, set } = await loadTrainingSet(input, limits));
     } else {

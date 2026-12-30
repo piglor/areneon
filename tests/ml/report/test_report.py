@@ -731,7 +731,7 @@ def test_a_non_synthetic_checkpoint_record_is_refused(run: Path, tmp_path: Path)
     manifest = layout.read_json(manifest_path)
     manifest["files"] = layout.hash_tree(layout.generation_dir(copy, 1))
     layout.write_json(manifest_path, manifest)
-    with pytest.raises(ReportError):
+    with pytest.raises(ReportError, match="is not synthetic"):
         read_report_model(copy, None)
 
 

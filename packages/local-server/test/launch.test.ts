@@ -70,10 +70,10 @@ function fetch(url: string): Promise<{ status: number; body: string }> {
 
 /**
  * A stand-in server: records its argv, cwd, env and pid next to itself, says
- * it listens before it does, answers 503 once and then 200, and (with
- * `stubborn`) ignores SIGTERM.
+ * it listens before it does, answers 503 once and then 200, exits by itself
+ * once it has answered `GET /exit`, and (with `stubborn`) ignores SIGTERM.
  */
-function fakeServer({ stubborn = false, exitAfterMs = 0 } = {}): string {
+function fakeServer({ stubborn = false } = {}): string {
   return `#!/usr/bin/env node
 const fs = require('fs');
 const http = require('http');
@@ -86,11 +86,24 @@ setTimeout(() => {
   http.createServer((req, res) => {
     res.writeHead(first ? 503 : 200);
     first = false;
-    res.end('fake');
+    res.end('fake', () => {
+      if (req.url === '/exit') process.exit(0);
+    });
   }).listen(port, '127.0.0.1');
 }, 150);
-${exitAfterMs > 0 ? `setTimeout(() => process.exit(0), ${exitAfterMs});` : ""}
 `;
+}
+
+/**
+ * Runs `attempt` with twice the time again until it returns a value. For a
+ * session limit that must run out after the stand-in did something: how long
+ * the stand-in needs depends on the machine, so no fixed limit is right.
+ */
+async function withEnoughTime<T>(firstMs: number, attempt: (ms: number) => Promise<T | undefined>): Promise<T> {
+  for (let ms = firstMs; ; ms *= 2) {
+    const value = await attempt(ms);
+    if (value !== undefined) return value;
+  }
 }
 
 describe("launch with a stand-in server", () => {
@@ -261,10 +274,23 @@ setInterval(() => {}, 1000);
     expect(groupAlive(server.session.pid)).toBe(false);
   });
 
-  it("stops the server by itself when its lifetime ends", async () => {
+  it("stops the server by itself when its lifetime ends", { timeout: LAUNCHER_TEST_TIMEOUT_MS }, async () => {
     const copy = fakeCopy(fakeServer());
-    const server = await start({ dir: copy.dir, port: await freePort(), expectedCommit: copy.commit, lifetimeMs: 1500 });
+    const { server, before, lifetime } = await withEnoughTime(1500, async (lifetimeMs) => {
+      const port = await freePort();
+      const before = performance.now();
+      try {
+        const server = await start({ dir: copy.dir, port, expectedCommit: copy.commit, lifetimeMs });
+        return { server, before, lifetime: lifetimeMs };
+      } catch (error) {
+        // The lifetime ended before the stand-in served.
+        if (/supervisor exited \(0\) before the server served/.test(String(error))) return undefined;
+        throw error;
+      }
+    });
     await server.ended;
+    // Not before its time: a slow machine only makes this longer.
+    expect(performance.now() - before).toBeGreaterThanOrEqual(lifetime);
     expect(groupAlive(server.session.pid)).toBe(false);
     expect(existsSync(lockPath(copy.dir))).toBe(false);
     expect(JSON.parse(readFileSync(join(copy.dir, SESSION_MANIFEST), "utf8"))).toMatchObject({ end_reason: "lifetime" });
@@ -272,8 +298,9 @@ setInterval(() => {}, 1000);
   });
 
   it("ends the session when the server exits by itself", async () => {
-    const copy = fakeCopy(fakeServer({ exitAfterMs: 1000 }));
+    const copy = fakeCopy(fakeServer());
     const server = await start({ dir: copy.dir, port: await freePort(), expectedCommit: copy.commit });
+    expect((await fetch(`${server.url}/exit`)).status).toBe(200);
     await server.ended;
     expect(existsSync(lockPath(copy.dir))).toBe(false);
     expect(JSON.parse(readFileSync(join(copy.dir, SESSION_MANIFEST), "utf8"))).toMatchObject({
@@ -294,15 +321,20 @@ setInterval(() => {}, 1000);
     },
   );
 
-  it("fails and kills the server when it does not serve in time", async () => {
-    const copy = fakeCopy(
-      "#!/usr/bin/env node\nrequire('fs').writeFileSync('started.json', String(process.pid));\nsetInterval(() => {}, 1000);\n",
-    );
-    await expect(
-      launch({ dir: copy.dir, port: await freePort(), expectedCommit: copy.commit, readyTimeoutMs: 500 }),
-    ).rejects.toThrow(/did not serve .* within 500 ms/);
-    expect(groupAlive(Number(readFileSync(join(copy.dir, "started.json"), "utf8")))).toBe(false);
-    expect(existsSync(lockPath(copy.dir))).toBe(false);
+  it("fails and kills the server when it does not serve in time", { timeout: LAUNCHER_TEST_TIMEOUT_MS }, async () => {
+    const pid = await withEnoughTime(500, async (readyTimeoutMs) => {
+      const copy = fakeCopy(
+        "#!/usr/bin/env node\nrequire('fs').writeFileSync('started.json', String(process.pid));\nsetInterval(() => {}, 1000);\n",
+      );
+      await expect(
+        launch({ dir: copy.dir, port: await freePort(), expectedCommit: copy.commit, readyTimeoutMs }),
+      ).rejects.toThrow(new RegExp(`did not serve .* within ${readyTimeoutMs} ms`));
+      expect(existsSync(lockPath(copy.dir))).toBe(false);
+      // Without a pid the time ran out before the stand-in had started.
+      const started = join(copy.dir, "started.json");
+      return existsSync(started) ? Number(readFileSync(started, "utf8")) || undefined : undefined;
+    });
+    expect(groupAlive(pid)).toBe(false);
   });
 
   it("refuses a port another process holds, before starting anything", async () => {

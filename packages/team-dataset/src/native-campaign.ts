@@ -26,7 +26,7 @@ import {
   teamEntities,
 } from "@areneon/differential/battle";
 import { NATIVE_BATTLE_FORMAT, newStanding, routeGame } from "@areneon/native-engine-bridge";
-import { EnumeratorDefectError, type GenerationTeamPool, teamHash, TraceRecordError } from "@areneon/showdown-bridge";
+import { type GenerationTeamPool, teamHash, TraceRecordError } from "@areneon/showdown-bridge";
 import { type FreshMix, freshSpec } from "./differential-battle.ts";
 import type { Reached } from "./differential-targeted.ts";
 import type { PairIdentity } from "./native-campaign-pair.ts";
@@ -119,13 +119,7 @@ export const CHOICES_DONE_MESSAGE = "Choices are done immediately after a reques
 export const UNPLAYABLE_ENGINE_ERROR = "choices-done-after-request";
 /** The fixed word for a battle a pair actor forfeits while it is recorded (#1684): the runner ends a forfeit with `>forcewin`, which a trace cannot hold. */
 export const PAIR_ACTOR_FORFEIT = "pair-actor-forfeit";
-/**
- * The fixed word for a battle in which one of two switches of a turn is interrupted: the first Pokemon to come in must leave at once (Emergency
- * Exit after an entry hazard), and the partner's switch still waits. The engine refuses the partner's slot, but its request does not say that the
- * slot is taken, so our own list of choices offers it and the recording stops. It is a defect of that list, not of either engine.
- */
-export const QUEUED_SWITCH_OFFERED = "queued-switch-offered";
-export type UnplayableWord = typeof UNPLAYABLE_ENGINE_ERROR | typeof PAIR_ACTOR_FORFEIT | typeof QUEUED_SWITCH_OFFERED;
+export type UnplayableWord = typeof UNPLAYABLE_ENGINE_ERROR | typeof PAIR_ACTOR_FORFEIT;
 /** The forfeit a line names: the runner's record of it (a fixed word and a request number, never content). */
 export interface ActorForfeit {
   player: "p1" | "p2";
@@ -153,8 +147,7 @@ export type CampaignLine = CampaignBattle | UnplayableBattle;
 export const isUnplayable = (line: CampaignLine): line is UnplayableBattle => "unplayable" in line;
 
 /**
- * What a shard may turn a recording failure into: ONLY the engine's one exact message, ONLY its refusal of one slot's switch to a Pokemon that a
- * waiting switch brings in, or ONLY a pair actor's own forfeit (a
+ * What a shard may turn a recording failure into: ONLY the engine's one exact message, or ONLY a pair actor's own forfeit (a
  * `TraceRecordError` carrying the runner's forfeit with cause `crash` and the policy actor's `no candidate features: <code>` detail,
  * #1684: no scripted actor throws that). Any other error is no unplayable battle.
  */
@@ -163,11 +156,6 @@ export function unplayableClaim(error: unknown): { engine_error: UnplayableWord;
     const f = error.forfeit;
     if (f === undefined || f.cause !== "crash" || (f.player !== "p1" && f.player !== "p2") || !/^no candidate features: [a-z_]+$/.test(f.detail)) return undefined;
     return { engine_error: PAIR_ACTOR_FORFEIT, forfeit: { player: f.player, request_seq: f.request_seq, cause: "crash", detail: f.detail } };
-  }
-  if (error instanceof EnumeratorDefectError) {
-    // One slot must switch and the other passes: a pair of switches to the same slot would be another defect, and is no unplayable battle.
-    const taken = error.refused.length > 0 && error.refused.every((v) => /^(pass, switch \d|switch \d, pass)$/.test(v.choice) && /^Can't switch: The Pokémon in slot \d can only switch in once$/.test(v.error));
-    return taken ? { engine_error: QUEUED_SWITCH_OFFERED } : undefined;
   }
   return error instanceof Error && error.message === CHOICES_DONE_MESSAGE ? { engine_error: UNPLAYABLE_ENGINE_ERROR } : undefined;
 }
@@ -373,7 +361,7 @@ export function auditHashes(forkDir: string): string[] {
  * The tier a fresh corpus can claim (ADR-031 section 2, erratum E31.1 item 4): `full` only with at least 200,000 battles, every
  * interaction class at 200 or more exercising steps and all of them equal, exactly the three audits, and a corpus that a learned pair
  * (a `policy:` id in `actor_mix`) played, and every floor of the native check rule met (`checkOne`; the pair's own tests are among them,
- * so a pair that hardly learned does not count); otherwise `provisional`. The ledger readers cannot check the classes (a ledger carries none).
+ * so a pair that hardly learned does not count) or the one missed allowed for this pair by the rule; otherwise `provisional`. The ledger readers cannot check the classes (a ledger carries none).
  */
 export function ledgerTier(corpus: { battles: number; classes: ReadonlyMap<string, BattleClassesCount>; audits: readonly string[]; actor_mix?: readonly string[] | undefined; check_met?: boolean | undefined }): "full" | "provisional" {
   const classesHold = [...corpus.classes.values()].every((c) => c.equal >= 200 && c.equal === c.tagged);
@@ -393,8 +381,10 @@ export interface CampaignLedgerInput {
   audits: readonly string[];
   /** Every actor that played the fresh corpus, sorted and unique (the ledger's `actor_mix`): the scripted mixes and the pair's policy id. Never empty when given. */
   actor_mix?: readonly string[];
-  /** Whether every floor of the native check rule is met (`checkOne`). Absent: not shown, so the tier is provisional. */
+  /** Whether every floor of the native check rule is met, or the one missed is allowed for this pair (`checkOne`). Absent: not shown, so the tier is provisional. */
   check_met?: boolean;
+  /** The exception the pair played by: a full ledger names it. */
+  pair_exception?: NonNullable<BackendAdmission["pair_exception"]>;
   /** Regression corpora (committed battles) already tallied, never admission evidence. */
   regression?: readonly BattleCorpus[];
   /** Holds every battle to the corpus (`battleVerifier`); a gap-free run of indices is not enough. */
@@ -433,7 +423,8 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
     }
   }
   const tallies: CorpusTally[] = [corpus.tally, ...(input.regression ?? []).map((c) => c.tally)];
-  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier: ledgerTier({ battles: compared.length, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix, check_met: input.check_met }), audits: input.audits });
+  const tier = ledgerTier({ battles: compared.length, classes: corpus.classes, audits: input.audits, actor_mix: input.actor_mix, check_met: input.check_met });
+  const ledger = buildLedger({ level: "battle-step", backend: input.backend, showdown_commit: input.showdown_commit, tallies, tier, audits: input.audits, ...(tier === "full" && input.pair_exception !== undefined ? { pair_exception: input.pair_exception } : {}) });
   const standing = newStanding(ledger);
   const native = compared.filter((b) => routeGame(standing, b.base).route === "native").length;
   return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / compared.length) };

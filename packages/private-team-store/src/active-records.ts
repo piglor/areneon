@@ -18,8 +18,8 @@ export class ActiveRecordsError extends Error {
   }
 }
 
-/** The active records of the snapshot `snapshotHash`, from its local copy under `snapshotsDir` (a `private-data` directory). */
-export async function readActiveRecords(args: { engine: Engine; formatId: string; snapshotsDir: string; snapshotHash: string }): Promise<PrivateTeamRecord[]> {
+/** Every record of the snapshot `snapshotHash`, retired ones too, from its local copy under `snapshotsDir` (a `private-data` directory). */
+export async function readSnapshotRecords(args: { engine: Engine; formatId: string; snapshotsDir: string; snapshotHash: string }): Promise<PrivateTeamRecord[]> {
   const { engine, formatId, snapshotsDir, snapshotHash } = args;
   if (!/^[0-9a-f]{64}$/.test(snapshotHash)) throw new ActiveRecordsError("source_unreadable");
   let dir: string;
@@ -42,8 +42,13 @@ export async function readActiveRecords(args: { engine: Engine; formatId: string
       expectedSnapshotHash: snapshotHash,
       expected: { manifest: resolveFormat(engine, formatId).manifest, vocabularyHash: teamVocabularyHash(inputs.vocabulary) },
     });
-    return read.records.filter((record) => record.status === "active");
+    return read.records;
   } catch {
     throw new ActiveRecordsError("snapshot_unverified");
   }
+}
+
+/** The active records of the snapshot `snapshotHash`, from its local copy under `snapshotsDir` (a `private-data` directory). */
+export async function readActiveRecords(args: { engine: Engine; formatId: string; snapshotsDir: string; snapshotHash: string }): Promise<PrivateTeamRecord[]> {
+  return (await readSnapshotRecords(args)).filter((record) => record.status === "active");
 }

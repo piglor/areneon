@@ -30,6 +30,7 @@ from areneon_ml.loop import memory_guard as guard
 from areneon_ml.loop.native_run import SUMMARY_DIR, NativeRequest
 from areneon_ml.loop.native_service import (
     PlayFiles,
+    features_file,
     native_environment,
     native_flags,
     service_command,
@@ -43,6 +44,8 @@ if TYPE_CHECKING:  # play_session imports this module; it is imported where it i
 
 #: The sheet belief of the run's inference service, in the run's ``native/``.
 SHEET_CONFIG = "sheet-config.json"
+#: The damage rows of the run's inference service, in ``<run-dir>.play/``.
+FEATURES_CONFIG = "features-config.json"
 
 
 class PlayError(RuntimeError):
@@ -198,6 +201,8 @@ class NodePlayer:
     #: The ``inference_divergence`` line of the last ``play`` call (a run whose config says
     #: ``generation.inference``): validated later as part of the run-metrics record.
     last_divergence: dict[str, Any] = field(default_factory=dict, compare=False)
+    #: The ``sheet_cost`` line of the last ``play`` call (a pair that reads the opponent sheet).
+    last_sheet_cost: dict[str, int] = field(default_factory=dict, compare=False)
     #: The run's config says ``generation.inference.device`` (ADR-030 step 4, #1458): the play
     #: workers answer on the GPU, and their device counts are read back after each ``play`` call.
     gpu_inference: bool = False
@@ -279,6 +284,7 @@ class NodePlayer:
             0 if native.units == 1 else self.policy_workers,
             up,
             native.check_processes,
+            native.rows_threads,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
@@ -341,6 +347,7 @@ class NodePlayer:
         self.resource_usage.clear()
         self.last_profile.clear()
         self.last_divergence.clear()
+        self.last_sheet_cost.clear()
         self.last_inference_device.clear()
         if self.session and not self.gpu_inference:
             self._note(self._session_for(request).play(_session_request(request)))
@@ -422,7 +429,8 @@ class NodePlayer:
 
     def _environment(self, native: NativeRequest | None) -> dict[str, str] | None:
         sheet = self._sheet(native)
-        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet)
+        features = self._features(native)
+        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet, features)
         return native_environment(native, files, os.environ)
 
     def _sheet(self, native: NativeRequest | None) -> dict[str, str]:
@@ -442,10 +450,30 @@ class NodePlayer:
             )
         return flags
 
+    def _features(self, native: NativeRequest | None) -> Mapping[str, str]:
+        """The damage rows' argument of a run on the inference service, with the file it names. It
+        holds this machine's paths, so it lies beside the run directory, which is archived."""
+        if native is None or native.workers is None:
+            return {}
+        out = self.run_dir.with_name(f"{self.run_dir.name}.play") / FEATURES_CONFIG
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        wanted = features_file(config, service_command(os.environ, native.slots), out)
+        if wanted is None:
+            return {}
+        out.parent.mkdir(exist_ok=True)
+        self._run(
+            "packages/team-dataset/scripts/native-features-config.ts",
+            *("--config", str(self.config_path)),
+            *("--ninjask-data", str(wanted.exports)),
+            *("--out", str(out)),
+        )
+        return wanted.flags
+
     def _note(self, out: str) -> None:
         """Keep what the play script reported about its processes (never an input to a file)."""
         self.resource_usage.update(_resource_usage(out))
         self.last_divergence.update(_divergence_line(out))
+        self.last_sheet_cost.update(_sheet_cost_line(out))
         if self.profile:
             self.last_profile.update(_profile_line(out))
 
@@ -653,6 +681,19 @@ def _divergence_line(stdout: str) -> dict[str, Any]:
         except ValueError:
             continue
         found = value.get("inference_divergence") if isinstance(value, dict) else None
+        if isinstance(found, dict):
+            return found
+    return {}
+
+
+def _sheet_cost_line(stdout: str) -> dict[str, int]:
+    """The ``sheet_cost`` line of the play script's output; empty when there is none."""
+    for line in stdout.splitlines():
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        found = value.get("sheet_cost") if isinstance(value, dict) else None
         if isinstance(found, dict):
             return found
     return {}

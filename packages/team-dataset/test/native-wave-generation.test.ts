@@ -19,6 +19,7 @@ import { WaveCounters } from "../src/native-wave-counters.ts";
 import { type WaveEvent, type WaveHost, WaveHostError, WaveSkipCapError, waveBackend } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
 import { OfferedListError, RerouteError } from "../src/refused-games.ts";
+import { withForcedLists } from "./support/listed-record.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
@@ -94,8 +95,8 @@ function wave(corrupt: (attempt: number) => boolean, crashAfter?: number, replay
           played.record.decisions = played.record.choices.filter((c) => !seen.has(`${c.player}${c.request_seq}`) && seen.add(`${c.player}${c.request_seq}`)).map((c) => ({ player: c.player, request_seq: c.request_seq, rows: null, tensor_sha256: digests(c.player, c.request_seq, entry.game) }));
         }
         if (played.record === null) events.push({ kind: "forfeit", forfeit: played.forfeit as never });
-        else if (replayed) events.push({ kind: "record", record: played.record });
-        else events.push({ kind: "record", record: played.record, steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
+        else if (replayed) events.push({ kind: "record", record: withForcedLists(played.record) });
+        else events.push({ kind: "record", record: withForcedLists(played.record), steps: corrupt(request.attempt) ? played.steps.map((s, i) => (i === 0 ? { ...s, draws: [] } : s)) : played.steps });
       }
       events.reverse();
       for (const [index, event] of events.entries()) {
@@ -181,11 +182,11 @@ describe("a generation whose native games are played by a wave host", () => {
     await backend.close();
   }, 300_000);
 
-  it("plays the generation again on Showdown when the host dies, before its first game or among them, and says so", async () => {
+  it("stops when the host dies, before its first game or among them, and a new start plays the generation natively as if nothing had happened", async () => {
     const plain = join(dir, "crash-plain");
     mkdirSync(plain, { recursive: true });
     const never = wave(() => false);
-    const showdown = await playNativeGeneration(input(plain, { ...newStanding(ledger), mode: "showdown" }, never.backend));
+    const whole = await playNativeGeneration(input(plain, newStanding(ledger), never.backend));
     await never.backend.close();
     for (const after of [0, 1]) {
       const out = join(dir, `crash-${after}`);
@@ -193,19 +194,17 @@ describe("a generation whose native games are played by a wave host", () => {
       // Before its first game a host has only written down what it runs on: it had started.
       const environment = join(dir, `environment-${after}.json`);
       if (after === 0) writeFileSync(environment, "{}");
-      const { backend } = wave(() => false, after, false, undefined, environment);
-      const run = await playNativeGeneration(input(out, newStanding(ledger), backend));
-      expect(run.summary.events).toMatchObject([{ kind: "mode", cause: "host_failure", backend_mode: "showdown", attempt: 1 }]);
-      expect(run.summary.host_failures).toEqual([{ attempt: 1, message: "the wave host exited with code 9" }]);
-      expect(run.standing.mode).toBe("showdown");
-      expect(run.summary).toMatchObject({ committed_attempt: 2, history: null, native: { native_games: 0 } });
-      // Nothing of the failed attempt is left: the files are those of a generation that was on Showdown from the start.
-      expect(existsSync(join(out, "attempts"))).toBe(false);
+      const dying = wave(() => false, after, false, undefined, environment);
+      await expect(playNativeGeneration(input(out, newStanding(ledger), dying.backend))).rejects.toThrow("the native host failed: the wave host exited with code 9. The generation stops here; a new start of the run plays it natively again");
+      await dying.backend.close();
+      const { backend } = wave(() => false);
+      const again = await playNativeGeneration(input(out, newStanding(ledger), backend));
+      await backend.close();
+      expect(again.standing.mode).toBe("native");
+      expect(again.summary).toMatchObject({ committed_attempt: 1, events: [], native: { native_games: whole.summary.native.native_games } });
       expect(readdirSync(join(out, "episodes")).sort()).toEqual(readdirSync(join(plain, "episodes")).sort());
       expect(readFileSync(join(out, "stream.jsonl"), "utf8")).toBe(readFileSync(join(plain, "stream.jsonl"), "utf8"));
-      await backend.close();
     }
-    expect(showdown.summary).not.toHaveProperty("host_failures");
   }, 300_000);
 
   it("ends the generation, with the reason, when the host of an attempt never started: no such program, or one that ends in its start", async () => {

@@ -1,0 +1,38 @@
+{
+  "format": "production-run/1",
+  "format_id": "gen9championsvgc2026regmd",
+  "run_key": "native-check-pair-1",
+  "template": "config/training/colab-speed-test-inputs.json",
+  "learning_rate": "steady",
+  "minibatch_size": 256,
+  "feature_sets": {
+    "sheet": "probe-damage-sheet/1",
+    "control": "probe-damage/4"
+  },
+  "closed_share_ppm": 500000,
+  "excluded_abilities": ["Illusion"],
+  "encoder_format": 5,
+  "engine_data": 2,
+  "arm": "sheet",
+  "ledger": "44ad8558bd3a",
+  "experiment_arm": true,
+  "games": 2304,
+  "generations": 80,
+  "open_only_generations": 10,
+  "seed": 61,
+  "seconds_per_generation": 471,
+  "start_settings": {
+    "--native-play": "colab-l4-6-writers-6-threads-v3",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "3",
+    "--parallel-checks": true,
+    "--load-beside-checks": true,
+    "--early-start-check": true,
+    "--regimes-together": true,
+    "--needed-trap-scenarios": true
+  },
+  "strength_check": "off",
+  "teams": "generated",
+  "open": []
+}

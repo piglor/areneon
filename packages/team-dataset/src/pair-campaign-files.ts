@@ -19,13 +19,13 @@ const is = (...values: unknown[]): Check => (v) => values.includes(v);
 const listOf = (check: Check): Check => (v) => Array.isArray(v) && v.every(check);
 const orNull = (check: Check): Check => (v) => v === null || check(v);
 
-/** An object of exactly these keys, each of its kind. */
-const closed = (keys: Record<string, Check>): Check => (v) =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).sort().join() === Object.keys(keys).sort().join() && Object.entries(keys).every(([key, check]) => check((v as Record<string, unknown>)[key]));
-
 /** An object of some of these keys, each of its kind. */
 const optional = (keys: Record<string, Check>): Check => (v) =>
   typeof v === "object" && v !== null && !Array.isArray(v) && Object.entries(v).every(([key, value]) => Object.hasOwn(keys, key) && (keys[key] as Check)(value));
+
+/** An object of exactly these keys, each of its kind; those of `may` can be absent. */
+const closed = (keys: Record<string, Check>, may: Record<string, Check> = {}): Check => (v) =>
+  optional({ ...keys, ...may })(v) && Object.keys(keys).every((key) => Object.hasOwn(v as object, key));
 
 /** How a pair campaign can end. Only `passed` is evidence; `hours_used` and `stopped` can go on. */
 export const PAIR_CAMPAIGN_ENDS = ["passed", "difference", "unplayable", "tests_failed", "rule_not_met", "hours_used", "stopped"] as const;
@@ -33,14 +33,17 @@ export type PairCampaignEnd = (typeof PAIR_CAMPAIGN_ENDS)[number];
 
 const STATE = closed({
   format: is("pair-campaign/1"),
-  settings: closed({
-    policy_id: (v) => typeof v === "string" && /^policy:[0-9a-f]{64}$/.test(v),
-    fork_commit: hex(40),
-    dataset_hash: hex(64),
-    rule_sha256: hex(64),
-    native_sha256: hex(64),
-    processes: least1,
-  }),
+  settings: closed(
+    {
+      policy_id: (v) => typeof v === "string" && /^policy:[0-9a-f]{64}$/.test(v),
+      fork_commit: hex(40),
+      dataset_hash: hex(64),
+      rule_sha256: hex(64),
+      native_sha256: hex(64),
+      processes: least1,
+    },
+    { evaluation_dataset_hash: hex(64) },
+  ),
   used_ms: count,
   sampled: flag,
   test_end: count,
@@ -63,7 +66,7 @@ const HEALTH = closed({ generation: count, seed: count, warm_started: flag, stat
 /** The state of an ended pair campaign. */
 export interface PairCampaignState {
   readonly format: "pair-campaign/1";
-  readonly settings: { readonly policy_id: string; readonly fork_commit: string; readonly dataset_hash: string; readonly rule_sha256: string; readonly native_sha256: string; readonly processes: number };
+  readonly settings: { readonly policy_id: string; readonly fork_commit: string; readonly dataset_hash: string; readonly rule_sha256: string; readonly native_sha256: string; readonly processes: number; /** The dataset T2 was played with, when it was not the run's own. */ readonly evaluation_dataset_hash?: string };
   readonly used_ms: number;
   readonly sampled: boolean;
   /** The index after the last battle the pair is tested on; 0 before that is known. */

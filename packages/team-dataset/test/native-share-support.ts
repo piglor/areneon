@@ -42,8 +42,8 @@ export const client = (): PolicyClient & { beginGame: () => Promise<void> } => (
   },
 });
 
-/** The pinned Showdown as the native engine. Every decision is recorded with a digest (`wrong`: the games recorded with another one); `differs` drops the first draws of every game, or of the games it lists; `crash`: the host dies before its first game; `bare` records no decision; `limited`: a replay with forced draws reaches the reference's limit; `wrong_list`: a play with one of these games keeps their records in `dir` and ends with a `RerouteError`. */
-export const standIn = (change: { differs?: boolean | readonly number[]; crash?: boolean; wrong?: readonly number[]; skip?: readonly number[]; bare?: boolean; limited?: boolean; wrong_list?: WrongList } = {}): NativeBackend & { asked: { games: number[]; skips_of: number | undefined }[] } => {
+/** The pinned Showdown as the native engine. Every decision is recorded with a digest (`wrong`: the games recorded with another one); `differs` drops the first draws of every game, or of the games it lists; `crash`: the host dies before its first game; `bare` records no decision; `limited`: a replay with forced draws reaches the reference's limit; `wrong_list`: a play with one of these games keeps their records in `dir` and ends with a `RerouteError`; `unfeatured`: so does a play with one of these games, whose feature rows it cannot build. */
+export const standIn = (change: { differs?: boolean | readonly number[]; crash?: boolean; wrong?: readonly number[]; skip?: readonly number[]; bare?: boolean; limited?: boolean; wrong_list?: WrongList; unfeatured?: readonly number[] } = {}): NativeBackend & { asked: { games: number[]; skips_of: number | undefined }[] } => {
   const real = showdownBattleBackend(engine) as unknown as BattleBackend;
   const differs = (id: string): boolean => (typeof change.differs === "object" ? change.differs.some((game) => id === `game-${game}`) : change.differs === true);
   const natural: BattleBackend = { ...real, start: (batch) => real.start(batch).map((r, at) => (r.ok && differs(batch[at]?.battle_id as string) ? { ...r, result: { ...r.result, output: { ...r.result.output, draws: [] } } } : r)) as never };
@@ -62,7 +62,8 @@ export const standIn = (change: { differs?: boolean | readonly number[]; crash?:
         const place = { dir: (wrong as WrongList).dir, engine, run: { run_key: config.seeds.run_key, generation: ctx.generation, backend_commit: BACKEND.backend_commit, networks: { preview: pair.preview, battle: pair.battle }, max_turns: config.generation.max_turns, module_sha256: () => null }, known_synthetic: pool.known_synthetic, log: () => undefined, ...(wrong?.kept === undefined ? {} : { kept: wrong.kept }) };
         await keepRefusedGame(place, { attempt: ctx.attempt, format_id: GOLDEN_FORMAT, seed, seats: { p1: POLICY, p2: POLICY }, teams: { p1: pool.teams[teams.p1] as PokemonSet[], p2: pool.teams[teams.p2] as PokemonSet[] } }, { game, cause: "candidate_list", at: [{ player: "p1", turn: 0, request_seq: 1, native: ["x"] }], choices: [] });
       }
-      if (listed.length > 0) throw new RerouteError(new Set(listed.map(({ game }) => game)), 0);
+      const bare = entries.filter(({ game }) => change.unfeatured?.includes(game) === true).map(({ game }) => game);
+      if (listed.length + bare.length > 0) throw new RerouteError(new Set([...listed.map(({ game }) => game), ...bare]), 0, new Map(bare.map((game) => [game, "a table is missing"])));
       const left = new Set(change.skip);
       for (const { game } of entries.filter((entry) => left.has(entry.game))) yield { plan_index: game, skipped: "reader_capacity" };
       for await (const played of host.play(entries.filter((entry) => !left.has(entry.game)), tools, ctx)) {

@@ -27,6 +27,7 @@ from areneon_ml.loop.native_service import ServiceCommandError, profiled_flags, 
 
 from scripts import native_profile as base
 from scripts import speed_test as st
+from tests.native_ledger_names import native_ledger_name
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = (st.NATIVE_PROFILE, st.MORE_THREADS_PROFILE)
@@ -137,6 +138,11 @@ def test_the_config_is_the_public_one_for_the_live_ledger_with_the_low_learning_
         "history_facts": True,
         "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "0" * 64},
     }
+    # A Pokemon can show nine moves in the active formats; the older file, which runs have used, has eight places.
+    assert (
+        config["model"]["encoder"].pop("max_moves")
+        == public["model"]["encoder"].pop("max_moves") + 1
+    )
     assert config["model"] == public["model"] and config["learner"] == public["learner"]
     active = json.loads((ROOT / base.ACTIVE_REGULATION).read_text())
     assert config["sheet_regimes"] == {
@@ -315,6 +321,20 @@ def test_the_committed_files_agree_with_the_pins() -> None:
         backend["admission_hash"],
         backend["backend_commit"],
     )
+
+
+def test_the_config_names_the_native_engine_and_the_ledger_of_this_checkout() -> None:
+    source = (ROOT / "packages/showdown-bridge/src/ninjask-pin.ts").read_text()
+    pinned = re.search(r'PINNED_NINJASK_COMMIT = "([0-9a-f]{40})"', source)
+    backend = committed(st.CONFIG)["generation"]["backends"][0]
+    form = (
+        ROOT
+        / "config/backends"
+        / native_ledger_name(committed(st.CONFIG)["format_id"], "battle-form")
+    )
+    header = json.loads(form.read_text().splitlines()[0])["header"]
+    assert pinned is not None and backend["backend_commit"] == pinned[1]
+    assert backend["admission_hash"] == header["admission_hash"]
 
 
 @pytest.mark.parametrize(
@@ -572,10 +592,12 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
     (tmp_path / "metrics/g000000.json").write_text(json.dumps(zero))
     (tmp_path / "metrics/g000001.json").write_text(json.dumps(one))
     sheets = {"decisions": 50, "recomputed": 50, "ms": 900}
+    cost = {"blocks": 50, "total_ms": 1900}
     two = {
         **one,
         "generation": 2,
         "sheet_blocks": sheets,
+        "sheet_cost": cost,
         "learner_passes": {"battle": {"store": "held"}},
         "early_load": {"episodes": 9, "used": 8},
         "learner_shared_parts": True,
@@ -601,6 +623,7 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
         "device_memory_at_end": {"in_use": 7, "total": 8},
     }
     assert facts["sheet_blocks"] is None and second["sheet_blocks"] == sheets
+    assert facts["sheet_cost"] is None and second["sheet_cost"] == cost
     assert facts["rescore"] is None and second["rescore"] == {"sampled": 256, "differing": 1}
     assert (second["seconds"]["wall"], second["seconds"]["waiting"]) == (100.0, 12.9)
     assert facts["seconds"] == {"load": 2.0, "play": 9.0, "train": 76.1}

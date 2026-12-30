@@ -314,6 +314,15 @@ def test_a_non_public_lineage_is_refused(tmp_path: Path) -> None:
             build(run)
 
 
+def test_a_run_on_teams_that_are_not_generated_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = copy_run(tmp_path)
+    monkeypatch.setattr("areneon_ml.learner.config.RunConfig.data_class", "private")
+    with pytest.raises(InspectError, match="not a public one"):
+        build(run)
+
+
 def test_the_run_directory_must_be_whole(tmp_path: Path) -> None:
     run = copy_run(tmp_path)
     with pytest.raises(InspectError, match="no generations"):

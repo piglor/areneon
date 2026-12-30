@@ -62,8 +62,9 @@ The config is hashed as a whole, so a change is a new run.
 collapsed at 300, so the watchdog refuses to start one at 300 or more, a rising schedule's last value included
 (`config/experiments/collapsed-learning-rates.json`). `python -m areneon_ml.loop run` without the watchdog does not check this.
 
-**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it, and what is still
-open. `open` prints the open points. `write` makes the run config, the watchdog's limits and a record of what they were made of
+**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it. Nothing in it is open
+now: the policy is `control`, which has no input for the opponent's sheet, all games are closed, and `ledger` names the full-tier battle ledger
+([the native engine](architecture/native-battle.md)). While a declaration has open points, `open` prints them. `write` makes the run config, the watchdog's limits and a record of what they were made of
 in `.tmp/production/`; it refuses while anything is open. `scripts/start_run.py` starts a run of that name only from this
 config, with `--limits` naming these limits (no field may differ), and only while the declaration is unchanged. A machine that
 plays the run needs the declaration (it is in the checkout) and `.tmp/production/record-<run_key>.json`:
@@ -71,6 +72,51 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 ```bash
 .venv/bin/python -m scripts.production_run open config/production/gen9championsvgc2026regmd.v1.json
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
+```
+
+*A pair for the native engine's campaign.* `config/production/gen9championsvgc2026regmd.check-pair.v1.json` is a run of the same kind that
+only makes a learned pair for `docs/native-pair-campaign.md`: the sheet arm from fresh networks, 80 generations, generated teams. Its last generation is
+the one to test. No later run may build on it, because its battle ledger is provisional. Keep its generation 0 whole.
+
+*Which policy.* `arm` is `sheet` or `control`, or `experiment`: then the matches of the sheet experiment decide it when the config is
+written. Give `write` the experiment's declaration and what `loop progress` printed of each declared match. The sheet policy is
+taken only when the lower end of its 95% interval is above one half in every match. A match that does not count, or a missing one, is
+refused. The record keeps the hashes of these files.
+
+```bash
+.venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json \
+  --experiment declaration.json --match match-1.json --match match-2.json
+```
+
+*Real teams.* `teams` is `"generated"`, or the share of the seats that play whole real teams, in thousandths: `{"real_permille": 300}`. Such a run
+needs two snapshots, [the owner's](own-teams.md) and [a public one](public-teams.md). Name both in a file on your own computer and give it to `write` with
+`--real-teams FILE`:
+
+```json
+{
+  "format": "real-teams/1",
+  "own": { "snapshot_hash": "<hash>", "pool_commitment": "<commitment>", "training_teams": 40 },
+  "public": { "snapshot_hash": "<hash>", "source_weights": [{ "source_id": "league-a", "weight": 4 }] }
+}
+```
+
+`training_teams` is the number the owner's snapshot command printed after "For training". The owner's share is 1.5 thousandths for each of them, at
+most 150, and the public teams have the rest: with 40 teams, 60 and 240. Without both, nothing is written. The run is private, and it starts
+only with the owner's permit ([On a machine without your terminal](own-teams.md#on-a-machine-without-your-terminal)).
+
+*The strength check.* `strength_check` is `"off"`, or an object. The numbers here only show the form:
+
+```json
+{"every": 20, "games": 600, "stop_below_ppm": 505000, "in_a_row": 3, "teams": "config/evaluation/rate-pilot-teams.json"}
+```
+
+Every 20 generations the newest networks then play those of 20 generations before. Three scores in a row below 50.5% stop the run
+(`plateau` in `docs/run-watchdog.md`). The teams are generated ones that the run does not train on. Make them on the
+machine of the run before it starts; `start_run` finds them there and refuses a start without them:
+
+```bash
+node packages/team-dataset/scripts/evaluation-teams.ts --config config/evaluation/rate-pilot-teams.json \
+  --training .tmp/inputs/md-production-1/dataset --out .tmp/inputs/md-production-1/strength-teams
 ```
 
 **The damage-aware baseline as a training opponent.** `generation.baseline_games`
@@ -1505,15 +1551,30 @@ deadline, that both engines still agree when its own model plays. Experiment arm
      --campaign-commit COMMIT --team-dataset-hash HASH
    ```
 
-2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
-3. Stop the driver, record the campaign's result file, and start the driver again:
+   `COMMIT` is the commit of the checkout that plays the battles, and `HASH` the `dataset_hash` of the run's team dataset.
+
+2. Play those battles from that checkout, which must have no changed files:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop.own_model_campaign --run-dir RUN --generation 30 --engine-data TABLE.json --max-hours 12
+   ```
+
+   `TABLE.json` is the engine data the run was trained with. The command only reads the run directory, so the driver may go on.
+   It plays every declared battle with that generation's model, half of them with open sheets if the model reads the sheet, and
+   adds battles when too few steps were compared, up to the rule's limit. `--processes` is how many battles are played at once
+   (half the processors by default). Everything goes to `RUN.check-400000/`, next to the run directory. After a stop, the same
+   command goes on. It ends with exit code 0 (a pass), 1 (a difference, or too few steps), 2 (a wrong request, nothing was
+   played) or 3 (not finished). It names a difference as soon as it sees one, and still plays the other battles.
+   For a run on real teams it takes the networks from a private run directory only, and plays the same battles on generated
+   teams. If the run has the owner's teams, this command and `record-check` need the owner's terminal or start permit.
+3. Stop the driver, record the result file (`RUN.check-400000/result.json`), also when it is no pass, and start the driver again:
 
    ```bash
    .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json
    ```
 
 The earliest generation, the deadline, the number of steps and the battles that may be used are in
-`config/differential/native-check-rule.v2.json`.
+`config/differential/native-check-rule.v3.json`.
 
 - **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
   engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
@@ -1582,6 +1643,10 @@ a resume included, is the full one.
   threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
   own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
   play with 2 writers, and so with 2 such threads and 2 audit processes.
+  At most 15 writers start: the play counts on 24 threads in all, whatever the machine has, and keeps 8 of them for other
+  processes and one for the engine. With 16 it stops with "the writers and the routed processes leave the Rust pool no thread".
+- **The engine threads.** `native_threads` is for all workers together and is shared out in whole numbers, at least one each:
+  with 3 workers 2 and 3 both give each worker one thread, and 6 gives each two.
 - **On an L4 with 12 CPUs** start a new run with `config/native-play/colab-l4-v4.json`, which has 3 writers. A warm generation of
   768 games took 169.9 s with 3 and 189.1 s with 2; 4 and 6 were no faster. With 1,536 games the 3 writers were the limit
   again (38 s of waiting), so measure more writers before a run with generations of that size. A run that has begun keeps its file.
@@ -1596,22 +1661,36 @@ a resume included, is the full one.
 - **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
   `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
   `--switch-native-profile`.
-- **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
-  a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
+- **The checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
+  a sample of the decisions is scored again. For networks that read damage rows, the rows of a
+  sample of games are also computed again and compared. With this flag these checks run at the same time. All must still pass before
   anything of the generation is kept or trained on, and the result is the same. It is refused together with
   `--native-units` above 1, where each unit checks its own games. It is off by default. On an L4 with
   12 CPUs, together with `--check-processes 3`, it saved about 37 s of a generation of 1,536 games (318 s, not 355). To measure it elsewhere, name a file in `ARENEON_PHASE_LOG` and compare the
-  phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
-  and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+  phase `checks` (all together) with `rescore` plus `shadow`, and `rows_shadow` with damage rows, of a run without the flag. The CPU of
+  each of these phases is that of the whole play process, so with the flag the same CPU time is counted in all of them.
 - **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
-  Showdown beside each other, and N processes share the sampled decisions that are scored again. The same games and
-  decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  Showdown beside each other, and N processes share the sampled decisions that are scored again. With damage rows,
+  N more threads compare them; with N = 1 the play process does that itself, or one thread with `--parallel-checks`. The same games and decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
   fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
-  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
+  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once, three times N with damage rows.
   It is 1 by default. Only 3 was measured on an L4, together with `--parallel-checks` (above); for others compare the phases
   `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
-  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
+  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, and with damage rows another 0.5 GB for each of their N threads, from the end of the games until the checks are over.
   The memory guard counts it.
+- **The damage row check earlier (`--rows-check-threads N`, 1 to 8).** With `--parallel-checks` the check of the damage rows
+  starts after the training stream is written and has as many threads as `--check-processes`. With this option it has N threads
+  of its own, which start when the last native game is written, so they also work while the stream is made. The same rows are checked, and a
+  difference or a thread that dies fails the generation as before. Without damage rows it does nothing. It is off by default. The gain was calculated from a
+  measured L4 run with 12 CPUs, not measured: with N = 4, about 20 s a generation of 2,304 games. To measure it, compare the
+  phase `checks` in the file `ARENEON_PHASE_LOG` names. Memory: 0.5 GB for each of the N threads instead of each of the
+  `--check-processes` ones; the memory guard counts it.
+- **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
+  generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
+  none among them. With this flag at least 32 decisions of each graph the generation used are scored again (all of them when
+  there are fewer), on top of the 1%, and the `rescore` block of the generation's summary gets `graphs`: for each graph how
+  many decisions it answered and how many were scored again. It needs `--native-wave` and is off by default. The cost was
+  calculated, not measured: about 2 to 4 s a generation of 2,304 games on an L4 with `--check-processes 3`.
 - **The start check of the next pair, early (`--early-start-check`).** Before each generation the inference service loads the
   new pair and checks it. With this flag it does so while the generation that made the pair is still written and committed.
   The next games still wait for that commit and for a passed check. When the check fails, the finished generation is
@@ -1633,6 +1712,13 @@ export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/package
 For a run whose encoder reads the opponent sheet, the run writes `native/sheet-config.json` itself and adds it to the
 command (`--sheet-config`). A run with `sheet_regimes` also needs the open format's export: the run takes `<open format>.json`
 from the directory of `--dex` (`--open-dex` names another), and refuses to start without it.
+
+For a run whose encoder reads damage rows (`candidate_features`), the run writes `<run-dir>.play/features-config.json` and adds it
+to the command (`--features-config`). It takes the format's exports from the directory of `--dex`, which must be the `format`
+directory `make ninjask` wrote. The file holds this machine's paths, so it lies beside the run directory and is not archived. The
+run's config must name a committed probe ledger (a `probe-native` entry in `generation.backends`), or the run is refused.
+To choose the number of Showdown probe processes of each game worker, write the file yourself
+(`native-features-config.ts --pinned-processes N`) and name it in the command.
 
 Before anything plays, the run checks what the command names: the game worker must be the build of the run's engine commit
 (`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
@@ -1878,12 +1964,12 @@ The native backend plays training generations only (ADR-031); evaluation, progre
   "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
 ```
 
-A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. Native play does not serve it yet, so a run that names one is refused at the start.
+A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. The ledger must be a committed file under `config/backends` and of the same engine commit as the run's battle ledger, or the run is refused at the start.
 
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-44618a3a-c661b677a5db.jsonl --out .tmp/native-ledger.jsonl
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-aec85fc1-44ad8558bd3a.jsonl --out .tmp/native-ledger.jsonl
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -1979,7 +2065,7 @@ What differs from the M-A preparation:
 
 - The run config names a candidate feature set (`model.encoder.options.candidate_features`, e.g. `{"feature_set": "probe-outcome/1"}`; copy the config the M-B run trains with). `--arm mb` refuses a config without one, and the policy id and checkpoints must be those of that config (the id carries the features; run `-m areneon_ml.loop run ... --generations 0` with this config for the checkpoints P and B). The Showdown arm of the same run reads the same file and computes the features with the pinned probe, inline.
 - `ARENEON_NINJASK_PROBE` (or `--ninjask-probe`) is the built `ninjask-probe` of the module root `.tmp/ninjask` (`target/release/ninjask-probe`), whose `build.json` must name the clean pinned fork commit; `--ninjask-data` is the data directory (it holds `format/<format_id>.json`). Both are held before anything starts.
-- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-44618a3a.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
+- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-aec85fc1.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
 
 The window (same machine conditions as M-A):
 
@@ -1990,7 +2076,7 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mb --out .tmp/m
   --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl \
   --ninjask-python /path/to/python3.12 --ninjask-data $PWD/.tmp/ninjask/data --ninjask-pythonpath $PWD/.tmp/ninjask/python \
   --ninjask-probe $PWD/.tmp/ninjask/target/release/ninjask-probe \
-  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-44618a3a.jsonl \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-aec85fc1.jsonl \
   --native-threads 1 --policy-workers 1
 node packages/team-dataset/scripts/throughput-bench.ts ratios .tmp/mb/out/mb-sd-r* .tmp/mb/out/mb-nat-r*
 node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mb/out .tmp/ma/out
@@ -2090,7 +2176,7 @@ ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the s
 
 ```bash
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-44618a3a-c661b677a5db.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-aec85fc1-44ad8558bd3a.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
 gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
 ```
 
@@ -2151,6 +2237,7 @@ export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/package
 ```
 
    A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
+   A run whose encoder reads `candidate_features` needs two things. Its config names the probe's ledger: a `probe-native` entry after the battle entry in `generation.backends`, with the admission hash of a ledger committed under `config/backends`. And its service command needs `"--features-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-features-config.ts --config <config> --ninjask-data <repo>/.tmp/ninjask/data --out <file>`. The run is refused before its first game when the file is missing or was written for another config or checkout. `--pinned-processes N` (default 1) sets how many Showdown probe processes each worker may start; it changes the speed, never a row. A game whose rows a worker cannot build is played on Showdown instead: the attempt starts again without it, and the generation's native summary lists it under `unfeatured`, with the number of games by cause. These games, the games sent to Showdown for a wrong list and the skipped games together may be at most one in a hundred of the plan; more is treated as a defect and fails the attempt.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 
@@ -2171,15 +2258,15 @@ The host-core time counts the service process (role `wave_service`), every worke
 
 The damage-aware baseline plays natively: the wave path routes `damage-aware@v3` games to the native host (`native_actors` of `playNativeGeneration`, set by `native-run.ts`; every other path keeps the router's default actors), `native-wave-request.ts` maps `damage-aware@v3` to seat code 3 (MC-DA, #665), and the wave host takes the seat's configuration, which names the admission record, with `--damage-aware-config` (it refuses a plan that seats the damage-aware without one). The host command above carries it; write the file once, after step 1.3 (the pins and the paths are written out, the file is local):
 
-The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687, lands with PR #717; without the key every Mega query goes to the pinned probe). The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
+The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687); a configuration without the key is refused, because every Mega query would go to the pinned probe. The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
 
 ```bash
 SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
 jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
-  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-44618a3a.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
+  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-aec85fc1.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
   '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
-    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmc.json"),
-    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),
+    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmd.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmd.json"),
+    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmd/form-table.json"),
     pinned:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/probe-service.ts")]},
     legality:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/legality-service.ts")]}}' > .tmp/mc/damage-aware.json
 ```
