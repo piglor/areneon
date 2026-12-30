@@ -721,6 +721,28 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     assert [native.rows_check_threads for native in made] == [None, None, 4]
 
 
+def test_training_beside_the_checks_is_asked_for_and_only_with_loading_beside_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    more = ("--backend-ledger", str(ledger), "--native-wave", "--early-load-workers", "2")
+    assert main(run(config, tmp_path / "no", 1, *more, "--train-beside-checks")) != 0
+    assert "--train-beside-checks needs --load-beside-checks" in capsys.readouterr().err
+    assert built == []
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.train_beside_checks)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    for number, last in enumerate([(), ("--train-beside-checks",)]):
+        words = run(config, tmp_path / f"r{number}", 1, *more, "--load-beside-checks", *last)
+        assert main(words) != 0
+    assert asked == [False, True]
+
+
 def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

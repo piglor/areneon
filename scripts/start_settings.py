@@ -52,6 +52,7 @@ SWITCHES = (
     "--learner-shared-parts",
     "--parallel-checks",
     "--load-beside-checks",
+    "--train-beside-checks",
     "--early-start-check",
     "--rescore-every-graph",
     REGIMES_TOGETHER,
