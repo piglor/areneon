@@ -22,11 +22,14 @@ from tests.scripts.test_trial import ledger_form
 
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / pr.FOLDER / f"{ACTIVE_FORMAT}.v1.json"
+#: The run that only makes a learned pair for the native engine's campaign.
+PAIR_FILE = ROOT / pr.FOLDER / f"{ACTIVE_FORMAT}.check-pair.v1.json"
 #: Made up for the tests: none of them is a choice for the real run.
 CHOSEN: dict[str, Any] = {
     "arm": "sheet",
     "games": 768,
     "generations": 30,
+    "closed_share_ppm": 500_000,
     "open_only_generations": 5,
     "seed": 71,
     "seconds_per_generation": 600,
@@ -35,8 +38,6 @@ CHOSEN: dict[str, Any] = {
     "strength_check": "off",
     "teams": "generated",
 }
-#: Of these the committed declaration has its own value.
-DECIDED = {"games", "generations", "experiment_arm", "teams"}
 #: A strength check as a declaration may ask for it.
 CHECK = {
     "every": 10,
@@ -78,14 +79,29 @@ def written(root: Path, declared: object) -> tuple[dict[str, Any], Path]:
     return json.loads(path.read_text()), path
 
 
-def test_the_committed_declaration_names_what_is_open_and_makes_no_config(root: Path) -> None:
+def with_open_ledger(root: Path) -> Path:
+    """The declaration as it was while it waited for its ledger."""
+    waits = {"name": "ledger", "waits_for": "engine check", "question": "Which one?"}
+    file = root / "open.json"
+    file.write_text(json.dumps(committed() | {"ledger": None, "open": [waits]}))
+    return file
+
+
+def test_the_committed_declaration_has_nothing_open_and_names_a_full_ledger() -> None:
     declared = committed()
-    empty = {name for name, value in declared.items() if value is None}
-    assert empty == set(CHOSEN) - DECIDED | {"ledger"}
-    assert empty <= {one["name"] for one in declared["open"]}
-    assert {one["waits_for"] for one in declared["open"]} == {"E1", "pin", "trial", "owner"}
-    with pytest.raises(pr.Refused, match="still open: arm, ledger"):
-        pr.write(root, FILE, run=fill)
+    assert None not in declared.values()
+    assert declared["open"] == []
+    (form,) = (ROOT / "config/backends").glob(
+        f"*.native-battle.routing.*-{declared['ledger']}.jsonl"
+    )
+    header = json.loads(form.read_text().splitlines()[0])["header"]
+    assert header["tier"] == "full"
+    assert header["admission_hash"].startswith(declared["ledger"])
+
+
+def test_an_open_declaration_makes_no_config(root: Path) -> None:
+    with pytest.raises(pr.Refused, match="still open: ledger"):
+        pr.write(root, with_open_ledger(root), run=fill)
     assert not (root / pr.FILES).exists()
 
 
@@ -95,11 +111,37 @@ def test_the_run_is_a_million_games_and_may_be_built_on() -> None:
     assert declared["experiment_arm"] is False
 
 
+def test_what_was_filled_in_is_what_write_takes(root: Path) -> None:
+    """Every committed value; only the real teams, which no checkout has, are left out."""
+    declared = committed() | {"teams": "generated"}
+    config, path = written(root, declared)
+    options = config["model"]["encoder"]["options"]
+    assert options["candidate_features"]["feature_set"] == "probe-damage/4"
+    # no input for the opponent's sheet, and every game is a closed one
+    assert "opponent_sheet" not in options
+    assert "sheet_regimes" not in config
+    limits = read_limits(path.with_name("limits-md-production-1.json"))
+    assert (limits.plateau_every, limits.plateau_games, limits.max_generations) == (50, 1000, 435)
+    # held against generation 2, so it is that generation's time and not a later, shorter one's
+    assert (limits.calibration_generation, limits.calibration_seconds) == (2, 523)
+    assert limits.max_hours == 79
+
+
+def test_the_start_settings_are_the_newest_without_what_only_a_run_with_sheets_uses() -> None:
+    """The round time was measured with older settings, which are slower: it is on the safe side."""
+    file = FILE.parents[1] / "experiments/start-settings-l4-v6.json"
+    settings = json.loads(file.read_text())["start_settings"]
+    for name in ("--regimes-together", "--needed-trap-scenarios"):
+        del settings[name]
+    assert committed()["start_settings"] == settings
+
+
 def test_what_is_decided_is_what_the_pilot_the_owner_and_e1_say() -> None:
     declared = committed()
     assert declared["learning_rate"] == "steady"
     assert declared["minibatch_size"] == 256
-    assert declared["closed_share_ppm"] == 500_000
+    assert declared["arm"] == "control"
+    assert (declared["closed_share_ppm"], declared["open_only_generations"]) == (1_000_000, 0)
     assert declared["feature_sets"] == {arm: trial.ROWS[kind] for arm, kind in se.ARMS.items()}
     assert declared["template"] == trial.TEMPLATE
     # A disguised Pokemon that leaves unseen keeps what it did under the name it showed.
@@ -127,6 +169,38 @@ def test_a_closed_declaration_gives_e1s_config_under_its_own_name(root: Path, ar
     assert limits.collapse_generations == tuple(range(1, 31))
     assert limits.collapse_alarms_in_a_row == 2
     assert (limits.run_key, limits.max_generations) == ("md-production-1", 30)
+
+
+def test_the_check_pairs_run_is_the_sheet_arm_with_fresh_networks_and_more_rounds(
+    root: Path,
+) -> None:
+    declared = pr.read(PAIR_FILE)
+    assert start_run.still_open(declared) == []
+    assert (declared["arm"], declared["generations"], declared["seed"]) == ("sheet", 80, 61)
+    assert (declared["closed_share_ppm"], declared["open_only_generations"]) == (500_000, 10)
+    assert (declared["teams"], declared["strength_check"]) == ("generated", "off")
+    same = [
+        *("template", "learning_rate", "minibatch_size", "feature_sets"),
+        *("excluded_abilities", "encoder_format", "engine_data", "games"),
+    ]
+    assert {name: declared[name] for name in same} == {name: committed()[name] for name in same}
+    path = pr.write(root, PAIR_FILE, run=fill)
+    config = json.loads(path.read_text())
+    assert config["experiment_arm"] is True, "the ledger of today is a provisional one"
+    assert config["generation"]["backends"][0]["tier"] == "provisional"
+    assert "warm_start" not in config
+    assert "public_teams" not in config
+    assert "private_pool" not in config
+    made = se.run_config(
+        json.loads((root / declared["template"]).read_text()) | {"ppo": config["ppo"]},
+        "sheet", "a", 61, games=2304, engines=trial.engines(root, declared["ledger"]), open_only=10,
+    )  # fmt: skip
+    key = declared["run_key"]
+    made["seeds"]["run_key"], made["team_dataset"]["path"] = key, f".tmp/inputs/{key}/dataset"
+    assert config == json.loads(json.dumps(made).replace(trial.PLACEHOLDER, "a" * 64))
+    limits = json.loads((path.parent / f"limits-{key}.json").read_text())
+    assert (limits["max_generations"], limits["collapse_generations"][-1]) == (80, 80)
+    assert limits["plateau_every"] > limits["max_generations"]
 
 
 def test_the_strength_check_is_in_the_limits_with_the_hash_of_its_teams(root: Path) -> None:
@@ -398,14 +472,15 @@ def test_a_written_config_is_never_replaced(root: Path) -> None:
 def test_the_command_prints_what_is_open_and_fails(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert pr.main(["open", str(FILE)], root=root) == 1
+    waiting = with_open_ledger(root)
+    assert pr.main(["open", str(waiting)], root=root) == 1
     out = capsys.readouterr().out
-    assert "ledger (waits for the pin)" in out
+    assert "ledger (waits for the engine check)" in out
     file = root / "declaration.json"
     file.write_text(json.dumps(closed()))
     assert pr.main(["open", str(file)], root=root) == 0
     assert "nothing is open" in capsys.readouterr().out
-    assert pr.main(["write", str(FILE)], root=root) == 1
+    assert pr.main(["write", str(waiting)], root=root) == 1
     assert "refused: still open" in capsys.readouterr().err
 
 
@@ -439,8 +514,11 @@ def test_the_declaration_itself_is_no_run_config(root: Path) -> None:
 
 
 def test_a_config_under_the_name_of_an_open_declaration_does_not_start(root: Path) -> None:
+    (root / "config").unlink()
+    shutil.copytree(ROOT / "config/production", root / "config/production")
+    with_open_ledger(root).replace(root / FILE.relative_to(ROOT))
     config = {"format_id": ACTIVE_FORMAT, "seeds": {"run_key": "md-production-1"}}
-    with pytest.raises(start_run.Refused, match="still open: arm, ledger"):
+    with pytest.raises(start_run.Refused, match="still open: ledger"):
         start(root, config)
     start(root, config | {"seeds": {"run_key": "another"}})
 

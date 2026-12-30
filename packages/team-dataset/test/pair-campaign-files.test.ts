@@ -14,13 +14,16 @@ describe("the records of an ended pair campaign", () => {
     for (const over of [{ state: "difference", battle: 7 }, { state: "unplayable", battle: 0 }, { state: "tests_failed", cause: "t1", tests: { t1: tests.t1 } }, { state: "stopped", cause: "signal", sampled: false, test_end: 0, tests: {} }, { state: "hours_used" }, { state: "rule_not_met", cause: "refused" }]) {
       expect(readPairCampaignState({ ...state, ...over })).toMatchObject(over);
     }
+    // A campaign started with --eval-dataset-dir names that dataset too.
+    const other = { ...state, settings: { ...settings, evaluation_dataset_hash: "e".repeat(64) } };
+    expect(readPairCampaignState(other)).toEqual(other);
     expect(() => assertPairHealthReport(health)).not.toThrow();
     const alarmed = { ...role, alarms: ["value_sd", "state_spread"] };
     expect(() => assertPairHealthReport({ ...health, status: "alarm", roles: { preview: role, battle: alarmed } })).not.toThrow();
   });
 
   it("refuse a campaign that is playing, and anything beside the known fields and words", () => {
-    for (const over of [{ state: "running" }, { state: "fine" }, { cause: "a text" }, { format: "pair-campaign/2" }, { used_ms: 1.5 }, { used_ms: -1 }, { test_end: -1 }, { sampled: 1 }, { note: "x" }, { settings: { ...settings, path: "/x" } }, { settings: { ...settings, policy_id: "policy:x" } }, { settings: { ...settings, processes: 0 } }, { settings: null }, { tests: { t4: {} } }, { tests: { t1: { ...tests.t1, note: "x" } } }, { tests: { t3: { ...tests.t3, shards_sha256: ["x"] } } }, { tests: null }, { tests: { constructor: 1 } }]) {
+    for (const over of [{ state: "running" }, { state: "fine" }, { cause: "a text" }, { format: "pair-campaign/2" }, { used_ms: 1.5 }, { used_ms: -1 }, { test_end: -1 }, { sampled: 1 }, { note: "x" }, { settings: { ...settings, path: "/x" } }, { settings: { ...settings, policy_id: "policy:x" } }, { settings: { ...settings, processes: 0 } }, { settings: { ...settings, evaluation_dataset_hash: "/x" } }, { settings: { ...settings, evaluation_dataset_hash: undefined } }, { settings: { ...settings, native_sha256: undefined } }, { settings: { policy_id: settings.policy_id } }, { settings: null }, { tests: { t4: {} } }, { tests: { t1: { ...tests.t1, note: "x" } } }, { tests: { t3: { ...tests.t3, shards_sha256: ["x"] } } }, { tests: null }, { tests: { constructor: 1 } }]) {
       expect(() => readPairCampaignState({ ...state, ...over }), JSON.stringify(over)).toThrow("exactly its fields");
     }
     for (const raw of [null, [], "x", { ...state, used_ms: undefined }]) expect(() => readPairCampaignState(raw)).toThrow(PairCampaignFileError);

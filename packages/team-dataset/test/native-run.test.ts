@@ -839,14 +839,17 @@ describe("readRootOnce", () => {
     expect(first).toEqual(readBackendAdmission(structuredClone(root), { showdown_commit: root.showdown_commit }));
     expect(admissionHash(first)).toBe(admissionHash(root));
     const again = readRootOnce(structuredClone(root), root.showdown_commit);
-    expect(again).toEqual(first);
+    expect(again).toBe(first);
     expect(readRootOnce.reads).toBe(reads + 1);
   });
-  it("never hands out the held object itself: a caller that changes its copy changes nothing for the next generation", () => {
+  it("hands out a ledger that no caller can change, nor the one that gave its text", () => {
     forgetRoot();
     const root = rootLedger();
-    const first = readRootOnce(structuredClone(root), root.showdown_commit);
-    first.revoked.push({ id: "x", reason: "tampered" } as never);
+    const given = structuredClone(root);
+    const first = readRootOnce(given, root.showdown_commit);
+    expect(() => first.revoked.push({ id: "x", reason: "tampered" } as never)).toThrow(TypeError);
+    expect(() => Object.assign(first.entities[0] as object, { admitted: false })).toThrow(TypeError);
+    given.revoked.push({ id: "x", reason: "tampered" } as never);
     expect(readRootOnce(structuredClone(root), root.showdown_commit).revoked).toEqual(root.revoked);
   });
   it("refuses a ledger that differs by a byte or names another pin, with the reader's own error, and keeps nothing of it", () => {

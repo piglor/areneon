@@ -15,6 +15,9 @@
 //          Shard K/S holds the combinations K, K+S, ...; each is played until five of its battles reached it, or its battles below --battles run out.
 //   coverage --fork-commit SHA --shards T.jsonl,... --battles M --out COVERAGE.json
 //          the targeted battles alone: their differences, and per combination how many battles were drawn, reached it, and saw the reactor act between two hits.
+//   refusals --fork-commit SHA --out FILE, with a shard's pool and native options
+//          asks the native engine once which teams of the pool it refuses, for the shards that are then given --refusals FILE. A file that is there
+//          and still holds is kept. A shard refuses a file made with another dataset, native build or engine commit.
 //   check  --fork-commit SHA --shards A.jsonl,... --from F --battles N --declared-last L --campaign-commit SHA --admission-hash HASH --out RESULT.json, with the pair's options
 //          the result of the check of a run's native engine with the run's own model (`NativeCheckResult`): battles F to N - 1 of the range the rule keeps
 //          for it, all of them that model's (`shard` plays them with --from in that range). Whether it is a pass is the training loop's to say.
@@ -36,10 +39,11 @@ import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
 import { campaignEvidence, type PairCampaignPart, readPairCampaignState } from "./pair-campaign-files.ts";
-import { checkOne, checkPairTestSources, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
+import { checkOfLedger, checkOne, checkPairTestSources, pairException, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
 import { OWN_MODEL_MIXES, ownModelCheckResult } from "./native-check-two.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
+import { readRefusedTeams, type RefusalBasis, RefusedTeamsError, writeRefusedTeams } from "./native-campaign-refused-teams.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { assertTargetedEnough, loadTargetedReasons, nextTry, type Reached, reachedOf, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
@@ -50,6 +54,8 @@ import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type 
 import { shownSpecies } from "../../public-state/src/index.ts";
 
 const FORMAT = ACTIVE_FORMAT;
+/** The program through which the native module is asked. */
+const SERVER = new URL("../../native-engine-bridge/python/battle_server.py", import.meta.url);
 const OPTIONS = {
   "fork-commit": { type: "string" },
   shard: { type: "string" },
@@ -69,6 +75,8 @@ const OPTIONS = {
   "native-data": { type: "string" },
   "native-module": { type: "string" },
   "native-start-ms": { type: "string", default: "30000" },
+  // Shards only: what the step `refusals` wrote. Absent: the shard asks the engine about every team itself, as the ledger always does.
+  refusals: { type: "string" },
   "native-threads": { type: "string", default: String(DEFAULT_NATIVE_THREADS) },
   // The learned pair's sampled play as a fourth mix (#1607): a run directory (read only), its generation (default the newest committed
   // one), the Python that runs the policy worker and the engine-data table the pair's checkpoints were made for.
@@ -250,7 +258,7 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
 }
 
 /**
- * The pass a learned pair's battles `from` to `end - 1` are played on. The campaign's own range needs the pair's test results, every mark met,
+ * The pass a learned pair's battles `from` to `end - 1` are played on. The campaign's own range needs the pair's test results, every mark met (or the one missed that the rule allows this very pair),
  * so that the pair is judged before the campaign's first battle; the range the pair is tested on takes none; any other range is refused.
  */
 function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | undefined, from: number, end: number): PairTests | undefined {
@@ -271,8 +279,8 @@ function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | und
   if (!inRange(ranges.check_1, from, end)) throw new CampaignUsageError(`a learned pair's battles are ${ranges.check_1.first} to ${ranges.check_1.last}, ${ranges.check_2.first} to ${ranges.check_2.last} for the check with the run's own model, or ${ranges.pair_tests.first} to ${ranges.pair_tests.last} for its tests (--from and --battles)`);
   if (file === undefined) throw new CampaignUsageError("a campaign with a learned pair starts on the pair's passed tests: give --pair-tests (docs/native-pair-tests.md)");
   const tests = readPairTests(JSON.parse(readFileSync(file, "utf8")), pair.policy_id);
-  const missed = pairTestFloors(rule, tests).filter((f) => !f.met).map((f) => f.id);
-  if (missed.length > 0) throw new CampaignError(`the pair did not pass its tests (${missed.join(", ")}): the campaign does not start`);
+  const missed = pairTestFloors(rule, tests).filter((f) => !f.met);
+  if (missed.length > 0 && pairException(rule, tests, missed) === undefined) throw new CampaignError(`the pair did not pass its tests (${missed.map((f) => f.id).join(", ")}): the campaign does not start`);
   return tests;
 }
 
@@ -359,6 +367,8 @@ export interface CampaignSeams {
   refusals?: (teams: readonly (readonly unknown[])[]) => (NativeRefusal | null)[];
   /** The opponent belief behind a sheet-reading pair's blocks (default: the real one). */
   belief?: BeliefFeaturesFactory;
+  /** The hash of a stand-in backend's build (default: that of the native module the command names). */
+  native_sha256?: string;
 }
 
 type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
@@ -417,7 +427,8 @@ function parse(argv: readonly string[]): { mode: string; values: Values } {
 }
 
 /** The engine's refusals of a pool's teams: the pool without them, and what was left out (`undefined` when nothing was). Typed, derived from the engine, never from a list here. */
-function refusedFrom(engine: Engine, pool: ReturnType<typeof armPoolDetail>["pool"], values: Values, repoRoot: string, seams: CampaignSeams): { pool: ReturnType<typeof armPoolDetail>["pool"]; refused?: RefusedSummary } {
+function refusedFrom(engine: Engine, { pool, dataset_hash }: ReturnType<typeof armPoolDetail>, values: Values, repoRoot: string, seams: CampaignSeams): { pool: ReturnType<typeof armPoolDetail>["pool"]; refused?: RefusedSummary } {
+  if (values.refusals !== undefined) return filterRefused(pool, readRefusedTeams(values.refusals, basisOf(engine, pool, dataset_hash, values, repoRoot, seams), pool.hashes.length));
   const ask = verdictsOf(engine, values, repoRoot, seams);
   return ask === undefined ? { pool } : filterRefused(pool, ask(pool.teams));
 }
@@ -436,30 +447,65 @@ function verdictsOf(engine: Engine, values: Values, repoRoot: string, seams: Cam
   };
 }
 
+/** What the verdict on this pool depends on, worked out here and never read from a file that claims it. */
+function basisOf(engine: Engine, pool: GenerationTeamPool, dataset_hash: string, values: Values, repoRoot: string, seams: CampaignSeams): RefusalBasis {
+  const built = builtModule(repoRoot);
+  return {
+    showdown_commit: engine.commit,
+    fork_commit: values["fork-commit"] as string,
+    native_sha256: seams.native_sha256 ?? nativeHash(repoRoot, { module: values["native-module"] ?? built.module, data: values["native-data"] ?? built.data }),
+    server_sha256: createHash("sha256").update(readFileSync(SERVER)).digest("hex"),
+    format_id: FORMAT,
+    dataset_hash,
+    pool_hash: poolHash(pool),
+  };
+}
+
+/** The step `refusals`: the verdict file, made unless the one that is there still holds. */
+function makeRefusals(engine: Engine, { pool, dataset_hash }: ReturnType<typeof armPoolDetail>, values: Values, repoRoot: string, seams: CampaignSeams): { teams: number; refused: number; kept: boolean } {
+  const out = values.out as string;
+  const basis = basisOf(engine, pool, dataset_hash, values, repoRoot, seams);
+  const said = (verdicts: readonly (NativeRefusal | null)[], kept: boolean) => ({ teams: verdicts.length, refused: verdicts.filter((v) => v !== null).length, kept });
+  try {
+    return said(readRefusedTeams(out, basis, pool.hashes.length), true);
+  } catch (error) {
+    if (!(error instanceof RefusedTeamsError)) throw error;
+  }
+  const ask = verdictsOf(engine, values, repoRoot, seams);
+  if (ask === undefined) throw new CampaignUsageError("refusals needs an engine that can be asked");
+  const verdicts = ask(pool.teams);
+  writeRefusedTeams(out, basis, verdicts);
+  return said(verdicts, false);
+}
+
 /** What a campaign in this checkout plays with: the engine commit it pins, and one hash over the built module and its data. */
 export interface CampaignHost {
   fork_commit: string;
   native_sha256: string;
 }
 
-/** The `host` step, for a command that starts shards: this file alone knows the engine's name and place. */
-export function campaignHost(repoRoot: string): CampaignHost {
-  const built = builtModule(repoRoot);
+/** One hash over a built module and its data; what a start leaves behind is no part of it. */
+function nativeHash(repoRoot: string, built: { module: string; data: string }): string {
   if (!existsSync(built.module)) throw new CampaignError("the native module is not installed");
   const files = [built.data, built.module].flatMap((dir) =>
     readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.parentPath.includes("__pycache__")).map((e) => join(e.parentPath, e.name)),
   );
-  const hashes = Object.fromEntries(files.map((file) => [relative(repoRoot, file), createHash("sha256").update(readFileSync(file)).digest("hex")]));
-  return { fork_commit: PINNED_NINJASK_COMMIT, native_sha256: sha256Jcs(hashes) };
+  return sha256Jcs(Object.fromEntries(files.map((file) => [relative(repoRoot, file), createHash("sha256").update(readFileSync(file)).digest("hex")])));
+}
+
+/** The `host` step, for a command that starts shards: this file alone knows the engine's name and place. */
+export function campaignHost(repoRoot: string): CampaignHost {
+  return { fork_commit: PINNED_NINJASK_COMMIT, native_sha256: nativeHash(repoRoot, builtModule(repoRoot)) };
 }
 
 export async function runCampaign(argv: readonly string[], repoRoot: string, log: (line: string) => void = () => undefined, seams: CampaignSeams = {}): Promise<unknown> {
   const { mode, values } = parse(argv);
   if (mode === "host") return campaignHost(repoRoot);
-  if (mode !== "shard" && mode !== "ledger" && mode !== "coverage" && mode !== "check") throw new CampaignUsageError("campaign: shard | ledger | coverage | check | host");
+  if (mode !== "shard" && mode !== "ledger" && mode !== "coverage" && mode !== "check" && mode !== "refusals") throw new CampaignUsageError("campaign: shard | ledger | coverage | check | refusals | host");
   const fork = values["fork-commit"];
   if (fork === undefined || !/^[0-9a-f]{40}$/.test(fork)) throw new CampaignUsageError("--fork-commit is 40 lower-case hex digits");
-  const battles = count("battles", values.battles, 1);
+  const battles = mode === "refusals" ? 0 : count("battles", values.battles, 1);
+  if (values.refusals !== undefined && mode !== "shard") throw new CampaignUsageError("--refusals goes with shard only: every other step asks the native engine itself");
   if (values.out === undefined) throw new CampaignUsageError("--out is required");
   const maxTurns = count("max-turns", values["max-turns"], 1);
   const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
@@ -483,11 +529,12 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   } else if (mode === "check") {
     if (values.shards === undefined || values["pair-run-dir"] === undefined || values["declared-last"] === undefined) throw new CampaignUsageError("check needs --shards, --declared-last and the pair's --pair-run-dir");
     if (!/^[0-9a-f]{40}$/.test(values["campaign-commit"] ?? "") || !/^[0-9a-f]{64}$/.test(values["admission-hash"] ?? "")) throw new CampaignUsageError("check needs --campaign-commit (40 hex digits) and --admission-hash (64)");
-  } else if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
+  } else if (mode !== "refusals" && (values.shards === undefined || values.report === undefined)) throw new CampaignUsageError("ledger needs --shards and --report");
   const detail = armPoolDetail(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
   const { dataset_hash, excluded_teams, excluded_abilities } = detail;
   // The teams the native engine refuses are left out of the corpus (counted, with their entities): they play on Showdown in training, and the ledger re-derives this set.
-  const { pool, refused } = refusedFrom(engine, detail.pool, values, repoRoot, seams);
+  if (mode === "refusals") return makeRefusals(engine, detail, values, repoRoot, seams);
+  const { pool, refused } = refusedFrom(engine, detail, values, repoRoot, seams);
   const classes = loadInteractionClasses();
   // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
   const pairDir = values["pair-run-dir"];
@@ -625,7 +672,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const audits = auditHashes(forkDir);
   const check = checkOne(rule, source, taken, classes, audits, tests, testSources);
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : { check_met: check.met }), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : checkOfLedger(check, sha256Jcs(rule as unknown as Json))), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));
   const sum = (pick: (b: CampaignBattle) => number): number => fresh.filter((b): b is CampaignBattle => !isUnplayable(b) && b.index < battles).reduce((n, b) => n + pick(b), 0);
   const report = {

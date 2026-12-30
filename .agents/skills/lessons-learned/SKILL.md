@@ -61,7 +61,7 @@ Internal Areneon skill: a short checklist of durable project lessons. Keep dated
 - **The pinned Showdown engine is the only legality authority.** Validate through the pinned engine (`side.choose`, team validator) and stop on unknown legality.
 - **`rqid` exists only on the Showdown server path.** Identify requests by `request_seq` + `request_hash` on both paths.
 - **CTS runs are Bo1 with every actor declining team sheets**, proven by a fixture. Open-team-sheet play follows ADR-027.
-- **Never commit private teams.** They live in the private R2 bucket (ADR-015) and, on the owner's workstation, only under gitignored `private-data/`. Tokens never enter the repository, a log, a chat or a command line. Public fixtures are sanitized or synthetic, labelled with provenance, and CC0.
+- **Never commit private teams.** They live in the private R2 bucket (ADR-015) and, on the owner's workstation, only under gitignored `private-data/`; one exception in `AGENTS.md`. Tokens never enter the repository, a log, a chat or a command line. Public fixtures are sanitized or synthetic, labelled with provenance, and CC0.
 - **Actor inputs are player-perspective only.** The omniscient stream, opponent hidden sets or future state never reach a policy input, log, checkpoint or model input; hidden state is only an evaluation upper bound, labelled as such.
 - **Heuristics are integration fixtures, not AI.** Never describe a heuristic or untrained policy as competent.
 - **Do not copy AGPL code** (Showdown client, Champions Calc); write independently.

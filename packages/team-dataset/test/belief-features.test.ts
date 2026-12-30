@@ -212,7 +212,7 @@ describe("the memo and the trapping check", () => {
   it("a check that observes nothing is ignored by the belief, so it is memoised like no check", () => {
     const port = portOf();
     let asked = 0;
-    const silent = { observed: [] as never[], shows: () => (asked += 1, []) };
+    const silent = { observed: [] as never[], shows: () => (asked += 1, []), replay: () => 0 };
     const plain = JSON.stringify(portOf().sheet(args));
     expect(JSON.stringify(port.sheet({ ...args, trapping: silent }))).toBe(plain);
     expect(JSON.stringify(port.sheet({ ...args, trapping: silent }))).toBe(plain);
@@ -222,7 +222,7 @@ describe("the memo and the trapping check", () => {
 
   it("varying where a Pokemon stands, with a check that observes nothing, the memoised block equals a fresh one", () => {
     const memoed = portOf();
-    const silent = { observed: [] as never[], shows: () => [] };
+    const silent = { observed: [] as never[], shows: () => [], replay: () => 0 };
     const lead = c.input.state.opponent.roster.findIndex((m) => m.active_slot !== null);
     expect(lead).toBeGreaterThanOrEqual(0);
     for (const slot of ["a", "b", null, "a"]) {
@@ -236,7 +236,7 @@ describe("the memo and the trapping check", () => {
   it("a check that observes something is never memoised: it is asked again", () => {
     const port = portOf();
     let asked = 0;
-    const informative = { observed: [0 as const], shows: () => (asked += 1, [0 as const]) };
+    const informative = { observed: [0 as const], shows: () => (asked += 1, [0 as const]), replay: () => 0 };
     port.sheet({ ...args, trapping: informative });
     const first = asked;
     expect(first).toBeGreaterThan(0);
@@ -262,7 +262,7 @@ describe("the memo's edges and the errors", () => {
 
   it("an error that is not the model's refusal propagates, and nothing is kept", () => {
     const port = portOf();
-    const trapping = { observed: [], shows: () => [] };
+    const trapping = { observed: [], shows: () => [], replay: () => 0 };
     expect(() => port.sheet({ opponent: {} as never, flags: [], trapping })).toThrow(TypeError);
   });
 });

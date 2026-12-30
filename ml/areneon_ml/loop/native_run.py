@@ -87,12 +87,26 @@ class NativeRun:
     #: check's games beside each other (``--check-processes``). What is checked and what fails are
     #: the same for any number, so it enters no hash.
     check_processes: int = 1
+    #: The threads that check the damage rows, when they are to start as soon as the last native
+    #: game is written (``--rows-check-threads``); None: as many as the parts of the other checks,
+    #: after the stream. The same rows are checked, so it enters no hash.
+    rows_check_threads: int | None = None
     #: The re-score takes at least 32 decisions of each used inference graph as well
     #: (``--rescore-every-graph``). It decides only what is checked, so it enters no hash.
     rescore_every_graph: bool = False
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1
+
+
+def rows_threads(native: NativeRun, reads_damage_rows: bool) -> int:
+    """The threads that check the damage rows of a generation: as many as the run
+    asks for (``--rows-check-threads``), or as the parts of each check.
+    One part is done by the play process itself, but not while the other checks run beside it."""
+    if native.rows_check_threads is not None:
+        return native.rows_check_threads if reads_damage_rows else 0
+    beside = native.check_processes > 1 or native.parallel_checks
+    return native.check_processes if reads_damage_rows and beside else 0
 
 
 #: The writers of finished games when nothing names another number, as in the play script.
@@ -120,6 +134,7 @@ class NativeRequest:
     units: int = 1
     #: Only for the memory they take, as the writers.
     check_processes: int = 1
+    rows_threads: int = 0
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

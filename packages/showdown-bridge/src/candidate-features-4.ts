@@ -11,7 +11,7 @@
 import type { PublicMon, PublicState } from "@areneon/public-state";
 import { type CandidateFeatures, createFeatureMemo, FEATURE_SET_4, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, inlineProbe, requestRowsG } from "./candidate-features.ts";
 import type { Candidate } from "./choices.ts";
-import type { AssumedSet } from "./damage-aware-assumed-set.ts";
+import { type AssumedSet, AssumedSetError } from "./damage-aware-assumed-set.ts";
 import { array, type DamageView, type Foe, object, type OwnSlot, text } from "./damage-aware-view.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import type { PlayerChannel } from "./observation.ts";
@@ -65,9 +65,16 @@ export function ownNow(engine: Engine, formatId: string, view: DamageView, state
 
 /** `probe-damage/1`'s assumed sets on the Pokemon as they are now. An ability it gained and has no more is not taken for its own. */
 export const assumedFoesG = (engine: Engine, formatId: string, view: DamageView, state: PublicState, channel: PlayerChannel): Gen<Foe[]> =>
-  foesNowG(engine, formatId, view, state, channel, ({ mon, inForce, own }) => {
+  foesNowG(engine, formatId, view, state, channel, function* ({ mon, inForce, own }) {
     const form = battleForm(engine, formatId, mon);
-    return view.assumedForG({ ...mon, ...(form === null ? {} : { species: form }), ability: inForce ?? own }, state);
+    try {
+      return yield* view.assumedForG({ ...mon, ...(form === null ? {} : { species: form }), ability: inForce ?? own }, state);
+    } catch (error) {
+      // No legal set can be what the player sees, as when a berry that Unnerve keeps from being eaten would cure the shown status in the probe:
+      // this Pokemon has no number, and the seat plays on.
+      if (error instanceof AssumedSetError) return "no_legal_set";
+      throw error;
+    }
   });
 
 /**

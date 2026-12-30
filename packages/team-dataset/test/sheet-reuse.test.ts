@@ -104,7 +104,7 @@ describe("a kept block and a foe that left or entered the field", () => {
   const ask = (change: Partial<PublicMon>): Ask => ({
     flags: [],
     opponent: { ...opponent, set_facts: "held-facts/2", roster: opponent.roster.map((mon) => (mon.species === holder.id ? { ...mon, ...change } : mon)) },
-    trapping: { observed: [0], shows: ({ ability }) => [ability === holder.abilities[0] ? 2 : 0] },
+    trapping: { observed: [0], shows: ({ ability }) => [ability === holder.abilities[0] ? 2 : 0], replay: () => 0 },
   });
   const built = (input: Ask, port = fresh().port): string => JSON.stringify(port.sheet(input));
 
@@ -133,7 +133,7 @@ describe("a kept block and a trapping check that answers otherwise", () => {
     const builder = createSheetBuilder(spying);
     for (const input of inputs(battle, "p1")) sheetForChannel(builder, input);
     const informed = seen.find((input) => (input.trapping?.observed.length ?? 0) > 0) as (typeof seen)[number];
-    const answering = (level: 0 | 2) => ({ ...informed, trapping: { observed: (informed.trapping?.observed ?? []).map(() => 0 as const), shows: () => (informed.trapping?.observed ?? []).map(() => level) } });
+    const answering = (level: 0 | 2) => ({ ...informed, trapping: { replay: () => 0, observed: (informed.trapping?.observed ?? []).map(() => 0 as const), shows: () => (informed.trapping?.observed ?? []).map(() => level) } });
     const alone = (level: 0 | 2): string => {
       try {
         return JSON.stringify(fresh().port.sheet(answering(level)));

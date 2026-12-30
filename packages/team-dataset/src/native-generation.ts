@@ -29,6 +29,8 @@ import {
 } from "@areneon/native-engine-bridge";
 import {
   compareSidecarRows,
+  type RowsEpisode,
+  type SidecarRowsReport,
   type GenerationOptions,
   type GenerationResult,
   type NativeAttemptResult,
@@ -42,12 +44,13 @@ import {
   writeGeneration,
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
-import { jcs, type Json, phased, phasedAsync, type SheetBuild, startPhase, startWhole } from "@areneon/showdown-bridge";
+import { jcs, type Json, phased, phasedAsync, type ScenarioCounts, type SheetBuild, startPhase, startWhole } from "@areneon/showdown-bridge";
 import { type AuditFloorSeen, auditToFloor } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
 import { countedGames, OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
+import { type EarlyRows, earlyRows } from "./rows-check.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
 import { nativeRouting, nativeSeam } from "./native-seam.ts";
@@ -116,20 +119,32 @@ export interface NativeGenerationInput {
    */
   rescore?: { worker: () => RescoreWorker; /** Test seams: the reviewed bound (default the record under config/native) and where the played priors come from (default the host's sidecar of the attempt). */ bound_ppm?: number; played?: RescoreInput["played"]; /** At least 32 decisions of each used inference graph as well (default: the 1% alone). */ every_graph?: boolean };
   /**
-   * Run the shadow check beside the re-score, not after it (default: after). The outcomes are the same: the attempt waits for both, a failed re-score voids it
-   * whatever the shadow says (which is then only in the abort's summary), and nothing is handed back before both have passed. Without a re-score it does nothing.
+   * Run the shadow check and the damage row check beside the re-score, not one after the other (default). The outcomes are the same: the attempt waits for all of them and
+   * judges them in the order they have alone. A damage row that differs, or a row check that could not run, comes first, then a failed re-score, whatever the shadow says
+   * (which is then only in the summary). Nothing is handed back before all have passed. Without a re-score it does nothing. The damage row check is among them only with
+   * `compare_rows`: this process's own comparison gives no other work a turn, and a worker that starts meanwhile would pass its time limit, so it runs before them.
    */
   parallel_checks?: boolean;
   /**
    * How many of each check's parts run beside each other (default 1): the batch-1 workers that share the re-score's sample, and, above 1, whether the backend is told the
-   * shadow's games ahead so that its threads replay them. Every sampled decision and game is still compared, here, and one that differs or cannot be checked voids the attempt.
+   * shadow's games ahead so that its threads replay them (the damage row check has its threads in `compare_rows`). Every sampled decision and game is still compared, here, and one that differs or cannot be checked voids the attempt.
    */
   check_processes?: number;
-  /** Called once an attempt's stream is written, before its two checks after the games: the checks may still void it. The driver can read the stream ahead. */
+  /**
+   * Compares the damage rows of the sampled Episodes with the pinned probe's (default: `compareSidecarRows`, in this process). The runner gives the one on threads for
+   * `check_processes` above 1 or `parallel_checks`. One that is given must leave this thread free while it works.
+   */
+  compare_rows?: (episodes: readonly RowsEpisode[], dir: string) => Promise<SidecarRowsReport>;
+  /**
+   * Start the damage row check as soon as the attempt's last native game is written, beside the stream, not after it (default). What is compared, when it is judged and
+   * what a difference does are the same. Needs `parallel_checks` and `compare_rows`.
+   */
+  early_rows?: boolean;
+  /** Called once an attempt's stream is written, before the checks that run beside each other or, without `parallel_checks`, before the last two: a check may still void it. The driver can read the stream ahead. */
   on_played?: (played: PlayedStream) => void;
 }
 
-/** The stream of an attempt that nothing has checked against Showdown or scored again yet. */
+/** The stream of an attempt whose checks have not all passed yet. */
 export interface PlayedStream {
   attempt: number;
   stream_path: string;
@@ -144,7 +159,8 @@ const settled = <T>(work: Promise<T>): Promise<Settled<T>> => work.then((value) 
 function sheetBlocksOf(written: NativeAttemptResult | undefined, floorMs: number): NativeSummary["sheet_blocks"] {
   if (written?.sheets === undefined) return null;
   const decisions = written.games.flatMap((game) => game.seats ?? []).reduce((sum, seat) => sum + (seat.sheet?.requests ?? 0), 0);
-  return { decisions, recomputed: written.sheets.recomputed, ms: written.sheets.ms + Math.round(floorMs) };
+  const { recomputed, ms, scenarios } = written.sheets;
+  return { decisions, recomputed, ms: ms + Math.round(floorMs), ...(scenarios === undefined ? {} : { scenarios }) };
 }
 
 /**
@@ -175,7 +191,7 @@ export interface NativeSummary {
    * The opponent sheet blocks of the committed attempt's native games: the pair's decisions played with one, those whose block the writers built again to
    * compare it with the played one, and the wall-clock milliseconds building them took, without the comparison (with the ones the floor of a sampled audit built once more, which are not counted twice). Null for a run whose encoder reads none, and for a generation put together from shares. Outside every hash.
    */
-  sheet_blocks: { decisions: number; recomputed: number; ms: number } | null;
+  sheet_blocks: { decisions: number; recomputed: number; ms: number; scenarios?: ScenarioCounts } | null;
   native: NonNullable<GenerationResult["run_record"]["native"]>;
   /** Why the committed attempt's Showdown games were routed there (a diagnostic outside every hash and record): games by reason and detail. Null when a test seam routed. */
   routing: RouteCounts | null;
@@ -242,20 +258,26 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     if (report !== null) shadowSeen.push({ attempt: report.attempt, battles: report.battles, steps: report.steps, reference_limit: report.reference_limit.length, count_mismatches: report.tally.count_mismatches, differences: report.differences.map((d) => ({ battle_id: d.battle_id, kind: d.kind, seat: (d as { seat?: string | null }).seat ?? null, step: d.step, where: String((d as { where?: unknown }).where ?? "") })) });
     return report;
   };
+  if (input.early_rows === true && (input.parallel_checks !== true || input.compare_rows === undefined)) throw new Error("early_rows needs parallel_checks and compare_rows");
   const startEvents = input.standing.events.length;
 
   const routing = nativeRouting(input);
   planEnded();
 
-  /** The probe-rows shadow of an attempt, in this process: the sampled native games' Episodes against the pinned probe's rows. */
-  const rowsShadow = async (attempt: number, dir: string, playedIds: readonly string[], written: NativeAttemptResult): Promise<ProbeRowsSeen> => {
+  const compareRows: NonNullable<typeof input.compare_rows> = input.compare_rows ?? ((sample, rows) => compareSidecarRows({ engine: options.engine, configs: options.features as NonNullable<typeof options.features>, known_synthetic: pool.known_synthetic }, sample, rows));
+  /** The probe-rows shadow's sample of an attempt: the Episodes of the sampled native games. */
+  const rowsSample = (dir: string, playedIds: readonly string[], written: NativeAttemptResult): { games: number; episodes: RowsEpisode[] } => {
     const idOfGame = new Map(plan.map((e) => [e.game, backend.id(e)]));
     const own = (id: string): boolean => id === options.policy_id || id === input.routed_policy_id;
     const decisions = new Map(written.games.map((g) => [idOfGame.get(g.plan_index) as string, (g.seats ?? []).filter((seat) => g.stored.some((ref) => ref.hash === seat.hash && own(ref.behaviour_policy_id))).reduce((n, seat) => n + seat.decisions.length, 0)]));
     const sampled = new Set(rowsShadowSample(playedIds, (id) => decisions.get(id) ?? 0));
     const episodes = written.games.filter((g) => sampled.has(idOfGame.get(g.plan_index) as string)).flatMap((g) => g.stored.filter((ref) => own(ref.behaviour_policy_id)).map(({ hash }) => ({ hash, path: join(dir, "episodes", `${hash}.json`) })));
-    const compared = await compareSidecarRows({ engine: options.engine, configs: options.features as NonNullable<typeof options.features>, known_synthetic: pool.known_synthetic }, episodes, join(dir, "features"));
-    const seen: ProbeRowsSeen = { attempt, games: sampled.size, ...compared };
+    return { games: sampled.size, episodes };
+  };
+  /** The probe-rows shadow of an attempt: its sample against the pinned probe's rows. `begun`: the check of this sample that has started already. */
+  const rowsShadow = async (attempt: number, dir: string, sample: ReturnType<typeof rowsSample>, begun?: EarlyRows): Promise<ProbeRowsSeen> => {
+    const compared = await (begun === undefined ? compareRows(sample.episodes, join(dir, "features")) : begun.report());
+    const seen: ProbeRowsSeen = { attempt, games: sample.games, ...compared };
     rowsSeen.push(seen);
     input.on_probe_rows?.(seen);
     return seen;
@@ -324,6 +346,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const sampledBy = audited === undefined ? (audit.mode === "sampled" ? audit.stride : undefined) : audited.kind === "sampled" ? audited.stride : undefined;
       let floor: AuditFloorSeen | null = null;
       let floorSheetMs = 0;
+      let begun: { sample: ReturnType<typeof rowsSample>; check: EarlyRows } | undefined;
+      const beginRows = (written: NativeAttemptResult): void => {
+        const sample = rowsSample(dir, natives.filter(({ id }) => backend.has(id)).map(({ id }) => id), written);
+        begun = { sample, check: earlyRows((episodes, rows) => phasedAsync("play", "rows_shadow", () => compareRows(episodes, rows)), sample.episodes, join(dir, "features")) };
+      };
       const { native, seen: kept, recorded: heard, digest: timedDigest } = nativeSeam({
         backend,
         ctx: { generation, attempt, ledger_hash },
@@ -335,6 +362,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           ? {}
           : { audit: { digest, ...(audit.seat === undefined ? {} : { seat: audit.seat }), ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}) } }),
         keep_digests: audit.mode === "sampled",
+        ...(input.early_rows === true && options.features !== undefined && input.rescore !== undefined ? { written: beginRows } : {}),
       });
       if (shared?.native !== null && shared !== undefined) kept.written = shared.native.written;
       const recorded = shared?.native?.recorded ?? heard;
@@ -355,6 +383,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           floor = { eligible: seen.eligible, required: seen.required, sampled: seen.sampled };
         }
       } catch (error) {
+        await begun?.check.ended; // it reads the attempt's files, which go now or are written again
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
         if (error instanceof NativeAuditError || error instanceof OfferedListError) {
@@ -376,23 +405,36 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         }
         throw error;
       }
-      if (rerouted.size > 0) checkCap(result.games.filter((row) => row.outcome === "skipped").length);
       try {
+        if (rerouted.size > 0) checkCap(result.games.filter((row) => row.outcome === "skipped").length);
         // A forfeited game has no Episode and nothing to compare: the shadow checks the games that were played to an end.
         const shadowed = natives.filter((g) => ended(g.id));
         // A full audit that compared nothing although native games were played (no seat accepted, no decision recorded) proves nothing: fail closed, the attempt's files go.
         if (audit.mode !== "off" && sampledBy === undefined && kept.written !== undefined && shadowed.length > 0 && checked === 0) {
+          await begun?.check.ended;
           rmSync(dir, { recursive: true, force: true });
           throw new NativeAuditEmptyError();
         }
-        if (options.features !== undefined && kept.written !== undefined) {
-          const seen = await phasedAsync("play", "rows_shadow", () => rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written as NativeAttemptResult));
-          // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
-          if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true, rows_differ: true };
+        // The rows a native seat played with are not the pinned probe's: nothing of this attempt may be trained on, as for a failed tensor audit.
+        const rowsVoid = (seen: ProbeRowsSeen): AttemptPlay | undefined => (seen.differences.length > 0 ? { ...attemptPlay([]), canary_failed: true, rows_differ: true } : undefined);
+        const checkRows =
+          options.features === undefined || kept.written === undefined
+            ? undefined
+            : (): Promise<ProbeRowsSeen> =>
+                begun === undefined
+                  ? phasedAsync("play", "rows_shadow", () => rowsShadow(attempt, dir, rowsSample(dir, shadowed.map((g) => g.id), kept.written as NativeAttemptResult)))
+                  : rowsShadow(attempt, dir, begun.sample, begun.check);
+        const beside = input.parallel_checks === true && input.rescore !== undefined && kept.written !== undefined;
+        const rowsBeside = beside && input.compare_rows !== undefined;
+        if (!rowsBeside && checkRows !== undefined) {
+          const failed = rowsVoid(await checkRows());
+          if (failed !== undefined) return failed;
         }
         input.on_played?.({ attempt, stream_path: join(dir, "stream.jsonl"), training_set: result.set });
         // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
         const truncation = truncationOf(config);
+        // The damage row check beside the others. Its answer is a value until the others have ended, so it is judged first, as when it runs alone.
+        let rowsChecked: Promise<Settled<ProbeRowsSeen>> | undefined;
         const rescoring = async ({ worker, played, bound_ppm, every_graph }: NonNullable<typeof input.rescore>, written: NativeAttemptResult): Promise<RescoreSeen> => {
           try {
             const rescoreEnded = startPhase("play", "rescore");
@@ -400,6 +442,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
             rescoreEnded();
             return seen;
           } catch (error) {
+            await rowsChecked; // it still reads the attempt's files
             rmSync(dir, { recursive: true, force: true });
             throw error;
           } finally {
@@ -409,17 +452,23 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         };
         let rescored: RescoreSeen | null = null;
         if (input.rescore !== undefined && kept.written !== undefined) {
-          const checksEnded = input.parallel_checks === true ? startPhase("play", "checks") : undefined;
-          const scoring = rescoring(input.rescore, kept.written);
+          const checksEnded = beside ? startPhase("play", "checks") : undefined;
+          if (rowsBeside && checkRows !== undefined) rowsChecked = settled(checkRows());
+          const scoring = settled(rescoring(input.rescore, kept.written));
           // The shadow check starts beside it; the attempt machine takes its answer when this play has ended.
-          if (input.parallel_checks === true) early = { attempt, answer: settled(shadowPort(shadowInputOf(attemptPlay(shadowed), { generation, attempt, standing }))) };
-          try {
-            rescored = await scoring;
-          } finally {
-            // Whatever the re-score says, the attempt is not settled while its other check still runs.
-            await early?.answer;
-            checksEnded?.();
+          if (beside) early = { attempt, answer: settled(shadowPort(shadowInputOf(attemptPlay(shadowed), { generation, attempt, standing }))) };
+          // Whatever one check says, the attempt is not settled while another still runs.
+          const scored = await scoring;
+          await early?.answer;
+          const rows = await rowsChecked;
+          checksEnded?.();
+          if (rows !== undefined) {
+            if (!rows.ok) throw rows.error;
+            const failed = rowsVoid(rows.value);
+            if (failed !== undefined) return failed;
           }
+          if (!scored.ok) throw scored.error;
+          rescored = scored.value;
         }
         if (input.shares !== undefined) {
           if (shared !== undefined) await phasedAsync("play", "shadow", () => replayMissing(shared as Gathered, shadowed, standing, input.shares as ShareSource, plan, backend));
@@ -431,6 +480,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         state.set(attempt, { result, natives: shadowed, routed: [...routed].filter((game) => !rerouted.has(game)).length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
         return attemptPlay(shadowed);
       } finally {
+        await begun?.check.ended; // an attempt that failed before its checks leaves nobody reading its files
         phased("play", "drop_spool", () => rmSync(spool, { recursive: true, force: true }));
       }
     },

@@ -365,16 +365,17 @@ def _owner_codes(start: Start, raw: Mapping[str, Any]) -> tuple[list[str], str]:
         run_dir = assert_private_root(start.run_dir)
         if start.config.resolve().parent != run_dir:
             return ["private_place"], ""
-        teams = teams_sha256(raw, run_dir)
     except PrivateRootError as error:
         return ["private_place"], str(error)
-    except (KeyError, TypeError):  # a field that decides the teams is not there
-        return ["config_unreadable"], ""
     codes, detail = [], ""
     try:
+        # Before the team file is read, so that an agent's session never does.
         assert_permitted(raw, run_dir, start.environ)
+        teams = teams_sha256(raw, run_dir)
     except (OwnerSessionError, PrivateRootError) as error:
-        codes, detail = ["owner_start"], str(error)
+        return ["owner_start"], str(error)
+    except (KeyError, TypeError):  # a field that decides the teams is not there
+        return ["config_unreadable"], ""
     backends = raw.get("generation", {}).get("backends", [])
     ledger = next((b.get("admission_hash") for b in backends), None)
     of = engine_comparison.facts(raw, teams, start.head, ledger)

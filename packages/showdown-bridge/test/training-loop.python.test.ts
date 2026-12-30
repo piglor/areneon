@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { jcs } from "../src/canonical-json.ts";
 import { runGenerationCli } from "../src/generation-cli.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
@@ -342,7 +342,10 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "areneon-play-"));
   });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   it("plays one generation of an untrained pair, writes its files and prints one canonical line", async () => {
     const tiny = JSON.parse(readFileSync(TINY, "utf8")) as { model: unknown };
@@ -376,7 +379,9 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(summary.forfeits).toBe(0);
     expect(readdirSync(join(out, "episodes"))).toHaveLength(12);
 
-    const scratchBefore = readdirSync(tmpdir()).filter((n) => n.startsWith("areneon-shards-"));
+    // The command makes its scratch under os.tmpdir(), where other test files have theirs at the same time: give it a root of its own.
+    const root = mkdtempSync(join(dir, "tmp-"));
+    vi.stubEnv("TMPDIR", root);
     // Two policy workers in each of two game processes write the very same files (#957), and leave nothing else behind.
     const sharded = join(dir, "sharded");
     const script = join(ROOT, "packages/showdown-bridge/scripts/play-generation.ts");
@@ -399,7 +404,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     for (const name of names(out).filter((n) => n.endsWith(".json") || n.endsWith(".jsonl"))) {
       expect(readFileSync(join(sharded, name), "utf8")).toBe(readFileSync(join(out, name), "utf8"));
     }
-    expect(readdirSync(tmpdir()).filter((n) => n.startsWith("areneon-shards-") && !scratchBefore.includes(n))).toEqual([]);
+    expect(readdirSync(root).filter((n) => n.startsWith("areneon-shards-"))).toEqual([]);
   });
 });
 

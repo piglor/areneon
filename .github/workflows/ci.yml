@@ -616,7 +616,7 @@ jobs:
           export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
           export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
           test -x "$ARENEON_NINJASK_PROBE"
-          PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
+          PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py tests/ml/loop/test_watchdog_sheet_rebuild.py --no-cov -p no:cacheprovider
           pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
       - name: the Python-free Rust game worker equals the Python wave host on the same fake policy (ADR-034 I3)
         # `make native-loop-worker` (no PyO3) plays the request the Python host plays with the same deterministic fake policy:
@@ -649,7 +649,7 @@ jobs:
           pnpm exec vitest run packages/team-dataset/test/native-wave-ring-real.test.ts packages/team-dataset/test/native-wave-run-ring-real.test.ts packages/team-dataset/test/native-wave-open-sheets-real.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
-        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and two sheet_regimes runs (open-sheet games on the service with a Rust worker), one of whose encoder reads the opponent sheet. The second file plays teams aimed at a forced switch while the own partner's switch waits. No skip (ARENEON_REQUIRE_NINJASK=1).
+        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and two sheet_regimes runs (open-sheet games on the service with a Rust worker), one of whose encoder reads the opponent sheet. The second file plays teams aimed at a forced switch while the own partner's switch waits. The third runs the training loop with teams that hold a cosmetic form. No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
@@ -663,7 +663,7 @@ jobs:
           export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
-          pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts packages/team-dataset/test/native-wave-waiting-switch-e2e.test.ts --coverage.enabled=false
+          pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts packages/team-dataset/test/native-wave-waiting-switch-e2e.test.ts packages/team-dataset/test/native-loop-cosmetic-forms.python.test.ts --coverage.enabled=false
       - name: a tiny pair's part of the native campaign, stopped and started again, its ledger, and the check with the run's own model (docs/native-pair-campaign.md, docs/training-run.md)
         # The rule's marks are replaced by tiny ones in this checkout while it runs; no battle of a real campaign's pair is played. It is the last step.
         run: |

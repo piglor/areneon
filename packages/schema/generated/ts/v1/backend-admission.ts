@@ -84,6 +84,7 @@ export interface BackendAdmission {
    * @maxItems 8
    */
   audits?: Hash[];
+  pair_exception?: PairException;
 }
 /**
  * This interface was referenced by `BackendAdmission`'s JSON-Schema
@@ -254,4 +255,36 @@ export interface Revoked {
    * The index of that item in its corpus.
    */
   position: number;
+}
+/**
+ * Full battle-step ledgers only (a minor change within v1, absent keeps every byte and hash): the fresh corpus's learned pair missed one mark of its own tests and played by a decision that names it. The test is not passed; the ledger says so here (reader rules: tier full, the pair is in the fresh corpus's actor_mix, the figure is below the mark).
+ *
+ * This interface was referenced by `BackendAdmission`'s JSON-Schema
+ * via the `definition` "PairException".
+ */
+export interface PairException {
+  /**
+   * The pair allowed, and no other.
+   */
+  policy_id: string;
+  /**
+   * The mark missed: how far the pair's move use is from random play.
+   */
+  test: "t3_distance_ppm";
+  /**
+   * The mark, in parts per million.
+   */
+  needed_ppm: number;
+  /**
+   * What was measured.
+   */
+  found_ppm: number;
+  /**
+   * SHA-256 over the JCS of the native check rule that holds the exception.
+   */
+  rule_sha256: string;
+  /**
+   * The decision record that allows it.
+   */
+  decision: string;
 }

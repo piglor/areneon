@@ -41,6 +41,8 @@ STATE = "probe-damage/4"
 SHEET = "probe-damage-sheet/1"
 #: Of the closed-sheet games, one file in this many; the open-sheet ones are all read.
 CLOSED_STEP = 4
+#: Closed-sheet games that are all read too, outside that count: they move no other choice.
+ADDED = ("asleep-in-terrain__", "held-berry__")
 
 
 def options_of(name: str, feature_set_hash: str) -> dict[str, Any]:
@@ -56,7 +58,10 @@ def chosen(directory: Path) -> list[tuple[str, dict[str, Any]]]:
         for path in sorted(directory.glob("*.json"))
     ]
     closed = [item for item in files if item[1]["team_sheets"] == "closed"]
-    return closed[::CLOSED_STEP] + [item for item in files if item[1]["team_sheets"] == "open"]
+    counted = [item for item in closed if not item[0].startswith(ADDED)]
+    added = [item for item in closed if item[0].startswith(ADDED)]
+    opened = [item for item in files if item[1]["team_sheets"] == "open"]
+    return counted[::CLOSED_STEP] + added + opened
 
 
 def job(encoder: Encoder, game: GameData, name: str, key: str, file: dict[str, Any]) -> Any:

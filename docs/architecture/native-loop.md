@@ -175,11 +175,25 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 - **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
   the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
   `ms` (milliseconds spent building them again, without the hash comparison, summed over the threads that build them).
+  `scenarios` is there when the run leaves trapping scenarios out (below): `skipped` were not played, `replayed` were played to check the rule.
   `sheet_cost` of the run metrics adds the other parts: building the blocks in play and loading them ([opponent sheet](opponent-sheet.md)).
 - **Where they are built.** The writers hand each Episode's channel, team and regime to a pool of worker threads (`sheet-pool.ts`, one
   thread for each writer; `sheet-service.ts` is what a thread runs) and wait for its blocks, so the thread that plays goes on. The blocks
   are a pure function of the Episode, so the number of threads changes no byte. A thread that fails or ends fails the generation, and
   nothing of the attempt is committed. A session keeps its threads for the next generation; they end with their process.
+- **Leaving out trapping scenarios.** About half of the time of a rebuild is spent on short Showdown battles that say whether a possible
+  opponent could trap the player's Pokemon. With `ARENEON_TRAP_SCENARIOS=needed` in the environment (`scripts/start_run.py
+  --needed-trap-scenarios`) a battle is left out when nothing in it takes part in trapping; `all` is the default. No block changes.
+  - What takes part is read from the pinned engine's data and kept in `fixtures/showdown/<format>/trap-effects.json`. On an engine that
+    reads otherwise nothing is left out, and both counts of `scenarios` stay 0.
+  - A battle is still played when the request shows a trapping flag, when an own Pokemon holds an ability, item or move of that list or got
+    an ability or item during the battle, and for each candidate the first time a thread meets it.
+  - For 2% of the blocks, chosen by their hash, the battles that were left out are played after all. If one shows a trapping flag, or
+    a candidate's first battle does, the watchdog stops the run with the cause `trap_contradiction` and does not try it again. A person has to
+    accept that stop before the run can go on ([watchdog](../run-watchdog.md)).
+  - Two limits of that stop. The thread that finds the flag writes a small file beside the run; on a full disk it cannot, and the fault is
+    then tried again like any other. And only the watchdog of the same machine reads that file, so a generation shared between machines must
+    not use the setting until such a finding travels with its share. `scripts/start_run.py` refuses it together with `--native-units`.
 - **A helper that hangs.** A sheet thread and an audit digest process each have a limit for loading and for one piece of work (one Episode's
   blocks, one digest), and a sheet thread has a limit for its heap. Past a limit the helper is ended and the generation fails as it does when
   the helper dies; the error names the limit. The time a task waits for its turn, and the time in which the play process itself stands
@@ -412,7 +426,7 @@ both modes each `record` event is written as soon as its game has ended (by a th
 plan is accounted for: a failed request may have written records, never a `done`, and its records are not used. A request with closed and open-sheet entries has one
 host for each regime. They play one after the other, or with `--regimes together` at the same time on the request's threads: the rows they have parked then go to the policy in one call (in
 the same ring sections, so the ring and the graphs keep their size), which takes fewer calls and more memory in the worker. For a run on the inference service, set
-`ARENEON_NATIVE_REGIMES=together` in its environment; `apart` is the default. What a game plays does not depend on the games beside it. The run-lifetime host passes them on at once. The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
+`ARENEON_NATIVE_REGIMES=together` in its environment, or start it with `scripts/start_run.py --regimes-together`; `apart` is the default. What a game plays does not depend on the games beside it. The run-lifetime host passes them on at once. The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
 request's environment); the encoder's tables are built once per process; the ring's sequence numbers go on across requests. Each request's output is that of a process of its own
 (its `done` counters count that request alone); the tests play two real requests, one seating the damage-aware seat, in one session and compare them to separate processes. The
 service does not start workers in session mode yet: the consumer that keeps one worker per run and sends it a request per generation is a separate change.
@@ -455,6 +469,8 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
 - With `check_processes` above 1 the replays of the sampled games run in that many worker threads (`native-wave-pool.ts`), each with its own copy of the pinned Showdown and its own native
   server; `playNativeGeneration` names the games ahead (`NativeBackend.ahead`), and the shadow awaits and compares them in the sample's order in the play process, as without threads. A thread
   that fails or ends fails every game that waits, so the attempt fails. The re-score's sample is dealt out to as many batch-1 workers, and the number of decisions they scored must be the sample's.
+  With candidate features the damage row check runs in as many threads of its own (`rows-check.ts`), which take the sampled Episodes from a shared counter. With
+  `early_rows` (the loop's `--rows-check-threads`) they start when the writers have ended, beside the stream; the answer is judged where it is without it.
 - The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
   `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).

@@ -23,6 +23,7 @@ import type { ChunkLimits } from "./chunked-file.ts";
 import { decisionObservations, EpisodeError, readEpisodeObserved } from "./episode-io.ts";
 import type { SheetSetup } from "./belief-features.ts";
 import type { SheetCounts } from "./sheet-counts.ts";
+import type { ScenarioCounts } from "./trap-effects.ts";
 import { buildSheets, type EpisodeSheets, type SheetTask, sheetTask, type Spooled, spoolExamples, type TrainSetup } from "./training-loader.ts";
 import type { Player } from "./runner.ts";
 
@@ -81,8 +82,10 @@ const durableFs: NativeWriterFs = {
   syncDir: syncDirectory,
 };
 
+/** One Episode's blocks and the time building them took. `scenarios`: what a builder that may leave trapping scenarios out (`trap-effects.ts`) did with them. */
+export type BuiltSheets = EpisodeSheets & { ms: number; scenarios?: ScenarioCounts };
 /** Builds the opponent sheet blocks of one Episode; `ms` is the time the building itself took. */
-export type SheetBuild = (task: SheetTask) => Promise<EpisodeSheets & { ms: number }>;
+export type SheetBuild = (task: SheetTask) => Promise<BuiltSheets>;
 
 export interface NativeWriterOptions {
   /** The attempt's partial directory; `episodes/` (and `rows/` with `features`) are made inside it. */
@@ -99,7 +102,7 @@ export interface NativeWriterOptions {
   /** Called after each record's files are in place. */
   onGameDone?: (plan_index: number) => void;
   /** With `rowsSeat`: leave the play-time rows of every seat it accepts, in `features.dir`. */
-  features?: { engine: Engine; configs: FeatureConfigs; dir: string };
+  features?: { engine: Engine; configs: FeatureConfigs; dir: string; /** Gets the hash of every Episode whose rows file was written here. */ written?: Set<string> };
   rowsSeat?: (side: string) => boolean;
   /** With `auditSeat`: the writers' recomputed tensor digest of an observation; every seat it accepts is audited. */
   audit?: AuditDigest;
@@ -153,7 +156,7 @@ export interface NativeAttemptResult {
   games: { plan_index: number; stored: StoredRef[]; seats?: WrittenSeat[] }[];
   audit: { checked: number; mismatched: number[] };
   /** With `sheet`: the decisions whose opponent sheet block was built again from the written Episodes, and the milliseconds that took where they were built (summed over the workers with `build`), without the hash comparison. */
-  sheets?: { recomputed: number; ms: number };
+  sheets?: { recomputed: number; ms: number; scenarios?: ScenarioCounts };
 }
 
 const PLAYERS = ["p1", "p2"] as const;
@@ -162,7 +165,7 @@ function clean(dir: string): void {
   for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
 }
 
-async function sheetsOf({ setup, build }: NonNullable<NativeWriterOptions["sheet"]>, task: SheetTask): Promise<EpisodeSheets & { ms: number }> {
+async function sheetsOf({ setup, build }: NonNullable<NativeWriterOptions["sheet"]>, task: SheetTask): Promise<BuiltSheets> {
   if (build !== undefined) return build(task);
   // The thread is held until the blocks are there, so writers in flight do not count each other's time.
   const began = performance.now();
@@ -195,6 +198,11 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     if (sheets !== undefined) {
       recomputed.recomputed += sheets.blocks.length;
       recomputed.ms += sheets.ms;
+      if (sheets.scenarios !== undefined) {
+        const sum = (recomputed.scenarios ??= { skipped: 0, replayed: 0 });
+        sum.skipped += sheets.scenarios.skipped;
+        sum.replayed += sheets.scenarios.replayed;
+      }
     }
     if (sheets !== undefined) {
       seat.sheet = sheets.counts;
@@ -202,7 +210,8 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
       if (differing.length > 0) throw new NativeAuditError({ comparison: "sheet_block_hash", plan_index: record.plan_index, player, request_seqs: differing });
     }
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
-      await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
+      const wrote = await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
+      if (wrote) options.features.written?.add(hash);
     }
     if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
       const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed, sheets?.blocks);

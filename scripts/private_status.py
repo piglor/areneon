@@ -26,11 +26,21 @@ CAUSES = frozenset(
         *("max_hours", "disk", "backlog", "superseded", "clip_fraction", "approx_kl"),
         *("non_finite_loss", "forfeits", "calibration", "calibration_unchecked", "collapse"),
         *("collapse_unchecked", "plateau", "plateau_unchecked", "unreadable_generation"),
-        *("no_progress", "run_refused", "wrong_lists"),
+        *("no_progress", "run_refused", "wrong_lists", "trap_contradiction"),
     }
 )
 #: The parts of a generation whose time is measured.
 PHASES = ("play", "write", "load", "train", "seal")
+#: What the opponent sheet cost a generation: a count of blocks, milliseconds summed over all threads, and counts of Episodes.
+SHEET_COST = (
+    "blocks",
+    "play_ms",
+    "writer_ms",
+    "load_ms",
+    "total_ms",
+    "episodes",
+    "rebuilt_episodes",
+)
 #: How many of the last generations are shown.
 LAST = 5
 
@@ -55,14 +65,17 @@ def standing(found: str) -> str:
 def generation(run: Path, index: int) -> dict[str, Any]:
     folder = run / "generations" / f"g{index:06d}"
     summary = run_status.read(folder / "generation.json")
-    times = part(run_status.read(run / "metrics" / f"g{index:06d}.json").get("phase_ms"))
+    metrics = run_status.read(run / "metrics" / f"g{index:06d}.json")
+    times, cost = part(metrics.get("phase_ms")), part(metrics.get("sheet_cost"))
     games = summary.get("games")
     return {
         "generation": index,
         "games": len(games) if isinstance(games, list) else None,
         "forfeits": number(summary.get("forfeits")),
         "phase_ms": {name: number(times.get(name)) for name in PHASES},
-    }
+        # Left out when it was not measured, or the networks read no sheet.
+        **({"sheet_cost": {name: number(cost.get(name)) for name in SHEET_COST}} if "sheet_cost" in metrics else {}),
+    }  # fmt: skip
 
 
 def report(run: Path, now: float, alive: Callable[[object], bool]) -> dict[str, Any]:

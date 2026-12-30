@@ -37,6 +37,9 @@ def root(run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     permit.give(run_dir)
     made = tmp_path / "checkout"
     (made / ".tmp/run-host").mkdir(parents=True)
+    script = made / ce.SCRIPT_GLOB.replace("*", "stand-in")
+    script.parent.mkdir(parents=True)
+    script.touch()
     host = {"node_bin": str(made), "native": {"ledger_hash": "e" * 64}}
     (made / ".tmp/run-host/installed.json").write_text(json.dumps(host))
     (run_dir / "config.json").write_text(json.dumps(RAW))
@@ -119,4 +122,16 @@ def test_the_commit_is_the_checkouts() -> None:
         ["git", "rev-parse", "HEAD"], cwd=ce.ROOT, capture_output=True, text=True, check=True
     )
     assert ce.commit_of(ce.ROOT) == head.stdout.strip()
-    assert (ce.ROOT / ce.SCRIPT).is_file()
+
+
+def test_the_script_is_there_once(
+    root: Path, run_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert ce.script_of(ce.ROOT).is_file()
+    node(root, 0, GOOD)
+    other = root / ce.SCRIPT_GLOB.replace("*", "another")
+    other.parent.mkdir(parents=True)
+    other.touch()
+    assert compare(root, run_dir) == 2
+    assert "script once" in capsys.readouterr().err
+    assert not (root / "words").exists()

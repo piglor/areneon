@@ -21,6 +21,9 @@ first of these:
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
   several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU), or
   ``plateau_unchecked``: two of those matches in a row gave no score;
+* ``trap_contradiction``: a trapping scenario that the engine's own data let the sheet rebuild leave
+  out showed a flag after all. Whoever finds it leaves the mark ``CONTRADICTION`` beside the run,
+  so the run is stopped however the fault itself ends, and is not tried again;
 * ``unreadable_generation``: a file of a committed generation is missing or not what it should be.
 
 With ``--prune-keep N`` it also frees the disk of old generations' bulk files, never before the
@@ -142,6 +145,10 @@ FAULT_CHARS = 300
 WATCH = "watch.json"
 STOP = "stop.json"
 LOG = "watchdog.log"
+#: The mark of a contradiction, and the variable that says where it goes: a thread of the play
+#: process makes it (``packages/team-dataset/src/sheet-service.ts``). Only that it is there counts.
+CONTRADICTION = "contradiction"
+CONTRADICTION_ENV = "ARENEON_CONTRADICTION_MARK"
 LOCK = ".lock"
 RUN_LOG = "run.log"
 #: Generations in a row without metrics before the calibration counts as impossible.
@@ -158,6 +165,19 @@ def watch_dir(run_dir: Path) -> Path:
 class Stop:
     cause: str
     generation: int
+
+
+def contradicted(run_dir: Path, newest: int) -> Stop | None:
+    """The stop of a run whose sheet rebuild left the mark of a contradiction."""
+    marked = (watch_dir(run_dir) / CONTRADICTION).exists()
+    return Stop("trap_contradiction", newest) if marked else None
+
+
+def forget_mark(run_dir: Path, stop: Stop) -> None:
+    """The stop's record stands for the mark from now on. Called when nothing of the run is left
+    that could make it again; a mark that stays only means one more stop."""
+    if stop.cause == "trap_contradiction":
+        (watch_dir(run_dir) / CONTRADICTION).unlink(missing_ok=True)
 
 
 def _finite_json(path: Path) -> dict[str, Any]:
@@ -492,6 +512,8 @@ class Watch:
     def _find(self) -> Stop | None:
         limits, judge = self.judge.limits, self.judge
         self.tell_budget(time.time())
+        if (wrong := contradicted(judge.run_dir, judge.newest())) is not None:
+            return wrong
         if superseded(judge.run_dir):
             return Stop("superseded", judge.newest())
         if self.seconds() >= limits.max_hours * 3600:
@@ -558,7 +580,9 @@ class Watch:
                 self._save(EXIT_STOPPED if stop is not None else code)
                 if stop is not None:
                     self._reap()
-                    say_stopped(self.judge.run_dir, stop, self.go_on, self.say)
+                    forget_mark(self.judge.run_dir, stop)
+                    private = self.judge.limits.real_teams
+                    say_stopped(self.judge.run_dir, stop, self.go_on, self.say, private=private)
                     return EXIT_STOPPED
                 if code is not None:
                     return code
@@ -607,7 +631,10 @@ def go_on_words(env: Mapping[str, str], run_dir: Path, stops: int) -> str:
     return f"{start} --accept-stop {number} --run-dir {run_dir}  # then start it as before"
 
 
-def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None]) -> None:
+def say_stopped(
+    run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None], *, private: bool = False
+) -> None:
+    """``private``: a run on the owner's teams, which no push takes to a bucket."""
     say(f"watchdog: the run ended after {stop.cause}")
     if stop.cause in FINAL:
         say(f"watchdog: {FINAL[stop.cause]}")
@@ -616,8 +643,10 @@ def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None
             words = collapse_check.command(run_dir, stop.generation)
             say(f"watchdog: make the check by hand first: {words}")
         say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
+    if private:
+        say("watchdog: this run is in no bucket: bring its files home before the machine goes")
     # A run that is with another machine has nothing here to be taken off.
-    if stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
+    elif stop.cause != "superseded" and (why := push_silence(run_dir, time.time())) is not None:
         say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
         say(
             "watchdog: start the push, then ask with `run-archive.ts release` if the machine may go"
@@ -650,7 +679,7 @@ class Saved:
     finished: bool = False
 
 
-def _last_start(run_dir: Path) -> Started | None:
+def last_start(run_dir: Path) -> Started | None:
     """The last start of the run, if the state can say which it was."""
     try:
         return Started.read(_finite_json(watch_dir(run_dir) / WATCH))
@@ -732,7 +761,7 @@ def _saved(run_dir: Path, limits: RunLimits, *, never_watched: bool = False) -> 
         raise PreflightError(["watch_state_invalid"]) from exc
 
 
-def _held(lock: Path) -> bool:
+def held(lock: Path) -> bool:
     """Whether another process holds the lock file."""
     if not lock.exists():
         return False
@@ -754,7 +783,7 @@ def _wait(holds: Callable[[], object], seconds: float) -> bool:
     return True
 
 
-def _end_the_last(run_dir: Path, last: Started | None) -> bool:
+def end_the_last(run_dir: Path, last: Started | None) -> bool:
     """Make sure that no earlier start of the run still goes on; whether one had to be ended.
 
     A run whose tether lives is ending by itself: wait for it. One that lost its watchdog and its
@@ -779,7 +808,7 @@ def _end_the_last(run_dir: Path, last: Started | None) -> bool:
     if last is not None and (other := last.unmarked() or named(last.pid, run_dir)):
         detail = f"process group {last.pid} still has: {', '.join(other)}"
         raise PreflightError(["run_in_progress"], detail)
-    if left() or _held(run_dir / ".lock"):
+    if left() or held(run_dir / ".lock"):
         raise PreflightError(["run_in_progress"], "a process still holds the run")
     return ended
 
@@ -861,7 +890,8 @@ def _watched(  # noqa: PLR0913, PLR0917
     judge.done, judge.calibrated, judge.missed = saved.judged, saved.calibrated, saved.missed
     lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
     mark = f"{os.getpid()}-{time.monotonic_ns()}"  # unique within a boot
-    marked = {**env, tether.MARK: mark}
+    contradiction = str(watch_dir(run_dir) / CONTRADICTION)
+    marked = {**env, tether.MARK: mark, CONTRADICTION_ENV: contradiction}
     plateau.environ = {**env, tether.MARK: match_mark(mark)}
     with (watch_dir(run_dir) / RUN_LOG).open("ab") as output:
         child = subprocess.Popen(
@@ -930,7 +960,8 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
         return None
     stop = Stop("run_refused" if refused else "no_progress", tries.committed)
     _give_up(run_dir, watch.judge.limits, stop, watch.seconds())
-    say_stopped(run_dir, stop, watch.go_on, watch.say)
+    private = watch.judge.limits.real_teams
+    say_stopped(run_dir, stop, watch.go_on, watch.say, private=private)
     return code if refused else EXIT_STOPPED
 
 
@@ -945,12 +976,18 @@ def _once(  # noqa: PLR0913, PLR0917
 ) -> int | None:
     """One start of the run; None when it is to be started again."""
     # First, and also when this start is refused: no run goes on unwatched.
-    if _end_the_last(run_dir, _last_start(run_dir)):
+    if end_the_last(run_dir, last_start(run_dir)):
         say("watchdog: ended a run that no watchdog was watching")
     _count_open_stop(run_dir)
     limits, saved = checked()
     judge = Judge(run_dir, limits)
     newest = judge.newest()
+    if (wrong := contradicted(run_dir, newest)) is not None:  # its watchdog did not live to see it
+        _give_up(run_dir, limits, wrong, saved.used)
+        forget_mark(run_dir, wrong)
+        again = go_on_words(env, run_dir, saved.stops)
+        say_stopped(run_dir, wrong, again, say, private=limits.real_teams)
+        return EXIT_STOPPED
     if saved.finished and newest >= args.generations:
         # A service starts with the machine. Nothing is to be played, so no record changes.
         say(f"watchdog: the run was finished before: nothing is started; {RENT}")
@@ -960,7 +997,8 @@ def _once(  # noqa: PLR0913, PLR0917
         say(f"watchdog: {MAX_TRIES} starts without a new generation: no other one")
         stop = Stop("no_progress", newest)
         _give_up(run_dir, limits, stop, saved.used)
-        say_stopped(run_dir, stop, go_on_words(env, run_dir, saved.stops), say)
+        again = go_on_words(env, run_dir, saved.stops)
+        say_stopped(run_dir, stop, again, say, private=limits.real_teams)
         return EXIT_STOPPED
     saved = replace(saved, tries=tries)
     named = ["--run-dir", str(run_dir), "--config", str(args.config)]
@@ -1056,7 +1094,7 @@ def main(
 
     try:
         if args.check_only:
-            if _held(watch_dir(run_dir) / LOCK):
+            if held(watch_dir(run_dir) / LOCK):
                 raise PreflightError(["watchdog_running"])
             print(f"watchdog: the run may start under limits {checked()[0].hash}")
             return 0

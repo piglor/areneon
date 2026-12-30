@@ -44,6 +44,7 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `non_finite_loss` | A value of the train report is NaN or infinite |
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
 | `wrong_lists` | The native engine offered a wrong list of switches in at least 3 games of the run, and in more than 1 in 10,000 of the games it was given (below) |
+| `trap_contradiction` | A run started with `--needed-trap-scenarios`: a trapping scenario that was to be left out showed a flag. The run is not tried again. Start it without that setting, or find out first why the engine's data were wrong ("Leaving out trapping scenarios" in `docs/architecture/native-loop.md`) |
 | `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`; how many alarms that takes is below). A warm-started run is noted, not stopped |
 | `collapse_unchecked` | That check could not be made. The end of `watchdog.log` has the command that makes it by hand; a run of the sheet experiment is accepted only with its output |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
@@ -316,9 +317,11 @@ A limits file without it refuses the config (`private_run`), and one with it ref
 | Refusal | What is needed |
 |---|---|
 | `private_place` | the run directory below `private-data`, open to its owner only, with the run config in it |
-| `owner_start` | the owner's start permit for this run, machine and time. The line below says what does not fit |
+| `owner_start` | the owner's start permit for this run, machine and time; a declared production run; and no held-out team on the machine. The line below says what does not fit |
 | `engines_not_compared` | `engine-comparison.json` in the run directory, from `scripts.compare_engines` at this commit: 10,000 battles or more, none different |
 | `stop_without_owner` | every accepted stop was accepted with `scripts.start_run --accept-stop N` and the owner's permit for stop N, not by renaming its record |
 
 [Your own teams](own-teams.md#on-a-machine-without-your-terminal) has the steps. The watchdog makes the files of such a run readable for their owner only, and
-does not repeat what the run printed before an error. All of them stay private, also `watchdog.log`; `scripts.private_status` prints what may be shown.
+does not repeat what the run printed before an error. No results push takes such a run, so `max_unpushed_generations` is above its number of
+generations, and `--prune-keep` deletes nothing, so the machine's disk must hold what one session plays. A program that takes the generations home can change that:
+it writes `RUN.push/state.json` and `heartbeat.json` as the push does, naming only generations that are home. All of them stay private, also `watchdog.log`; `scripts.private_status` prints what may be shown.

@@ -66,6 +66,19 @@ def test_the_earlier_settings_on_record_are_kept_for_the_runs_that_used_them() -
     assert [p.native_threads // p.native_workers for p in (before, after)] == [0, 2]
 
 
+def test_the_settings_with_both_kinds_of_games_at_once_add_only_that() -> None:
+    found = ss.on_record(ROOT, "config/experiments/start-settings-l4-v4.json")
+    assert found == ss.on_record(ROOT, ss.L4) | {"--regimes-together": True}
+    assert ss.words(found)[-1] == "--regimes-together"
+
+
+def test_the_settings_that_leave_trapping_scenarios_out_add_only_that() -> None:
+    files = [f"config/experiments/start-settings-l4-v{version}.json" for version in (4, 5)]
+    before, found = (ss.on_record(ROOT, file) for file in files)
+    assert found == before | {"--needed-trap-scenarios": True}
+    assert "--needed-trap-scenarios" not in ss.on_record(ROOT, ss.L4), "a run says that it uses it"
+
+
 def test_the_settings_for_a_g4_train_as_an_l4s_and_fit_its_main_memory() -> None:
     found, l4 = (ss.on_record(ROOT, file) for file in (ss.G4, ss.L4))
     sizes = ("--native-play", "--learner-profile", "--check-processes")
@@ -259,8 +272,12 @@ def test_every_file_on_record_holds_settings_the_run_command_takes(file: str) ->
     assert (ROOT / f"config/native-play/{play}.json").is_file()
     assert (ROOT / settings["--learner-profile"]).is_file()
     placed = ["--config", "c", "--run-dir", "r", "--engine-data", "e", "--generations", "1"]
-    args = _parser().parse_args(["run", *placed, *rest])
+    # `scripts/start_run.py` turns these into variables of the environment.
+    passed = [word for word in rest if word not in (ss.REGIMES_TOGETHER, ss.NEEDED_SCENARIOS)]
+    args = _parser().parse_args(["run", *placed, *passed])
     assert args.parallel_checks is settings.get("--parallel-checks", False)
     assert args.check_processes == int(settings.get("--check-processes", 1))
+    rows = settings.get("--rows-check-threads")
+    assert args.rows_check_threads == (None if rows is None else int(rows))
     assert args.early_start_check is settings.get("--early-start-check", False)
     assert args.load_beside_checks is settings.get("--load-beside-checks", False)

@@ -267,7 +267,8 @@ impl Pass<'_> {
                 unpriced = entry.unpriced;
                 facts = entry.set.as_ref();
                 if facts.is_none() && unpriced.is_none() {
-                    return Err(Stop::Assumed);
+                    // No legal set can be what the player sees: this Pokemon has no number (`assumedFoesG`).
+                    unpriced = Some(crate::shown_state::Unpriced::NoLegalSet);
                 }
             }
             if let (None, Some(set)) = (unpriced, facts) {

@@ -89,6 +89,7 @@ from areneon_ml.loop.native_run import (
     StandingEncoder,
     native_diagnostics,
     recover_aborted,
+    rows_threads,
     standing_state,
     summary_dir,
 )
@@ -966,6 +967,8 @@ class Loop:
             standing["played"] = str(self._played_marker(generation))
         if self.native.check_processes > 1:
             standing["check_processes"] = self.native.check_processes
+        if self.native.rows_check_threads is not None:
+            standing["rows_check_threads"] = self.native.rows_check_threads
         if self.native.programs is not None:
             before = self._programs
             try:
@@ -994,6 +997,7 @@ class Loop:
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
             self.native.units,
             self.native.check_processes,
+            rows_threads(self.native, features_hash(self.config) is not None),
         )
 
     def _say_checkout_changed(self, when: str) -> None:

@@ -135,9 +135,10 @@ says. Delete it when the run has ended.
 
 ### On a machine without your terminal
 
-A run under the watchdog, and any run on a Colab machine, has no terminal of yours. There it needs a **start permit** that you write on your own
-computer. It allows one run, with one config and one training teams file, on one machine until that machine restarts, for at most 14 hours.
-Nothing is accepted in an agent's session, with or without a permit. The held-out teams stay at home.
+A production run on a rented or Colab machine has no terminal of yours. There it needs a **start permit** that you write on your own
+computer. It counts for a run that a declaration in `config/production/` names, with its share of real teams, and for no other. It allows one run, with one config and one training teams file, on one machine until that machine restarts, for at most 14 hours.
+Nothing is accepted in an agent's session, with or without a permit. The held-out teams stay at home: where a team snapshot, your team files or their `pool-salt` are found, nothing starts by permit. So nothing does on
+your own computer either; there you start runs in your terminal.
 
 1. On the machine, read its number: `cat /proc/sys/kernel/random/boot_id`.
 2. On your computer, in your own terminal:
@@ -158,11 +159,14 @@ Nothing is accepted in an agent's session, with or without a permit. The held-ou
 
 5. Start it with `scripts.start_run` ([the watchdog](run-watchdog.md)). Its limits file has `"real_teams": true`.
 
+**To go on in a later session, on another machine,** take the run there too: the run directory and `private-data/runs/my-run.watch`, into the same
+places. Then write a new permit.
+
 The permit is checked when the run starts, at each new start after an error, and at each strength check and engine check beside the run. It does not
 end a run that is playing, so end the session before the permit ends.
 
 After a stop by the watchdog the run goes on only if you accept that stop: write a permit with `--accept-stop N`, where N is the number the
-watchdog named, and give `scripts.start_run` the same `--accept-stop N`. A stop record that was renamed by hand does not count.
+watchdog named, and give `scripts.start_run` the same `--accept-stop N`, beside the options of the start. A stop record that was renamed by hand does not count.
 
 **To see how it goes**, use this command and nothing else. It prints numbers and fixed words, so its output may leave the machine:
 
@@ -170,11 +174,36 @@ watchdog named, and give `scripts.start_run` the same `--accept-stop N`. A stop 
 .venv/bin/python -m scripts.private_status --run-dir private-data/runs/my-run
 ```
 
+For a run whose networks read the opponent sheet, each of the last generations also has `sheet_cost`. Its times are milliseconds summed over all
+threads, waiting for a processor included: not how much longer the generation took.
+
 Treat everything else as holding your teams: the run directory, the directories beside it that begin with its name (`.watch`, `.plateau`,
 `.push`, `.check-...`), and `private-data/tmp`. That includes every log.
 
-**At the end** delete `private-data` on the machine, look that it is gone, and give the machine back. If the provider ends the machine first,
-nobody can check that the files were deleted.
+**At the end, take the run home first.** No bucket has it: the networks are on this machine only.
+
+1. Stop the watchdog, and wait until it has ended the run.
+2. Copy everything below `private-data` home, except `training-teams`, `tmp`, the permit and names that begin with a dot.
+3. At home, where the files now lie in the same places, let the script list what arrived, and copy the list to the machine. It holds names, sizes
+   and hashes of files:
+
+   ```bash
+   .venv/bin/python -m scripts.end_private_session --run-dir private-data/runs/my-run --list > HOME.json
+   ```
+
+4. On the machine:
+
+   ```bash
+   .venv/bin/python -m scripts.end_private_session --run-dir private-data/runs/my-run --home HOME.json
+   ```
+
+If the run still plays, the script ends it first and waits until its processes are gone; that can take some minutes. What the run wrote since your
+copy is then not home yet: copy, list and start the script again. It deletes nothing while another program has a file there open.
+
+It deletes `private-data` only when every file is home as it is here, looks again after a moment whether something was written since, and prints how many files it deleted and how many are left. While one is
+missing it deletes nothing and names the rounds that are not home. When the machine has no time left, add `--time-is-up`: then it ends the
+run, deletes everything all the same, your teams first, and names the rounds that are lost. Files outside `private-data`, such as copies made for the transfer, are yours to
+delete. If the provider ends the machine first, nobody can check that the files were deleted.
 
 The permit prevents accidents. It does not stop a program that writes such a file itself.
 

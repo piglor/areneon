@@ -68,6 +68,11 @@ export const openSheetFiles = (): string[] =>
     .sort()
     .map((name) => `${OPEN_DIR}/${name}`);
 
+/** Games with a foe whose status the probe refuses, so that no legal set can be it and it has no number: a burnt Regice whose Lum Berry the player's Unnerve holds
+ * back, and a sleeping Raichu that started Electric Terrain by its Mega Evolution. `probe-damage/1` and `/2` refuse such a request, so the games are in the reference of
+ * the sets of the state on the field alone. */
+export const REFUSED_STATUS_FILES = ["held-berry", "asleep-in-terrain"].map((name) => `${FORMAT_DIR}${name}/battle.json`);
+
 /** The format a battle file was played in, which its directory names. */
 export const formatOf = (file: string): string => file.slice(FORMATS_DIR.length).split("/")[0] as string;
 
@@ -217,11 +222,12 @@ export async function cosmeticFormNames(): Promise<Map<string, string>> {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const sets = args.includes("--field-state") ? FIELD_STATE_SETS : SETS;
+  const fieldState = args.includes("--field-state");
+  const sets = fieldState ? FIELD_STATE_SETS : SETS;
   const [out, ...only] = args.filter((arg) => arg !== "--field-state");
   if (out === undefined) throw new Error("usage: native-rows-ref.ts <out dir> [--field-state] [<battle file> ...]");
   const release = JSON.parse(readFileSync(join(root, "config/native-observation/bit-equality.json"), "utf8")) as Parameters<typeof corpusFiles>[0];
-  const files = only.length > 0 ? only : [...corpusFiles(release), ...openSheetFiles()];
+  const files = only.length > 0 ? only : [...corpusFiles(release), ...openSheetFiles(), ...(fieldState ? REFUSED_STATUS_FILES : [])];
   mkdirSync(out, { recursive: true });
   let written = 0;
   for (const file of files) {

@@ -62,8 +62,9 @@ The config is hashed as a whole, so a change is a new run.
 collapsed at 300, so the watchdog refuses to start one at 300 or more, a rising schedule's last value included
 (`config/experiments/collapsed-learning-rates.json`). `python -m areneon_ml.loop run` without the watchdog does not check this.
 
-**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it, and what is still
-open. `open` prints the open points. `write` makes the run config, the watchdog's limits and a record of what they were made of
+**The production run.** `config/production/gen9championsvgc2026regmd.v1.json` says what is decided for it. Nothing in it is open
+now: the policy is `control`, which has no input for the opponent's sheet, all games are closed, and `ledger` names the full-tier battle ledger
+([the native engine](architecture/native-battle.md)). While a declaration has open points, `open` prints them. `write` makes the run config, the watchdog's limits and a record of what they were made of
 in `.tmp/production/`; it refuses while anything is open. `scripts/start_run.py` starts a run of that name only from this
 config, with `--limits` naming these limits (no field may differ), and only while the declaration is unchanged. A machine that
 plays the run needs the declaration (it is in the checkout) and `.tmp/production/record-<run_key>.json`:
@@ -72,6 +73,10 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 .venv/bin/python -m scripts.production_run open config/production/gen9championsvgc2026regmd.v1.json
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
 ```
+
+*A pair for the native engine's campaign.* `config/production/gen9championsvgc2026regmd.check-pair.v1.json` is a run of the same kind that
+only makes a learned pair for `docs/native-pair-campaign.md`: the sheet arm from fresh networks, 80 generations, generated teams. Its last generation is
+the one to test. No later run may build on it, because its battle ledger is provisional. Keep its generation 0 whole.
 
 *Which policy.* `arm` is `sheet` or `control`, or `experiment`: then the matches of the sheet experiment decide it when the config is
 written. Give `write` the experiment's declaration and what `loop progress` printed of each declared match. The sheet policy is
@@ -1569,7 +1574,7 @@ deadline, that both engines still agree when its own model plays. Experiment arm
    ```
 
 The earliest generation, the deadline, the number of steps and the battles that may be used are in
-`config/differential/native-check-rule.v2.json`.
+`config/differential/native-check-rule.v3.json`.
 
 - **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
   engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
@@ -1656,22 +1661,30 @@ a resume included, is the full one.
 - **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
   `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
   `--switch-native-profile`.
-- **Two checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
-  a sample of the decisions is scored again. With this flag the two run at the same time. Both must still pass before
+- **The checks at once (`--parallel-checks`).** After a generation's games, a sample of them is replayed on Showdown and
+  a sample of the decisions is scored again. For networks that read damage rows, the rows of a
+  sample of games are also computed again and compared. With this flag these checks run at the same time. All must still pass before
   anything of the generation is kept or trained on, and the result is the same. It is refused together with
   `--native-units` above 1, where each unit checks its own games. It is off by default. On an L4 with
   12 CPUs, together with `--check-processes 3`, it saved about 37 s of a generation of 1,536 games (318 s, not 355). To measure it elsewhere, name a file in `ARENEON_PHASE_LOG` and compare the
-  phase `checks` (both together) with `rescore` plus `shadow` of a run without the flag. The CPU of `rescore`, `shadow`
-  and `checks` is that of the whole play process, so with the flag the same CPU time is counted in all three.
+  phase `checks` (all together) with `rescore` plus `shadow`, and `rows_shadow` with damage rows, of a run without the flag. The CPU of
+  each of these phases is that of the whole play process, so with the flag the same CPU time is counted in all of them.
 - **Each check in several parts (`--check-processes N`, 1 to 8).** With N above 1, N threads replay the sampled games on
-  Showdown beside each other, and N processes share the sampled decisions that are scored again. The same games and
-  decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
+  Showdown beside each other, and N processes share the sampled decisions that are scored again. With damage rows,
+  N more threads compare them; with N = 1 the play process does that itself, or one thread with `--parallel-checks`. The same games and decisions are checked, the play process still compares every game itself, and one difference in any part, or a part that dies,
   fails the generation as before. The result is the same. It needs `--native-wave`, is refused together with
-  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once.
+  `--native-units` above 1, and can be used with or without `--parallel-checks`. With both, up to twice N parts run at once, three times N with damage rows.
   It is 1 by default. Only 3 was measured on an L4, together with `--parallel-checks` (above); for others compare the phases
   `rescore` and `shadow` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.5 GB for each replay thread and 0.43 GB for each scoring
-  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, from the end of the games until the checks are over.
+  process after the first, so about 1.4 GB more for N = 2 and 2.4 GB for N = 3, and with damage rows another 0.5 GB for each of their N threads, from the end of the games until the checks are over.
   The memory guard counts it.
+- **The damage row check earlier (`--rows-check-threads N`, 1 to 8).** With `--parallel-checks` the check of the damage rows
+  starts after the training stream is written and has as many threads as `--check-processes`. With this option it has N threads
+  of its own, which start when the last native game is written, so they also work while the stream is made. The same rows are checked, and a
+  difference or a thread that dies fails the generation as before. Without damage rows it does nothing. It is off by default. The gain was calculated from a
+  measured L4 run with 12 CPUs, not measured: with N = 4, about 20 s a generation of 2,304 games. To measure it, compare the
+  phase `checks` in the file `ARENEON_PHASE_LOG` names. Memory: 0.5 GB for each of the N threads instead of each of the
+  `--check-processes` ones; the memory guard counts it.
 - **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
   generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
   none among them. With this flag at least 32 decisions of each graph the generation used are scored again (all of them when

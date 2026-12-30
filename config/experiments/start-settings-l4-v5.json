@@ -1,0 +1,15 @@
+{
+  "format": "start-settings/1",
+  "basis": "For one L4 with 12 CPUs. The settings of start-settings-l4-v4, and the rebuild of the opponent sheet blocks leaves out the trapping scenarios that the engine's own data rule out. Every block is still rebuilt and compared; the games and the weights are the same. Measured on a PC only: 1.35 ms a block instead of 2.05 ms. Other settings go into a new file.",
+  "start_settings": {
+    "--native-play": "colab-l4-6-writers-6-threads-v3",
+    "--learner-profile": "config/learner/colab-l4-shared-v1.json",
+    "--load-processes": "auto",
+    "--check-processes": "3",
+    "--parallel-checks": true,
+    "--load-beside-checks": true,
+    "--early-start-check": true,
+    "--regimes-together": true,
+    "--needed-trap-scenarios": true
+  }
+}
