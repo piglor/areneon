@@ -85,6 +85,7 @@ export interface BackendAdmission {
    */
   audits?: Hash[];
   pair_exception?: PairException;
+  made_with?: MadeWith;
 }
 /**
  * This interface was referenced by `BackendAdmission`'s JSON-Schema
@@ -287,4 +288,23 @@ export interface PairException {
    * The decision record that allows it.
    */
   decision: string;
+}
+/**
+ * Battle-step ledgers only (a minor change within v1, absent keeps every byte and hash): what the ledger was made with. The step that makes a ledger and the check of a new one hold it to their checkout; a run is bound by admission_hash and does not.
+ *
+ * This interface was referenced by `BackendAdmission`'s JSON-Schema
+ * via the `definition` "MadeWith".
+ */
+export interface MadeWith {
+  /**
+   * One hash over the reviewed list of source and data files that record, enumerate, compare and count battles.
+   */
+  sources_sha256: string;
+  /**
+   * The hash of every engine build that played a part, ascending (reader rule: unique).
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  builds: [Hash, ...Hash[]];
 }

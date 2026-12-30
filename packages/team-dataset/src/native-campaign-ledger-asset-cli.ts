@@ -6,16 +6,22 @@
 //         release command. It creates no Release: publishing is an external write the owner runs.
 //   check --ledger LEDGER.jsonl --form FORM.jsonl
 //         holds the committed form to the full ledger.
+//   check-new --form FORM.jsonl
+//         the check of a new ledger before it is merged: it names what it was made with, and that is this checkout's comparing code
+//         (`config/differential/ledger-sources.v1.json`) and reviewed engine builds (`config/differential/native-builds.v1.json`).
 //   fetch --form FORM.jsonl --out LEDGER.jsonl [--asset FILE] [--format-id ID]
 //         the full ledger the form names: from the Release asset (downloaded, or the given local file), refused unless its
 //         admission_hash is the form's.
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { admissionLines, checkRoutingForm, readAdmissionLines, readRoutingForm, routingForm, routingFormLines } from "@areneon/differential";
+import { checkMadeWith, ledgerSourcesHash, reviewedBuilds } from "./native-campaign-made-with.ts";
 import { assetLocation, type Fetch, fetchLedgerAsset, ledgerAsset, readLedgerAsset, releaseCommand } from "./native-campaign-ledger-asset.ts";
 
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const DEFAULT_FORMAT = ACTIVE_FORMAT;
 const OPTIONS = {
   ledger: { type: "string" },
@@ -34,6 +40,8 @@ export interface LedgerAssetSeams {
   /** The pinned engine commit the ledger must be for. */
   showdown_commit: string;
   fetcher?: Fetch;
+  /** The reviewed engine builds (default: the committed list). */
+  reviewed_builds?: readonly string[];
 }
 
 const need = (name: string, value: string | undefined): string => {
@@ -71,6 +79,11 @@ export async function runLedgerAsset(argv: readonly string[], seams: LedgerAsset
     checkRoutingForm(form, ledger);
     return { ok: true, admission_hash: form.admission_hash };
   }
+  if (command === "check-new") {
+    const form = readForm();
+    checkMadeWith(form.made_with, { sources_sha256: ledgerSourcesHash(ROOT), builds: seams.reviewed_builds ?? reviewedBuilds(ROOT, form.backend.backend_commit) });
+    return { ok: true, admission_hash: form.admission_hash, made_with: form.made_with };
+  }
   if (command === "fetch") {
     const outFile = need("out", values.out);
     const form = readForm();
@@ -80,5 +93,5 @@ export async function runLedgerAsset(argv: readonly string[], seams: LedgerAsset
     writeFileSync(outFile, admissionLines(ledger));
     return { ok: true, admission_hash: form.admission_hash, out: outFile };
   }
-  throw new LedgerAssetUsageError("the commands are pack, check and fetch");
+  throw new LedgerAssetUsageError("the commands are pack, check, check-new and fetch");
 }

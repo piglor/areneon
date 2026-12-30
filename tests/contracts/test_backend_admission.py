@@ -50,6 +50,8 @@ READER_INVALID = {
     "full-short-battles": "the tier's battles",
     "kinds-not-query-kind": "sorted and unique",
     "kinds-on-query-kind": "only an entity the fresh corpus holds",
+    "made-with-query-level": "only a battle-step ledger",
+    "made-with-unsorted-builds": "builds must be sorted and unique",
     "missing-revocation": "revoked exactly when",
     "nineteen-exercising": "admitted flag",
     "other-pin": "another pinned engine",

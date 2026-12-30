@@ -289,6 +289,14 @@ jobs:
         # the ones on the base branch (the first parent, as above) but never
         # change or remove one.
         run: node packages/showdown-bridge/scripts/evaluation-register.ts heads-check --dir evaluation/register-heads --base HEAD^1
+      - name: a new battle ledger names this checkout's comparing code and reviewed engine builds (ADR-031 E31.9)
+        # Only the routing forms a change adds (against the first parent, as above): a merged ledger is never held to later code.
+        run: |
+          set -euo pipefail
+          git diff --name-only --no-renames --diff-filter=A HEAD^1 HEAD -- 'config/backends/*.native-battle.routing.*.jsonl' > "$RUNNER_TEMP/new-ledgers"
+          while read -r form; do
+            node packages/team-dataset/scripts/native-campaign-ledger-asset.ts check-new --form "$form"
+          done < "$RUNNER_TEMP/new-ledgers"
       - name: contract schemas and generated TS types (ADR-008)
         run: node packages/schema/scripts/contracts.ts
       - name: team label sets and generator configs against the pinned engine (ADR-013)

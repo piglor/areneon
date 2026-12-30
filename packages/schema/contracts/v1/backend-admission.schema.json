@@ -92,6 +92,9 @@
     },
     "pair_exception": {
       "$ref": "#/$defs/PairException"
+    },
+    "made_with": {
+      "$ref": "#/$defs/MadeWith"
     }
   },
   "$defs": {
@@ -221,6 +224,30 @@
           "maxItems": 100000,
           "items": {
             "$ref": "#/$defs/Count"
+          }
+        }
+      }
+    },
+    "MadeWith": {
+      "description": "Battle-step ledgers only (a minor change within v1, absent keeps every byte and hash): what the ledger was made with. The step that makes a ledger and the check of a new one hold it to their checkout; a run is bound by admission_hash and does not.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources_sha256",
+        "builds"
+      ],
+      "properties": {
+        "sources_sha256": {
+          "description": "One hash over the reviewed list of source and data files that record, enumerate, compare and count battles.",
+          "$ref": "#/$defs/Hash"
+        },
+        "builds": {
+          "description": "The hash of every engine build that played a part, ascending (reader rule: unique).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/Hash"
           }
         }
       }

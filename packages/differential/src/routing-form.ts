@@ -33,6 +33,8 @@ export interface RoutingForm {
   corpora: RoutingCorpus[];
   /** The ledger's own: the learned pair played by a named exception. */
   pair_exception?: NonNullable<BackendAdmission["pair_exception"]>;
+  /** The ledger's own: the comparing sources and the engine builds it was made with. */
+  made_with?: NonNullable<BackendAdmission["made_with"]>;
   entities: RoutingEntity[];
   /** The listed pairs that are not admitted, each with a below b, sorted and unique. */
   unadmitted_pairs: [string, string][];
@@ -51,6 +53,7 @@ export function routingForm(ledger: BackendAdmission): RoutingForm {
     showdown_commit: ledger.showdown_commit,
     corpora: ledger.corpora.map((c) => ({ id: c.id, kind: c.kind, ...(c.battles === undefined ? {} : { battles: c.battles }), ...(c.actor_mix === undefined ? {} : { actor_mix: [...c.actor_mix] }) })),
     ...(ledger.pair_exception === undefined ? {} : { pair_exception: { ...ledger.pair_exception } }),
+    ...(ledger.made_with === undefined ? {} : { made_with: { ...ledger.made_with } }),
     entities: ledger.entities.map((e) => ({ id: e.id, admitted: e.admitted, exercised: exercised.get(e.id) ?? 0 })),
     unadmitted_pairs: ledger.pairs.filter((p) => !p.admitted).map((p) => [p.a, p.b]),
   };
@@ -80,13 +83,16 @@ const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as nu
 
 /** Whether a header holds exactly the fields of a form's header, each of its shape (so a reader never meets a missing or foreign type). */
 function headerProblem(h: Record<string, unknown>): string | null {
-  if (!hasOnly(h, ["schema_version", "form", "admission_hash", "level", "backend", "showdown_commit", "corpora"], ["tier", "pair_exception"])) return "the header holds the form's fields and no others";
+  if (!hasOnly(h, ["schema_version", "form", "admission_hash", "level", "backend", "showdown_commit", "corpora"], ["tier", "pair_exception", "made_with"])) return "the header holds the form's fields and no others";
   if (!isString(h.admission_hash) || !/^[0-9a-f]{64}$/.test(h.admission_hash)) return "the header's admission_hash is a SHA-256 hash";
   if (h.level !== "battle-step" && h.level !== "mechanics-query") return "the header's level is battle-step or mechanics-query";
   if ("tier" in h && h.tier !== "provisional" && h.tier !== "full") return "the header's tier is provisional or full";
   if (!isString(h.showdown_commit)) return "the header names the pin";
   const e = h.pair_exception;
   if ("pair_exception" in h && (!isObject(e) || !hasOnly(e, ["policy_id", "test", "needed_ppm", "found_ppm", "rule_sha256", "decision"]) || ![e.policy_id, e.test, e.rule_sha256, e.decision].every(isString) || !isCount(e.needed_ppm) || !isCount(e.found_ppm) || e.found_ppm >= e.needed_ppm)) return "the header's pair_exception names a pair, a test, its figure below the mark, the rule and the decision";
+  const m = h.made_with;
+  const hash = (v: unknown): boolean => isString(v) && /^[0-9a-f]{64}$/.test(v);
+  if ("made_with" in h && (!isObject(m) || !hasOnly(m, ["sources_sha256", "builds"]) || !hash(m.sources_sha256) || !Array.isArray(m.builds) || m.builds.length === 0 || !m.builds.every(hash) || !sortedUnique(m.builds as string[]))) return "the header's made_with is one hash of the sources and the sorted hashes of the builds";
   const b = h.backend;
   if (!isObject(b) || !hasOnly(b, ["kind", "backend_format", "backend_commit"]) || !isString(b.kind) || !isCount(b.backend_format) || !isString(b.backend_commit)) return "the header's backend is a kind, a format and a commit";
   if (!Array.isArray(h.corpora)) return "the header's corpora are an array";
