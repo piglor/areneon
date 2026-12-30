@@ -2,17 +2,19 @@
 // policy worker) reads its inputs from one in-memory bucket and pushes each committed generation to another; the driver's
 // process group is SIGKILLed in generation 2, everything the machine had is deleted, and a new machine fetches the inputs,
 // pulls the results into an empty directory and runs the same command. It must end byte for byte where a run that was never
-// interrupted ends. It needs the project's Python environment; without it the file is skipped, unless
+// interrupted ends. Its generations hold records of refused games: every one is still there after each move, and the count over
+// the run is the same. It needs the project's Python environment; without it the file is skipped, unless
 // ARENEON_REQUIRE_PYTHON_WORKER=1 (the typescript CI job sets it).
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { InMemoryObjectStore } from "@areneon/object-store";
-import { ACTIVE_FORMAT, engineDataPath, generationName, readRunArchiveIndex } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataPath, generationName, importPaste, readRunArchiveIndex, teamHash } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { keepRefusedGame, readRefusedGame, REFUSED_GAMES, type RefusedGameCause } from "../src/refused-games.ts";
 import { indexesPrefix, openRun, runArchiveLayout, sha256Of } from "../src/run-archive.ts";
 import { isBulkFile, pullRun } from "../src/run-archive-pull.ts";
 import { pushCommitted } from "../src/run-archive-push.ts";
@@ -21,13 +23,15 @@ import { noteWithoutGames } from "../src/run-archive-without-games.ts";
 import { buildRunInputs, fetchRunInputs, runInputLayout, uploadRunInputs } from "../src/run-inputs.ts";
 import { put, watchState } from "./run-archive-support.ts";
 import { COMMIT, configFor, configText, RUN_KEY, SOURCE } from "./run-inputs-support.ts";
-import { engine } from "./support.ts";
+import { engine, FORMAT } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const DATA = engineDataPath(ACTIVE_FORMAT);
 /** Names the processes of one run, wherever they went: it is in the environment of every one. */
 const MARK = "ARENEON_DRILL_MARK";
+/** What the watchdog's state file says of a run's refused games, up to a generation. */
+const COUNT = "import json, sys; from pathlib import Path; from areneon_ml.loop.watchdog import Judge; print(json.dumps(Judge(Path(sys.argv[1]), None, done=int(sys.argv[2])).refused_state()))";
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };
 
 describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("a run that loses its machine", () => {
@@ -76,6 +80,31 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
         .map((path) => [path.slice(runDir().length + 1), sha256Of(readFileSync(path))]),
     );
 
+  /**
+   * Records of games of a generation that is still to be played, where a broken-off try leaves them for the next one: the driver commits them with it.
+   * This run plays on Showdown, so nothing else would write any.
+   */
+  const refuse = async (generation: number, games: readonly (readonly [game: number, cause: RefusedGameCause, attempt: number])[]): Promise<void> => {
+    const [p1, p2] = readFileSync(join(SOURCE, "teams-dev.jsonl"), "utf8").split("\n", 2).map((line) => importPaste(engine, (JSON.parse(line) as { paste: string }).paste)) as [never, never];
+    const dir = join(runDir(), "generations", `.${REFUSED_GAMES}.${generationName(generation)}.partial`);
+    mkdirSync(dir, { recursive: true });
+    const place = {
+      dir, engine, log: () => undefined, known_synthetic: new Set([teamHash(p1), teamHash(p2)]),
+      run: { run_key: RUN_KEY, generation, backend_commit: "a".repeat(40), networks: { preview: "b".repeat(64), battle: "c".repeat(64) }, max_turns: 3, module_sha256: () => null },
+    };
+    for (const [game, cause, attempt] of games) {
+      const at = [{ player: "p1" as const, turn: 0, request_seq: 1, native: [], ...(cause === "refused_choice" ? { choice: "default" } : {}) }];
+      await keepRefusedGame(place, { attempt, format_id: FORMAT, seed: "sodium,00000000000000000000000000000001", seats: { p1: "a", p2: "b" }, teams: { p1, p2 } }, { game, cause, at, choices: [] });
+    }
+  };
+  /** The records in the committed generations by path, each read whole. */
+  const records = (): Record<string, string> => {
+    const found = Object.fromEntries(Object.entries(tree()).filter(([path]) => /^generations\/g[0-9]{6}\/refused-games\//.test(path)));
+    for (const path of Object.keys(found)) expect(readRefusedGame(readFileSync(join(runDir(), path), "utf8")).generation, path).toBe(Number(path.slice(13, 19)));
+    return found;
+  };
+  const counted = (generation: number): unknown => JSON.parse(execFileSync(PYTHON, ["-I", "-c", COUNT, runDir(), String(generation)], { encoding: "utf8", env }));
+
   /** The living processes of a killed run: those of its group, and those with its mark in their environment. */
   const alive = (group: number, mark: string): { grouped: number[]; marked: number[] } => {
     const about = (pid: string, name: string): string => {
@@ -121,7 +150,10 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     inputs = new InMemoryObjectStore(runInputLayout(RUN_KEY));
     await uploadRunInputs(inputs, await buildRunInputs({ engine, configFile: config, datasetDir: SOURCE, commit: COMMIT }));
     await fetchInputs();
+    // Game 1 was refused in two attempts: it has two records and counts once.
+    await refuse(1, [[1, "candidate_list", 1], [1, "candidate_list", 2], [3, "refused_choice", 2]]);
     run(1);
+    expect(Object.keys(records())).toHaveLength(3);
     pushed = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
     expect(await push(pushed, { judged_generation: 1, used_seconds: 500 })).toBe(1);
     cpSync(runDir(), afterOne(), { recursive: true });
@@ -190,6 +222,42 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(tree()).toEqual(Object.fromEntries(Object.entries(uninterrupted).filter(([path]) => !left.includes(path))));
     expect(await push(bucket, { judged_generation: 2, used_seconds: 800 })).toBe(2);
     expect((await list()).some((path) => path.startsWith("generations/g000002/"))).toBe(true);
+    lose();
+  }, 300_000);
+
+  it.each([
+    ["with every file", false, false],
+    ["without the bulk files of the older generations", true, false],
+    ["without the games", false, true],
+  ])("keeps every record of a refused game, and their count, over two moves %s", async (_, toGoOn, withoutGames) => {
+    // The first machine after generation 1, with the records of three refusals.
+    cpSync(afterOne(), runDir(), { recursive: true });
+    if (withoutGames) noteWithoutGames(runDir());
+    const bucket = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
+    await push(bucket, { judged_generation: 1, used_seconds: 500 });
+    const first = records();
+    expect(Object.keys(first)).toHaveLength(3);
+    expect(counted(1)).toEqual({ refused_choice: 1, wrong_list: 1, wrong_list_since_accepted: 1 });
+    lose();
+
+    // The second one plays generation 2, with a record of its own.
+    await fetchInputs();
+    await pull(bucket, toGoOn);
+    expect(records()).toEqual(withoutGames ? {} : first);
+    expect(counted(1)).toEqual({ refused_choice: 1, wrong_list: 1, wrong_list_since_accepted: 1 });
+    await refuse(2, [[0, "candidate_list", 1]]);
+    expect(run(2)).toMatchObject({ resumed_from: 1, played: [2] });
+    const both = records();
+    expect(Object.keys(both)).toHaveLength(withoutGames ? 1 : 4);
+    expect(both).toMatchObject(withoutGames ? {} : first);
+    await push(bucket, { judged_generation: 2, used_seconds: 800 });
+    lose();
+
+    // The third one has them all.
+    await fetchInputs();
+    await pull(bucket, toGoOn);
+    expect(records()).toEqual(withoutGames ? {} : both);
+    expect(counted(2)).toEqual({ refused_choice: 1, wrong_list: 2, wrong_list_since_accepted: 2 });
     lose();
   }, 300_000);
 });

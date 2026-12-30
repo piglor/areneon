@@ -59,6 +59,11 @@ again with `packages/team-dataset/scripts/compare-refused-game.ts` to see where 
 that generation; `watch.json` and `scripts.run_status` go on showing the total of the whole run beside it. A run that plays on
 Showdown is not stopped for this.
 
+The count is read from the records in the generations. If one that a generation's manifest names is not there, for example after a copy to another
+machine that was not whole, `watchdog.log` says `generation N: its refused games: its manifest or some records are missing`, and the records that
+are there still count. Copy the missing files there and start again. In a generation that is judged for the first time, a missing record stops the run
+(`unreadable_generation`).
+
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.

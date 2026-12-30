@@ -58,6 +58,7 @@ def commit(  # noqa: PLR0913
     folder = layout.generation_dir(run, generation)
     write(folder / "train-report.json", report or GOOD)
     write(folder / "generation.json", {"forfeits": forfeits, "games": [{}] * 100})
+    write(folder / layout.MANIFEST, {"files": {}})
     if metrics:
         phases = {"play": seconds * 900, "train": seconds * 100}
         write(metrics_path(run, generation), {"phase_ms": phases})
@@ -376,7 +377,7 @@ def push_state(tmp: Path, confirmed: int, run_key: str = "a-run") -> None:
     entries = []
     for g in range(confirmed + 1):
         manifest = layout.generation_dir(tmp / "run", g) / layout.MANIFEST
-        write(manifest, g)
+        write(manifest, {"files": {}, "generation": g})
         entries.append({"index_hash": "a", "manifest_sha256": layout.sha256_file(manifest)})
     state = {
         "format": "run-push/1",
@@ -589,6 +590,7 @@ for g in range(1, int(args["--generations"]) + 1):
     (folder / "train-report.json").write_text(json.dumps({"battle": {}}))
     lost = 9 if args["--forfeit-at"] == str(g) else 0
     (folder / "generation.json").write_text(json.dumps({"forfeits": lost, "games": [{}] * 10}))
+    (folder / "manifest.json").write_text(json.dumps({"files": {}}))
     (run / "metrics").mkdir(exist_ok=True)
     (run / "metrics" / f"g{g:06d}.json").write_text(json.dumps({"phase_ms": {"play": 1}}))
 if args["--forfeit-at"] != "0":
@@ -990,6 +992,7 @@ def test_a_stop_counts_as_accepted_only_by_its_renamed_record(
     (folder / "accepted-stop-2.json").rename(accepted)
     # The run goes on, is stopped again, and one accepted stop is no longer enough.
     write(host / "run/generations/g000003/generation.json", {"forfeits": 9, "games": [{}] * 10})
+    write(host / "run/generations/g000003/manifest.json", {"files": {}})
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
     assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 2
     stop.unlink()
@@ -1499,6 +1502,22 @@ def test_a_record_that_cannot_be_read_stops_its_generation_and_is_noted_later(
     state = later.refused_state()
     assert state is not None
     assert (state["wrong_list"], state["wrong_list_since_accepted"]) == (1, 1)
+
+
+@pytest.mark.parametrize("manifest", [{"files": {"refused-games/game-9-aa.json": "a"}}, {}, []])
+def test_a_missing_record_stops_its_generation_and_does_not_weaken_the_limit_later(
+    tmp_path: Path, manifest: object
+) -> None:
+    refused(tmp_path / "run", 1, 10, {1: LIST, 2: LIST})
+    folder = tmp_path / "run/generations/g000001"
+    write(folder / layout.MANIFEST, manifest)
+    assert judge(tmp_path).judge() == watchdog.Stop("unreadable_generation", 1)
+    later = judge(tmp_path)
+    later.done, later.calibrated = 1, True
+    refused(tmp_path / "run", 2, 10, {1: LIST})
+    assert later.judge() == watchdog.Stop("wrong_lists", 2)  # with the two that are there
+    note = "generation 1: its refused games: its manifest or some records are missing"
+    assert note in later.notes
 
 
 def test_only_a_person_starts_the_count_of_wrong_lists_again(
