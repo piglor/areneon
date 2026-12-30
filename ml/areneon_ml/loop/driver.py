@@ -738,7 +738,10 @@ class Loop:
         if self.load_beside_checks:
             marker = self._played_marker(generation)
             link = marker.with_name(f".stream-g{generation:06d}.jsonl")
-            found.follow(marker, link, None if ahead is None else ahead.begin)
+            if ahead is None:
+                found.follow(marker, link)
+            else:
+                found.follow(marker, link, ahead.begin, ahead.close)
         return found
 
     def _played_marker(self, generation: int) -> Path:

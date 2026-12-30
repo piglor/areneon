@@ -5,6 +5,8 @@ result is in the learner's memory only: nothing is written, sealed or given to t
 service. ``report`` hands it over when the committed games are the ones it was made from. In every
 other case (a failed check, another attempt, too little memory, any error) the weights, the
 optimiser and the random stream go back to what they were, and the caller trains as without this.
+A voided attempt ends its update at once (``EarlyLoad.follow``), so that it does not run on beside
+the games of the next one.
 """
 
 from __future__ import annotations
@@ -90,11 +92,13 @@ class TrainAhead:
         self._halt.set()
         if self._thread is not None:
             self._thread.join()
-        before, self._before, self._games, self._report = self._before, None, None, None
+        self._games = self._report = None
+        before = self._before
         if before is None:
             return
         for optimiser in self._learner.optimisers.values():
             optimiser.zero_grad(set_to_none=True)
-        restore_state(self._learner, before.tensors, before.sidecar, before.hash)
         if self._learner.device.type == "cuda":  # pragma: no cover - needs a GPU
-            torch.cuda.empty_cache()
+            torch.cuda.empty_cache()  # the update's memory, before the state takes some again
+        restore_state(self._learner, before.tensors, before.sidecar, before.hash)
+        self._before = None  # only now: a restore that failed is tried again, or fails the run

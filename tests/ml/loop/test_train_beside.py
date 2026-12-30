@@ -10,15 +10,17 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
+from areneon_ml.learner.early import EarlyLoad
 from areneon_ml.learner.state import pack_state
 from areneon_ml.learner.trainer import Learner
-from areneon_ml.loop import layout
+from areneon_ml.loop import layout, train_ahead
 from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayRequest
@@ -38,17 +40,36 @@ def threads(name: str) -> list[threading.Thread]:
     return [t for t in threading.enumerate() if t.name == name]
 
 
+#: The update of the generation in play.
+UPDATES: list[TrainAhead] = []
+
+
 def wait_for_the_update(_out: Path) -> None:
     """The checks take longer than the read and the update: both end while they still run."""
-    for name in ("load-beside", "train-beside"):
-        for thread in threads(name):
-            thread.join(WAIT)
-            assert not thread.is_alive()
+    deadline = time.monotonic() + WAIT
+    while (thread := UPDATES[-1]._thread) is None or thread.is_alive():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def wait_for_the_reader() -> None:
+    """It ends by itself only when it has seen that the attempt is voided."""
+    for reader in threads("load-beside"):
+        reader.join(WAIT)
+        assert not reader.is_alive()
 
 
 def ahead_loop(run_dir: Path, verdict: Callable[[Path], None] = wait_for_the_update) -> Loop:
     loop = beside_loop(run_dir, CheckedPlayer(verdict))
     loop.train_beside_checks = True
+    real = loop._early_load
+
+    def early_load(generation: int, ahead: TrainAhead | None = None) -> EarlyLoad | None:
+        assert ahead is not None
+        UPDATES.append(ahead)
+        return real(generation, ahead)
+
+    vars(loop)["_early_load"] = early_load
     return loop
 
 
@@ -215,6 +236,71 @@ def test_a_new_attempt_with_other_games_is_trained_afresh(
     assert manifests(tmp_path) == manifests(plain)
 
 
+def test_a_voided_attempt_ends_its_update_before_the_next_one_has_played(
+    tmp_path: Path, plain: Path, monkeypatch: pytest.MonkeyPatch, trained_by: list[str]
+) -> None:
+    """The play side deletes a voided attempt and plays again within the same call."""
+    began, halted = threading.Event(), threading.Event()
+    real = Learner._count_pass
+
+    def slow(self: Learner, *args: Any) -> None:
+        if self.halt is not None:
+            began.set()
+            if self.halt.wait(WAIT):
+                halted.set()
+            else:
+                raise RuntimeError("nobody ended the update")
+        real(self, *args)
+
+    monkeypatch.setattr(Learner, "_count_pass", slow)
+    seen: list[tuple[bool, str]] = []
+    loop = ahead_loop(tmp_path)
+
+    def replayed(out: Path) -> None:
+        assert loop._learner is not None
+        assert began.wait(WAIT)
+        stream = out / "attempts" / "1" / "stream.jsonl"
+        text = stream.read_text()
+        stream.unlink()
+        wait_for_the_reader()  # the second attempt plays
+        seen.append((halted.is_set(), pack_state(loop._learner).hash))
+        stream.write_text(text)
+
+    loop.player = CheckedPlayer(replayed)
+    loop.run(1)
+    first = layout.read_json(layout.generation_dir(plain, 0) / layout.MANIFEST)
+    assert seen == [(True, first["learner_state_hash"])]
+    assert trained_by == ["train-beside", "MainThread"]
+    assert manifests(tmp_path)["g000001"] == manifests(plain)["g000001"]
+
+
+def test_an_attempt_that_is_voided_while_its_stream_is_read_is_not_trained(
+    tmp_path: Path, trained_by: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voided = threading.Event()
+    real = EarlyLoad._join
+
+    def join(self: EarlyLoad, *args: Any) -> Any:
+        if threading.current_thread().name == "load-beside":
+            assert voided.wait(WAIT)
+        return real(self, *args)
+
+    monkeypatch.setattr(EarlyLoad, "_join", join)
+
+    def replayed(out: Path) -> None:
+        stream = out / "attempts" / "1" / "stream.jsonl"
+        while not list((tmp_path / "native").glob(".stream-*")):
+            time.sleep(0.01)
+        text = stream.read_text()
+        stream.unlink()
+        voided.set()
+        wait_for_the_reader()
+        stream.write_text(text)
+
+    ahead_loop(tmp_path, replayed).run(1)
+    assert trained_by == ["MainThread"]
+
+
 def test_a_session_that_dies_before_the_verdict_goes_on_as_if_nothing_was_trained(
     tmp_path: Path, plain: Path
 ) -> None:
@@ -279,6 +365,21 @@ def test_only_the_same_list_of_games_gets_the_update() -> None:
     assert again.report(games) is not None
     again.close()  # what was taken stays
     assert learner.generation == 1
+
+
+def test_a_restore_that_failed_is_not_taken_for_done(monkeypatch: pytest.MonkeyPatch) -> None:
+    ahead, learner, games = an_update()
+    before = pack_state(learner).hash
+    ahead.begin(games)
+    while threads("train-beside"):
+        time.sleep(0.01)
+    with monkeypatch.context() as broken:
+        broken.setattr(train_ahead, "restore_state", lambda *_: 1 / 0)
+        for _ in range(2):
+            with pytest.raises(ZeroDivisionError):
+                ahead.close()
+    ahead.close()
+    assert pack_state(learner).hash == before
 
 
 def _die(run_dir: Path) -> None:  # pragma: no cover - runs in a process of its own
