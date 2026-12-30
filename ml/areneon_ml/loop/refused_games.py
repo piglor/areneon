@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from areneon_ml.checkpoint.rebind import REPO
-from areneon_ml.loop.layout import REFUSED_GAMES
+from areneon_ml.loop.layout import MANIFEST, REFUSED_GAMES
 from areneon_ml.loop.left_out import left_out
 
 LIMIT = REPO / "config/run-host/refused-games-limit.json"
@@ -51,10 +51,15 @@ def _object(path: Path) -> dict[str, Any]:
 
 def count(generation_dir: Path) -> Counted:
     """The games of one committed generation that have a record, or had one before the run was
-    rebuilt without its games."""
+    rebuilt without its games. ValueError: a record that its manifest states is not here."""
     absent = left_out(generation_dir.parent.parent, int(generation_dir.name[1:]))
     if absent.files:
         return Counted(absent.wrong_list, absent.refused_choice)
+    stated = _object(generation_dir / MANIFEST)["files"]
+    if any(
+        n.startswith(f"{REFUSED_GAMES}/") and not (generation_dir / n).is_file() for n in stated
+    ):
+        raise ValueError("records of refused games are missing")
     games: dict[str, set[int]] = {}
     for path in (generation_dir / REFUSED_GAMES).glob("*.json"):
         record = _object(path)

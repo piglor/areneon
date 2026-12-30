@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 from areneon_contracts.contracts import sha256_hex
-from areneon_ml.loop import left_behind, tether, watchdog
+from areneon_ml.loop import layout, left_behind, tether, watchdog
 
 from scripts import end_private_session as eps
 from tests.ml.private import test_start_permit as permit
@@ -163,6 +163,104 @@ def test_the_list_from_home_names_the_run_and_no_team_file(
     ]
     data = (session / "run-config.json").read_bytes()
     assert files["run/run-config.json"] == [len(data), sha256_hex(data)]
+
+
+# ---- a run with records of refused games, over three machines ----
+
+LIST, CHOICE = "candidate_list", "refused_choice"
+
+
+def play(run_dir: Path, generation: int, *records: tuple[int, int, str]) -> None:
+    """Commit a made-up round with a record for each (attempt, game, cause)."""
+    work = layout.begin_generation(run_dir, generation)
+    layout.write_file(work / "episodes.jsonl", CANARY.encode())
+    for attempt, game, cause in records:
+        text = json.dumps({"attempt": attempt, "game": game, "cause": cause, "note": CANARY})
+        layout.write_file(work / f"refused-games/game-{game}-{attempt}.json", text.encode())
+    layout.commit_generation(run_dir, generation, {})
+
+
+def records_of(run_dir: Path) -> dict[str, bytes]:
+    found = run_dir.glob("generations/g*/refused-games/*.json")
+    return {path.relative_to(run_dir).as_posix(): path.read_bytes() for path in found}
+
+
+def counted(run_dir: Path, generation: int) -> tuple[dict[str, int] | None, list[str]]:
+    """What a new watchdog says of the run's refused games, and what it notes."""
+    limits: Any = None  # not read for this
+    judge = watchdog.Judge(run_dir, limits, done=generation)
+    return judge.refused_state(), judge.notes
+
+
+def carry(from_: Path, to: Path) -> None:
+    """Copy the run as the guide says: the run directory and those beside it, no hidden names."""
+    for beside in from_.parent.glob("run*"):
+        target, hidden = to.parent / beside.name, shutil.ignore_patterns(".*")
+        if beside.is_dir():
+            shutil.copytree(beside, target, ignore=hidden, dirs_exist_ok=True)
+        else:
+            shutil.copy2(beside, target)
+
+
+def emptied(run_dir: Path, at_home: Path) -> int:
+    """End the session on the machine with the list that the computer at home makes."""
+    listed = at_home.parent.parent / "home.json"
+    listed.write_text(json.dumps(eps.at_home(at_home)))
+    return end(run_dir, listed)
+
+
+def test_the_records_of_refused_games_and_their_count_move_with_a_private_run(
+    session: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.rmtree(session / "generations")
+    at_home = tmp_path / "home/private-data/run"
+    at_home.parent.mkdir(parents=True, mode=0o700)
+    teams = permit.teams_file(session)
+
+    # The first machine. Game 1 was refused in two attempts: it has two records and counts once.
+    play(session, 0)
+    play(session, 1, (1, 1, LIST), (2, 1, LIST), (2, 3, CHOICE))
+    first = records_of(session)
+    one = {"refused_choice": 1, "wrong_list": 1, "wrong_list_since_accepted": 1}
+    assert counted(session, 1) == (one, [])
+    carry(session, at_home)
+    lost = at_home / "generations/g000001/refused-games/game-1-2.json"
+    kept = lost.read_bytes()
+    lost.unlink()
+    assert emptied(session, at_home) == 1  # one record is not home: nothing goes
+    assert said(capsys)["missing_rounds"] == [1]
+    assert records_of(session) == first
+    lost.write_bytes(kept)
+    assert emptied(session, at_home) == 0
+    assert not session.parent.exists()
+    assert records_of(at_home) == first
+
+    # The second one goes on, with a record of its own.
+    session.parent.mkdir(mode=0o700)
+    teams.parent.mkdir(mode=0o700)
+    teams.write_text("stand-in")
+    permit.give(session)
+    carry(at_home, session)
+    assert counted(session, 1) == (one, [])
+    found = layout.latest_complete(session)
+    assert found is not None
+    assert found.generation == 1
+    play(session, 2, (1, 0, LIST))
+    both = records_of(session)
+    assert len(both) == 4
+    assert first.items() <= both.items()
+    carry(session, at_home)
+    assert emptied(session, at_home) == 0
+
+    # The third one has them all.
+    carry(at_home, session)
+    assert records_of(session) == both
+    two = {"refused_choice": 1, "wrong_list": 2, "wrong_list_since_accepted": 2}
+    assert counted(session, 2) == (two, [])
+
+    # An older round that came without a record is said, and not taken for one without such games.
+    (session / "generations/g000001/refused-games/game-3-2.json").unlink()
+    assert counted(session, 2)[1] == ["generation 1: its refused games: ValueError"]
 
 
 # ---- with real processes that write ----

@@ -58,6 +58,7 @@ def commit(  # noqa: PLR0913
     folder = layout.generation_dir(run, generation)
     write(folder / "train-report.json", report or GOOD)
     write(folder / "generation.json", {"forfeits": forfeits, "games": [{}] * 100})
+    write(folder / layout.MANIFEST, {"files": {}})
     if metrics:
         phases = {"play": seconds * 900, "train": seconds * 100}
         write(metrics_path(run, generation), {"phase_ms": phases})
@@ -376,7 +377,7 @@ def push_state(tmp: Path, confirmed: int, run_key: str = "a-run") -> None:
     entries = []
     for g in range(confirmed + 1):
         manifest = layout.generation_dir(tmp / "run", g) / layout.MANIFEST
-        write(manifest, g)
+        write(manifest, {"files": {}, "generation": g})
         entries.append({"index_hash": "a", "manifest_sha256": layout.sha256_file(manifest)})
     state = {
         "format": "run-push/1",
@@ -589,6 +590,7 @@ for g in range(1, int(args["--generations"]) + 1):
     (folder / "train-report.json").write_text(json.dumps({"battle": {}}))
     lost = 9 if args["--forfeit-at"] == str(g) else 0
     (folder / "generation.json").write_text(json.dumps({"forfeits": lost, "games": [{}] * 10}))
+    (folder / "manifest.json").write_text(json.dumps({"files": {}}))
     (run / "metrics").mkdir(exist_ok=True)
     (run / "metrics" / f"g{g:06d}.json").write_text(json.dumps({"phase_ms": {"play": 1}}))
 if args["--forfeit-at"] != "0":
@@ -990,6 +992,7 @@ def test_a_stop_counts_as_accepted_only_by_its_renamed_record(
     (folder / "accepted-stop-2.json").rename(accepted)
     # The run goes on, is stopped again, and one accepted stop is no longer enough.
     write(host / "run/generations/g000003/generation.json", {"forfeits": 9, "games": [{}] * 10})
+    write(host / "run/generations/g000003/manifest.json", {"files": {}})
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
     assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 2
     stop.unlink()
