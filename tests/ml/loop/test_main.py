@@ -752,15 +752,19 @@ def test_training_before_the_stream_is_asked_for_and_only_with_training_beside_t
     more = (*wave, "--load-beside-checks", "--train-before-stream")
     assert main(run(config, tmp_path / "no", 1, *more)) != 0
     assert "--train-before-stream needs --train-beside-checks" in capsys.readouterr().err
-    asked: list[bool] = []
+    late = (*wave, "--load-beside-checks", "--train-beside-checks", "--hand-over-early")
+    assert main(run(config, tmp_path / "no", 1, *late)) != 0
+    assert "--hand-over-early needs --train-before-stream" in capsys.readouterr().err
+    asked: list[tuple[bool, bool]] = []
 
     def stop(loop: Loop, *_: Any, **__: Any) -> None:
-        asked.append(loop.train_before_stream)
+        asked.append((loop.train_before_stream, loop.hand_over_early))
         raise LoopError("only the option is wanted")
 
     monkeypatch.setattr(Loop, "run", stop)
     assert main(run(config, tmp_path / "yes", 1, *more, "--train-beside-checks")) != 0
-    assert asked == [True]
+    assert main(run(config, tmp_path / "too", 1, *late, "--train-before-stream")) != 0
+    assert asked == [(True, False), (True, True)]
 
 
 def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
