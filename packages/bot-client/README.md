@@ -83,7 +83,7 @@ If a team is not allowed, the program gives the game's reason and asks again.
 
 **To change the team between battles,** type `t` and press Enter. You need no restart. A battle that is running keeps its team; the new one counts from the next battle you start. After each battle the program says which team the bot has.
 
-**Your own team files** are the `.txt` files in `private-data/bot-teams/` of the main checkout, also when you start the program from another worktree. Kept teams go there too, readable for you alone. The list shows only the files' names, and a coding agent's session sees none of them. Teams the bot plays with are in the battle's record as well, which stays in `private-data/` (section 7).
+**Your own team files** are the `.txt` files in `private-data/bot-teams/` of the main checkout, also when you start the program from another worktree. Kept teams go there too, readable for you alone. The list shows only the files' names, and a coding agent's session sees none of them. Teams the bot plays with are in the battle's record as well, which goes to `private-data/a2`, or to the folder that `--out` names (section 7).
 
 The bot learns nothing about your own team from this. At a terminal the log leaves out the bot's choices, because you play against it; the battle's record has them.
 
@@ -107,7 +107,7 @@ pnpm play --private-run
 This takes the newest run in `private-data/runs`; name another with `--run-dir`.
 
 - The run's folder must be below `private-data/` of this repository. It must be the folder itself, not a link to it, and only you may be able to open it (mode 0700).
-- Start it yourself in a terminal. A session of a coding agent is refused.
+- Start it yourself in a terminal. A session of a coding agent is refused. It is also refused a `--team` or a `--run-dir` that leads into any `private-data/`, directly or through a link.
 - Nothing else changes: the server stays on `127.0.0.1`, and the battles' records stay private (section 7).
 - Messages about the network show `(hash)` in place of any hash.
 

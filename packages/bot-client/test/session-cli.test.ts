@@ -437,6 +437,17 @@ describe("runCli at a terminal: the menu of the bot's team", () => {
     expect(f.out.some((line) => line.startsWith("The bot's team: your file "))).toBe(true);
   });
 
+  it("goes on with the team it has, and shuts down as always, when the menu breaks between battles", async () => {
+    let asked = 0;
+    const input = { ...teamInput(new PassThrough()), next: async () => { asked += 1; throw new Error("a secret team"); } };
+    const f = fake({ menu: () => ({ input, madeUp: madeUpTeams(engine, FORMAT) }) });
+    expect(await runCli([...ARGS, "--team", TEAM], f.deps)).toBe(0);
+    expect(asked).toBe(1);
+    expect(f.err).toContain("The bot's team can no longer be changed: the menu met an unexpected error. The bot keeps the team it has.");
+    expect([...f.err, ...f.out].join()).not.toContain("a secret team");
+    expect(f.calls.slice(-2)).toEqual(["untrap", "stop"]);
+  });
+
   it("starts nothing when the person leaves the question", async () => {
     const { menu, keys } = person();
     keys.end();
@@ -523,6 +534,23 @@ describe("runCli with a trained network", () => {
       expect(f.err[0]).toContain("--private-run is refused in an agent session");
       expect(f.calls).toEqual([]);
     }
+  });
+
+  it("reads no team and no run below private-data/ in an agent's session, and names the option only", async () => {
+    const readFile = (): string => { throw new Error("read"); };
+    const secret = "/x/private-data/bot-teams/secret.txt";
+    for (const [option, argv] of [["team", ["--no-network", "--team", secret]], ["run-dir", ["--run-dir", "/x/private-data/runs/secret"]]] as const) {
+      const f = fake({ agentSession: true, readFile });
+      expect(await runCli([...argv], f.deps)).toBe(2);
+      expect(f.err[0]).toContain(`--${option} leads into private-data/, which is for your own terminal only`);
+      expect(f.err.join()).not.toContain("secret");
+      expect(f.calls).toEqual([]);
+    }
+    const found = fake({ agentSession: true, newestRun: () => "/x/private-data/runs/secret" });
+    expect(await runCli([], found.deps)).toBe(2);
+    expect(found.calls).toEqual([]);
+    const own = fake({ readFile: () => readFileSync(TEAM, "utf8") });
+    expect(await runCli(["--no-network", "--team", secret], own.deps)).toBe(0);
   });
 
   it("plays without a network when told to, and says so when it found none", async () => {
