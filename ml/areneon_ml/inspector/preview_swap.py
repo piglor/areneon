@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -50,6 +51,8 @@ from areneon_ml.private.owner_session import agent_refusal_code
 from areneon_ml.regulation import engine_data_path
 
 ROLE = "preview"
+#: A checkpoint is named by its hash, and a refusal of the checkpoint reader repeats it.
+_HASH = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
@@ -177,7 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.run_dir, args.generation, decisions_of=args.decisions_of, seed=args.seed
         )
     except (HealthError, OwnPathError) as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {_HASH.sub('(id)', str(error))}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as error:  # its words can hold a path or a line of a stored game
         print(f"error: the report cannot be made ({type(error).__name__})", file=sys.stderr)

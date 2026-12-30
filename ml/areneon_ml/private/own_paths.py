@@ -37,7 +37,7 @@ def assert_own_path(option: str, path: Path, env: Mapping[str, str]) -> None:
         if error.errno == errno.ELOOP:
             raise OwnPathError(f"{option} is a link that cannot be followed") from None
     for place in (os.path.abspath(path), os.path.realpath(path)):
-        if PRIVATE_DATA in PurePath(place).parts:
+        if PRIVATE_DATA in PurePath(place.lower()).parts:  # some drives ignore case
             raise OwnPathError(
                 f"{option} leads into {PRIVATE_DATA}/, which is for the owner's own terminal only"
             )

@@ -156,6 +156,18 @@ def test_a_refusal_says_why_and_an_unforeseen_error_only_its_kind(
     assert capsys.readouterr().err == "error: the report cannot be made (ValueError)\n"
 
 
+def test_a_damaged_checkpoint_is_refused_without_its_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = write_run(tmp_path, collapsed=False)
+    record = layout.read_json(layout.generation_dir(run, 1) / "records" / "preview.json")
+    (run / "checkpoints" / f"{record['checkpoint_id']}.safetensors").write_bytes(b"damaged")
+    assert preview_swap.main(words(run)) == 2
+    shown = capsys.readouterr().err
+    assert "the preview checkpoint" in shown
+    assert record["checkpoint_id"] not in shown
+
+
 # -- what is the owner's alone -------------------------------------------------------------------
 
 
@@ -203,6 +215,7 @@ def test_a_path_counts_by_how_it_is_written_and_by_where_it_leads(
         "link/../other",  # the system follows the link before the ..
         "private-data/out",  # written below it, leads elsewhere
         str(deep),
+        "Private-Data/x",  # the same directory on a drive that ignores case
     ]
     for path in inside:
         with pytest.raises(OwnPathError, match=r"^--run-dir leads into private-data/"):

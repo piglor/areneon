@@ -40,6 +40,10 @@ the own six swapped (opponent unchanged). The own swap is the comparison: it sho
 answers to what it is given at all. A changed first choice there is expected, because the choices
 are places in another team.
 
+Read the changed first choices together with the probability that moves. A network that finds all
+choices almost equally likely, such as an untrained one, changes its first choice often although
+next to nothing moves.
+
 A decision that has no partner with two other teams is left out and counted (`left_out`).
 
 ## Runs on private teams
