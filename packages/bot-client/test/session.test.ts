@@ -15,7 +15,7 @@ import {
 } from "../src/index.ts";
 import { battle, serverFrame } from "./frames.ts";
 import { fixtureTeam, FORMAT, freePort, TEAM_FIXTURES } from "./local-battle.ts";
-import { importPaste } from "@areneon/showdown-bridge";
+import { importPaste, type PokemonSet } from "@areneon/showdown-bridge";
 
 // The session loop against a scripted server on the in-memory transport.
 // The battle frames are the recorded engine battle (fixtures/bot-client/frames,
@@ -223,6 +223,35 @@ describe("runA2Bot: challenges (ADR-005 §2, §4)", () => {
     t.push(room("|tie"));
     t.push(challengeFrom(HUMAN));
     expect(t.sent.at(-1)).toBe("|/accept sparringhuman");
+  });
+
+  it("asks for its team at each accept: the next battle has it, and one that runs keeps its own", async () => {
+    let team = structuredClone(own);
+    const other = importPaste(engine, TEAM_FIXTURES.paste("legal-opponent.txt"));
+    const asked: string[] = [];
+    const ended: string[] = [];
+    const lead = (sets: PokemonSet[]) => sets[0]?.species ?? "";
+    const run = await start({
+      battles: 3,
+      team: () => team,
+      policy: { policy_id: "p", decide: async (question) => (asked.push(lead(question.team)), { choice: question.legal.choices[0] as string }) },
+      onBattle: (_record, played) => ended.push(lead(played)),
+    });
+    const t = run.t();
+    login(t);
+    const [first, second] = [lead(team), lead(other)];
+    t.push(challengeFrom(HUMAN));
+    // The same team again needs no new /utm.
+    expect(t.sent.filter((line) => line.startsWith("|/utm"))).toHaveLength(1);
+    team = structuredClone(other);
+    preview(t);
+    await vi.waitFor(() => expect(asked).toEqual([first]));
+    t.push(room("|tie"));
+    t.push(challengeFrom(HUMAN));
+    expect(t.sent.slice(-2)).toEqual([`|/utm ${engine.sim.Teams.pack(team)}`, "|/accept sparringhuman"]);
+    t.push(INIT.replace(ROOM, `${ROOM}2`));
+    t.push(room("|tie").replace(ROOM, `${ROOM}2`));
+    expect(ended).toEqual([first, second]);
   });
 
   it("accepts one challenge until its battle starts, and takes an accept that never starts as failed", async () => {

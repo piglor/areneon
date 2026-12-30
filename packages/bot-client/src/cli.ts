@@ -17,6 +17,7 @@ import { SERVER_TIMER_TICK } from "./deadline.ts";
 import { a2Episode, A2EpisodeError, ACTOR_RULE_POLICY_ID, type A2EpisodeOptions, timerRulesOf } from "./a2-episode.ts";
 import { type OpenedPolicyStep, type OpenPolicyStepOptions, unknownPokemon } from "./policy-step.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult, SessionLog, SessionPolicy } from "./session.ts";
+import { type BotTeam, changeTeamOnRequest, chooseBotTeam, type TeamMenuOptions, teamStatus } from "./team-menu.ts";
 
 /** What the CLI runs on; `scripts/a2-bot.ts` wires the real ones. */
 export interface CliDeps {
@@ -32,7 +33,12 @@ export interface CliDeps {
   newestRun(format: string, privateRun: boolean): string | undefined;
   /** Whether an agent's session runs the program: it gets no private run, and does not even look for one. */
   agentSession: boolean;
-  /** The bot's team when none is named: a legal synthetic one for the active regulation. */
+  /**
+   * What the menu of the bot's team needs, for a format. Present only when a person sits at a terminal: then the program asks for
+   * the team unless `--team` names one, and takes another between battles.
+   */
+  menu?: ((format: string) => Pick<TeamMenuOptions, "input" | "madeUp" | "folder">) | undefined;
+  /** The bot's team when none is named and nobody can be asked: a legal synthetic one for the active regulation. */
   defaultTeam: string;
   /** A fresh random key for the session's draws. */
   sessionKey(): string;
@@ -64,7 +70,9 @@ export const USAGE = `usage: a2-bot [--challenger NAME] [--team PASTE]
 
 Starts the pinned Showdown server on 127.0.0.1 and the A2 sparring bot on it.
 The bot accepts a Bo1 challenge from NAME only (default ${DEFAULT_NAME}). Ctrl-C stops
-the bot and the server. Without --team the bot has a synthetic team.
+the bot and the server. At a terminal the program asks for the bot's team, and
+t and Enter changes it between battles. Without --team and a terminal the bot has
+a synthetic team.
 
 The bot plays the trained network of the training run --run-dir, by default the
 run below .tmp/runs that finished a generation last: its
@@ -93,6 +101,9 @@ const BATTLE_ROOM = /^battle-[a-z0-9-]+$/;
 
 /** Who plays the sparring bot's side without a network: the shared actor rule (ADR-005 §1). */
 export const SPARRING_POLICY_ID = ACTOR_RULE_POLICY_ID;
+
+/** The log entries that hold a choice of the bot. */
+const SHOWS_A_CHOICE: ReadonlySet<SessionLog["event"]> = new Set(["decision", "sentchoice", "resent_choice", "refusal"]);
 
 /** How much later than the session the policy step gives up. */
 const STEP_GRACE_MS = 100;
@@ -207,13 +218,15 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   }
 
   const controller = new AbortController();
+  const asked = deps.menu?.(format as string);
+  const menu = asked === undefined ? undefined : { ...asked, engine: deps.engine, snapshot: deps.snapshot, format: format as string, print: (line: string) => deps.stdout(line) };
   const off = deps.onSignal((signal) => {
     deps.stderr(`${signal}: stopping the bot and the server`);
     controller.abort();
   });
   const stored = { rooms: new Set<string>(), failed: false };
   /** What the Episode writer needs, known once the team is read and the server is up. */
-  let episodeBase: Omit<A2EpisodeOptions, "collection"> | undefined;
+  let episodeBase: Omit<A2EpisodeOptions, "collection" | "team"> | undefined;
   let sessionId = "";
   const episodes: Promise<void>[] = [];
   /**
@@ -223,10 +236,10 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
    * (unfinished, a fatal end, a rejoin...) is reported and skipped: its record
    * is stored all the same. A write failure fails the run.
    */
-  const storeEpisode = async (record: A2BattleRecord): Promise<void> => {
+  const storeEpisode = async (record: A2BattleRecord, team: PokemonSet[]): Promise<void> => {
     try {
       const base = episodeBase as NonNullable<typeof episodeBase>;
-      const episode = await a2Episode(record, { ...base, collection: { kind: "sparring", session_id: sessionId } });
+      const episode = await a2Episode(record, { ...base, team: stampTeam(structuredClone(team) as Parameters<typeof stampTeam>[0], new Set()), collection: { kind: "sparring", session_id: sessionId } });
       deps.makeDir(deps.defaultOutDir, DIR_MODE);
       deps.writeFile(
         join(deps.defaultOutDir, `${record.room}-${deps.now()}.episode.json`),
@@ -236,15 +249,15 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     } catch (error) {
       // A2EpisodeError messages are fixed text. The reader's quote the channel (a player's name), so only its kind is shown.
       if (error instanceof A2EpisodeError) {
-        deps.stderr(`${record.room}: no Episode: ${error.message}`);
+        warn(`${record.room}: no Episode: ${error.message}`);
         return;
       }
       if (error instanceof EpisodeError) {
-        deps.stderr(`${record.room}: no Episode: the battle did not pass the Episode reader`);
+        warn(`${record.room}: no Episode: the battle did not pass the Episode reader`);
         return;
       }
       stored.failed = true;
-      deps.stderr(`episode ${record.room} not stored: ${json(error instanceof Error ? error : String(error))}`);
+      warn(`episode ${record.room} not stored: ${json(error instanceof Error ? error : String(error))}`);
     }
   };
   /**
@@ -254,7 +267,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
    * noticed), so it is written under `private-data/` only, whatever `--out`
    * says. A record that cannot be stored is reported and fails the run.
    */
-  const store = (record: A2BattleRecord): void => {
+  const store = (record: A2BattleRecord, team: PokemonSet[]): void => {
     if (stored.rooms.has(record.room)) return;
     stored.rooms.add(record.room);
     try {
@@ -267,29 +280,51 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       const sheet = record.ots_failure !== null || record.ots === "forfeited" || record.fatal !== null;
       if (sheet && !within(deps.privateDataDir, out)) {
         dir = deps.defaultOutDir;
-        deps.stderr(`${record.room}: record goes to ${dir}, not ${out}: it may hold the opponent's team sheet`);
+        warn(`${record.room}: record goes to ${dir}, not ${out}: it may hold the opponent's team sheet`);
       }
       deps.makeDir(dir, DIR_MODE);
       deps.writeFile(join(dir, `${record.room}-${deps.now()}.json`), `${JSON.stringify(record, null, 2)}\n`, FILE_MODE);
     } catch (error) {
       stored.failed = true;
-      deps.stderr(`record ${record.room} not stored: ${json(error instanceof Error ? error : String(error))}`);
+      warn(`record ${record.room} not stored: ${json(error instanceof Error ? error : String(error))}`);
       return;
     }
-    if (step !== undefined) deps.stderr(networkSummary(record));
-    episodes.push(storeEpisode(record));
+    if (step !== undefined) warn(networkSummary(record));
+    episodes.push(storeEpisode(record, team));
+  };
+  /** Lines that came while a question was open: the person reads the question first. */
+  let held: (() => void)[] | undefined;
+  const say = (line: string): void => void (held === undefined ? deps.stdout(line) : held.push(() => deps.stdout(line)));
+  const warn = (line: string): void => void (held === undefined ? deps.stderr(line) : held.push(() => deps.stderr(line)));
+  const asking = async <T>(menu: () => Promise<T>): Promise<T> => {
+    held = [];
+    try {
+      return await menu();
+    } finally {
+      const late = held;
+      held = undefined;
+      for (const print of late) print();
+    }
   };
   let server: LocalServer | undefined;
+  let changing: Promise<void> | undefined;
   let step: OpenedPolicyStep | undefined;
   try {
-    const team = readTeam(deps, format as string, teamPath as string);
+    const refuse = (team: PokemonSet[]): string | undefined => {
+      const unknown = runDir === undefined ? [] : unknownPokemon(deps.engine, format as string, team);
+      return unknown.length === 0 ? undefined : `the network does not know ${unknown.join(", ")}: give the bot a team without it`;
+    };
+    if (menu !== undefined) controller.signal.addEventListener("abort", () => menu.input.close(), { once: true });
+    const chosen = menu === undefined || values.team !== undefined ? { team: readTeam(deps, format as string, teamPath as string), label: values.team === undefined ? "a made-up team" : `your file ${basename(values.team)}` } : await chooseBotTeam({ ...menu, refuse });
+    if (chosen === undefined) return 0;
+    const refused = refuse(chosen.team);
+    if (refused !== undefined) throw new Error(refused);
+    const state: { now: BotTeam } = { now: chosen };
     let policy: SessionPolicy | undefined;
     if (runDir === undefined && !noNetwork) deps.stderr("No trained network was found in .tmp/runs, so the bot plays the first legal choice every time. Name a run's folder with --run-dir.");
     const sampling = values.likeliest ? "argmax" : "sample";
     const session_key = deps.sessionKey();
     if (runDir !== undefined) {
-      const unknown = unknownPokemon(deps.engine, format as string, team);
-      if (unknown.length > 0) throw new Error(`the network does not know ${unknown.join(", ")}: give the bot a team without it`);
       deps.stderr(`Loading the network of ${privateRun ? "the private run" : `the run ${basename(runDir)}`} (this can take a minute)...`);
       step = await deps.openPolicy({
         engine: deps.engine,
@@ -302,12 +337,10 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         session_key,
         ...(values["private-run"] ? { private_root: deps.privateDataDir } : {}),
       });
-      policy = policyOf(step, structuredClone(team));
+      policy = policyOf(step);
     }
     // No synthetic proof is needed: a sparring Episode is private, and an unproven team is `private`.
     episodeBase = {
-      // A copy: the session's validator edits its team in place.
-      team: stampTeam(structuredClone(team) as Parameters<typeof stampTeam>[0], new Set()),
       known_synthetic: new Set(),
       manifest: resolveFormat(deps.engine, format as string, deps.snapshot).manifest,
       timer_rules: timerRulesOf(deps.engine, format as string, SERVER_TIMER_TICK),
@@ -337,6 +370,10 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
         ...(step === undefined ? {} : { generation: step.generation, sampling, session_key }),
       }),
     );
+    if (menu !== undefined) {
+      deps.stdout(teamStatus(state.now));
+      changing = changeTeamOnRequest({ ...menu, refuse }, state, asking);
+    }
     const result = await deps.runBot({
       engine: deps.engine,
       snapshot: deps.snapshot,
@@ -344,19 +381,25 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       name,
       challenger: challenger,
       format: format as string,
-      team,
+      team: () => state.now.team,
       ...(policy === undefined ? {} : { policy }),
       mode: "live_match",
       signal: controller.signal,
       onLog: (entry: SessionLog) => {
-        deps.stdout(json(operatorLog(entry)));
+        // The person at the terminal plays against the bot, so what it chose is not shown: the battle's record has it.
+        if (menu === undefined || !SHOWS_A_CHOICE.has(entry.event)) say(json(operatorLog(entry)));
         const told = forThePerson(entry);
-        if (told !== undefined) deps.stderr(told);
+        if (told !== undefined) warn(told);
       },
-      onBattle: (record) => store(record),
+      onBattle: (record, team) => {
+        store(record, team);
+        // The team is read when the line is shown: the person may be choosing another one now.
+        const status = (): void => deps.stdout(teamStatus(state.now));
+        if (menu !== undefined) void (held === undefined ? status() : held.push(status));
+      },
     });
     // Battles that did not end (a stop) or whose `onBattle` did not run are stored now.
-    for (const record of result.battles) store(record);
+    for (const record of result.battles) store(record, state.now.team);
     await Promise.all(episodes);
     deps.stdout(json({ event: "stopped", battles: result.battles.length }));
     return stored.failed ? 1 : 0;
@@ -365,6 +408,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     return 1;
   } finally {
     off();
+    menu?.input.close();
+    await changing;
     await Promise.allSettled(episodes);
     await step?.close();
     await server?.stop();
@@ -390,9 +435,9 @@ function readTeam(deps: CliDeps, format: string, path: string): PokemonSet[] {
  * The policy step as the session's policy. The session cuts a late decision off itself, at the exact budget and with its own record;
  * the step's own limit comes a moment later and only frees what is left.
  */
-export function policyOf(step: Pick<OpenedPolicyStep, "policy_id" | "decide">, team: PokemonSet[]): SessionPolicy {
+export function policyOf(step: Pick<OpenedPolicyStep, "policy_id" | "decide">): SessionPolicy {
   return {
     policy_id: step.policy_id,
-    decide: ({ room, channel, own_choices, budget_ms }) => step.decide({ battle: room, channel, team, own_choices, budget_ms: budget_ms + STEP_GRACE_MS }),
+    decide: ({ room, channel, own_choices, team, budget_ms }) => step.decide({ battle: room, channel, team, own_choices, budget_ms: budget_ms + STEP_GRACE_MS }),
   };
 }

@@ -60,6 +60,8 @@ export interface PolicyQuestion {
   /** The choices the bot has sent in this battle, by request number. */
   own_choices: readonly OwnChoice[];
   legal: LegalChoiceSet;
+  /** The bot's own team in this battle, as the format plays it. */
+  team: PokemonSet[];
   /** What is left of the decision's time. An answer after it is not used. */
   budget_ms: number;
 }
@@ -90,7 +92,11 @@ export interface A2BotOptions {
   challenger: string;
   /** The format the team is for. The team must pass the pinned validator for it. */
   format: string;
-  team: PokemonSet[];
+  /**
+   * The bot's team, or a function that is asked for it at the login and whenever a challenge is accepted: the battle that starts
+   * then is played with it, and one that runs keeps its own.
+   */
+  team: PokemonSet[] | (() => PokemonSet[]);
   /**
    * The synthetic teams there are (hashes, `syntheticTeamHashes`). The class of
    * every channel the session builds is proven from it, never given (ADR-008 §5):
@@ -164,7 +170,7 @@ export interface A2BotOptions {
    * `fatal` set), just before `runA2Bot` rejects; an `onBattle` that throws
    * there does not change the rejection.
    */
-  onBattle?: (record: A2BattleRecord) => void;
+  onBattle?: (record: A2BattleRecord, team: PokemonSet[]) => void;
 }
 
 /** One answered request. Only the bot's own view: its request, its candidates, its choice. */
@@ -333,9 +339,20 @@ interface Deadline {
   search_skipped?: SearchSkipReason;
 }
 
+/** The bot's team as the server has it. */
+interface HeldTeam {
+  /** What `A2BotOptions.team` gave: the same again needs no new `/utm`. */
+  given: PokemonSet[];
+  /** As the format plays it. */
+  team: PokemonSet[];
+  packed: string;
+  data_class: PlayerChannel["data_class"];
+}
+
 /** One battle room, across connections. */
 interface Battle {
   room: string;
+  held: HeldTeam;
   ots: OtsDecline;
   otsTimer: ReturnType<typeof setTimeout> | undefined;
   otsFailure: A2BattleRecord["ots_failure"];
@@ -443,20 +460,16 @@ export async function runA2Bot(options: A2BotOptions): Promise<A2SessionResult> 
   if (options.opponent_team !== undefined && options.mode !== "harness") {
     throw new SessionError("an opponent team is given only to a bot-vs-bot harness run (mode harness): a human's team is never known");
   }
-  // Before the validator, which normalises the sets in place.
-  const dataClass = battleClassOf(options);
-  const format = resolveFormat(options.engine, options.format, options.snapshot);
   // A2 plays closed-sheet formats only (decideChallenge refuses an open one; there is no confirmready path).
   if (teamSheetsOf(options.snapshot.formats[options.format] ?? {}) === "open") {
     throw new SessionError(`${options.format} is an open-sheet format: the A2 bot client plays closed-sheet formats only`);
   }
-  const verdict = validateTeam(options.engine, format, options.team);
-  if (!verdict.valid) throw new SessionError(`the team is not valid for ${options.format}: ${verdict.problems.join("; ")}`);
+  const held = holdTeam(options);
   const decline = options.declineWaitMs ?? DEFAULT_DECLINE_WAIT_MS;
   if (!(Number.isSafeInteger(decline) && decline >= 1)) {
     throw new RangeError(`declineWaitMs must be a positive whole number of ms, not ${decline}`);
   }
-  return new Session(options, battles, dataClass).run();
+  return new Session(options, battles, held).run();
 }
 
 /**
@@ -465,21 +478,30 @@ export async function runA2Bot(options: A2BotOptions): Promise<A2SessionResult> 
  * `known_synthetic`. An opponent the bot cannot hash counts as `private`.
  * Taken before the validator, which normalises sets in place.
  */
-function battleClassOf(options: A2BotOptions): PlayerChannel["data_class"] {
+function battleClassOf(options: A2BotOptions, team: PokemonSet[]): PlayerChannel["data_class"] {
   const known = options.known_synthetic ?? new Set<string>();
-  const own = classOfSets(options.team, known);
+  const own = classOfSets(team, known);
   const rival = options.opponent_team === undefined ? "private" : classOfSets(options.opponent_team, known);
   return higherClass(own, rival);
 }
 
+/** Asks for the bot's team and checks it. */
+function holdTeam(options: A2BotOptions): HeldTeam {
+  const given = typeof options.team === "function" ? options.team() : options.team;
+  const data_class = battleClassOf(options, given);
+  const format = resolveFormat(options.engine, options.format, options.snapshot);
+  const verdict = validateTeam(options.engine, format, given);
+  if (!verdict.valid) throw new SessionError(`the team is not valid for ${options.format}: ${verdict.problems.join("; ")}`);
+  return { given, team: structuredClone(given), packed: options.engine.sim.Teams.pack(given), data_class };
+}
+
 class Session {
-  readonly #dataClass: PlayerChannel["data_class"];
   readonly #options: A2BotOptions;
   readonly #battlesWanted: number;
   readonly #clock: () => number;
   readonly #connect: (url: string) => Promise<Transport>;
   readonly #reconnect: { attempts: number; delayMs: number };
-  readonly #packedTeam: string;
+  #held: HeldTeam;
   readonly #battles = new Map<string, Battle>();
   #connection: Connection | undefined;
   #failures = 0;
@@ -493,14 +515,13 @@ class Session {
   #settled = false;
   readonly #done = Promise.withResolvers<A2SessionResult>();
 
-  constructor(options: A2BotOptions, battles: number, dataClass: PlayerChannel["data_class"]) {
-    this.#dataClass = dataClass;
+  constructor(options: A2BotOptions, battles: number, held: HeldTeam) {
+    this.#held = held;
     this.#options = options;
     this.#battlesWanted = battles;
     this.#clock = options.clock ?? (() => performance.now());
     this.#connect = options.connect ?? ((url) => connectWebSocket(url));
     this.#reconnect = options.reconnect ?? { attempts: 5, delayMs: 200 };
-    this.#packedTeam = options.engine.sim.Teams.pack(options.team);
   }
 
   run(): Promise<A2SessionResult> {
@@ -626,7 +647,7 @@ class Session {
       }
       const fatal = { error: error instanceof Error ? error.name : "unknown", channel_complete };
       try {
-        this.#options.onBattle?.(this.#record(battle, fatal));
+        this.#options.onBattle?.(this.#record(battle, fatal), battle.held.team);
       } catch {
         // The rejection stays the fatal error; a failing sink cannot replace it.
       }
@@ -711,7 +732,7 @@ class Session {
     if (connection.loggedIn || named !== "1" || toId(userName(identity)) !== toId(this.#options.name)) return;
     connection.loggedIn = true;
     this.#failures = 0;
-    this.#send(`|/utm ${this.#packedTeam}`);
+    this.#send(`|/utm ${this.#held.packed}`);
     this.#log({ event: "logged_in", name: userName(identity) });
     // The server rejoins the user to its running battles on its own, but not to one that ended
     // while the bot was away: a `/join` is the only way to learn its end. For a room the
@@ -745,6 +766,12 @@ class Session {
         : (["busy", "the bot plays one battle at a time"] as const);
       return this.#log({ event: "challenge_rejected", from, format, reason, detail });
     }
+    // The server takes the team at the accept, so a battle that runs keeps its own.
+    const { team } = this.#options;
+    if (typeof team === "function" && team() !== this.#held.given) {
+      this.#held = holdTeam(this.#options);
+      this.#send(`|/utm ${this.#held.packed}`);
+    }
     this.#send(decision.command);
     // A battle that starts after the timeout is still counted by `open`, so at
     // worst one more concurrent accept is possible, never a third.
@@ -775,6 +802,7 @@ class Session {
     }
     const battle: Battle = {
       room,
+      held: this.#held,
       ots: new OtsDecline({ room, botName: this.#options.name, send: (line) => this.#send(line) }),
       otsTimer: undefined,
       otsFailure: null,
@@ -822,7 +850,7 @@ class Session {
       throw new SessionError(`${battle.room}: a rejoin received a request for ${player}, not the bot's seat ${battle.player}`);
     }
     battle.player = player;
-    state.channel = new A2Channel({ room: battle.room, player, data_class: this.#dataClass });
+    state.channel = new A2Channel({ room: battle.room, player, data_class: battle.held.data_class });
     for (const kept of state.frames) state.channel.receive(kept);
     state.frames = [];
   }
@@ -1087,6 +1115,7 @@ class Session {
       channel: { ...channel, lines: channel.lines.slice(0, last + 1) } as PlayerChannel,
       own_choices: [...battle.own].map(([request_seq, choice]) => ({ request_seq, choice })),
       legal,
+      team: battle.held.team,
       budget_ms,
     };
     /** Applies what the policy came to, unless the request is gone or its time is up (then the watchdog answers). */
@@ -1242,7 +1271,7 @@ class Session {
     // A rejoin of a room that ended while the bot was away replays the log with no request:
     // the channel of this connection is made from the replay, on the seat the bot had.
     if (state.channel === undefined && battle.player !== null) {
-      state.channel = new A2Channel({ room: battle.room, player: battle.player, data_class: this.#dataClass });
+      state.channel = new A2Channel({ room: battle.room, player: battle.player, data_class: battle.held.data_class });
       for (const kept of state.frames) state.channel.receive(kept);
       state.frames = [];
     }
@@ -1253,7 +1282,7 @@ class Session {
     battle.winner = winner;
     battle.result = result;
     this.#log({ event: "battle_ended", room: battle.room, result, winner });
-    this.#options.onBattle?.(this.#record(battle));
+    this.#options.onBattle?.(this.#record(battle), battle.held.team);
     this.#ended += 1;
     if (this.#ended >= this.#battlesWanted) this.#stop();
   }
