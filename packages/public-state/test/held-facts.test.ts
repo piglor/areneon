@@ -1,28 +1,35 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createHeldFacts, HELD_FACTS_FORMAT, HeldFactsError, type HeldFacts } from "../src/held-facts.ts";
+import { createHeldFacts, HELD_FACTS_CORRECTED, HELD_FACTS_FORMAT, HeldFactsError, type HeldFacts } from "../src/held-facts.ts";
 import { fixtures, openFixtures, readJson, ROOT } from "./support.ts";
 
+type Foes = (Partial<HeldFacts> & { name: string })[];
 interface Cases {
   format: string;
+  corrected_format: string;
   mega_abilities: Record<string, string>;
   absent: Omit<HeldFacts, "name">;
-  cases: { id: string; says: string; player: string; steps: { lines: string[]; foes: (Partial<HeldFacts> & { name: string })[] }[] }[];
+  cases: { id: string; says: string; player: string; steps: { lines: string[]; foes: Foes; foes_3?: Foes }[] }[];
 }
 const file = readJson(join(ROOT, "fixtures", "held-facts", "cases.json")) as Cases;
 const data = { mega_abilities: file.mega_abilities };
 
 describe("held facts: the shared cases", () => {
-  it("are of this format", () => {
-    expect(file.format).toBe(HELD_FACTS_FORMAT);
+  it("are of these formats, and the first is the default", () => {
+    expect([file.format, file.corrected_format]).toEqual([HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED]);
+    const lines = file.cases.find((one) => one.id === "illusion-beside-the-one-shown")!.steps.flatMap((step) => step.lines);
+    const [plain, first, corrected] = [createHeldFacts("p1", data), createHeldFacts("p1", data, HELD_FACTS_FORMAT), createHeldFacts("p1", data, HELD_FACTS_CORRECTED)];
+    for (const line of lines) for (const tracker of [plain, first, corrected]) tracker.feed(line);
+    expect(plain.snapshot()).toEqual(first.snapshot());
+    expect(plain.snapshot()).not.toEqual(corrected.snapshot());
   });
 
-  it.each(file.cases.map((one) => [one.id, one] as const))("%s", (_, one) => {
-    const tracker = createHeldFacts(one.player, data);
+  it.each([HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED].flatMap((format) => file.cases.map((one) => [format, one.id, one] as const)))("%s %s", (format, _, one) => {
+    const tracker = createHeldFacts(one.player, data, format);
     for (const [k, step] of one.steps.entries()) {
       for (const line of step.lines) tracker.feed(line);
-      expect(tracker.snapshot(), `${one.says} (step ${k + 1})`).toEqual(step.foes.map((foe) => ({ ...file.absent, ...foe })));
+      expect(tracker.snapshot(), `${one.says} (step ${k + 1})`).toEqual(((format === HELD_FACTS_CORRECTED ? step.foes_3 : undefined) ?? step.foes).map((foe) => ({ ...file.absent, ...foe })));
     }
   });
 });
@@ -40,6 +47,28 @@ describe("held facts: what the tracker refuses and ignores", () => {
     tracker.feed("|switch|p2a: Snorlax|Snorlax, L50|100/100");
     tracker.feed("|swap|p2a: Snorlax|1");
     expect(tracker.snapshot()).toMatchObject([{ name: "Snorlax", position: "b" }]);
+  });
+});
+
+describe("held facts: the corrected format on committed battles", () => {
+  const after = (player: string, lines: readonly string[], format: typeof HELD_FACTS_FORMAT | typeof HELD_FACTS_CORRECTED): HeldFacts[][] => {
+    const tracker = createHeldFacts(player, data, format);
+    return lines.map((line) => (tracker.feed(line), tracker.snapshot()));
+  };
+  const b50 = readJson(join(ROOT, "fixtures", "showdown", "gen9championsvgc2026regmc", "search-fidelity", "b50.json")).channels.p1.lines as string[];
+
+  it("gives the same facts after every line of a channel in which no disguise ends", () => {
+    const quiet = [...fixtures(), ...openFixtures()].filter(({ lines }) => !lines.some((line) => line.startsWith("|replace|")));
+    expect(quiet.length).toBeGreaterThan(100);
+    for (const { id, player, lines } of quiet) expect(after(player, lines, HELD_FACTS_CORRECTED), id).toEqual(after(player, lines, HELD_FACTS_FORMAT));
+    // The comparison sees a difference where a disguise ends beside the Pokemon it copies.
+    expect(after("p1", b50, HELD_FACTS_CORRECTED)).not.toEqual(after("p1", b50, HELD_FACTS_FORMAT));
+  });
+
+  it("knows the ability and the moves that the real Pokemon showed after its disguise was gone (b50)", () => {
+    const scrafty = (format: typeof HELD_FACTS_FORMAT | typeof HELD_FACTS_CORRECTED) => after("p1", b50, format).at(-1)!.filter((one) => one.name === "Scrafty");
+    expect(scrafty(HELD_FACTS_FORMAT)).toMatchObject([{ own_ability: null, own_moves: [] }]);
+    expect(scrafty(HELD_FACTS_CORRECTED)).toMatchObject([{ own_ability: "moxie", own_moves: ["counter", "foulplay", "facade", "doubleedge"] }]);
   });
 });
 
