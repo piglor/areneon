@@ -167,18 +167,22 @@ def test_the_list_from_home_names_the_run_and_no_team_file(
 
 # ---- with real processes that write ----
 
-#: Writes a new file again and again, and makes its directory anew when that is gone.
+#: Writes a new file again and again, and makes its directory anew when that is gone, even while it
+#: is being deleted.
 WRITER = """
 import sys, time
 from pathlib import Path
 
 folder = Path(sys.argv[1])
 for number in range(100_000):
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / "late.jsonl").open("w") as file:
-        file.write(str(number))
-        file.flush()
-        time.sleep(0.02)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "late.jsonl").open("w") as file:
+            file.write(str(number))
+            file.flush()
+            time.sleep(0.02)
+    except OSError:  # the directory was deleted between two of these steps
+        time.sleep(0.001)
 """
 #: As the watchdog: SIGTERM ends what it started, and then itself.
 WATCHDOG = """
