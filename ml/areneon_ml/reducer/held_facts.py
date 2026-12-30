@@ -83,6 +83,9 @@ class _Entry:
     # In an item swap, before the line that says what it got: what is said of its item in between is
     # said of the received one.
     swapping: bool = False
+    # It had got an item from elsewhere before its last item swap: what it gave away says nothing of
+    # its set.
+    given: bool = False
     # The items that acted, and in which action.
     early: tuple[int, tuple[_Act, ...]] = (0, ())
     chewing: bool = False  # the next item that ends is a berry eaten again
@@ -240,12 +243,18 @@ class HeldFacts:
             case "gets":
                 self._gets(entry, change)
             case "swaps":
+                entry.given = entry.received
                 entry.item, entry.known, entry.lost = None, False, False
                 entry.received, entry.swapping, entry.ended = True, True, None
             case "chews":
                 entry.chewing = True
             case "had":
                 self._built_with(entry, change.value)
+            case (
+                "traded"
+            ):  # corrected: this entry may have got an item before, not only the one shown
+                if not entry.given:
+                    self._built_with(entry, change.value)
             case _:  # "ate"
                 entry.ate = change.value
 
@@ -377,6 +386,19 @@ class HeldFacts:
             None,
         )
 
+    def _revive_real(self, text: str) -> None:
+        """A revival names a Pokemon off the field, so never the disguise: the real one may be the
+        phantom, or have left while the disguise was out."""
+        who = self._ref(text)
+        if who is None or who[0] is not None:
+            return
+        for one in self._field.values():
+            if one.name == who[1]:
+                one.before.fainted = False
+                if one.phantom:
+                    one.changes.append(_Change("revive", action=self._action))
+                    self._apply(one.entry, one.changes[-1])
+
     def _enter(self, text: str, species: str) -> None:
         letter, name = self._ref(text) or (None, "")
         if letter is None:
@@ -462,7 +484,7 @@ class HeldFacts:
         if cause in _SWAPS:
             other = next((one for one in self._swap if one[0] != line.who), None)
             if other is not None and not other[1]:
-                self._say(other[0], _Change("had", item))
+                self._say(other[0], _Change("traded" if self.corrected else "had", item))
             self._say(line.who, _Change("gets", item, by="swap"))
             return
         self._say(line.of, _Change("loses", item))
@@ -572,6 +594,8 @@ class HeldFacts:
             healed = self._entry(line.who)
             if healed is not None and healed.fainted:
                 self._say(line.who, _Change("revive"))
+            if self.corrected:
+                self._revive_real(line.who)
         if line.kind == "-activate":
             cause = _to_id(line.arg(1))
             if cause in _SWAPS and line.of is not None:

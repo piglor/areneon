@@ -31,10 +31,21 @@ const REFUSED_BY_THE_REDUCER: [&str; 4] = [
 /// The cases the reducer does not follow under `held-facts/2`, by the tracker's facts of that format: the Illusion user misses
 /// a move that the Pokemon it was shown as had used before, or the tracker keeps the real one as an added entry, which the
 /// reducer has settled already.
-const WRONG_BEFORE_THE_CORRECTION: [&str; 3] = [
+const WRONG_BEFORE_THE_CORRECTION: [&str; 7] = [
     "illusion-uses-a-move-of-the-one-shown",
     "illusion-beside-the-one-shown",
     "illusion-beside-one-that-came-back",
+    "illusion-beside-one-that-trades-a-received-item",
+    "illusion-beside-one-that-trades-its-own-item",
+    WRONG_AFTER_A_REVIVAL[0],
+    WRONG_AFTER_A_REVIVAL[1],
+];
+
+/// The reducer gives a revival to the disguise that is out under the name, in both formats: the real one starts over when it
+/// returns, without the moves it had used.
+const WRONG_AFTER_A_REVIVAL: [&str; 2] = [
+    "illusion-beside-one-that-is-revived",
+    "illusion-beside-one-that-is-revived-at-once",
 ];
 
 /// The facts of a step: those of the corrected format where the step has its own.
@@ -264,7 +275,7 @@ fn the_reducer_shows_the_facts_of(file: &Value, corrected: bool) {
     .unwrap();
     assert_eq!(refused, REFUSED_BY_THE_REDUCER);
     let known: &[&str] = if corrected {
-        &[]
+        &WRONG_AFTER_A_REVIVAL
     } else {
         &WRONG_BEFORE_THE_CORRECTION
     };

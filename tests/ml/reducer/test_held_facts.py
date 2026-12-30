@@ -46,6 +46,14 @@ WRONG_BEFORE_THE_CORRECTION = {
     # The tracker keeps the real one as an added entry, which the reducer has settled already.
     "illusion-beside-the-one-shown",
     "illusion-beside-one-that-came-back",
+    "illusion-beside-one-that-trades-a-received-item",
+    "illusion-beside-one-that-trades-its-own-item",
+}
+# The reducer gives a revival to the disguise that is out under the name, in both formats: the real
+# one starts over when it returns, without the moves it had used.
+WRONG_AFTER_A_REVIVAL = {
+    "illusion-beside-one-that-is-revived",
+    "illusion-beside-one-that-is-revived-at-once",
 }
 FORMS = (HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED)
 BOTH = pytest.mark.parametrize("form", FORMS)
@@ -146,7 +154,10 @@ def test_the_reducer_on_a_shared_case(case: dict[str, Any], form: str) -> None:
             given = _read(reducer, foe)
             if given != foe:
                 wrong.append((given, foe))
-    if form == HELD_FACTS_FORMAT and case["id"] in WRONG_BEFORE_THE_CORRECTION:
+    if case["id"] in WRONG_AFTER_A_REVIVAL:
+        assert wrong
+        assert all({**given, "own_moves": foe["own_moves"]} == foe for given, foe in wrong)
+    elif form == HELD_FACTS_FORMAT and case["id"] in WRONG_BEFORE_THE_CORRECTION:
         assert wrong
     else:
         assert not wrong, case["says"]

@@ -25,7 +25,7 @@ describe("held facts: the shared cases", () => {
     expect(plain.snapshot()).not.toEqual(corrected.snapshot());
   });
 
-  it.each([HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED].flatMap((format) => file.cases.map((one) => [format, one.id, one] as const)))("%s %s", (format, _, one) => {
+  it.each(([HELD_FACTS_FORMAT, HELD_FACTS_CORRECTED] as const).flatMap((format) => file.cases.map((one) => [format, one.id, one] as const)))("%s %s", (format, _, one) => {
     const tracker = createHeldFacts(one.player, data, format);
     for (const [k, step] of one.steps.entries()) {
       for (const line of step.lines) tracker.feed(line);

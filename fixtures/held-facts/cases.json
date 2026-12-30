@@ -4264,6 +4264,267 @@
    ]
   },
   {
+   "id": "illusion-beside-one-that-trades-a-received-item",
+   "says": "The real one was given an item before, comes back beside its disguise and trades that item away: it is not its own.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|move|p1a: Persian|Trick|p2a: Snorlax",
+      "|-activate|p1a: Persian|move: Trick|[of] p2a: Snorlax",
+      "|-item|p2a: Snorlax|Focus Sash|[from] move: Trick",
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Snorlax|Snorlax, L50, M|100/100",
+      "|turn|2",
+      "|move|p2a: Snorlax|Trick|p2b: Snorlax",
+      "|-activate|p2a: Snorlax|move: Trick|[of] p2b: Snorlax",
+      "|-enditem|p2b: Snorlax|Focus Sash|[silent]|[from] move: Trick",
+      "|-item|p2a: Snorlax|Focus Sash|[from] move: Trick",
+      "|replace|p2a: Zoroark|Zoroark, L50, M"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "item": "focussash",
+       "item_known": true
+      },
+      {
+       "name": "Slowbro"
+      },
+      {
+       "name": "Milotic"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "item": "focussash",
+       "item_known": true,
+       "own_moves": [
+        "trick"
+       ]
+      },
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "phantom": true,
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "focussash"
+      }
+     ],
+     "foes_3": [
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true
+      },
+      {
+       "name": "Slowbro"
+      },
+      {
+       "name": "Milotic"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "item": "focussash",
+       "item_known": true,
+       "own_moves": [
+        "trick"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "illusion-beside-one-that-trades-its-own-item",
+   "says": "The real one trades its own item beside its disguise: the reveal gives it that own item.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Snorlax|Snorlax, L50, M|100/100",
+      "|turn|2",
+      "|move|p2a: Snorlax|Trick|p2b: Snorlax",
+      "|-activate|p2a: Snorlax|move: Trick|[of] p2b: Snorlax",
+      "|-enditem|p2b: Snorlax|Focus Sash|[silent]|[from] move: Trick",
+      "|-item|p2a: Snorlax|Focus Sash|[from] move: Trick",
+      "|replace|p2a: Zoroark|Zoroark, L50, M"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax"
+      },
+      {
+       "name": "Slowbro"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "item": "focussash",
+       "item_known": true,
+       "own_moves": [
+        "trick"
+       ]
+      },
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "phantom": true,
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "focussash"
+      }
+     ],
+     "foes_3": [
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "item_known": true,
+       "item_lost": true,
+       "own_item": "focussash"
+      },
+      {
+       "name": "Slowbro"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion",
+       "item": "focussash",
+       "item_known": true,
+       "own_moves": [
+        "trick"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "illusion-beside-one-that-is-revived",
+   "says": "The real one faints beside its disguise, leaves its position and is revived: it returns after the reveal with what was known of it.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-item|p2a: Snorlax|Leftovers|[from] ability: Frisk|[of] p1a: Persian",
+      "|move|p2a: Snorlax|Crunch|p1a: Persian",
+      "|switch|p2a: Milotic|Milotic, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Snorlax|Snorlax, L50, M|100/100",
+      "|faint|p2b: Snorlax",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|turn|2",
+      "|move|p2b: Slowbro|Revival Blessing|p2b: Slowbro",
+      "|-heal|p2: Snorlax|50/100|[from] move: Revival Blessing",
+      "|turn|3",
+      "|replace|p2a: Zoroark|Zoroark, L50, M",
+      "|switch|p2b: Snorlax|Snorlax, L50, M|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers",
+       "own_moves": [
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro",
+       "own_moves": [
+        "revivalblessing"
+       ]
+      },
+      {
+       "name": "Milotic"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "illusion-beside-one-that-is-revived-at-once",
+   "says": "The real one faints beside its disguise and is revived before another takes its position.",
+   "player": "p1",
+   "steps": [
+    {
+     "lines": [
+      "|switch|p1a: Persian|Persian, L50, F|100/100",
+      "|switch|p1b: Clefable|Clefable, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Slowbro|Slowbro, L50, F|100/100",
+      "|-item|p2a: Snorlax|Leftovers|[from] ability: Frisk|[of] p1a: Persian",
+      "|move|p2a: Snorlax|Crunch|p1a: Persian",
+      "|switch|p2a: Slowbro|Slowbro, L50, F|100/100",
+      "|switch|p2a: Snorlax|Snorlax, L50, M|100/100",
+      "|switch|p2b: Snorlax|Snorlax, L50, M|100/100",
+      "|faint|p2b: Snorlax",
+      "|-heal|p2: Snorlax|50/100|[from] move: Revival Blessing",
+      "|switch|p2b: Milotic|Milotic, L50, F|100/100",
+      "|replace|p2a: Zoroark|Zoroark, L50, M",
+      "|switch|p2b: Snorlax|Snorlax, L50, M|100/100"
+     ],
+     "foes": [
+      {
+       "name": "Snorlax",
+       "position": "b",
+       "item": "leftovers",
+       "item_known": true,
+       "own_item": "leftovers",
+       "own_moves": [
+        "crunch"
+       ]
+      },
+      {
+       "name": "Slowbro"
+      },
+      {
+       "name": "Milotic"
+      },
+      {
+       "name": "Zoroark",
+       "position": "a",
+       "ability": "illusion",
+       "own_ability": "illusion"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "illusion-fainted",
    "says": "A fainted Pokemon that enters again was an Illusion user: its name starts over.",
    "player": "p1",

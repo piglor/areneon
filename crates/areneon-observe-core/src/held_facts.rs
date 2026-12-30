@@ -89,6 +89,8 @@ struct Entry {
     /// In an item swap, before the line that says what it got: what is said of its item in between is said of the
     /// received one.
     swapping: bool,
+    /// It had got an item from elsewhere before its last item swap: what it gave away says nothing of its set.
+    given: bool,
     /// The items that acted, and in which action.
     early: (u32, FixedVec<Act, ACTS>),
     /// The next item that ends is a berry eaten again.
@@ -149,6 +151,9 @@ enum Change {
         by: By,
     },
     Had(Id),
+    /// Corrected, for `Had`: the entry it is applied to has a say too, not only the one shown then: it may have got an
+    /// item before.
+    Traded(Id),
     Ate(Id),
 }
 
@@ -171,6 +176,7 @@ impl Change {
             | Change::Chews
             | Change::Gets { .. }
             | Change::Had(_)
+            | Change::Traded(_)
             | Change::Ate(_) => Part::Item,
             _ => Part::Ability,
         }
@@ -352,12 +358,18 @@ impl Entry {
                 (self.item, self.known, self.lost) = (None, true, true);
             }
             Change::Swaps => {
+                self.given = self.received;
                 (self.item, self.known, self.lost) = (None, false, false);
                 (self.received, self.swapping, self.ended) = (true, true, None);
             }
             Change::Chews => self.chewing = true,
             Change::Gets { item, by } => self.gets(item, by, said.action),
             Change::Had(item) => self.built_with(item),
+            Change::Traded(item) => {
+                if !self.given {
+                    self.built_with(item);
+                }
+            }
             Change::Ate(item) => self.ate = Some(item),
         }
         Ok(())
@@ -715,6 +727,30 @@ impl<'a> HeldFacts<'a> {
         Ok(())
     }
 
+    /// A revival names a Pokemon off the field, so never the disguise: the real one may be the phantom, or have left while
+    /// the disguise was out.
+    fn revive_real(&mut self, text: &str) -> Res {
+        let Some((None, name)) = self.refer(text) else {
+            return Ok(());
+        };
+        let said = Said {
+            change: Change::Revive,
+            action: self.action,
+        };
+        let mega = self.mega;
+        for one in self.field.as_mut_slice() {
+            if one.name.as_str() != name {
+                continue;
+            }
+            one.before.fainted = false;
+            if one.named.is_none() {
+                one.own.apply(&said, mega)?;
+                one.keep(said)?;
+            }
+        }
+        Ok(())
+    }
+
     fn enter(&mut self, text: &str, species: Id) -> Res {
         let Some((Some(letter), name)) = self.refer(text) else {
             return Ok(());
@@ -872,7 +908,12 @@ impl<'a> HeldFacts<'a> {
                 first
             };
             if !received && other.as_str() != line.who() {
-                self.say(other.as_str(), Change::Had(item))?;
+                let gave = if self.corrected {
+                    Change::Traded
+                } else {
+                    Change::Had
+                };
+                self.say(other.as_str(), gave(item))?;
             }
             let by = By::Swap;
             return self.say(line.who(), Change::Gets { item, by });
@@ -1030,6 +1071,9 @@ impl<'a> HeldFacts<'a> {
     fn effect(&mut self, line: &Line<'_>) -> Res {
         if line.kind == "-heal" && self.entry(line.who())?.is_some_and(|one| one.fainted) {
             self.say(line.who(), Change::Revive)?;
+        }
+        if self.corrected && line.kind == "-heal" {
+            self.revive_real(line.who())?;
         }
         if line.kind == "-activate" {
             let cause = to_id(line.arg(1))?;

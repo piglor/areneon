@@ -118,6 +118,8 @@ interface Entry {
   received: boolean;
   /** In an item swap, before the line that says what it got: what is said of its item in between is said of the received one. */
   swapping: boolean;
+  /** It had got an item from elsewhere before its last item swap: what it gave away says nothing of its set. */
+  given: boolean;
   /** The items that acted in an action, which a line may still say were handed over before: whether each ended, and what was known before it. */
   early: { action: number; acts: readonly Act[] };
   /** The next item that ends is a berry eaten again. */
@@ -157,6 +159,8 @@ type Change =
   /** `by`: how it came. A used item is followed by Symbiosis; a thief holds nothing; the rest name what is held from then on. */
   | { do: "gets"; item: string; by: "swap" | "theft" | "symbiosis" | "return" }
   | { do: "had"; item: string }
+  /** `held-facts/3` for `had`: the entry it is applied to has a say too, not only the one shown then: it may have got an item before. */
+  | { do: "traded"; item: string }
   | { do: "ate"; item: string }
   | { do: "shows"; ability: string }
   | { do: "borrows"; ability: string | null; replaced: string | null };
@@ -176,7 +180,7 @@ interface Occupant {
   changes: Said[];
 }
 
-const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, early: { action: 0, acts: [] }, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, called: [], ownMoves: [], fainted: false });
+const blank = (): Entry => ({ item: null, known: false, lost: false, received: false, swapping: false, given: false, early: { action: 0, acts: [] }, chewing: false, ended: null, ate: null, ability: null, borrowed: false, gave: null, evolved: false, form: null, species: null, ownItem: null, ownAbility: null, copying: false, called: [], ownMoves: [], fainted: false });
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const REF = /^(p[12])([a-c])?: (.*)$/;
@@ -295,6 +299,7 @@ export function createHeldFacts(player: string, data: HeldFactsData, format: Hel
         [entry.item, entry.known, entry.lost] = [null, true, true];
         return;
       case "swaps":
+        entry.given = entry.received;
         [entry.item, entry.known, entry.lost, entry.received, entry.swapping, entry.ended] = [null, false, false, true, true, null];
         return;
       case "copies":
@@ -315,6 +320,9 @@ export function createHeldFacts(player: string, data: HeldFactsData, format: Hel
         return got(entry, change);
       case "had":
         entry.ownItem ??= change.item;
+        return;
+      case "traded":
+        if (!entry.given) entry.ownItem ??= change.item;
         return;
       case "ate":
         entry.ate = change.item;
@@ -363,6 +371,19 @@ export function createHeldFacts(player: string, data: HeldFactsData, format: Hel
 
   /** The other Pokemon on the field that is shown under the name of `one`; its entry is the name's when `one` is a phantom. */
   const beside = (one: Occupant): Occupant | undefined => [...field.values()].find((other) => other !== one && other.name === one.name && other.phantom !== one.phantom);
+
+  /** A revival names a Pokemon off the field, so never the disguise: the real one may be the phantom, or have left while the disguise was out. */
+  function reviveReal(text: string): void {
+    const who = ref(text);
+    if (who === null || who.letter !== undefined) return;
+    for (const one of [...field.values()].filter((shown) => shown.name === who.name)) {
+      one.before.fainted = false;
+      if (!one.phantom) continue;
+      const said = { do: "revive", action } as const;
+      apply(one.entry, said);
+      one.changes.push(said);
+    }
+  }
 
   function enter(text: string, species: string): void {
     const who = ref(text);
@@ -420,7 +441,7 @@ export function createHeldFacts(player: string, data: HeldFactsData, format: Hel
     if (from === undefined || source === "abilityfrisk") return say(who, { do: "holds", item: name, effect: false });
     if (SWAPS.includes(source)) {
       const other = swap.find((one) => one.who !== who);
-      if (other !== undefined && swap.length === 2 && !other.received) say(other.who, { do: "had", item: name });
+      if (other !== undefined && swap.length === 2 && !other.received) say(other.who, { do: corrected ? "traded" : "had", item: name });
       return say(who, { do: "gets", item: name, by: "swap" });
     }
     say(of, { do: "loses", item: name });
@@ -513,6 +534,7 @@ export function createHeldFacts(player: string, data: HeldFactsData, format: Hel
         if (kind === "move" && from !== undefined) say(who, { do: "called", move: toId(args[1] ?? "") });
         else if (kind === "move" && toId(args[1] ?? "") !== STRUGGLE) say(who, { do: "uses", move: toId(args[1] ?? ""), still: parts.includes("[still]") });
         if (kind === "-heal" && ref(who) !== null && find(who)?.entry.fainted === true) say(who, { do: "revive" });
+        if (corrected && kind === "-heal") reviveReal(who);
         if (kind === "-activate" && SWAPS.includes(toId(args[1] ?? "")) && of !== undefined) {
           swap = [who, of].map((one) => ({ who: one, received: find(one)?.entry.received ?? true }));
           for (const one of [who, of]) say(one, { do: "swaps" });
