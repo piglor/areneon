@@ -663,7 +663,8 @@ def test_a_worker_over_its_limit_encodes_no_more_until_the_attempt_is_voided(
     commit(tmp_path, "").unlink()
     assert one.turn() is False
     assert (one.held(), one.reasons, one.kept) == (early.Held(), {}, {})
-    assert one.give() == ([], [], keys)  # the driver is told what to drop, once
+    new, bodies_of_them, dropped = one.give()
+    assert (new, bodies_of_them, sorted(dropped)) == ([], [], sorted(keys))  # told once
     assert one.give() == ([], [], [])
     spool(tmp_path, 2, *parts[0])
     assert drained(one).held().episodes == 1
@@ -693,7 +694,8 @@ def test_a_worker_serves_until_it_is_asked_and_then_hands_over(
         held, answer, blob = answers.result(WAIT)
     assert json.loads(held)["episodes"] == 1
     head = json.loads(answer)
-    assert (head["given"], head["reasons"], head["errors"]) == ([episode], {}, {})
+    assert (head["given"], head["sent"]) == ([["1", episode]], [True])
+    assert (head["reasons"], head["errors"]) == ({}, {})
     piece = parallel.unpack_piece(blob)
     assert piece.collected.order == [episode]
     early._serve(keeper(SpoolDirectory(tmp_path)), theirs, -1)  # its parent is gone: it ends
