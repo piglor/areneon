@@ -838,11 +838,21 @@ class EarlyLoad:
                     return
 
     def _take(self, worker: BaseProcess, connection: Connection) -> bool:
-        """What one worker has that is not here yet; False if it has ended or is ended here: one
-        that did not answer would answer the next question with this answer."""
+        """What one worker has that is not here yet; False if it has ended. One whose answer did not
+        come over whole is ended here: it counts its results as given, and the rest of the answer
+        would be read as the next one."""
+        try:
+            whole = self._take_over_from(worker, connection)
+        except BaseException:  # also when there is no memory for a result
+            worker.kill()
+            raise
+        if not whole:
+            worker.kill()
+        return whole
+
+    def _take_over_from(self, worker: BaseProcess, connection: Connection) -> bool:
         answer = _receive(worker, connection) if _send(worker, connection, {"give": True}) else None
         if answer is None:
-            worker.kill()
             return False
         head = json.loads(answer)
         for attempt, episode in head["dropped"]:
@@ -850,7 +860,6 @@ class EarlyLoad:
         for attempt, episode in head["keys"]:
             blob = _receive(worker, connection)
             if blob is None:
-                worker.kill()
                 return False
             self._taken[(attempt, episode)] = parallel.unpack_piece(blob)
         return True

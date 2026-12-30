@@ -147,6 +147,32 @@ def test_a_worker_that_ends_during_the_games_costs_only_time(  # noqa: PLR0913, 
     assert manifests(tmp_path)["g000001"] == manifests(plain)["g000001"]
 
 
+def test_a_result_there_is_no_memory_for_costs_only_time(
+    tmp_path: Path,
+    plain: Path,
+    trained_by: list[str],
+    loads: list[EarlyLoad],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = early.parallel.unpack_piece
+    failed: list[bool] = []
+
+    def unpack(blob: bytes) -> Any:
+        if threading.current_thread().name == "take-over" and not failed:
+            failed.append(True)
+            raise MemoryError
+        return real(blob)
+
+    monkeypatch.setattr(early.parallel, "unpack_piece", unpack)
+
+    def during(_out: Path, _games: int) -> None:
+        until(lambda: failed and not threads("take-over"))
+
+    over_loop(tmp_path, during, verdict=nothing).run(1)
+    assert trained_by == ["MainThread"]
+    assert manifests(tmp_path)["g000001"] == manifests(plain)["g000001"]
+
+
 def test_one_missing_result_leaves_the_taken_ones_for_the_stream(
     tmp_path: Path,
     plain: Path,
