@@ -10,6 +10,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
+
+from areneon_ml.model.options import FEATURE_SETS, SHEET_ROWS
+from areneon_ml.regulation import ACTIVE_FORMAT
+
+#: The damage rows that read the terrain in play. Every other set still declares a terrain that
+#: another one replaced, which its stored rows were made with.
+CURRENT_SETS = ("probe-damage/4", SHEET_ROWS)
+OLDER_SETS = tuple(name for name in FEATURE_SETS if name not in CURRENT_SETS)
 
 #: Why a damage row has no number (``shown-state.ts``): the state, or a sheet without a set.
 UNPRICED_CAUSES = (
@@ -67,4 +76,17 @@ def total(items: Iterable[StateRows]) -> StateRows:
     return StateRows(
         sum(one.rows for one in found),
         tuple((cause, by_cause[cause]) for cause in UNPRICED_CAUSES if cause in by_cause),
+    )
+
+
+def older_set_words(config: Mapping[str, Any]) -> str | None:
+    """What a run of the active format on an older damage feature set is told, or ``None``."""
+    options = config["model"]["encoder"].get("options", {})
+    named = options.get("candidate_features", {}).get("feature_set")
+    if config["format_id"] != ACTIVE_FORMAT or named not in OLDER_SETS:
+        return None
+    return (
+        f"the damage rows of {named} are wrong after one terrain replaces another: they still "
+        "count the first one. A new run names probe-damage/4 or, with the opponent_sheet option, "
+        f"{SHEET_ROWS}."
     )

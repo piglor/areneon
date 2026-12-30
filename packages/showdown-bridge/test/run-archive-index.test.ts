@@ -15,6 +15,7 @@ const FOREIGN = "a file does not belong to this generation";
 const NEEDED = "the generation's manifest and the run config must be among the files";
 const SEGMENT = "every part but the last must hold one whole segment";
 const CHAIN = "generation 0 names no previous index and every other generation names one";
+const LEFT_OUT = "only files that hold games may be left out";
 // The first refusal each reader-invalid sample draws.
 const MESSAGES: Record<string, string> = {
   "path-parent-segment": PATHS,
@@ -38,6 +39,11 @@ const MESSAGES: Record<string, string> = {
   "records-kept-and-not": "an archive that kept no run records cannot hold one",
   "first-with-previous": CHAIN,
   "later-without-previous": CHAIN,
+  "left-out-learner-state": LEFT_OUT,
+  "left-out-other-generation": LEFT_OUT,
+  "left-out-unsorted": LEFT_OUT,
+  "left-out-unsafe-path": LEFT_OUT,
+  "left-out-and-archived": LEFT_OUT,
 };
 
 describe("the RunArchiveIndex reader", () => {

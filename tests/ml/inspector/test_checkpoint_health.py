@@ -24,6 +24,7 @@ from areneon_ml.model.network import (
     shared_trunk_of,
     tie_trunk,
 )
+from areneon_ml.reducer.errors import ReducerError
 from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.worker.view import encoder_input
 
@@ -125,6 +126,29 @@ def sheet_for(decision: dict[str, Any], *, open_game: bool, variant: int = 0) ->
     return made
 
 
+def _packed(mon: dict[str, Any], name: str, gender: str) -> str:
+    """One Pokémon as the engine shows it: the name, no nickname, no Stat Points and no IVs."""
+    moves = ",".join(m.replace(" ", "") for m in mon["moves"])
+    item, ability = (mon[k].replace(" ", "") for k in ("item", "ability"))
+    return f"{name}||{item}|{ability}|{moves}|{mon['nature']}||{gender}|||{mon['level']}|"
+
+
+def show_sheets(decision: dict[str, Any]) -> dict[str, Any]:
+    """The same Preview decision in a game with open team sheets: the engine's two sheet lines."""
+    log = decision["observation"]["log"]
+    own = decision["observation"]["team"]["team"]
+    lines = []
+    for side in ("p1", "p2"):
+        pokes = [
+            line.split("|")[3].split(", ") for line in log if line.startswith(f"|poke|{side}|")
+        ]
+        sheet = [_packed(mon, poke[0], poke[2]) for mon, poke in zip(own, pokes, strict=True)]
+        lines.append(f"|showteam|{side}|" + "]".join(sheet))
+    at = next(k for k, line in enumerate(log) if line.startswith("|teampreview")) + 1
+    log[at:at] = lines
+    return decision
+
+
 def write_run(  # noqa: PLR0913
     root: Path,
     *,
@@ -165,11 +189,10 @@ def write_run(  # noqa: PLR0913
     lines = [preview_decision(i) for i in range(previews)] + battle_decisions()
     if sheets is not None:
         for n, line in enumerate(lines):
-            line["opponent_sheet"] = sheet_for(
-                line,
-                open_game=sheets == "open" or (n % 2 == 1 and sheets == "mixed"),
-                variant=n,
-            )
+            open_game = sheets == "open" or (n % 2 == 1 and sheets == "mixed")
+            line["opponent_sheet"] = sheet_for(line, open_game=open_game, variant=n)
+            if open_game and n < previews:
+                show_sheets(line)
     stream = layout.generation_dir(run, 1) / "stream.jsonl"
     stream.write_text(
         "".join(json.dumps(line, sort_keys=True, separators=(",", ":")) + "\n" for line in lines),
@@ -297,18 +320,24 @@ def test_a_swap_with_the_same_six_changes_nothing_and_an_own_swap_does(tmp_path:
     assert torch.equal(encode(base).mon_cat[6:], own.mon_cat[6:])
 
 
-def test_a_network_that_ignores_the_opponent_reads_no_sensitivity() -> None:
+@pytest.mark.parametrize("open_games", [False, True])
+def test_a_network_that_ignores_the_opponent_reads_no_sensitivity(open_games: bool) -> None:
     net = init_network("preview", game(), TINY_MODEL, seed=1)
-    for module in (net.mon_cat, net.mon_num):  # nothing of any Pokémon reaches the trunk
-        for parameter in module.parameters():
-            parameter.data.zero_()
     decisions = [preview_decision(i) for i in range(6)]
+    if open_games:
+        decisions = [show_sheets(d) for d in decisions]
     donors = [j for j in health.pick_donors(decisions) if j is not None]
     assert len(donors) == len(decisions)
     queries = [encode(d) for d in decisions]
     swapped = [
         encode(health.with_foes_of(d, decisions[j])) for d, j in zip(decisions, donors, strict=True)
     ]
+    reads = health.sensitivity(health.score(net, queries), health.score(net, swapped))
+    assert reads.total_variation > 0
+    assert reads.logit_share > 0
+    for module in (net.mon_cat, net.mon_num):  # nothing of any Pokémon reaches the trunk
+        for parameter in module.parameters():
+            parameter.data.zero_()
     result = health.sensitivity(health.score(net, queries), health.score(net, swapped))
     assert result == health.Sensitivity(0.0, 0.0)
 
@@ -578,6 +607,47 @@ def test_a_swap_moves_the_opponents_six_and_their_sheet_together() -> None:
     assert "opponent_sheet" not in bare
 
 
+def test_a_swap_between_open_games_moves_the_sheet_the_engine_showed() -> None:
+    """The reducer refuses a shown sheet that does not name the preview's six."""
+    base, other = show_sheets(preview_decision(0)), show_sheets(preview_decision(22))
+    moved = health.with_foes_of(base, other)
+
+    def shown(decision: dict[str, Any], side: str) -> list[str]:
+        log = decision["observation"]["log"]
+        return [line for line in log if line.startswith(f"|showteam|{side}|")]
+
+    assert shown(moved, "p2") == shown(other, "p2") != shown(base, "p2")
+    assert shown(moved, "p1") == shown(base, "p1") != shown(other, "p1")
+    assert torch.equal(encode(moved).mon_cat[:6], encode(base).mon_cat[:6])
+    assert torch.equal(encode(moved).mon_cat[6:], encode(other).mon_cat[6:])
+    log = moved["observation"]["log"]  # negative control: the six without the shown sheet
+    log[log.index(*shown(moved, "p2"))] = shown(base, "p2")[0]
+    with pytest.raises(ReducerError, match="not the team preview's"):
+        encode(moved)
+
+
+def test_an_open_and_a_closed_game_are_never_swapped() -> None:
+    closed, opened = preview_decision(0), show_sheets(preview_decision(22))
+    for one, two in ((closed, opened), (opened, closed)):
+        with pytest.raises(HealthError, match="only one of the two games"):
+            health.with_foes_of(one, two)
+    decisions = [
+        show_sheets(d) if i % 2 else d for i, d in enumerate(map(preview_decision, range(8)))
+    ]
+    donors = health.pick_donors(decisions)
+    assert all(j is not None and (i - j) % 2 == 0 for i, j in enumerate(donors))
+    assert health.pick_donors([closed, opened]) == [None, None]
+
+
+def test_a_stored_decision_the_reducer_refuses_is_an_error_of_the_check() -> None:
+    """The watchdog then notes a check that could not be made; it does not end on it."""
+    broken = show_sheets(preview_decision(0))
+    log = broken["observation"]["log"]
+    log.append(next(line for line in log if line.startswith("|showteam|p2|")))
+    with pytest.raises(HealthError, match=r"cannot be encoded \(MalformedLineError\)"):
+        health._encode(Encoder(game(), TINY_MODEL.encoder), [broken])
+
+
 def encode_with(encoder: Encoder, decision: dict[str, Any]) -> Any:
     return encoder.encode(encoder_input(decision))
 
@@ -626,3 +696,46 @@ def test_the_report_counts_the_decisions_left_out_of_the_swap(tmp_path: Path) ->
     assert preview.swap_left_out == 5
     assert preview.opponent_swap is None
     assert "5 decisions left out" in health.Report(1, 0, False, (preview,)).text()
+
+
+def refusing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every swapped row of an open game keeps its old shown sheet: the reducer refuses it."""
+    swap = health.with_foes_of
+
+    def broken(decision: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+        moved = swap(decision, other)
+        shown = health._shown_sheet(decision)
+        if shown is not None:
+            at, text = shown
+            moved["observation"]["log"][at] = f"|showteam|p2|{text}"
+        return moved
+
+    monkeypatch.setattr(health, "with_foes_of", broken)
+
+
+def test_a_check_whose_swapped_rows_are_refused_is_not_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = write_run(tmp_path, collapsed=False, sheets="mixed", model=ON_MODEL)
+    refusing(monkeypatch)
+    with pytest.raises(HealthError, match=r"\d+ of 16 swapped Preview decisions were refused"):
+        check(run)
+    assert health.main(["--run-dir", str(run), "--generation", "1"]) == health.EXIT_ERROR
+
+
+def test_one_refused_row_in_a_hundred_is_counted_and_a_second_one_ends_the_check() -> None:
+    decisions = [preview_decision(i) for i in range(100)]
+    everyone = list(range(100))
+    health._require_swaps(decisions, everyone[1:])
+    with pytest.raises(HealthError, match="2 of 100 swapped"):
+        health._require_swaps(decisions, everyone[2:])
+
+
+def test_open_games_without_any_pair_are_not_judged() -> None:
+    closed = [preview_decision(i) for i in range(20)]
+    alike = [show_sheets(preview_decision(3)) for _ in range(5)]  # the same teams: no donor
+    kept = [i for i, j in enumerate(health.pick_donors(closed + alike)) if j is not None]
+    assert kept == list(range(20))
+    with pytest.raises(HealthError, match="none of 5 Preview decisions with open sheets"):
+        health._require_swaps(closed + alike, kept)
+    health._require_swaps(closed + alike[:1], kept)  # a single one can have no pair

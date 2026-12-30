@@ -591,6 +591,16 @@ describe("resuming validates the routing policy", () => {
       expect(() => resumeStanding({ ledger, routing: { ...s.routing, experiment_arm: bad } as never, events: [], committed: [], journaled: [] })).toThrow(StandingError);
     }
   });
+  it("takes a ledger the reader returned as it is, and copies one its caller could still change", () => {
+    const s = newStanding(ledger);
+    const resume = (given: typeof ledger) => resumeStanding({ ledger: given, routing: s.routing, events: [], committed: [], journaled: [] }).ledger;
+    const held = resume(structuredClone(ledger));
+    expect(resume(held)).toBe(held);
+    const open = structuredClone(ledger);
+    const kept = resume(open);
+    open.entities.pop();
+    expect(kept).toEqual(held);
+  });
   it("keeps the frozen ledger the reader returns", () => {
     const s = newStanding(ledger);
     expect(Object.isFrozen(resumeStanding({ ledger, routing: s.routing, events: [], committed: [], journaled: [] }).ledger)).toBe(true);

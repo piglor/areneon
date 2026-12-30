@@ -8,6 +8,7 @@
   },
   "type": "module",
   "scripts": {
+    "play": "node packages/bot-client/scripts/a2-bot.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm -r typecheck",
     "test": "vitest run --coverage"

@@ -1,0 +1,389 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: generated teams and choices",
+  "id": "between-hits-weakness-policy",
+  "what": "Something changes between two hits of Fire Blast, and the later hit meets it: status target side brn; enditem target side Weakness Policy; boost target side atk item: Weakness Policy; boost target side spa item: Weakness Policy.",
+  "seed": "sodium,000000000000000000000000000004c4",
+  "max_turns": 1,
+  "teams": {
+    "p1": [
+      {
+        "name": "Kangaskhan",
+        "species": "Kangaskhan",
+        "item": "Kangaskhanite",
+        "ability": "Early Bird",
+        "moves": [
+          "Fire Blast",
+          "Rain Dance",
+          "Substitute"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 4,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Maushold",
+        "species": "Maushold",
+        "item": "",
+        "ability": "Technician",
+        "moves": [
+          "Rain Dance",
+          "Thunder Wave",
+          "Switcheroo"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Charm"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Clear Body",
+        "moves": [
+          "Protect",
+          "Curse"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Guard Swap"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Dragon Dance"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Stunfisk",
+        "species": "Stunfisk-Galar",
+        "item": "Weakness Policy",
+        "ability": "Mimicry",
+        "moves": [
+          "Protect",
+          "Iron Defense",
+          "Attract"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 12,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Alcremie",
+        "species": "Alcremie-Caramel-Swirl",
+        "item": "",
+        "ability": "Sweet Veil",
+        "moves": [
+          "Helping Hand",
+          "Aromatic Mist",
+          "Light Screen"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Helping Hand"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Clear Body",
+        "moves": [
+          "Protect",
+          "Substitute"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Wonder Room"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Confuse Ray"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 1 1 mega, move 2 -1"
+    ],
+    "p2": [
+      "team 1234",
+      "move 2, move 2 -1"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Kangaskhan|Fire Blast|p2a: Stunfisk",
+    "|-supereffective|p2a: Stunfisk|1",
+    "|-damage|p2a: Stunfisk|73/100",
+    "|-status|p2a: Stunfisk|brn",
+    "|-enditem|p2a: Stunfisk|Weakness Policy",
+    "|-boost|p2a: Stunfisk|atk|2|[from] item: Weakness Policy",
+    "|-boost|p2a: Stunfisk|spa|2|[from] item: Weakness Policy",
+    "|-supereffective|p2a: Stunfisk|1",
+    "|-damage|p2a: Stunfisk|68/100 brn",
+    "|-hitcount|p2a: Stunfisk|2"
+  ]
+}

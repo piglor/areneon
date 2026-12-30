@@ -14,6 +14,9 @@ generation that
   generation whose labels it trains on.
 
 Nothing is confirmed without that state file, so nothing is deleted.
+
+A run pushed without its games (``run-archive.ts push --without-games``) has them here only: what is
+deleted of those is gone.
 """
 
 from __future__ import annotations

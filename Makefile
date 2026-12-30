@@ -37,7 +37,7 @@ sample-engine:
 # rust-toolchain.toml (rustup installs it on first use). Before anything of the fork is built, its supply-chain
 # invariants are checked (packages/showdown-bridge/test/ninjask-tree.test.ts: no build.rs, no .cargo, no [patch], crates.io
 # with checksums only), the assembled package is made from nothing (a file of an older commit cannot linger), and the
-# fork's pools/ (real public player teams, which nothing here reads) is kept out of the working tree (sparse checkout).
+# fork's pools/ (real public player teams, in its older commits only; nothing here reads them) is kept out of the working tree (sparse checkout).
 # The package has no Showdown beside it (it is not a source checkout), so its game data is exported here, from THIS
 # repository's pinned Showdown (`make showdown` first, or NINJASK_REFEREE=<a built checkout at the pin>), into
 # .tmp/ninjask/data/format/, and held to the fork's refsim/PROVENANCE.json (sizes and hashes of the bundled formats).
@@ -105,7 +105,7 @@ LOOP_PY_MANIFEST = crates/areneon-loop-py/Cargo.toml
 native-loop-py-check:
 	cargo fmt --manifest-path $(LOOP_PY_MANIFEST) --check
 	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo clippy --locked --manifest-path $(LOOP_PY_MANIFEST) --all-targets --features python -- -D warnings
-	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo test --locked --manifest-path $(LOOP_PY_MANIFEST)
+	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo test --locked --no-fail-fast --manifest-path $(LOOP_PY_MANIFEST)
 
 native-loop-py:
 	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo build --release --locked --manifest-path $(LOOP_PY_MANIFEST) --lib --features python

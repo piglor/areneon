@@ -36,6 +36,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use areneon_observe::encoder_driver::EncoderData;
 use areneon_observe::history_driver::Record;
@@ -63,6 +64,7 @@ use crate::engine::Request;
 use crate::features::{FeatureError, FeatureServing, SeatFeatures};
 use crate::observed::{on_big_stack, state_json};
 use crate::policy::{NULL_DIGEST, Observer};
+use crate::record::StateRows;
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
@@ -1340,6 +1342,9 @@ pub struct Encoded {
     /// The SHA-256 of the canonical bytes of the `opponent_sheet` block the row was encoded over, lowercase hex; `None` without
     /// the option.
     pub sheet_sha256: Option<String>,
+    /// Wall-clock nanoseconds this thread spent on that block: building it, reading it into the row's input and hashing it; 0
+    /// without the option. A measurement: it never enters a record or a hashed output.
+    pub sheet_ns: u64,
 }
 
 /// One seat's reader of its own channel: the validated lines and the reducer fed from them, kept for the game.
@@ -1516,6 +1521,16 @@ impl SeatRows {
             .rev()
             .find_map(|line| line.strip_prefix("|turn|")?.parse().ok())
             .unwrap_or(0)
+    }
+
+    /// Add the seat's state counts of the rows it was given so far to `total`, for a feature set that counts them.
+    pub fn add_state_rows(&self, encoder: &RowEncoder, total: &mut Option<StateRows>) {
+        if let (Some(serving), Some(seat)) = (&encoder.features, &self.features)
+            && serving.counts_state()
+        {
+            let (rows, unpriced) = seat.state_rows();
+            total.get_or_insert_default().add(rows, unpriced);
+        }
     }
 
     /// The `candidate_features` object of the request the channel ends in, `None` for an encoder without a feature set.
@@ -2133,6 +2148,7 @@ impl SeatRows {
             moves: &move_slices,
             targets: &target_slices,
         };
+        let building = Instant::now();
         let block = self.sheet_block(encoder)?;
         let parsed = match &block {
             Some(value) => Some(areneon_observe::sheet_block::parse(value).map_err(|_| {
@@ -2144,6 +2160,12 @@ impl SeatRows {
             .as_ref()
             .map(areneon_observe::sheet_block::Parsed::slots)
             .unwrap_or_default();
+        let sheet_sha256 = block.as_ref().map(block_sha256).transpose()?;
+        let sheet_ns = if block.is_some() {
+            u64::try_from(building.elapsed().as_nanos()).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
         // The block's source was checked against the regime's (`sheet_block`); the observe encoder compares it with the option's
         // hash, which in the open regime is the belief's, not the block's derived one.
         let named = encoder.encoder.config().options.opponent_sheet;
@@ -2238,7 +2260,8 @@ impl SeatRows {
         Ok(Encoded {
             digest: digest_row(l, encoder.config().max_picks, &row, &tensors)?,
             row,
-            sheet_sha256: block.as_ref().map(block_sha256).transpose()?,
+            sheet_sha256,
+            sheet_ns,
         })
     }
 }

@@ -15,7 +15,7 @@ it("has the built module when it is required", () => {
   if (REQUIRED) expect(HAVE_NATIVE).toBe(true);
 });
 
-const CORPORA: [string, number][] = [["golden", 1], ["random", 40], ["unavailable", 2], ["singles", 6], ["search-fidelity", 30]];
+const CORPORA: [string, number][] = [["golden", 1], ["random", 40], ["unavailable", 2], ["singles", 6], ["search-fidelity", 30], ["scripted", Infinity]];
 const all: BattleTrace[] = [];
 let pendingTraces: BattleTrace[] = [];
 
@@ -40,6 +40,10 @@ run("the native battle backend against the pinned engine's traces", () => {
       probe.close();
     }
     expect(kept.length).toBeGreaterThan(all.length / 2);
+    // A scripted battle is there for one interaction, so none may be left out.
+    const scripted = (of: BattleTrace[]): string[] => of.map((t) => t.battle_id).filter((id) => id.startsWith("scripted/"));
+    expect(scripted(all).length).toBeGreaterThan(0);
+    expect(scripted(kept)).toEqual(scripted(all));
     all.splice(0, all.length, ...kept);
     pendingTraces = all.filter((t) => t.battle_id.startsWith("unavailable/"));
   }, 600_000);

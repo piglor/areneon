@@ -46,7 +46,8 @@ export interface SeenGame {
 /** The kept record of one game. Closed: a reader refuses a field it does not know. */
 export interface RefusedGameRecord {
   schema_version: 1;
-  data_class: "synthetic";
+  /** `private` in a run on other people's or the owner's teams, whichever teams played this game. */
+  data_class: "synthetic" | "private";
   cause: RefusedGameCause;
   run_key: string;
   generation: number;
@@ -75,17 +76,28 @@ export class RefusedGameError extends Error {
   override name = "RefusedGameError";
 }
 
-/** An attempt with games whose lists were wrong: they are Showdown's to play. Every one has its record. */
+/** An attempt with games that are Showdown's to play: their lists were wrong, and each has its record, or the host could not build their feature rows. */
 export class RerouteError extends Error {
   override name = "RerouteError";
   readonly games: ReadonlySet<number>;
   /** How many games the same attempt skipped. */
   readonly skipped: number;
-  constructor(games: ReadonlySet<number>, skipped: number) {
-    super(`the native engine offered a wrong list in ${games.size} games: Showdown plays them`);
+  /** Those of `games` without feature rows, each with the rule that failed. */
+  readonly unfeatured: ReadonlyMap<number, string>;
+  constructor(games: ReadonlySet<number>, skipped: number, unfeatured: ReadonlyMap<number, string> = new Map()) {
+    const [why] = unfeatured.values();
+    super(`the native engine offered a wrong list, or its host could not build the feature rows, in ${games.size} games: Showdown plays them${why === undefined ? "" : ` (${why})`}`);
+    this.unfeatured = unfeatured;
     this.games = games;
     this.skipped = skipped;
   }
+}
+
+/** The games of an attempt that the cap on skipped games counts, by what happened to them: the end of the error that stops the generation. */
+export function countedGames(rerouted: number, unfeatured: ReadonlyMap<number, string>, skipped: number): string {
+  const rules = [...new Set(unfeatured.values())];
+  const without = unfeatured.size === 0 ? "" : ` (${rules.slice(0, 3).join("; ")}${rules.length > 3 ? "; ..." : ""})`;
+  return `${unfeatured.size} without feature rows${without}, ${rerouted - unfeatured.size} with a wrong list, ${skipped} skipped`;
 }
 
 /** A list that differs from the pinned enumerator's in a way no rule explains: native play ends, as for a tensor that differs. */
@@ -188,8 +200,10 @@ export interface RefusedGamesPlace {
   dir: string;
   engine: Engine;
   run: Pick<RefusedGameRecord, "run_key" | "generation" | "backend_commit" | "networks" | "max_turns"> & { module_sha256: () => string | null };
-  /** The hashes of the teams known to be synthetic: no other team may be written down. */
+  /** The hashes of the teams known to be synthetic. */
   known_synthetic: ReadonlySet<string>;
+  /** The hashes of the run's other teams, when it names any: its records are private. A team in neither set is not written down. */
+  others?: ReadonlySet<string>;
   /** Where the alert goes. */
   log: (line: string) => void;
   /** Told the file of every record that was written. */
@@ -203,12 +217,12 @@ export type PlannedGame = Pick<RefusedGameRecord, "attempt" | "format_id" | "see
 export async function keepRefusedGame(place: RefusedGamesPlace, planned: PlannedGame, seen: SeenGame): Promise<RefusedGameRecord> {
   const { run, engine } = place;
   const team_hashes = { p1: teamHash(planned.teams.p1), p2: teamHash(planned.teams.p2) };
-  if (!SEATS.every((seat) => place.known_synthetic.has(team_hashes[seat]))) throw new RefusedGameError("a refused game is only kept when both teams are known to be synthetic");
+  if (!SEATS.every((seat) => place.known_synthetic.has(team_hashes[seat]) || place.others?.has(team_hashes[seat]) === true)) throw new RefusedGameError("a refused game is only kept when both teams are the run's own");
   // Showdown may not follow the game: then its list is not known, and the record says so.
   const lists = await onShowdown(engine, { ...planned, max_turns: run.max_turns, choices: seen.choices }).then((played) => played.lists, () => new Map<string, string[]>());
   const record: RefusedGameRecord = {
     schema_version: 1,
-    data_class: "synthetic",
+    data_class: place.others === undefined ? "synthetic" : "private",
     cause: seen.cause,
     ...run,
     module_sha256: run.module_sha256(),
@@ -269,7 +283,7 @@ export function readRefusedGame(text: string): RefusedGameRecord {
     record = JSON.parse(text) as RefusedGameRecord;
     if (`${jcs(record as unknown as Json)}\n` !== text) return bad();
     const closed = Object.keys(record).length === FIELDS.length && FIELDS.every((field) => field in record);
-    if (!closed || record.schema_version !== 1 || record.data_class !== "synthetic" || !REFUSED_GAME_CAUSES.includes(record.cause) || record.at.length === 0) return bad();
+    if (!closed || record.schema_version !== 1 || !["synthetic", "private"].includes(record.data_class) || !REFUSED_GAME_CAUSES.includes(record.cause) || record.at.length === 0) return bad();
     if (!SEATS.every((seat) => teamHash(record.teams[seat]) === record.team_hashes[seat])) return bad();
   } catch {
     return bad();

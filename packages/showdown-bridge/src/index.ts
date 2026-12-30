@@ -100,6 +100,7 @@ export {
   type PrivateTrainingInput,
   PrivateTrainingLoaderError,
 } from "./private-training-loader.ts";
+export { checkPrivateComponents, joinPrivateComponent, type JoinedTeams, type JoinRefusal, privateCount, withoutTeams } from "./private-component.ts";
 export { interimPoolSource, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type NativeRunSetup, type PoolSource, closeOnSignals, runGenerationCli, type ServedPair, ServiceLifetimeError, UsageError } from "./generation-cli.ts";
 export { GENERATION_SESSION_FORMAT, parseSessionLine, SessionRequestError } from "./generation-session.ts";
 export { SERVED_WEIGHTS_FILE, SERVED_WEIGHTS_FORMAT, type ServedWeights, servedWeights } from "./served-weights.ts";
@@ -123,7 +124,7 @@ export {
   type SkipCause,
   skipCap,
 } from "./native-episode.ts";
-export { type AuditDifference, NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
+export { type AuditDifference, NativeAuditError, type NativeAttemptResult, type WrittenDecision, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type BuiltSheets, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
 export { type AuditDigest, type AuditExtras, type AuditSheet, auditNativeTensors, differingSheets, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,
@@ -438,7 +439,7 @@ export {
   readLeagueRunRecord,
   readLeagueRunRecordV2,
 } from "./league-run-record.ts";
-export { ARCHIVED_RUN_CONFIG, generationName, isArchivedRunFile, isGrowingRunFile, readRunArchiveIndex, type RunArchiveFile, type RunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, type RunArchivePart, sameArchive } from "./run-archive-index.ts";
+export { ARCHIVED_RUN_CONFIG, generationName, holdsGames, isArchivedRunFile, isGrowingRunFile, readRunArchiveIndex, type RunArchiveFile, type RunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, type RunArchivePart, sameArchive } from "./run-archive-index.ts";
 export { assertCampaignEvidence, campaignCanGoOn, isUnlistedCampaignFile, readRunCampaignFiles, type RunCampaignFiles, RunCampaignFilesError, runCampaignFilesBytes } from "./run-campaign-files.ts";
 export { readRunClaim, type RunClaim, runClaimBytes, RunClaimError } from "./run-claim.ts";
 export { checkFollows, readRunWatchRecord, readRunWatchRecords, type RunWatchRecord, RunWatchRecordError, runWatchRecordBytes, runWatchRecordHash } from "./run-watch-record.ts";
@@ -607,11 +608,17 @@ export {
   progressRecordHash,
   type ProgressEvaluationRecord,
   type ProgressEvaluationRecordV2,
+  type ProgressEvaluationRecordV3,
   type ProgressGameRecord,
+  type ProgressGameRecordV2,
+  type PairedEvaluationRecord,
+  type StoredGameRecord,
   ProgressRecordError,
   readProgressEvaluationRecord,
   readProgressEvaluationRecordV2,
+  readProgressEvaluationRecordV3,
   readProgressGameRecord,
+  readProgressGameRecordV2,
 } from "./progress-records.ts";
 export {
   PROGRESS_PAIRING,
@@ -699,6 +706,7 @@ export {
 } from "./teacher-generation.ts";
 export { runTeacherCli } from "./teacher-cli.ts";
 export {
+  agentRefusalCode,
   assertGuardedChild,
   assertOwnerSession,
   OWNER_SESSION_REFUSALS,
@@ -714,7 +722,7 @@ export {
   type PrivateRootCode,
   writePrivateFile,
 } from "./private-root.ts";
-export { PRIVATE_TEST_REFUSALS, PrivateTestRefusal, type PrivateTestRefusalCode, type PrivateTestSeams, type PrivateTestSources, privateTestTeams, runPrivateTestCli, stagedTeams, type TestTeams } from "./private-test-cli.ts";
+export { PRIVATE_TEST_REFUSALS, PrivateTestRefusal, type PrivateTestRefusalCode, type PrivateTestSeams, type PrivateTestSources, privateTestTeams, runPrivateTestCli, stagedTeams, type TestTeams, withFrozenPairs, type FrozenPair, type FrozenPairs } from "./private-test-cli.ts";
 export { opponentName, PRIVATE_TEST_LABEL, type PrivateTestMatch, type PrivateTestRecord, PrivateTestRecordError, privateTestAllowed, privateTestRecordHash, readPrivateTestRecord } from "./private-test-record.ts";
 export { checkSalt, PRIVATE_TEST_PAIRING, PRIVATE_TEST_SEED_DERIVATION, privateTestCommitment, privateTestPairs, privateTestStreams } from "./private-test-seed.ts";
 export { pairsAvailable, type PrivateTestOptions, type PrivateTestResult, type PrivateTestTeam, playPrivateTest } from "./private-test.ts";
@@ -766,6 +774,7 @@ export {
   type WorldSourceResult,
   WorldMappingError,
 } from "./world-sampler.ts";
+export { leaveOutOf, type LeaveOut, type ScenarioCounts, type TrapEffects, TrapEffectsError } from "./trap-effects.ts";
 export { TRAPPING_CHECK_FORMAT, createTrappingCheck, type TrapCandidate, type TrapLevel, type TrappingCheckContext, type TrappingCheckInput, type TrappingCheckPort } from "./trapping-check.ts";
 export { createReplyModel, REPLY_MODEL_FORMAT, ReplyModelError, type ReplyModel } from "./reply-model.ts";
 export {
@@ -898,6 +907,7 @@ export * from "./s0-measures.ts";
 export { type CostComponent, type CostSink, COST_COMPONENTS } from "./search-cost.ts";
 // The differential harness's engine side and what its composition root reads (ADR-030 groundwork G1, #1461).
 export { type ProbeBackend, type ProbeBackendOptions, probeBackend, type QueryFacts, type QueryMon, queryFacts } from "./differential-probe.ts";
+export { NO_ABILITY } from "./mechanics-damage.ts";
 export { batchOf, type BatchRunner, driveSync, type Gen, type ProbeCall, type Settled } from "./probe-batch.ts";
 export { buildFeaturesG } from "./feature-build.ts";
 export { compareSidecarRows, readFeatureRows, type RowsEpisode, type SidecarRowsDifference, type SidecarRowsReport } from "./feature-recompute.ts";
@@ -908,6 +918,7 @@ export { withMoveOutcome } from "./mechanics-config.ts";
 export { GOLDEN_FORMAT, goldenTeamVocabulary } from "./golden.ts";
 export { teamFixtures, TeamFixturesError, type TeamFixtures } from "./team-fixtures.ts";
 export { sampleTarget } from "./inference-divergence.ts";
+export { SheetClock, type SheetFigures } from "./sheet-clock.ts";
 // The battle-level differential's engine side (ADR-030 groundwork G2, ADR-028 section 5 F0, #1462): the forced-draw trace
 // recorder on the unmodified engine, the Showdown battle backend that replays a trace with its draws forced, the committed
 // battles. Read by the composition root's differential-battle files only (battle-trace-isolation.test.ts).
@@ -915,7 +926,7 @@ export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } fro
 export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
 export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
 export { PINNED_NINJASK_COMMIT } from "./ninjask-pin.ts";
-export { battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_DAMAGE_LEDGER, NATIVE_DAMAGE_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, type NativeLedgerFile } from "./native-ledger-names.ts";
+export { battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, type NativeLedgerFile } from "./native-ledger-names.ts";
 export { nativeAbstained, nativeCase, nativeOutcomeCases, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
 export { nativeBatchRunnerOf, type NativeRowCounts } from "./native-probe-rows.ts";
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";

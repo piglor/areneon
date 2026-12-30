@@ -52,6 +52,7 @@ export interface RunMetrics {
   threads: number;
   tensor_audit?: TensorAudit;
   sheet_blocks?: SheetBlocks;
+  sheet_cost?: SheetCost;
   device_memory_at_end?: DeviceMemory;
   learner_passes?: LearnerPasses;
   early_load?: EarlyLoad;
@@ -239,7 +240,7 @@ export interface TensorAudit {
   ms: Count;
 }
 /**
- * The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+ * The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. scenarios counts the trapping scenarios of those rebuilds, for a run whose start settings let them be left out when the engine's own data rule them out: skipped were not played, replayed would have been left out and were played as a check; absent for any other run. Absent for a generation with no native game or no block. A diagnostic outside every hash.
  *
  * This interface was referenced by `RunMetrics`'s JSON-Schema
  * via the `definition` "SheetBlocks".
@@ -248,6 +249,30 @@ export interface SheetBlocks {
   decisions: Count;
   recomputed: Count;
   ms: Count;
+  scenarios?: TrapScenarios;
+}
+/**
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "TrapScenarios".
+ */
+export interface TrapScenarios {
+  skipped: Count;
+  replayed: Count;
+}
+/**
+ * What the opponent sheet cost the generation, for a run whose encoder reads it. blocks counts the blocks built for the pair's decisions while the games were played, on Showdown and natively. play_ms is the time that took, writer_ms the time the writers of natively played games took to build each block again (the ms of sheet_blocks), and load_ms the time the writer of the training stream took to read the saved blocks of the games played on Showdown or to build them again; total_ms is the sum of the three. episodes counts the Episodes of load_ms and rebuilt_episodes those of them whose blocks were built again, for want of a saved file that could be used. All times are milliseconds added up over the threads and processes that did the work, so they are not time on the clock. play_ms holds every attempt of a native generation, writer_ms the committed one. Reading the longer stream in the learner and the larger network input are not in it. Absent when a part of the cost of natively played games was not timed. A diagnostic outside every hash.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "SheetCost".
+ */
+export interface SheetCost {
+  blocks: Count;
+  play_ms: Count;
+  writer_ms: Count;
+  load_ms: Count;
+  total_ms: Count;
+  episodes: Count;
+  rebuilt_episodes: Count;
 }
 /**
  * Written only for a CUDA learner by a driver that records it: the memory of the learner's device at the end of the training phase, before the learner gives its cache back. in_use counts every process on the device (the learner, and an inference service that stays resident between generations), so with peak_accelerator_reserved_bytes it says how much the other processes held; total is what the device has. A diagnostic outside every hash.

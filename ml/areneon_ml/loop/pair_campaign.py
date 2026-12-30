@@ -7,7 +7,8 @@ One command for the machine that has the pair's checkpoints (``docs/native-pair-
 2. the pair's own tests T1 to T3 (:mod:`areneon_ml.loop.pair_tests`), in that order. It stops at
    the first one that is not passed;
 3. the pair's battles of the campaign: every fourth of the first ``min_battles`` battles of the
-   rule. The scripted three quarters are played elsewhere, under the same identity and results;
+   rule, or of as many as ``--battles`` says; a campaign that passed can be extended with it. The
+   scripted three quarters are played elsewhere, under the same identity and results;
 4. ``files.json``: how it ended, and every file to save with its size and SHA-256. It is written at
    every end, also of a campaign that did not pass: a difference between the engines is worth more
    than a pass. Only a campaign that passed is taken by the ledger step.
@@ -29,6 +30,7 @@ finished (a limit, a signal, or no yes to the estimate): the same command goes o
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import dataclasses
 import fcntl
@@ -59,9 +61,17 @@ from areneon_ml.loop.native_check_rule import (
 from areneon_ml.loop.pair_identity import PairIdentityError, pair_identity
 from areneon_ml.loop.run_limits import is_secret
 from areneon_ml.node_flags import NODE_FLAGS
+from areneon_ml.progress.eval_dataset import (
+    EvalDataset,
+    EvalDatasetError,
+    add_arguments,
+    from_values,
+    validation_teams,
+)
 
 FORMAT = "pair-campaign/1"
 STATE, FILES, LOCK, LOGS = "campaign.json", "files.json", ".lock", "logs"
+REFUSED = "refused-teams.json"
 IDENTITY, RESULTS, HEALTH = "pair-identity.json", "pair-tests.json", "pair-tests.health.json"
 #: The mixes a battle's index takes in turn; the pair plays the last.
 MIXES = 4
@@ -151,6 +161,8 @@ class Pair:
     generation: int
     member: str | None
     identity: Mapping[str, Any]
+    #: It learned on real teams: only the check with the run's own model takes such a pair.
+    real_teams: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -180,6 +192,24 @@ class Commands:
     host: Host
     out: Path
     shards: int
+    #: Whose validation teams T2 is played with; None: the run's own dataset.
+    teams: EvalDataset | None = None
+
+    @property
+    def refused(self) -> Path:
+        """The native engine's verdict on every team of the dataset, for every process here."""
+        return self.out / LOGS / REFUSED
+
+    def refusals(self) -> Job:
+        """Asks the native engine once which teams it refuses; a file that still holds is kept."""
+        command = (
+            self.host.node, *NODE_FLAGS, CAMPAIGN, "refusals",
+            "--fork-commit", self.host.native["fork_commit"],
+            "--pool", f"dataset:{self.host.dataset}",
+            "--native-python", str(self.host.python),
+            "--native-threads", "1", "--out", str(self.refused),
+        )  # fmt: skip
+        return Job("refusals", command)
 
     def battles(self, folder: str, shard: int, first: int, end: int, *more: str) -> Job:
         """Battles ``first`` to ``end - 1`` of one shard; those already in its file are kept."""
@@ -191,10 +221,11 @@ class Commands:
             "--from", str(first), "--battles", str(end), "--pool", f"dataset:{self.host.dataset}",
             "--pair-run-dir", str(self.pair.run_dir),
             "--pair-generation", str(self.pair.generation), *member,
+            *(["--pair-real-teams"] if self.pair.real_teams else []),
             "--pair-python", str(self.host.python),
             "--pair-engine-data", str(self.host.engine_data),
             "--native-python", str(self.host.python),
-            "--native-threads", "1", "--out", str(path), *more,
+            "--native-threads", "1", "--refusals", str(self.refused), "--out", str(path), *more,
         )  # fmt: skip
         return Job(f"{folder}-{shard:03d}", command, path)
 
@@ -218,6 +249,7 @@ class Commands:
             "--record-games", "2", "--anchors", "0", "--anchor-games", str(games),
             "--progress-dir", str(self.evaluation), "--node", self.host.node,
             "--worker-python", str(self.host.python),
+            *(() if self.teams is None else self.teams.node_args()),
         )  # fmt: skip
         return Job("strength", command)
 
@@ -225,10 +257,25 @@ class Commands:
 # ---- playing it ----
 
 
-class Shards:
-    """What the shard files hold, read as they grow. A line half written is left for later."""
+def counted(battle: Mapping[str, Any]) -> dict[str, Any]:
+    """A battle's compared steps, those of each class, and whether the engines differ."""
+    if "unplayable" in battle:
+        return {"steps": 0, "classes": {}, "differs": False}
+    found = battle["difference"]
+    steps = len(battle["exercised"]) if found is None else found["step"] + 1
+    classes = collections.Counter(name for step in battle["classes"][:steps] for name in step)
+    return {"steps": steps, "classes": dict(classes), "differs": found is not None}
 
-    def __init__(self) -> None:
+
+class Shards:
+    """What the shard files hold, read as they grow. A line half written is left for later.
+
+    ``collect`` keeps a battle that ends a pair's campaign as one more line, for a check that has to
+    play every declared battle whatever it finds: it is called with the number of each battle in
+    which the engines differ. The steps of each class are then counted too."""
+
+    def __init__(self, collect: Callable[[int], None] | None = None) -> None:
+        self.collect = collect
         self.read: dict[Path, int] = {}
         self.lines: dict[Path, dict[int, dict[str, Any]]] = {}
 
@@ -244,6 +291,11 @@ class Shards:
                     break
                 self.read[path] = self.read.get(path, 0) + len(line)
                 battle = json.loads(line)
+                if self.collect is not None:
+                    known[battle["index"]] = row = counted(battle)
+                    if row["differs"]:
+                        self.collect(battle["index"])
+                    continue
                 if "unplayable" in battle:
                     raise CampaignError(
                         f"battle {battle['index']} could not be played: this needs a decision",
@@ -473,18 +525,25 @@ def agree(
         raise stopped("not_agreed", "not started")
 
 
-def judge(player: Player, part: str, found: Mapping[str, Any], rule: Mapping[str, Any]) -> None:
-    """Keep a test's figures, passed or not, and end the campaign if it is not passed."""
+def judge(
+    player: Player, pair: Pair, part: str, found: Mapping[str, Any], rule: Mapping[str, Any]
+) -> bool:
+    """Keep a test's figures, passed or not. Whether it is passed; one that is not ends the
+    campaign, unless the rule's exception allows it for this very pair."""
     player.state["tests"][part] = dict(found)
     player.save()
     name = part.upper()
-    if name in pair_tests.missed({part: found}, rule):
+    judged = {"policy_id": pair.identity["policy_id"], part: found}
+    if name not in pair_tests.missed(judged, rule):
+        return True
+    if name not in pair_tests.allowed(judged, rule):
         message = f"{name} is not passed: the pair does not play the campaign"
         raise CampaignError(message, TESTS_FAILED, part)
+    return False
 
 
 def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Plan) -> None:
-    """T1 to T3, cheapest first; the results file only when all are passed."""
+    """T1 to T3, cheapest first; the results file only when all are passed or allowed."""
     out, pair, marks = player.out, commands.pair, rule["pair_tests"]
     if (out / RESULTS).exists():
         return
@@ -492,7 +551,7 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
         since = time.monotonic()
         table = commands.host.engine_data
         found = pair_tests.health(pair.run_dir, pair.generation, table, out / HEALTH)
-        judge(player, "t1", found, rule)
+        judge(player, pair, "t1", found, rule)
         player.tick(since)
         player.say("T1 passed: no alarm of the health check.")
         if not commands.record.exists():
@@ -500,7 +559,7 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
             commands.record.parent.mkdir(parents=True, exist_ok=True)
             made = commands.evaluation / commands.record.parent.name / commands.record.name
             shutil.copyfile(made, commands.record)
-        judge(player, "t2", pair_tests.strength(commands.record, pair.identity), rule)
+        judge(player, pair, "t2", pair_tests.strength(commands.record, pair.identity), rule)
         player.say("T2 passed: stronger than its own generation 0.")
         ranges = rule["battle_ranges"]["pair_tests"]
         # never fewer than an earlier start began: the shards hold those battles
@@ -518,8 +577,14 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
             # too few steps: play as many battles more as are missing, by what a battle gave
             more = (end - plan.test_first) * marks["t3_steps_per_group"] * STEPS_MARGIN / held
             end = min(plan.test_first + MIXES * math.ceil(more / MIXES), ranges["last"] + 1)
-        judge(player, "t3", moves, rule)
-        player.say("T3 passed: it does not play at random.")
+        if judge(player, pair, "t3", moves, rule):
+            player.say("T3 passed: it does not play at random.")
+        else:
+            player.say(
+                f"T3 is NOT passed ({moves['distance_ppm']} ppm, needed "
+                f"{marks['t3_min_distance_ppm']}). {rule['pair_exception']['decision']} allows "
+                "exactly this pair with exactly this figure to play the campaign."
+            )
     except pair_tests.PairTestsError as error:
         raise stopped("not_measured", f"not measured: {error}") from error
     # the command of its own writes the results, from the same files
@@ -531,7 +596,7 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
              "--engine-data", str(table), "--progress-record", str(commands.record),
              "--shards", *map(str, paths), "--out", str(part)]
         )  # fmt: skip
-    if code != 0:
+    if code not in {0, pair_tests.ALLOWED}:
         raise stopped("not_measured", "the pair's tests gave no results file")
     part.with_suffix(".health.json").replace(out / HEALTH)
     part.replace(out / RESULTS)
@@ -708,6 +773,39 @@ def processes_of(before: Mapping[str, Any] | None, asked: int | None) -> int:
     return int(fixed or asked or max(1, len(os.sched_getaffinity(0)) // 2))
 
 
+def size_of(rule: Mapping[str, Any], asked: int | None) -> int:
+    """How many battles the whole campaign has, the scripted ones included."""
+    least, most = rule["check_1"]["min_battles"], rule["battle_ranges"]["check_1"]["last"] + 1
+    end = least if asked is None else asked
+    if not least <= end <= most or end % MIXES:
+        raise wrong(f"--battles is a multiple of {MIXES} from {least} to {most}")
+    return int(end)
+
+
+def is_extended(out: Path, end: int, state: str, *, asked: bool) -> bool:
+    """Whether a passed campaign has battles to play up to ``end``; those it has are kept, and its
+    shards go on where they ended. A size that leaves out battles already played is refused."""
+    count = held = 0
+    for path in out.glob("shards/shard-*.jsonl"):
+        with path.open("rb") as handle:
+            for line in handle:
+                if line.endswith(b"\n"):
+                    count, held = count + 1, max(held, json.loads(line)["index"] + 1)
+    if held > end and (asked or state != PASSED):
+        raise wrong(f"this campaign was begun with more battles: give --battles {held} or more")
+    return state == PASSED and count < end // MIXES
+
+
+def played_bytes(out: Path) -> int:
+    return sum(path.stat().st_size for path in out.glob("shards/shard-*.jsonl"))
+
+
+def nothing_added(error: CampaignError) -> bool:
+    """Whether an extension that ended so was only not wanted or out of time. A process that failed
+    is not among them: the battle it was in may be the reason."""
+    return error.state in RESUMABLE and error.cause in {None, "not_agreed", "signal"}
+
+
 def refuse_changed_rule(root: Path = REPO) -> None:
     """The marks are the committed ones: a campaign on others is worth nothing."""
     name = RULE_FILE.relative_to(REPO).as_posix()
@@ -729,6 +827,7 @@ def play_all(
     out, state = player.out, player.state
     for path in sorted(out.glob("*/shard-*.jsonl")):
         player.shards.look(path)
+    player.play([commands.refusals()])
     first = rule["battle_ranges"]["pair_tests"]["first"]
     if not state["sampled"]:
         player.say("Playing a small sample to estimate the time.")
@@ -761,6 +860,27 @@ def play_all(
     campaign(player, commands, rule, plan)
 
 
+def end_of(player: Player, play: Callable[[], None], *, extended: bool) -> str:
+    """Play, and keep in the state how it ended. A passed campaign that was only asked about more
+    battles stays passed; the answer is still that they were not played."""
+    out, state, size = player.out, player.state, played_bytes(player.out)
+    try:
+        with ended_by_signals():
+            play()
+    except CampaignError as error:
+        if error.state is None:
+            raise
+        player.say(f"pair_campaign: {error}")
+        battle = None if error.battle < 0 else error.battle
+        state |= {"state": error.state, "cause": error.cause, "battle": battle}
+        if extended and nothing_added(error) and played_bytes(out) == size:
+            player.say("Nothing was added, so the campaign stays passed.")
+            state |= {"state": PASSED, "cause": None}
+        return error.state
+    state["state"] = PASSED
+    return PASSED
+
+
 def finish(player: Player, facts: Mapping[str, Any]) -> None:
     """Write the list of files, whatever the end was, and say what to do with them."""
     out, state = player.out, player.state
@@ -779,6 +899,22 @@ def finish(player: Player, facts: Mapping[str, Any]) -> None:
         player.say("More hours do not help. These files must still be saved, they show why:")
     player.say(f"  {out} ({len(record['files'])} files, {size:.0f} MB, listed in {FILES})")
     player.say("Do not give the machine back before they are stored (docs/run-results.md).")
+
+
+def refuse_unmeasurable(commands: Commands, games: int) -> None:
+    """What T2 needs and the evaluation would refuse only after the sample: generation 0 with its
+    learner state, and enough teams that the run did not train on. The evaluation asks again."""
+    try:
+        layout.verify_without_games(commands.pair.run_dir, 0)
+    except layout.RunDirError as error:
+        raise wrong(f"generation 0 is not whole, and T2 plays against it: {error}") from error
+    folder = commands.host.dataset if commands.teams is None else commands.teams.path
+    needed, held = games // 2, validation_teams(folder) // 2
+    if held < needed:
+        raise wrong(
+            f"T2 needs {needed} pairs of validation teams, the dataset has {held}: name another "
+            "one with --eval-dataset-dir and --eval-dataset-hash"
+        )
 
 
 def check_start(args: argparse.Namespace, ask: Callable[[str], str], *, any_rule: bool) -> None:
@@ -805,7 +941,9 @@ def run(
         raise wrong("a credential is set in the environment; this command needs none")
     check_start(args, ask, any_rule=any_rule)
     run_dir = args.run_dir.resolve()
+    teams = from_values(args.eval_dataset_dir, args.eval_dataset_hash)
     rule = load_native_check_rule()
+    end = size_of(rule, args.battles)
     identity = pair_identity(run_dir, args.generation, args.member, args.engine_data)
     config = layout.read_json(run_dir / "run-config.json")
     dataset = config.get("team_dataset")
@@ -826,8 +964,14 @@ def run(
             "rule_sha256": hashlib.sha256(jcs(rule)).hexdigest(),
             "native_sha256": native["native_sha256"],
             "processes": processes,
+            # absent when not given, so that a campaign begun without the option goes on
+            **({} if teams is None else {"evaluation_dataset_hash": teams.dataset_hash}),
         }
         state = open_state(before, settings)
+        stop = str(state["state"])
+        extended = is_extended(out, end, state["state"], asked=args.battles is not None)
+        # the marks are the rule's; only the number of battles is what was asked for
+        sized = {**rule, "check_1": {**rule["check_1"], "min_battles": end}}
         host = Host(
             node,
             args.python.absolute(),
@@ -836,24 +980,19 @@ def run(
             (REPO / dataset["path"]).resolve(),
         )
         pair = Pair(run_dir, args.generation, args.member, identity)
-        commands = Commands(pair, host, out, MIXES * processes)
+        commands = Commands(pair, host, out, MIXES * processes, teams)
         player = Player(out, processes, state, say, args.max_hours, poll)
-        if state["state"] in {RUNNING, *RESUMABLE}:
+        if extended or state["state"] in {RUNNING, *RESUMABLE}:
+            if not commands.record.exists():
+                refuse_unmeasurable(commands, rule["pair_tests"]["t2_games"])
             # first of all: while it goes on, no list says how it ended
             (out / FILES).unlink(missing_ok=True)
             state |= {"state": RUNNING, "cause": None, "battle": None}
             player.save()
             (out / IDENTITY).write_bytes(jcs(identity) + b"\n")
-            try:
-                with ended_by_signals():
-                    play_all(player, commands, rule, args, ask)
-                state["state"] = PASSED
-            except CampaignError as error:
-                if error.state is None:
-                    raise
-                say(f"pair_campaign: {error}")
-                battle = None if error.battle < 0 else error.battle
-                state |= {"state": error.state, "cause": error.cause, "battle": battle}
+            stop = end_of(
+                player, lambda: play_all(player, commands, sized, args, ask), extended=extended
+            )
             player.save()
         finish(
             player,
@@ -864,17 +1003,17 @@ def run(
                 "dataset_hashes": [dataset["dataset_hash"]],
             },
         )
-        return str(state["state"])
+        return stop
 
 
-def _hours(text: str) -> float:
+def hours(text: str) -> float:
     value = float(text)
     if not (math.isfinite(value) and value > 0):
         raise argparse.ArgumentTypeError("a number of hours above 0")
     return value
 
 
-def _processes(text: str) -> int:
+def positive(text: str) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("at least 1")
@@ -898,15 +1037,22 @@ def main(
     )
     parser.add_argument(
         "--max-hours",
-        type=_hours,
+        type=hours,
         help="go on without asking if the estimate fits, and stop when this much is used",
     )
     parser.add_argument(
         "--estimate-only", action="store_true", help="play the sample, print the hours and end"
     )
     parser.add_argument(
-        "--processes", type=_processes, help="battles at once (default: half the processors)"
+        "--processes", type=positive, help="battles at once (default: half the processors)"
     )
+    parser.add_argument(
+        "--battles",
+        type=positive,
+        help="of the whole campaign, scripted ones included (default: the rule's least); "
+        "a larger number extends a campaign that passed",
+    )
+    add_arguments(parser)
     parser.add_argument("--node", help="default: the one the run-host setup installed")
     parser.add_argument("--python", type=Path, default=REPO / ".venv/bin/python")
     args = parser.parse_args(argv)
@@ -918,6 +1064,7 @@ def main(
         end = run(args, ask, say, poll, any_rule=any_rule)
     except (
         CampaignError,
+        EvalDatasetError,
         NativeCheckRuleError,
         PairIdentityError,
         layout.RunDirError,

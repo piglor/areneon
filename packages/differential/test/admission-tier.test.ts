@@ -2,12 +2,16 @@
 // The tiers of a battle-step ledger (ADR-031 section 2, ADR-028 section 5 as ADR-031 amends it, #1544 item 6): `tier`, per-corpus
 // `battles` and the three `audits`, all inside `admission_hash`.
 import { describe, expect, it } from "vitest";
-import { AdmissionError, admissionHash, admissionLines, buildLedger, checkRouting, FRESH_BATTLES, readAdmissionLines, readBackendAdmission, withCorpus, type BackendAdmission } from "../src/index.ts";
+import { AdmissionError, admissionHash, admissionLines, buildLedger, checkRouting, FRESH_BATTLES, readAdmissionLines, readBackendAdmission, checkRoutingForm, readRoutingForm, routingForm, routingFormLines, verifyLedger, withCorpus, type BackendAdmission, type CorpusSpec, type CorpusTally } from "../src/index.ts";
 import { BACKEND, corpus, FRESH, PIN, REGRESSION, tallyOf } from "./support.ts";
 
 const AUDITS = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
 const groups = [{ count: 30, entities: ["move:a", "kind:step"] }];
-const fresh = (battles: number) => tallyOf({ ...FRESH, battles }, groups);
+// The ledgers here differ in the fresh corpus's fields, not in its 200,000 items: the items are counted once, and buildLedger only
+// reads them.
+const items = tallyOf(FRESH, groups);
+const freshWith = (fields: Partial<CorpusSpec>): CorpusTally => ({ ...items, spec: { ...FRESH, ...fields } });
+const fresh = (battles: number): CorpusTally => freshWith({ battles });
 const build = (over: { tier?: "provisional" | "full"; audits?: string[]; battles?: number; level?: BackendAdmission["level"] } = {}): BackendAdmission =>
   buildLedger({ level: over.level ?? "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "tier" in over ? over.tier : "provisional", audits: "audits" in over ? over.audits : AUDITS, tallies: [fresh(over.battles ?? 20_000)] });
 const read = (value: unknown) => readBackendAdmission(value, { showdown_commit: PIN });
@@ -38,6 +42,38 @@ describe("the minimum fresh battles per tier", () => {
   it("admit nothing with fewer or more than three audits", () => {
     expect(build({ audits: AUDITS.slice(0, 2) }).entities.every((e) => !e.admitted)).toBe(true);
     expect(build({ audits: [...AUDITS, "4".repeat(64)] }).entities.every((e) => !e.admitted)).toBe(true);
+  });
+});
+
+describe("a pair that missed a mark and was allowed by name", () => {
+  const POLICY = `policy:${"a".repeat(64)}`;
+  const exception = { policy_id: POLICY, test: "t3_distance_ppm" as const, needed_ppm: 200_000, found_ppm: 190_000, rule_sha256: "5".repeat(64), decision: "ADR-000 E1.1" };
+  const full = (pair_exception?: typeof exception) =>
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "full", audits: AUDITS, tallies: [freshWith({ battles: 200_000, actor_mix: [POLICY, "uniform-all"] })], ...(pair_exception === undefined ? {} : { pair_exception }) });
+  it("is in the ledger, its hash and its lines; absent keeps the bytes", () => {
+    const ledger = full(exception);
+    expect(ledger.pair_exception).toEqual(exception);
+    expect(full()).not.toHaveProperty("pair_exception");
+    expect(admissionHash(ledger)).not.toBe(admissionHash(full()));
+    expect(readAdmissionLines(admissionLines(ledger), { showdown_commit: PIN })).toEqual(ledger);
+    verifyLedger(ledger, [freshWith({ battles: 200_000, actor_mix: [POLICY, "uniform-all"] })]);
+    expect(withCorpus(ledger, tallyOf({ ...REGRESSION, battles: 1 }, groups)).pair_exception).toEqual(exception);
+  });
+  it("is in the routing form, which is held to it", () => {
+    const ledger = full(exception);
+    const form = routingForm(ledger);
+    expect(form.pair_exception).toEqual(exception);
+    expect(readRoutingForm(routingFormLines(form), { showdown_commit: PIN })).toEqual(form);
+    const { pair_exception: _hidden, ...silent } = form;
+    expect(() => checkRoutingForm(silent, ledger)).toThrow("not the one the ledger gives");
+    for (const wrong of [null, { ...exception, more: 1 }, { ...exception, found_ppm: 200_000 }, { ...exception, needed_ppm: "x" }, { ...exception, policy_id: 1 }]) expect(() => readRoutingForm(routingFormLines({ ...form, pair_exception: wrong } as never), { showdown_commit: PIN })).toThrow("the header's pair_exception");
+  });
+  it("goes only with a full ledger whose fresh corpus that pair played, below the mark", () => {
+    const ledger = full(exception);
+    expect(() => read(doctor(ledger, (c) => (c.tier = "provisional")))).toThrow("only a full battle-step ledger");
+    expect(() => read(doctor(ledger, (c) => (c.corpora[0].actor_mix = ["uniform-all"])))).toThrow("the pair that played the fresh corpus");
+    expect(() => read(doctor(ledger, (c) => (c.pair_exception.found_ppm = 200_000)))).toThrow("below the mark");
+    expect(() => read(doctor(ledger, (c) => (c.pair_exception.test = "t2_games")))).toThrow("invalid BackendAdmission");
   });
 });
 
@@ -83,7 +119,7 @@ describe("reader rules", () => {
     expect(() => read(doctor(build(), (c) => (c.audits[1] = c.audits[0])))).toThrow("audits must be sorted");
   });
   it("refuse tier, audits and battles on a mechanics-query ledger", () => {
-    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf(FRESH, groups)] });
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [items] });
     expect(query.tier).toBeUndefined();
     expect(() => read({ ...query, tier: "provisional" })).toThrow("only a battle-step ledger");
     expect(() => read({ ...query, audits: AUDITS })).toThrow("only a battle-step ledger");
@@ -93,7 +129,7 @@ describe("reader rules", () => {
     expect(() => read(doctor(build(), (c) => (c.tier = "gold")))).toThrow(AdmissionError);
   });
   it("leave a mechanics-query ledger's hash as it was (no new key)", () => {
-    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf(FRESH, groups), tallyOf(REGRESSION, groups, false)] });
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [items, tallyOf(REGRESSION, groups, false)] });
     expect(Object.keys(query)).not.toContain("tier");
     expect(Object.keys(query)).not.toContain("audits");
     expect(Object.keys(query.corpora[0] as object)).not.toContain("battles");
@@ -102,12 +138,13 @@ describe("reader rules", () => {
 
 describe("actor_mix (ADR-031 erratum E31.1)", () => {
   const withMix = (mix: string[] | undefined, battles = 20_000, tier: "provisional" | "full" = "provisional"): BackendAdmission =>
-    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier, audits: AUDITS, tallies: [tallyOf({ ...FRESH, battles, ...(mix === undefined ? {} : { actor_mix: mix }) }, groups)] });
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier, audits: AUDITS, tallies: [freshWith({ battles, ...(mix === undefined ? {} : { actor_mix: mix }) })] });
   it("is part of the corpus and of admission_hash; absent keeps today's bytes", () => {
     expect(withMix(["policy:" + "a".repeat(64), "uniform-all"]).corpora[0]?.actor_mix).toEqual(["policy:" + "a".repeat(64), "uniform-all"]);
-    expect(withMix(undefined).corpora[0]).not.toHaveProperty("actor_mix");
-    expect(admissionHash(withMix(["uniform-all"]))).not.toBe(admissionHash(withMix(undefined)));
-    expect(admissionHash(withMix(undefined))).toBe(admissionHash(build()));
+    const absent = withMix(undefined);
+    expect(absent.corpora[0]).not.toHaveProperty("actor_mix");
+    expect(admissionHash(withMix(["uniform-all"]))).not.toBe(admissionHash(absent));
+    expect(admissionHash(absent)).toBe(admissionHash(build()));
   });
   it("round-trips through the lines form", () => {
     const ledger = withMix(["random-legal@v1", "uniform-all"]);
@@ -116,20 +153,21 @@ describe("actor_mix (ADR-031 erratum E31.1)", () => {
   it("must be sorted and unique, and only a battle-step corpus carries it", () => {
     expect(() => read(doctor(withMix(["b", "a"]), (c) => c))).toThrow("actor_mix must be sorted and unique");
     expect(() => read(doctor(withMix(["a", "a"]), (c) => c))).toThrow("actor_mix must be sorted and unique");
-    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf({ ...FRESH }, groups)] });
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [items] });
     expect(() => read(doctor(query, (c) => (c.corpora[0].actor_mix = ["a"])))).toThrow("only a battle-step ledger");
   });
 });
 
 describe("unplayable battles (#1539)", () => {
   const withUnplayable = (indices: number[] | undefined, battles = 20_000): BackendAdmission =>
-    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "provisional", audits: AUDITS, tallies: [tallyOf({ ...FRESH, battles, ...(indices === undefined ? {} : { unplayable: indices }) }, groups)] });
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "provisional", audits: AUDITS, tallies: [freshWith({ battles, ...(indices === undefined ? {} : { unplayable: indices }) })] });
   it("are listed in the fresh corpus and in admission_hash; absent keeps today's bytes", () => {
     expect(withUnplayable([3, 17]).corpora[0]?.unplayable).toEqual([3, 17]);
-    expect(withUnplayable(undefined).corpora[0]).not.toHaveProperty("unplayable");
+    const absent = withUnplayable(undefined);
+    expect(absent.corpora[0]).not.toHaveProperty("unplayable");
     expect(withUnplayable([]).corpora[0]).not.toHaveProperty("unplayable");
     expect(admissionHash(withUnplayable([3]))).not.toBe(admissionHash(withUnplayable([4])));
-    expect(admissionHash(withUnplayable(undefined))).toBe(admissionHash(build()));
+    expect(admissionHash(absent)).toBe(admissionHash(build()));
   });
   it("round-trip through the lines form", () => {
     const ledger = withUnplayable([0, 9]);
@@ -138,7 +176,7 @@ describe("unplayable battles (#1539)", () => {
   it("must be sorted and unique, and only a battle-step fresh corpus carries them", () => {
     expect(() => read(doctor(withUnplayable([5, 2]), (c) => c))).toThrow("unplayable must be sorted and unique");
     expect(() => read(doctor(withUnplayable([2, 2]), (c) => c))).toThrow("unplayable must be sorted and unique");
-    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf({ ...FRESH }, groups)] });
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [items] });
     expect(() => read(doctor(query, (c) => (c.corpora[0].unplayable = [1])))).toThrow("only a battle-step ledger");
     const regression = buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier: "provisional", audits: AUDITS, tallies: [fresh(20_000), tallyOf({ ...REGRESSION, battles: 5 }, groups)] });
     expect(() => read(doctor(regression, (c) => (c.corpora.find((x: any) => x.kind !== "fresh").unplayable = [1])))).toThrow("only the fresh corpus");
@@ -153,7 +191,7 @@ describe("checkRouting: the routing policy a run declares against its ledger", (
   const learned = ["policy:" + "a".repeat(64), "uniform-all"];
   const full = (mix?: string[]): BackendAdmission => withTier("full", mix);
   const withTier = (tier: "provisional" | "full", mix?: string[]): BackendAdmission =>
-    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier, audits: AUDITS, tallies: [tallyOf({ ...FRESH, battles: tier === "full" ? 200_000 : 20_000, ...(mix === undefined ? {} : { actor_mix: mix }) }, groups)] });
+    buildLedger({ level: "battle-step", backend: BACKEND, showdown_commit: PIN, tier, audits: AUDITS, tallies: [freshWith({ battles: tier === "full" ? 200_000 : 20_000, ...(mix === undefined ? {} : { actor_mix: mix }) })] });
   it("refuses a declared tier that is not the ledger's", () => {
     expect(() => checkRouting(withTier("provisional"), { routing_format: 1, tier: "full", experiment_arm: false })).toThrow("declares tier full");
     expect(() => checkRouting(full(), { routing_format: 1, tier: "provisional", experiment_arm: true })).toThrow("declares tier provisional");
@@ -174,7 +212,7 @@ describe("checkRouting: the routing policy a run declares against its ledger", (
     checkRouting(full(["uniform-all"]), { routing_format: 2, tier: "full", experiment_arm: true });
   });
   it("refuses a query-level ledger", () => {
-    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [tallyOf({ ...FRESH }, groups)] });
+    const query = buildLedger({ level: "mechanics-query", backend: BACKEND, showdown_commit: PIN, tallies: [items] });
     expect(() => checkRouting(query, { routing_format: 1, tier: "full", experiment_arm: false })).toThrow("battle-step");
   });
 });

@@ -141,6 +141,24 @@ def test_every_run_starts_from_nothing_on_synthetic_teams_with_the_fixed_inputs(
     ]
 
 
+def test_the_later_rounds_of_the_trial_count_for_the_hours_and_not_for_the_speed_stop(
+    root: Path,
+) -> None:
+    _, before = written(root, games=2304)
+    (root / se.FILES).rename(root / "before")
+    runs = {key: dict(run) for key, run in TIMED["runs"].items()}
+    runs[trial.SHEET]["later_seconds"], runs[trial.CONTROL]["later_seconds"] = 680, 420
+    (root / "result.json").write_text(json.dumps(TIMED | {"runs": runs}))
+    _, after = written(root, games=2304)
+    key = "sheet-experiment-sheet-a"
+    assert after["limits"] == before["limits"]
+    assert after["limits"][key]["calibration_seconds"] == 780
+    assert after["max_hours"] == before["max_hours"]
+    # Of each of the two seeds 35 rounds, 200 s shorter in the two runs together.
+    saved = before["budget"]["expected_hours"] - after["budget"]["expected_hours"]
+    assert saved == pytest.approx(2 * 35 * 200 / 3600, abs=0.11)
+
+
 def test_one_seed_gives_the_two_runs_of_that_seed(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -629,3 +647,98 @@ def test_the_hours_of_other_machines_are_written_down(
 def test_every_generation_is_checked_also_in_a_shorter_run() -> None:
     assert se.limits("k", 1, 3, 2)["collapse_generations"] == [1, 2, 3]
     assert se.limits("k", 1, 1, 2)["collapse_generations"] == [1]
+
+
+# ---- the arm the matches choose ----
+
+
+def experiment_results(*lows: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A declaration and what `loop progress` printed of its matches, by their lower ends."""
+    seeds = [f"x-{{}}-{seed}" for seed in se.SEEDS]
+    matches = [
+        {"sheet": name.format("sheet"), "control": name.format("control"), "generation": 40}
+        for name in seeds
+    ]
+    results = [
+        {
+            "generations": [
+                {
+                    "generation": 40,
+                    "head_to_head": {"run_id": one["control"], "generation": 40},
+                    "matches": [
+                        {"match_id": "run-sample"},
+                        {
+                            "match_id": "run-argmax",
+                            "games": 1070,
+                            "pairs": 535,
+                            "forfeits": 21,
+                            "interval_low_ppm": low,
+                            "sheet": {"valid": True},
+                        },
+                    ],
+                }
+            ]
+        }
+        for one, low in zip(matches, lows, strict=True)
+    ]
+    return {"matches": matches}, results
+
+
+@pytest.mark.parametrize(
+    ("lows", "arm"),
+    [
+        ((500_001, 500_001), "sheet"),
+        ((500_000, 900_000), "control"),
+        ((900_000, 500_000), "control"),
+    ],
+)
+def test_the_sheet_arm_is_chosen_only_above_one_half_in_both_matches(
+    lows: tuple[int, int], arm: str
+) -> None:
+    declared, results = experiment_results(*lows)
+    assert se.chosen_arm(declared, results) == arm
+    assert se.chosen_arm(declared, results[::-1]) == arm
+
+
+def test_a_result_that_does_not_count_chooses_nothing() -> None:
+    declared, results = experiment_results(900_000, 900_000)
+    wrongs: list[list[dict[str, Any]]] = [
+        results[:1],
+        [results[0], results[0]],
+        [*results, results[0]],
+        [{}, {}],
+    ]
+    for wrong in wrongs:
+        with pytest.raises(se.Refused, match=r"one result of every|no result of a match"):
+            se.chosen_arm(declared, wrong)
+    with pytest.raises(se.Refused, match="no declaration"):
+        se.chosen_arm({}, results)
+    with pytest.raises(se.Refused, match="one result of every"):
+        se.chosen_arm({"matches": []}, [])
+
+
+@pytest.mark.parametrize(
+    ("change", "rule"),
+    [
+        ({"games": 1000}, "1070 games"),
+        ({"pairs": 500}, "535 team pairs"),
+        ({"forfeits": 22}, "does not count"),
+        ({"sheet": {"valid": False}}, "does not count"),
+        ({"sheet": None}, "is not what"),
+        ({"match_id": "run-sample"}, "is not what"),
+    ],
+)
+def test_a_match_is_held_to_the_declared_rule(change: dict[str, Any], rule: str) -> None:
+    declared, results = experiment_results(900_000, 900_000)
+    results[1]["generations"][0]["matches"][1] |= change
+    with pytest.raises(se.Refused, match=rule):
+        se.chosen_arm(declared, results)
+
+
+@pytest.mark.parametrize("which", ["generation", "head_to_head"])
+def test_a_match_of_another_generation_is_refused(which: str) -> None:
+    declared, results = experiment_results(900_000, 900_000)
+    found = results[0]["generations"][0]
+    (found if which == "generation" else found[which])["generation"] = 39
+    with pytest.raises(se.Refused, match="another generation"):
+        se.chosen_arm(declared, results)

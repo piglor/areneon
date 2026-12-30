@@ -110,6 +110,18 @@ const options = (change: Partial<ProgressOptions> = {}): ProgressOptions => ({
   ...change,
 });
 
+describe("a run with real teams", () => {
+  it("is evaluated on the same generated teams, and all its records are private", async () => {
+    const public_teams = { path: "not-read", snapshot_hash: "b".repeat(64), share_permille: 300 };
+    const found = await playProgress(options({ config: readTrainingRunConfig({ ...config, public_teams }) }));
+    const plain = await playProgress(options());
+    expect(found.record).toMatchObject({ schema_version: 3, data_class: "private" });
+    expect([...found.game_records.values()].map((game) => [game.schema_version, game.data_class])).toEqual([...plain.game_records.values()].map(() => [2, "private"]));
+    expect([...found.game_records.values()].map((game) => game.teams)).toEqual([...plain.game_records.values()].map((game) => game.teams));
+    expect(plain.record).toMatchObject({ schema_version: 2, data_class: "synthetic" });
+  });
+});
+
 describe("progressPlan", () => {
   it("pairs the validation teams disjointly, as many pairs as asked", () => {
     const plan = progressPlan(options({ games: 10 })); // every pair twice: 5 pairs

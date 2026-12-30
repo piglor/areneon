@@ -27,8 +27,8 @@ env:
   PYTHON_SHARDS: "8"
   TS_SHARDS: "12"
   # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
-  NATIVE_LEDGER_SUFFIX: a2eddd7d-44618a3a
-  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-aec85fc1
+  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-aec85fc1-44ad8558bd3a
 
 jobs:
   # Trunk Dynamic CI records a verdict per job for each pull request and Trunk merge-queue test pull request. It starts
@@ -167,6 +167,14 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: both lock files fit their projects, for the uv a run host installs them with
+        # ml/gpu-env is no member of the workspace: a change to a requirement of ml/ or packages/schema/python needs `uv lock` there too,
+        # and without it no GPU host can be set up (scripts/run_host.py installs with --locked).
+        run: |
+          set -euo pipefail
+          uv="uv@$(jq -er .uv_version config/run-host/requirements.json)"
+          uvx "$uv" lock --check
+          uvx "$uv" lock --check --project ml/gpu-env
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -513,7 +521,12 @@ jobs:
           ledger=config/backends/${fmt}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl
           LEDGER_NINJASK=$(head -n 1 "$ledger" | jq -r .header.backend.backend_commit)
           LEDGER_SHOWDOWN=$(head -n 1 "$ledger" | jq -r .header.showdown_commit)
-          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/${fmt}.json" --mechanics config/mechanics/${fmt}.json --ledger config/backends/${fmt}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl --ninjask-commit "$LEDGER_NINJASK" --showdown-commit "$LEDGER_SHOWDOWN" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1
+          cargo run --locked --release -p areneon-loop --example native_seat_admission -- --games "$RUNNER_TEMP/smoke.json" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/${fmt}.json" --mechanics config/mechanics/${fmt}.json --ledger config/backends/${fmt}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl --forms fixtures/showdown/${fmt}/form-table.json --ninjask-commit "$LEDGER_NINJASK" --showdown-commit "$LEDGER_SHOWDOWN" --backend-commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/seat-record.json" --min-decisions 1 2>&1 | tee "$RUNNER_TEMP/seat-smoke.log"
+          # With the form table every declared Mega Evolution has a name: a refusal as `mega` says the table is missing or lacks a stone.
+          if grep -E '^ +unadmitted +[0-9]+ mega$' "$RUNNER_TEMP/seat-smoke.log"; then
+            echo "::error::queries that declare a Mega Evolution went to the pinned probe unnamed: the form table is missing or incomplete"
+            exit 1
+          fi
       - name: native battle backend against recorded traces of the pinned engine (the built module is required)
         # Level 2 of the differential (ADR-031 section 2): committed battles recorded on Showdown, replayed natural-seed and
         # forced-draw through the Python battle server, compared at every step; and the negative controls.
@@ -603,7 +616,7 @@ jobs:
           export ARENEON_NINJASK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
           export ARENEON_SHOWDOWN_COMMIT=$(git ls-tree HEAD vendor/pokemon-showdown | cut -f1 | cut -d' ' -f3)
           test -x "$ARENEON_NINJASK_PROBE"
-          PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py --no-cov -p no:cacheprovider
+          PYTHONPATH="$ARENEON_LOOP_PY_PATH" uv run --no-sync pytest tests/ml/native_play/test_wave_host_real.py tests/ml/loop/test_watchdog_sheet_rebuild.py --no-cov -p no:cacheprovider
           pnpm exec vitest run packages/team-dataset/test/native-wave-real-host.test.ts --coverage.enabled=false
       - name: the Python-free Rust game worker equals the Python wave host on the same fake policy (ADR-034 I3)
         # `make native-loop-worker` (no PyO3) plays the request the Python host plays with the same deterministic fake policy:
@@ -636,7 +649,7 @@ jobs:
           pnpm exec vitest run packages/team-dataset/test/native-wave-ring-real.test.ts packages/team-dataset/test/native-wave-run-ring-real.test.ts packages/team-dataset/test/native-wave-open-sheets-real.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
-        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and two sheet_regimes runs (open-sheet games on the service with a Rust worker), one of whose encoder reads the opponent sheet. No skip (ARENEON_REQUIRE_NINJASK=1).
+        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and two sheet_regimes runs (open-sheet games on the service with a Rust worker), one of whose encoder reads the opponent sheet. The second file plays teams aimed at a forced switch while the own partner's switch waits. The third runs the training loop with teams that hold a cosmetic form. No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
@@ -650,11 +663,11 @@ jobs:
           export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
-          pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false
-      - name: a tiny pair's part of the native campaign, stopped and started again, and its ledger (docs/native-pair-campaign.md)
+          pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts packages/team-dataset/test/native-wave-waiting-switch-e2e.test.ts packages/team-dataset/test/native-loop-cosmetic-forms.python.test.ts --coverage.enabled=false
+      - name: a tiny pair's part of the native campaign, stopped and started again, its ledger, and the check with the run's own model (docs/native-pair-campaign.md, docs/training-run.md)
         # The rule's marks are replaced by tiny ones in this checkout while it runs; no battle of a real campaign's pair is played. It is the last step.
         run: |
-          .venv/bin/python tests/ml/loop/pair_campaign_smoke.py "$RUNNER_TEMP" || { tail -n 40 "$RUNNER_TEMP"/run.campaign/logs/*.log; exit 1; }
+          .venv/bin/python tests/ml/loop/pair_campaign_smoke.py "$RUNNER_TEMP" || { tail -n 40 "$RUNNER_TEMP"/run.campaign/logs/*.log "$RUNNER_TEMP"/run.check-*/logs/*.log; exit 1; }
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and
@@ -700,14 +713,14 @@ jobs:
       - uses: ./.github/actions/pnpm-install
       - name: pinned Showdown (cached by the submodule commit)
         uses: ./.github/actions/showdown
-      - name: the TypeScript reference of the native feature rows (probe-damage/1 and /2 over the committed corpora), made in the background
+      - name: the TypeScript reference of the native feature rows (every set the crates build, over the committed corpora), made in the background
         if: matrix.ref
-        # About 5 minutes of one core, read only by the row gate of the coverage step below: it is made beside the toolchain setup, the cache
+        # About 5 minutes of one core for each of the two directories, read only by the row gate of the coverage step below: it is made beside the toolchain setup, the cache
         # restore and the lint (the step "wait for the TypeScript reference" fails the job if it failed).
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/rows-ref.status"
-          setsid nohup bash -c 'node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref"; echo $? > "$RUNNER_TEMP/rows-ref.status"' > "$RUNNER_TEMP/rows-ref.log" 2>&1 < /dev/null &
+          setsid nohup bash -c 'node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref" & node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/field-state-ref" --field-state && wait $!; echo $? > "$RUNNER_TEMP/rows-ref.status"' > "$RUNNER_TEMP/rows-ref.log" 2>&1 < /dev/null &
       # The Python environment of the rows gate (ADR-032 step L3c): `crates/areneon-loop/tests/rows_gate.rs` runs
       # `scripts/native_rows_reference.py` into $RUNNER_TEMP, encodes the committed corpora with the Python `Encoder`,
       # and holds the loop's rows equal to it. Nothing the script writes is committed.
@@ -762,6 +775,7 @@ jobs:
         if: matrix.cover
         env:
           ARENEON_ROWS_REF: ${{ runner.temp }}/rows-ref
+          ARENEON_FIELD_STATE_REF: ${{ runner.temp }}/field-state-ref
           ARENEON_REQUIRE_ROWS_REF: ${{ matrix.ref && '1' || '' }}
         run: make rust-cover-shard SHARD=${{ matrix.shard }}
       - name: the shard's line coverage

@@ -13,13 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, engineDataPath, goldenTeamVocabulary, loadEngine, readArmReport, readEpisode, readTrainingExample, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, computedFeatureSetup, engineDataPath, goldenTeamVocabulary, loadEngine, NATIVE_PROBE_FORMAT, nativeLedgerPath, PINNED_NINJASK_COMMIT, readArmReport, readEpisode, readTrainingExample, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GOLDEN_FORMAT } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
+import { nativeFeaturesConfig } from "../src/native-features-config.ts";
 import { nativeSheetConfig } from "../src/native-sheet-config.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
@@ -38,6 +39,7 @@ const available = HAVE_NATIVE && python !== undefined && loopPy !== undefined &&
 if (!available && REQUIRED) throw new Error("ARENEON_REQUIRE_NINJASK=1: the native module, ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH and ARENEON_NATIVE_LEDGER (a fetched ledger) are needed");
 
 const GAMES = 6;
+const FEATURE_SET = "probe-damage-sheet/1";
 // A host whose records the negative control corrupts on the way to the generation: every recorded tensor digest has its first hex digit changed.
 const CORRUPTING_HOST = `
 const { spawn } = require("node:child_process");
@@ -61,12 +63,14 @@ with open(sys.argv[1], encoding="utf-8") as stream, open(sys.argv[2], encoding="
 `;
 
 const OPEN_FORMAT = ACTIVE_OPEN_FORMAT;
-// Three runs: the closed format on the in-process host, and two with `sheet_regimes` (half the games in the open-sheet format) on the inference service with a Rust
-// worker: one whose encoder reads no opponent sheet, and one whose encoder reads it (the belief's block in a closed game, the engine's sheet in an open one).
+// Four runs: the closed format on the in-process host, and two with `sheet_regimes` (half the games in the open-sheet format) on the inference service with a Rust
+// worker: one whose encoder reads no opponent sheet, and one whose encoder reads it (the belief's block in a closed game, the engine's sheet in an open one). The last one's encoder also reads the damage
+// feature rows, which its worker builds with the run's own probe ledger.
 const VARIANTS = [
-  { name: "a tiny native-wave generation end to end", regimes: false, sheet: false },
-  { name: "a tiny native-wave generation end to end with sheet_regimes", regimes: true, sheet: false },
-  { name: "a tiny native-wave generation end to end with sheet_regimes and the opponent sheet", regimes: true, sheet: true },
+  { name: "a tiny native-wave generation end to end", regimes: false, sheet: false, features: false },
+  { name: "a tiny native-wave generation end to end with sheet_regimes", regimes: true, sheet: false, features: false },
+  { name: "a tiny native-wave generation end to end with sheet_regimes and the opponent sheet", regimes: true, sheet: true, features: false },
+  { name: "a tiny native-wave generation end to end with sheet_regimes, the opponent sheet and the damage feature rows", regimes: true, sheet: true, features: true },
 ] as const;
 
 for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes && (process.env.ARENEON_WAVE_WORKER === undefined || data === undefined || !existsSync(`${data}/format/${OPEN_FORMAT}.json`))))(variant.name, () => {
@@ -78,14 +82,14 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
   let engine: ReturnType<typeof loadEngine>;
 
   const run = (command: string, args: readonly string[], env: Record<string, string | undefined>): string => execFileSync(command, [...args], { env: { ...process.env, ...env }, encoding: "utf8", maxBuffer: 1 << 26 });
-  const launch = (work: string, host: string[]): Promise<void> =>
+  const launch = (work: string, host: string[], more: Record<string, string> = {}): Promise<void> =>
     runWaveLauncher(
       [
         "--native-wave", "--native-threads", "2", ...(variant.regimes ? ["--native-workers", "1"] : []), "--arm-report", join(work, "report.json"), "--work-dir", join(work, "work"), "--config", configPath, "--run-dir", runDir,
         "--preview", preview, "--battle", battle, "--engine-data", ENGINE_DATA, "--worker-python", python as string, "--ids-python", python as string, "--backend-ledger", ledgerPath as string,
         ...(variant.regimes ? [] : ["--wave-host-command", JSON.stringify(host)]),
       ],
-      { repoRoot: ROOT, env: variant.regimes ? { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(host) } : process.env, run },
+      { repoRoot: ROOT, env: variant.regimes ? { ...process.env, ...more, ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(host) } : process.env, run },
     );
   let preview = "";
   let battle = "";
@@ -99,22 +103,29 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
     const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: object } }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
     const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: ledger.tier }];
+    const { admission_hash } = json<{ admission_hash: string }>(ROOT, nativeLedgerPath(FORMAT, "probe-report"));
+    const probe = { kind: "probe-native", backend_format: NATIVE_PROBE_FORMAT, backend_commit: PINNED_NINJASK_COMMIT, admission_hash };
+    // What this checkout computes for the set, as a run config names it.
+    const asked = { ...tiny, model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash }, candidate_features: { feature_set: FEATURE_SET, feature_set_hash: "0".repeat(64) } } } } };
+    const feature_set_hash = computedFeatureSetup(engine, readTrainingRunConfig(asked))?.found as string;
     const config = {
       ...tiny,
       seeds: { ...tiny.seeds, run_key: "native-wave-e2e" },
-      ...(variant.sheet ? { model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash } } } } } : {}),
+      ...(variant.sheet ? { model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash }, ...(variant.features ? { candidate_features: { feature_set: FEATURE_SET, feature_set_hash } } : {}) } } } } : {}),
       // A provisional ledger routes entities in an experiment arm only.
       ...(ledger.tier === "provisional" ? { experiment_arm: true } : {}),
       team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
       // The config's max_turns reaches the engine through the wave request, and the shadow replays under the same number. It stays 100, as the production configs do:
       // a game the engine's limit stops ends without the runner's `|tie` (docs/architecture/native-loop.md), so a limit these games reach would diverge from the shadow.
-      generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends },
+      generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends: [...backends, ...(variant.features ? [probe] : [])] },
       ...(variant.regimes ? { sheet_regimes: { open_format: OPEN_FORMAT, closed_share_ppm: 500_000, open_only_generations: 0, closed_sheet_source: variant.sheet ? "belief" : "revealed-only/1" } } : {}),
     };
     configPath = join(dir, "config.json");
     writeFileSync(configPath, JSON.stringify(config));
     const sheetConfig = join(dir, "sheet-config.json");
     if (variant.sheet) writeFileSync(sheetConfig, JSON.stringify(nativeSheetConfig(engine, readTrainingRunConfig(config))));
+    const featuresConfig = join(dir, "features-config.json");
+    if (variant.features) writeFileSync(featuresConfig, JSON.stringify(nativeFeaturesConfig(engine, readTrainingRunConfig(config), data as string)));
     pool = datasetTeamPool(engine, readTrainingRunConfig(config) as never);
     // The generation-0 checkpoints: the seeded untrained pair the generation plays with.
     runDir = join(dir, "run");
@@ -126,6 +137,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
           "-m", "areneon_ml.native_play.service", "--worker-bin", process.env.ARENEON_WAVE_WORKER as string, "--dex", `${data}/format/${FORMAT}.json`, "--open-dex", `${data}/format/${OPEN_FORMAT}.json`, "--root", ROOT,
           "--run-dir", runDir, "--preview", preview, "--battle", battle, "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
           ...(variant.sheet ? ["--sheet-config", sheetConfig] : []),
+          ...(variant.features ? ["--features-config", featuresConfig] : []),
         ]
       : [
       "-m", "areneon_ml.native_play.wave_host", "--dex", `${data}/format/${FORMAT}.json`, "--root", ROOT, "--run-dir", runDir, "--preview", preview, "--battle", battle,
@@ -141,7 +153,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     mkdirSync(work);
     await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...hostArgs]);
 
-    const summary = json<{ attempts: unknown[]; committed_attempt: number; native: { native_games: number; routed_games: number; shadow_games: number; divergences: number }; tensor_audit: { mode: string; checked: number; mismatched: number }; routing: { games: number; native: number; showdown: number; details: { reason: string; detail: string; count: number }[] } | null; wave: { stages: Record<string, number> } }>(work, "work", "native-summary.json");
+    const summary = json<{ attempts: unknown[]; committed_attempt: number; native: { native_games: number; routed_games: number; shadow_games: number; divergences: number }; tensor_audit: { mode: string; checked: number; mismatched: number }; routing: { games: number; native: number; showdown: number; details: { reason: string; detail: string; count: number }[] } | null; wave: { stages: Record<string, number>; host_stats: Record<string, number> } }>(work, "work", "native-summary.json");
     expect(summary.attempts).toHaveLength(1);
     expect(summary.tensor_audit.mode).toBe("full");
     // A wave game's decisions all go through the audit: a full audit that checked nothing voids the attempt, and a mismatch (the TS and the Rust candidate enumeration disagreeing, say) voids it too.
@@ -155,6 +167,9 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     expect(summary.routing?.showdown).toBe(summary.native.routed_games);
     expect(summary.routing?.details.reduce((sum, row) => sum + row.count, 0)).toBe(summary.native.routed_games);
     for (const stage of ["engine_ns", "reducer_encoder_ns", "policy_ns", "sampler_ns"]) expect(summary.wave.stages[stage], stage).toBeGreaterThan(0);
+    // The blocks built in play are timed where there are any.
+    if (variant.sheet) expect(summary.wave.host_stats.sheet_build_ns).toBeGreaterThan(0);
+    else expect(summary.wave.host_stats.sheet_build_ns).toBe(0);
 
     const report = readArmReport(json(work, "report.json"));
     expect(report.stages.map((s) => s.name)).toEqual(["engine", "policy", "probes", "reducer_encoder", "sampler"]);
@@ -174,6 +189,19 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
       expect(new Set(native)).toEqual(new Set([FORMAT, OPEN_FORMAT]));
     }
   }, 1_200_000);
+
+  it.skipIf(!variant.features)("builds every native game's damage rows in the worker, and they are Showdown's: no game goes back for its rows", () => {
+    const summary = json<{ unfeatured?: unknown; attempts: { canary_failed: boolean }[]; probe_rows: { games: number; episodes: number; rows: number; without_sidecar: number; differences: unknown[] }[] }>(dir, "good", "work", "native-summary.json");
+    expect(summary.unfeatured).toBeUndefined();
+    expect(summary.attempts.map((a) => a.canary_failed)).toEqual([false]);
+    const [seen] = summary.probe_rows;
+    expect(seen).toMatchObject({ without_sidecar: 0, differences: [] });
+    expect(seen?.episodes).toBeGreaterThan(0);
+    expect(seen?.rows).toBeGreaterThan(0);
+    const lines = readFileSync(join(dir, "good", "work", "play", "stream.jsonl"), "utf8").split("\n").filter((text) => text !== "");
+    const sets = lines.map((line) => readTrainingExample(JSON.parse(line)).candidate_features?.feature_set);
+    expect(new Set(sets)).toEqual(new Set([FEATURE_SET]));
+  });
 
   it("the learner's reader takes the generation's stream with its training set, every line", () => {
     const play = join(dir, "good", "work", "play");
@@ -209,6 +237,23 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     mkdirSync(work);
     await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...hostArgs]);
     for (const name of ["stream.jsonl", "plan.json", "training-set.json", "generation.json", "league-run.json"]) expect(readFileSync(join(work, "work", "play", name), "utf8"), name).toBe(readFileSync(join(dir, "good", "work", "play", name), "utf8"));
+  }, 1_200_000);
+
+  it.skipIf(!variant.sheet)("is byte-identical when open and closed games are played at the same time: every Episode, and the stream with the damage rows", async () => {
+    const work = join(dir, "together");
+    mkdirSync(work);
+    // The worker's options are kept on the way: without them, a setting that never reached it would pass here.
+    const [worker, options] = [join(work, "worker.sh"), join(work, "options.txt")];
+    writeFileSync(worker, `#!/bin/sh\necho "$*" >> '${options}'\nexec '${process.env.ARENEON_WAVE_WORKER as string}' "$@"\n`, { mode: 0o755 });
+    const host = hostArgs.map((arg) => (arg === process.env.ARENEON_WAVE_WORKER ? worker : arg));
+    await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...host], { ARENEON_NATIVE_REGIMES: "together" });
+    expect(readFileSync(options, "utf8")).toContain("--regimes together");
+    const [one, other] = ["good", "together"].map((name) => join(dir, name, "work", "play")) as [string, string];
+    for (const name of ["stream.jsonl", "plan.json", "training-set.json", "generation.json", "league-run.json"]) expect(readFileSync(join(other, name), "utf8"), name).toBe(readFileSync(join(one, name), "utf8"));
+    const names = readdirSync(join(one, "episodes")).sort();
+    expect(readdirSync(join(other, "episodes")).sort()).toEqual(names);
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(readFileSync(join(other, "episodes", name)).equals(readFileSync(join(one, "episodes", name))), name).toBe(true);
   }, 1_200_000);
 
   it.skipIf(variant.regimes)("voids the attempt when a recorded digest is corrupted: the canary fires, no report, and no native game's Episode is written", async () => {

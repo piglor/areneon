@@ -9,16 +9,14 @@ two hours, that show whether the list works and what the real runs cost. A CI jo
 Ubuntu machine, a tiny run under the watchdog that is killed and goes on, and its results through a stand-in for the bucket.
 
 **Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
-other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
+other real teams never go there. (A run that its owner allows with a start permit is described in `docs/own-teams.md`, and is
+not one of this list.) The tools refuse what is not proven synthetic, but they see only what they are given.
 
 **The size of a run is decided**: 2,304 games in a generation (`GAMES`; 1,536 self-play and 2 x 384 baseline games) and 40
 generations (`GENERATIONS`), the same for every run. The figures on this page are for that size.
 
 **The encoder inputs** are `candidate_matchup`, `recent_history`, `history_facts` and the damage numbers. Every arm shares every
 input except the one the experiment is about.
-
-**Not built yet**, and needed before these runs can start: the damage numbers among the encoder inputs on the native
-engine. Do not rent before that is done.
 
 ## Before anything is rented
 
@@ -63,8 +61,14 @@ a GPU with 24 GB or more.
   { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
   ```
 
-  The runs start with the settings of `config/experiments/start-settings-l4-v1.json`, which is for one L4. For another card add
+  The runs start with the settings of `config/experiments/start-settings-l4-v3.json`, which is for one L4. For another card add
   `--start-settings FILE`. The trial's result names them, and the experiment is then declared with the same ones.
+  `config/experiments/start-settings-l4-v4.json` has the same settings plus `--regimes-together`: games with open and with closed team
+  sheets are then played at the same time. The games and the weights stay the same. It is not measured with damage rows yet, so try it before a long run.
+  `config/experiments/start-settings-l4-v5.json` adds `--needed-trap-scenarios` to those: the check that rebuilds the opponent sheet
+  blocks then plays fewer Showdown battles ([native loop](architecture/native-loop.md)). It still rebuilds and compares every block.
+  `config/experiments/start-settings-l4-v6.json` adds `--rows-check-threads 4` to those: the check of the damage rows starts earlier
+  ([training run](training-run.md)). It is not measured on an L4 yet.
 
 - [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
   that is thrown away, with `scripts/learner_memory_check.py`:
@@ -81,6 +85,7 @@ a GPU with 24 GB or more.
   small one after one:
 
   ```bash
+  cd ~/areneon
   nohup setsid .venv/bin/python -m scripts.trial start trial-sheet >> .tmp/trial/trial-sheet.log 2>&1 &
   sleep 60; tail -n 5 .tmp/trial/trial-sheet.log
   ```
@@ -90,6 +95,7 @@ a GPU with 24 GB or more.
   timed, so do not touch that one:
 
   ```bash
+  cd ~/areneon
   pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 20
   ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker' | grep -v loop.watchdog
   nvidia-smi --query-gpu=memory.used --format=csv
@@ -99,12 +105,14 @@ a GPU with 24 GB or more.
 - [ ] Look from time to time, until it says `FINISHED` or `STOPPED`:
 
   ```bash
+  cd ~/areneon
   .venv/bin/python -m scripts.run_status
   ```
 
   Then play the other three, **one after the other**: look at each in the same way, and start the next when it has finished:
 
   ```bash
+  cd ~/areneon
   nohup setsid .venv/bin/python -m scripts.trial start trial-control >> .tmp/trial/trial-control.log 2>&1 &
   sleep 60; tail -n 5 .tmp/trial/trial-control.log
   ```
@@ -133,13 +141,16 @@ a GPU with 24 GB or more.
   `scripts/run_budget.py` describes its fields. Do not publish the logs of these runs: hours beside shares allow an estimate of the limits. 12 hours for setup, final matches and the campaign are added, which is a guess, and the hours this machine has run:
 
   ```bash
+  cd ~/areneon
   .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
   ```
 
   `verdict` is `go` when the cost is no more than the sum above which the owner is asked again, and the hours no more than the
   experiment may take; the exit code is then 0. `hours` and `cost` count every run of every seed. The result names neither limit. For another number of
   seeds add `--seeds 1`. `"estimated": true` marks a size with another number of games than the trial played: its
-  time is calculated from the two it played. `machine` says how long this machine has run. If the experiment will use a
+  time is calculated from the two it played. The time of a generation is that of the second. The first five compare every decision with the
+  check's own and are slower: a trial run played to generation 7 also gives `later_seconds`, and the generations after the fifth then count
+  with that. `machine` says how long this machine has run. If the experiment will use a
   machine with another price, give that one with `--price` and this one's with `--trial-price`. The
   price is 1.03 USD an hour, one L4 on demand; if yours is another, add it, as in `--price 0.69` or `--price google-g2-standard-12-spot` (the names are in
   `config/run-host/prices.json`, each with the day it was read). For another size add it, as in `--size 1536x40`.
@@ -149,6 +160,7 @@ a GPU with 24 GB or more.
 - [ ] Only if you were asked for it: measure a small part of what the 12 hours are for. **This block has not been tried yet:**
 
   ```bash
+  cd ~/areneon
   TABLE=$(sed -n 's/.* --engine-data \([^ ]*\) .*/\1/p' .tmp/trial/trial-sheet.log | head -n 1)
   export PATH="$(python3 -c 'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])'):$PATH"
   { time node packages/team-dataset/scripts/evaluation-teams.ts --training .tmp/trial/train-md-v1 --out .tmp/evaluation-teams
@@ -476,8 +488,8 @@ machine yet; try it on a trial run.
 These notes are for a run started with the steps above "With one command". A watchdog that dies is not started again then. To have that done for you, start the same line as a systemd service or, in a
 container, in a loop: "Run it under a supervisor" in `docs/run-watchdog.md`.
 
-To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only what the results bucket has
-(`docs/run-watchdog.md`).
+To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only from generations that
+the results bucket has. Of a run pushed `--without-games` the bucket has no games, so their only copy goes (`docs/run-watchdog.md`).
 
 ## 6. Watch it
 

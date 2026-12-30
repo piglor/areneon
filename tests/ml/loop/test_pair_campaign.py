@@ -49,7 +49,11 @@ if sys.argv[2] == "host":
     print(json.dumps({{"fork_commit": "f" * 40, "native_sha256": facts.get("build", "0") * 64}}))
     sys.exit(0)
 with (here / "calls").open("a") as calls:
-    calls.write(json.dumps(sys.argv[3:]) + "\\n")
+    calls.write(json.dumps(sys.argv[2 if sys.argv[2] == "refusals" else 3:]) + "\\n")
+if sys.argv[2] == "refusals":
+    Path(o["--out"]).write_text("asked")
+    sys.exit(0)
+assert Path(o["--refusals"]).read_text() == "asked"
 fake = json.loads((here / "fake.json").read_text())
 k, s = map(int, o["--shard"].split("/"))
 out = Path(o["--out"])
@@ -67,6 +71,8 @@ for i in range(first, end):
     if i == fake.get("fail_at"):
         sys.exit(1)
     if i == fake.get("dies_at"):
+        while "opens_at" in fake and not (here / "opened").exists():
+            time.sleep(0.01)
         died = here / "died"
         died.write_text(died.read_text() + "x" if died.exists() else "x")
         if len(died.read_text()) <= fake["deaths"]:
@@ -92,6 +98,9 @@ for i in range(first, end):
     if fake.get("says"):
         line["note"] = fake["says"]
     with out.open("a") as handle:
+        if i == fake.get("opens_at"):
+            (here / "opened").touch()
+            time.sleep(60)
         handle.write(json.dumps(line) + "\\n")
 """
 PYTHON = """#!{python}
@@ -117,14 +126,29 @@ class Machine:
         self.run_dir.mkdir()
         config = {
             "seeds": {"run_key": "key"},
-            "team_dataset": {"path": "data", "dataset_hash": "d" * 64},
+            "team_dataset": {"path": str(root / "data"), "dataset_hash": "d" * 64},
         }
+        self.teams("data", 4)
+        self.start = self.run_dir / "generations/g000000"
+        self.start.mkdir(parents=True)
+        (self.start / "learner-0.safetensors").write_bytes(b"state")
+        files = {"learner-0.safetensors": hashlib.sha256(b"state").hexdigest()}
+        manifest = jcs({"generation": 0, "files": files}) + b"\n"
+        (self.start / "manifest.json").write_bytes(manifest)
         (self.run_dir / "run-config.json").write_bytes(jcs(config) + b"\n")
         for name, text in (("node", NODE), ("python", PYTHON)):
             file = root / name
             file.write_text(text.format(python=sys.executable, policy=POLICY))
             file.chmod(file.stat().st_mode | stat.S_IXUSR)
         self.fake()
+
+    def teams(self, name: str, validation: int) -> Path:
+        """A dataset, as far as its size is read."""
+        folder = self.root / name
+        folder.mkdir(exist_ok=True)
+        splits = [{"split": "validation", "teams": validation}]
+        (folder / "manifest.json").write_text(json.dumps({"splits": splits}))
+        return folder
 
     def fake(self, **facts: Any) -> None:
         (self.root / "fake.json").write_text(json.dumps({"steps": 5, **facts}))
@@ -151,7 +175,8 @@ class Machine:
         for entry in record["files"]:
             data = (self.out / entry["path"]).read_bytes()
             assert hashlib.sha256(data).hexdigest() == entry["sha256"], entry["path"]
-            assert data.endswith(b"\n") or "shard-" not in entry["path"]
+            # A shard whose process was ended before its first whole line is empty.
+            assert data == b"" or data.endswith(b"\n") or "shard-" not in entry["path"]
         return state["state"], state["cause"], state["battle"]
 
     def indices(self, folder: str) -> list[int]:
@@ -225,7 +250,11 @@ def test_it_tests_then_plays_the_pairs_quarter_and_lists_what_to_save(
     assert {p.relative_to(machine.out).parts[0] for p in others} == {"logs", ".lock", "files.json"}
     results = json.loads((machine.out / "pair-tests.json").read_text())
     assert (results["policy_id"], results["t2"]) == (POLICY, GOOD["t2"])
-    assert [p.name for p in machine.run_dir.iterdir()] == ["run-config.json"], "only read"
+    read = {p.relative_to(machine.run_dir).as_posix() for p in machine.run_dir.rglob("*.*")}
+    start = "generations/g000000"
+    assert read == {
+        "run-config.json", f"{start}/manifest.json", f"{start}/learner-0.safetensors"
+    }, "only read"  # fmt: skip
     # once more: nothing is played again, and the list is the same
     calls = len(machine.calls())
     assert machine() == module.DONE
@@ -233,18 +262,201 @@ def test_it_tests_then_plays_the_pairs_quarter_and_lists_what_to_save(
     assert json.loads((machine.out / "files.json").read_text()) == record
 
 
+def test_a_passed_campaign_goes_on_to_more_battles_when_asked(machine: Machine) -> None:
+    assert machine() == module.DONE
+    before = {p.name: p.read_bytes() for p in (machine.out / "shards").iterdir()}
+    tests = machine.indices("tests")
+    results = (machine.out / "pair-tests.json").read_bytes()
+    calls = len(machine.calls())
+    assert machine("--battles", "128") == module.DONE
+    assert machine.end() == ("passed", None, None)
+    assert machine.indices("shards") == [i for i in range(128) if i % 4 == 3]
+    for name, data in before.items():
+        assert (machine.out / "shards" / name).read_bytes().startswith(data), "kept, not replayed"
+    assert machine.indices("tests") == tests
+    assert (machine.out / "pair-tests.json").read_bytes() == results
+    added = [call[0] for call in machine.calls()[calls:]]
+    assert added == ["refusals", "--fork-commit", "--fork-commit"], "two shards, and no test again"
+    # once more, with the number and without it: nothing is played, the list is the same
+    record = (machine.out / "files.json").read_bytes()
+    assert machine("--battles", "128") == machine() == module.DONE
+    assert len(machine.calls()) == calls + 3
+    assert (machine.out / "files.json").read_bytes() == record
+
+
+def test_a_first_start_may_ask_for_more_battles(machine: Machine) -> None:
+    assert machine("--battles", "96") == module.DONE
+    assert machine.indices("shards") == [i for i in range(96) if i % 4 == 3]
+
+
+@pytest.mark.parametrize("battles", ["60", "66", "132"])
+def test_only_whole_rounds_of_the_campaigns_own_battles_can_be_asked_for(
+    machine: Machine, capsys: pytest.CaptureFixture[str], battles: str
+) -> None:
+    assert machine("--battles", battles) == module.WRONG
+    assert "from 64 to 128" in capsys.readouterr().out
+    assert machine.calls() == []
+
+
+def test_fewer_battles_than_were_played_are_refused_and_change_nothing(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert machine("--battles", "128") == module.DONE
+    record = (machine.out / "files.json").read_bytes()
+    assert machine("--battles", "96") == module.WRONG
+    assert "--battles 128" in capsys.readouterr().out
+    assert (machine.out / "files.json").read_bytes() == record
+    assert machine.end() == ("passed", None, None)
+
+
+def test_an_extension_cut_short_is_not_passed_and_goes_on(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert machine() == module.DONE
+    machine.fake(fail_at=87)
+    assert machine("--battles", "128") == module.UNFINISHED
+    machine.fake()
+    # without the number the same command would call half of an extension passed
+    assert machine() == module.WRONG
+    assert "--battles" in capsys.readouterr().out
+    assert machine("--battles", "128") == module.DONE
+    assert machine.indices("shards") == [i for i in range(128) if i % 4 == 3]
+
+
+def test_asking_about_an_extension_does_not_take_the_pass_away(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert machine() == module.DONE
+    record = (machine.out / "files.json").read_bytes()
+    more = ("--battles", "128")
+    assert machine(*more, "--estimate-only") == module.DONE
+    assert machine(*more, ask=lambda _: "no") == module.UNFINISHED
+    assert machine(*more, "--max-hours", "0.0000001") == module.UNFINISHED
+    assert capsys.readouterr().out.count("Nothing was added, so the campaign stays passed") == 3
+    assert machine.end() == ("passed", None, None)
+    assert machine.indices("shards") == [i for i in range(64) if i % 4 == 3]
+    before, after = (
+        {e["path"]: e["sha256"] for e in json.loads(text)["files"] if e["path"] != "campaign.json"}
+        for text in (record, (machine.out / "files.json").read_bytes())
+    )
+    assert after == before, "only the hours used differ"
+
+
+def test_an_added_battle_that_could_not_be_finished_takes_the_pass_away(machine: Machine) -> None:
+    assert machine() == module.DONE
+    machine.fake(fail_at=67)
+    assert machine("--battles", "128") == module.UNFINISHED
+    assert machine.end()[0] == "stopped"
+
+
+def test_a_difference_in_the_added_battles_ends_the_whole_campaign(machine: Machine) -> None:
+    assert machine() == module.DONE
+    machine.fake(differs_at=99)
+    assert machine("--battles", "128") == module.FAILED
+    assert machine.end() == ("difference", None, 99)
+    machine.fake()
+    assert machine("--battles", "128") == module.FAILED, "more battles do not mend it"
+
+
 def test_the_commands_name_the_pair_the_pool_and_the_native_engine(machine: Machine) -> None:
     assert machine("--member", "m1") == module.DONE
     shard = next(c for c in machine.calls() if c[-2] == "--pair-tests")
     options = dict(zip(shard[::2], shard[1::2], strict=True))
     assert options["--fork-commit"] == "f" * 40
-    assert options["--pool"] == f"dataset:{REPO / 'data'}"
+    assert options["--pool"] == f"dataset:{machine.root / 'data'}"
     assert options["--pair-member"] == "m1"
     assert (options["--from"], options["--battles"]) == ("0", "64")
     assert options["--native-python"] == str(machine.root / "python")
     (evaluation,) = [c for c in machine.calls() if "progress" in c]
     assert evaluation[evaluation.index("--anchor-games") + 1] == "4"
     assert evaluation[evaluation.index("--member") + 1] == "m1"
+
+
+def test_other_teams_of_the_strength_test_are_played_and_fixed_at_the_first_start(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run's own dataset can be too small; the campaign's battles still come from it."""
+    machine.teams("data", 3)
+    others, name = machine.teams("others", 4), "a" * 64
+    given = ("--eval-dataset-dir", str(others), "--eval-dataset-hash", name)
+    assert machine(*given, "--estimate-only") == module.DONE
+    assert machine() == module.WRONG
+    assert "other settings" in capsys.readouterr().out
+    assert machine("--eval-dataset-dir", str(others), "--eval-dataset-hash", "b" * 64) == (
+        module.WRONG
+    )
+    assert machine(*given) == module.DONE
+    (evaluation,) = [c for c in machine.calls() if "progress" in c]
+    assert evaluation[evaluation.index("--eval-dataset-dir") + 1] == str(others)
+    assert evaluation[evaluation.index("--eval-dataset-hash") + 1] == name
+    shard = next(c for c in machine.calls() if "--shard" in c)
+    assert shard[shard.index("--pool") + 1] == f"dataset:{machine.root / 'data'}"
+    state = json.loads((machine.out / "campaign.json").read_text())
+    assert state["settings"]["evaluation_dataset_hash"] == name
+
+
+def test_without_that_option_the_command_and_the_settings_are_as_before(machine: Machine) -> None:
+    assert machine() == module.DONE
+    (evaluation,) = [c for c in machine.calls() if "progress" in c]
+    assert "--eval-dataset-dir" not in evaluation
+    state = json.loads((machine.out / "campaign.json").read_text())
+    assert "evaluation_dataset_hash" not in state["settings"]
+
+
+@pytest.mark.parametrize(
+    ("words", "says"),
+    [
+        (("--eval-dataset-dir", "x"), "go together"),
+        (("--eval-dataset-dir", "x", "--eval-dataset-hash", "short"), "64 lower-case"),
+        (("--eval-dataset-dir", "/nowhere", "--eval-dataset-hash", "a" * 64), "cannot read"),
+    ],
+)
+def test_a_wrong_choice_of_teams_is_a_wrong_request(
+    machine: Machine, capsys: pytest.CaptureFixture[str], words: tuple[str, ...], says: str
+) -> None:
+    assert machine(*words) == module.WRONG
+    assert says in capsys.readouterr().out
+    assert machine.calls() == []
+
+
+def test_what_the_strength_test_needs_is_asked_before_the_first_battle(
+    machine: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine.teams("data", 3)
+    assert machine() == module.WRONG
+    assert "T2 needs 2 pairs of validation teams, the dataset has 1" in capsys.readouterr().out
+    machine.teams("data", 4)
+    learner = machine.start / "learner-0.safetensors"
+    learner.unlink()  # pruned, as an older generation's
+    assert machine() == module.WRONG
+    assert "generation 0 is not whole" in capsys.readouterr().out
+    assert machine.calls() == [], "nothing was played"
+    assert not (machine.out / "campaign.json").exists()
+    learner.write_bytes(b"state")
+    assert machine() == module.DONE
+    # the evaluation is there now, so neither is needed again
+    learner.unlink()
+    machine.teams("data", 3)
+    assert machine() == module.DONE
+
+
+def test_the_engine_is_asked_once_which_teams_it_refuses_before_any_battle(
+    machine: Machine,
+) -> None:
+    assert machine() == module.DONE
+    first, *others = machine.calls()
+    asked = machine.out / "logs/refused-teams.json"
+    assert first[0] == "refusals"
+    assert not [c for c in others if c[0] == "refusals"]
+    options = dict(zip(first[1::2], first[2::2], strict=True))
+    assert options["--out"] == str(asked)
+    shard = next(c for c in others if "--shard" in c)
+    given = dict(zip(shard[::2], shard[1::2], strict=True))
+    assert given["--refusals"] == str(asked)
+    for name in ("--pool", "--fork-commit", "--native-python", "--native-threads"):
+        assert options[name] == given[name]
+    listed = json.loads((machine.out / "files.json").read_text())["files"]
+    assert not [e for e in listed if "refused" in e["path"]]
 
 
 def test_the_estimate_alone_plays_the_sample_alone(
@@ -344,6 +556,31 @@ def test_a_pair_that_plays_at_random_plays_no_campaign(
     machine.fake()
     assert machine() == module.FAILED
     assert len(machine.calls()) == calls
+
+
+def test_the_one_pair_of_the_exception_plays_on_and_t3_is_not_called_passed(
+    machine: Machine, rule: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine.fake(random=True)
+    rule["pair_exception"] |= {"policy_id": POLICY, "found_ppm": 0}
+    assert machine() == module.DONE
+    said = capsys.readouterr().out
+    assert "T3 is NOT passed (0 ppm, needed 200000)" in said
+    assert "ADR-031 E31.6 allows exactly this pair" in said
+    assert "T3 passed" not in said
+    assert machine.indices("shards") == [i for i in range(64) if i % 4 == 3]
+    assert json.loads((machine.out / "pair-tests.json").read_text())["t3"]["distance_ppm"] == 0
+
+
+@pytest.mark.parametrize("other", [{"policy_id": "policy:" + "0" * 64}, {"found_ppm": 1}])
+def test_the_exception_of_another_pair_or_figure_starts_no_campaign(
+    machine: Machine, rule: dict[str, Any], other: dict[str, Any]
+) -> None:
+    machine.fake(random=True)
+    rule["pair_exception"] |= {"policy_id": POLICY, "found_ppm": 0} | other
+    assert machine() == module.FAILED
+    assert machine.end() == ("tests_failed", "t3", None)
+    assert not (machine.out / "shards").exists()
 
 
 def test_a_test_that_cannot_be_measured_may_be_tried_again(
@@ -494,6 +731,18 @@ def test_a_battle_that_may_have_ended_in_a_difference_is_not_played_again(
     assert machine() != module.DONE
     assert machine.end()[0] == end
     assert (machine.root / "died").read_text() == "x"
+
+
+def test_a_process_ended_before_its_first_line_leaves_an_empty_shard_and_the_next_start_plays_it(
+    machine: Machine,
+) -> None:
+    machine.fake(opens_at=7, dies_at=35, deaths=1, torn='{"index": 35, "exer')
+    assert machine() == module.UNFINISHED
+    assert machine.end()[0] == "stopped"
+    assert (machine.out / "shards" / "shard-007.jsonl").read_bytes() == b""
+    machine.fake()
+    assert machine() == module.DONE
+    assert machine.indices("shards") == list(range(3, 64, 4))
 
 
 def test_a_line_half_written_is_left_for_later(tmp_path: Path) -> None:

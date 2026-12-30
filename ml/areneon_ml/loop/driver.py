@@ -47,7 +47,7 @@ from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
-from areneon_ml.loop import layout, refused_games, teacher_prefetch
+from areneon_ml.loop import layout, refused_games, teacher_prefetch, training_teams
 from areneon_ml.loop.audit_schedule import Programs, audit_setting
 from areneon_ml.loop.backend_events import (
     append_committed,
@@ -89,6 +89,7 @@ from areneon_ml.loop.native_run import (
     StandingEncoder,
     native_diagnostics,
     recover_aborted,
+    rows_threads,
     standing_state,
     summary_dir,
 )
@@ -118,6 +119,7 @@ from areneon_ml.loop.records import (
     team_set_manifest,
 )
 from areneon_ml.loop.routed_id import routed_policy_id_of
+from areneon_ml.loop.sheet_cost import sheet_cost
 from areneon_ml.loop.sheet_regimes import manifests_problem
 from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
 from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start
@@ -261,6 +263,8 @@ class Timing:
         #: (``native_diagnostics``).
         self.tensor_audit: dict[str, Any] | None = None
         self.sheet_blocks: dict[str, Any] | None = None
+        #: What the opponent sheet cost the generation (``sheet_cost``).
+        self.sheet_cost: dict[str, int] | None = None
         #: What the learner's device held at the end of the training phase, every process counted.
         self.device_memory_at_end: dict[str, int] | None = None
         #: What the learner's minibatches held (``Learner.last_passes``).
@@ -687,9 +691,10 @@ class Loop:
                 teacher_prefetch.finish(teacher, pending)
 
     def _label_options(self) -> dict[str, Any]:
-        """What the config asks the loader to read beside the tensors."""
+        """The class of set the run trains on, and what its config asks the loader to read."""
         ppo = self.config.ppo
         return {
+            "private_pool": self.config.data_class == "private",
             "shaping": ppo.shaping is not None,
             "aux_moves": ppo.aux_moves is not None,
             "aux_opponent": ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
@@ -731,13 +736,16 @@ class Loop:
         pair = previous.policy_id
         timing = Timing(self.clock)
         with timing.phase("play"):
-            native_summary = self._play_generation(previous, pair, work)
+            native_summary = self._play_with_teams(previous, pair, work)
         timing.play_rss = dict(getattr(self.player, "resource_usage", None) or {})
         timing.divergence = dict(getattr(self.player, "last_divergence", None) or {}) or None
         timing.inference_device = (
             dict(getattr(self.player, "last_inference_device", None) or {}) or None
         )
         timing.tensor_audit, timing.sheet_blocks = native_diagnostics(native_summary)
+        timing.sheet_cost = sheet_cost(
+            getattr(self.player, "last_sheet_cost", None) or {}, native_summary
+        )
         self._on_stage(generation, "played")
         timed = self.profile or phase_log.enabled()
         if timed:
@@ -859,6 +867,22 @@ class Loop:
 
     # -- native generations (N7 S7f) -----------------------------------------
 
+    def _play_with_teams(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
+        """Play the generation, and record the training teams file it was played with, if any."""
+        teams = self._training_teams(previous.generation)
+        summary = self._play_generation(previous, pair, work)
+        if self._training_teams(previous.generation) != teams:
+            raise LoopError("the training teams file changed while a generation was played")
+        training_teams.record(work, teams)
+        return summary
+
+    def _training_teams(self, last: int) -> str | None:
+        try:
+            directory = layout.generation_dir(self.run_dir, last)
+            return training_teams.same_file(self.config, self.run_dir, directory)
+        except training_teams.TrainingTeamsError as exc:
+            raise LoopError(str(exc)) from exc
+
     def _play_generation(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
         """Play the generation into ``work``; a native run's summary, staged, else None."""
         generation = previous.generation + 1
@@ -934,12 +958,17 @@ class Loop:
             standing["threads"] = self.native.threads
         if self.native.profile is not None and self.native.profile.writers is not None:
             standing["writers"] = self.native.profile.writers
-        if self.native.parallel_checks:
-            standing["parallel_checks"] = True
+        asked = {
+            "parallel_checks": self.native.parallel_checks,
+            "rescore_every_graph": self.native.rescore_every_graph,
+        }
+        standing |= {name: True for name, given in asked.items() if given}
         if self.load_beside_checks:
             standing["played"] = str(self._played_marker(generation))
         if self.native.check_processes > 1:
             standing["check_processes"] = self.native.check_processes
+        if self.native.rows_check_threads is not None:
+            standing["rows_check_threads"] = self.native.rows_check_threads
         if self.native.programs is not None:
             before = self._programs
             try:
@@ -968,6 +997,7 @@ class Loop:
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
             self.native.units,
             self.native.check_processes,
+            rows_threads(self.native, features_hash(self.config) is not None),
         )
 
     def _say_checkout_changed(self, when: str) -> None:
@@ -1008,8 +1038,8 @@ class Loop:
         change.write(work)
 
     def _say_on_showdown(self, summary: dict[str, Any]) -> None:
-        """A generation that moved the run to Showdown says so, with the native host's own words
-        when it was the host that failed, and the decision when an audited one differed."""
+        """A generation that moved the run to Showdown says so, and the decision when an audited
+        one differed."""
         moved = any(
             event["kind"] == "mode" and event["backend_mode"] == "showdown"
             for event in summary["events"]
@@ -1017,7 +1047,7 @@ class Loop:
         found = on_showdown(read_run_log(self.run_dir)) if moved else None
         if found is None:
             return
-        words = "".join(f"\n{seen['message']}" for seen in summary.get("host_failures", []))
+        words = ""
         for seen in summary.get("audit_failures", []):
             what = COMPARISONS.get(seen["comparison"], f"comparison {seen['comparison']}")
             requests = ", ".join(str(seq) for seq in seen["request_seqs"][:10])
@@ -1325,6 +1355,7 @@ class Loop:
                         timing.passes,
                         timing.early_load,
                         self.learner_shared_parts,
+                        timing.sheet_cost,
                     ),
                 ),
             )
@@ -1367,8 +1398,8 @@ def sources_registry(run_dir: Path, *, allow_pruned: bool = False) -> dict[str, 
     previous: dict[str, str] | None = None
     for generation in range(newest.generation + 1):
         path = layout.generation_dir(run_dir, generation)
-        facts = layout.verify_generation(
-            path, generation, allow_pruned=allow_pruned and generation < newest.generation
+        facts = layout.verify_without_games(
+            run_dir, generation, allow_pruned=allow_pruned and generation < newest.generation
         )
         if generation == 0:
             # A warm start's generation 0 holds the clone records: their training sets are

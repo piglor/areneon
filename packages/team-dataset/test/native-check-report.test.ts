@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CampaignBattle, CampaignLine, CampaignSource } from "../src/native-campaign.ts";
-import { checkOne, type CheckOneReport, checkPairTestSources, type PairTests, PairTestsError, type PairTestSources, readPairTests } from "../src/native-check-report.ts";
+import { checkOfLedger, checkOne, type CheckOneReport, checkPairTestSources, type PairTests, PairTestsError, type PairTestSources, readPairTests } from "../src/native-check-report.ts";
 import { inRange, loadNativeCheckRule, type NativeCheckRule, readNativeCheckRule } from "../src/native-check-rule.ts";
 
 const POLICY = `policy:${"e".repeat(64)}`;
@@ -19,12 +19,13 @@ const classes = { classes: [{ id: "speed" }, { id: "redirection" }] } as unknown
 const AUDITS = ["1", "2", "3"];
 /** 16 battles of 5 steps: 4 of the pair (2 open), so 20 pair steps and 60 scripted ones; every step shows both classes. */
 const RULE: NativeCheckRule = {
-  schema_version: 2,
+  schema_version: 3,
   scripted_draws: "own",
   max_refused_block_ppm: 10_000,
   check_1: { min_battles: 16, min_pair_battles: 4, min_pair_steps: 20, min_scripted_steps: 60, min_class_steps: 80, min_pair_class_steps: 20, audits: 3, max_differences: 0 },
   check_2: { min_steps: 1, min_class_steps: 1, max_extra_steps: 1, max_differences: 0, min_generation: 1, deadline_generation: 2 },
   pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
+  pair_exception: { policy_id: POLICY, test: "t3_distance_ppm", found_ppm: 190_000, decision: "ADR-000 E1.1" },
   battle_ranges: { check_1: { first: 0, last: 15 }, check_2: { first: 16, last: 31 }, pair_tests: { first: 32, last: 47 } },
 };
 const TESTS: PairTests = { format: "pair-tests/1", policy_id: POLICY, t1: { preview_alarm: false, battle_alarm: false, report_sha256: HASH }, t2: { games: 400, score_lower_bound_ppm: 600_001, record_sha256: HASH }, t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 99_999, shards_sha256: [HASH] } };
@@ -142,15 +143,76 @@ describe("a campaign held to the rule", () => {
   });
 });
 
+describe("the rule's exception for one pair", () => {
+  const near = (over: Partial<NonNullable<PairTests["t3"]>> = {}): PairTests => ({ ...TESTS, t3: { ...(TESTS.t3 as NonNullable<PairTests["t3"]>), distance_ppm: 190_000, ...over } });
+
+  it("lets the ledger count the pair's battles for the full tier, and names itself there with its rule", () => {
+    const rule_sha256 = "5".repeat(64);
+    const report = judge(corpus(), { tests: near() });
+    expect(report.met).toBe(false);
+    expect(checkOfLedger(report, rule_sha256)).toEqual({ check_met: true, pair_exception: { ...report.exception, rule_sha256 } });
+    // without one, the check speaks for itself
+    expect(checkOfLedger(judge(), rule_sha256)).toEqual({ check_met: true });
+    expect(checkOfLedger(judge(corpus(), { tests: near({ distance_ppm: 189_999 }) }), rule_sha256)).toEqual({ check_met: false });
+  });
+
+  it("names the missed mark and never calls it met", () => {
+    const report = judge(corpus(), { tests: near() });
+    expect(missed(report)).toEqual(["t3_distance_ppm"]);
+    expect(report.met).toBe(false);
+    expect(report.exception).toEqual({ policy_id: POLICY, test: "t3_distance_ppm", needed_ppm: 200_000, found_ppm: 190_000, decision: "ADR-000 E1.1" });
+  });
+
+  it("is absent when every floor is met", () => {
+    expect(judge()).not.toHaveProperty("exception");
+  });
+
+  it.each([
+    ["one ppm less", { tests: near({ distance_ppm: 189_999 }) }],
+    ["one ppm more", { tests: near({ distance_ppm: 190_001 }) }],
+    ["another mark of T3 missed", { tests: near({ scripted_distance_ppm: 100_000 }) }],
+    ["too few steps in T3", { tests: near({ steps_per_group: 29_999 }) }],
+    ["T1 missed", { tests: { ...near(), t1: { preview_alarm: true, battle_alarm: false, report_sha256: HASH } } }],
+    ["T2 missed", { tests: { ...near(), t2: { games: 400, score_lower_bound_ppm: 600_000, record_sha256: HASH } } }],
+    ["another pair", { tests: { ...near(), policy_id: `policy:${"0".repeat(64)}` } }],
+    ["T3's files not given", { tests: near(), sources: { t3: "not_given" as const } }],
+    ["an audit missing", { tests: near(), audits: ["1", "2"] }],
+    ["too few battles", { tests: near(), rule: { min_battles: 17 } }],
+    ["no tests at all", { tests: undefined }],
+  ])("does not hold with %s", (_name, over) => {
+    const report = judge(corpus(), over);
+    expect(report.met).toBe(false);
+    expect(report).not.toHaveProperty("exception");
+  });
+
+  it("does not hold with a difference", () => {
+    const difference = { mode: "forced", kind: "draws", step: 4, seat: null, where: "x" } as const;
+    expect(judge(corpus((b) => (b.index === 0 ? { ...b, difference } : b)), { tests: near() })).not.toHaveProperty("exception");
+  });
+});
+
 describe("the committed rule", () => {
+  it("excepts one pair by its id, one test and one figure below the mark, and refuses anything wider", () => {
+    const rule = loadNativeCheckRule();
+    const other = (over: object) => () => readNativeCheckRule({ ...rule, pair_exception: { ...rule.pair_exception, ...over } });
+    for (const pair_exception of [undefined, null, [rule.pair_exception]]) expect(() => readNativeCheckRule({ ...rule, pair_exception })).toThrow("pair_exception does not have exactly its known keys");
+    expect(other({ more: 1 })).toThrow("pair_exception does not have exactly its known keys");
+    for (const over of [{ policy_id: "policy:*" }, { policy_id: null }, { test: "t2_games" }, { decision: "yes" }, { decision: 1 }]) expect(other(over)).toThrow("pair_exception does not name one pair, test and decision");
+    for (const found_ppm of [1.5, -1, "1"]) expect(other({ found_ppm })).toThrow("pair_exception.found_ppm is not a whole number");
+    expect(other({ found_ppm: 200_000 })).toThrow("is not below the mark");
+    expect(other({ found_ppm: 199_999 })()).toBeTruthy();
+    expect(() => readNativeCheckRule({ ...rule, schema_version: 2 })).toThrow("not a version 3 record");
+  });
+
   it("holds the accepted marks", () => {
     expect(loadNativeCheckRule()).toEqual({
-      schema_version: 2,
+      schema_version: 3,
       scripted_draws: "pair-campaign",
       max_refused_block_ppm: 10_000,
       check_1: { min_battles: 200_000, min_pair_battles: 50_000, min_pair_steps: 500_000, min_scripted_steps: 2_600_000, min_class_steps: 200, min_pair_class_steps: 200, audits: 3, max_differences: 0 },
       check_2: { min_steps: 250_000, min_class_steps: 200, max_extra_steps: 100_000, max_differences: 0, min_generation: 30, deadline_generation: 50 },
       pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
+      pair_exception: { policy_id: "policy:e5eeeb7683e172af19946c1261138b668669674eeeb2a77d1cc24f7b77d631d8", test: "t3_distance_ppm", found_ppm: 193_164, decision: "ADR-031 E31.6" },
       battle_ranges: { check_1: { first: 0, last: 399_999 }, check_2: { first: 400_000, last: 899_999 }, pair_tests: { first: 900_000, last: 999_999 } },
     });
   });

@@ -125,7 +125,7 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
         const priors = readdirSync(join(own, "rescore-priors"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".jsonl"));
         expect(priors.length).toBeGreaterThanOrEqual(1);
         expect(priors.length).toBeLessThanOrEqual(WORKERS);
-        for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
+        for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/2"}');
       }
       expect(new Set(chains).size).toBe(3);
       // A generation with fewer native games than the run has workers: the games a service of its own size plays.

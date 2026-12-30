@@ -16,8 +16,8 @@ import { type GameEvidence, joinEvidence, readShadowEvidence, type ShadowGame, t
 import { type GamePlan, type NativeAttemptResult, type NativeGameRecord, type PlayedEntry, readShardFile, readShareFailure, readShareOrder, type ShareFailure, type ShareManifest, type ShareOrder, shareOrderHash, skipCap, type WrittenSeat } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { DIGESTS, EVIDENCE, type NativeOrderInput, ownOrder, PRIORS, ROWS, SEATS, type ShadowReplay } from "./native-share.ts";
-import { REFUSED_GAMES } from "./refused-games.ts";
-import { checkOrder, checkShare, filesUnder, type OwnOrder, reroutedGames, ShareRefusedError } from "./share-checks.ts";
+import { countedGames, REFUSED_GAMES } from "./refused-games.ts";
+import { checkOrder, checkShare, filesUnder, type OwnOrder, reroutedGames, ShareRefusedError, unfeaturedGames } from "./share-checks.ts";
 import { ShareStopError } from "./share-issues.ts";
 
 /** Where the shares of a run come from. */
@@ -85,8 +85,10 @@ export type ShareOrderAudit = Extract<ShareOrder["play"], { kind: "native" }>["a
 /** The shares of an attempt, put together. */
 export interface Gathered {
   entries: PlayedEntry[];
-  /** The games the shares sent to Showdown because the native engine offered a wrong list in them. */
+  /** The games the shares sent to Showdown because the native engine offered a wrong list in them, or its host could not build their feature rows. */
   rerouted: ReadonlySet<number>;
+  /** Those of them that went there because the native host could not build their feature rows, each with the rule that failed. */
+  unfeatured: ReadonlyMap<number, string>;
   /** Null for an attempt without a native game. */
   native: {
     audit: ShareOrderAudit;
@@ -199,9 +201,11 @@ function merge(input: GatherInput, order: ShareOrder, shares: readonly { manifes
   const seats = new Map<number, WrittenSeat[]>();
   const recorded = new Map<number, NativeGameRecord["decisions"]>();
   const rerouted = new Set<number>();
+  const unfeatured = new Map<number, string>();
   let audited = 0;
   for (const { manifest, dir: from } of shares) {
     for (const game of reroutedGames(manifest, order, own, from)) rerouted.add(game);
+    for (const [game, why] of unfeaturedGames(manifest, order, own, from)) unfeatured.set(game, why);
     const rows = readShardFile(join(from, ROWS)) as PlayedEntry[];
     checkRows(rows, manifest, seeds, from);
     entries.push(...rows);
@@ -224,8 +228,9 @@ function merge(input: GatherInput, order: ShareOrder, shares: readonly { manifes
   if (natives.map(({ game }) => game).join() !== asked.join()) throw new ShareStopError("a game was played by another engine than its routing gives");
   // Each share held its own skips to the cap of the whole generation; only here are they counted together.
   if (natives.filter(({ row }) => row.outcome === "skipped").length > skipCap(asked.length)) throw new ShareStopError("the shares together skipped more native games than the attempt's cap allows");
-  if (rerouted.size > 0 && rerouted.size + entries.filter(({ row }) => row.outcome === "skipped").length > skipCap(plan.length)) throw new ShareStopError("the shares skipped games and sent games with a wrong list to Showdown: together more than the attempt's cap allows");
-  if (order.play.kind !== "native" || asked.length === 0) return { entries, rerouted, native: null, order };
+  const skipped = entries.filter(({ row }) => row.outcome === "skipped").length;
+  if (rerouted.size > 0 && rerouted.size + skipped > skipCap(plan.length)) throw new ShareStopError(`the shares skipped games and sent games to Showdown: together more than the attempt's cap allows: ${countedGames(rerouted.size, unfeatured, skipped)}`);
+  if (order.play.kind !== "native" || asked.length === 0) return { entries, rerouted, unfeatured, native: null, order };
   const written = natives.filter(({ row }) => row.outcome === "played").map(({ game, stored }) => {
     const kept = seats.get(game);
     if (kept === undefined || kept.map(({ hash }) => hash).join() !== (stored ?? []).map(({ hash }) => hash).join()) throw new ShareStopError("a native game's written seats are not its Episodes");
@@ -234,6 +239,7 @@ function merge(input: GatherInput, order: ShareOrder, shares: readonly { manifes
   return {
     entries,
     rerouted,
+    unfeatured,
     order,
     native: { audit: order.play.audit, written: { games: written, audit: { checked: audited, mismatched: [] } }, recorded, ended: new Set(written.map(({ plan_index }) => backend.id({ game: plan_index }))), evidence },
   };

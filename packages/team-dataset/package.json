@@ -5,7 +5,9 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./frozen-pair": "./src/frozen-pair.ts",
+    "./native-training": "./src/native-training.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

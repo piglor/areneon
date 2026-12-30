@@ -58,6 +58,15 @@ UNCHECKED = "collapse_unchecked"
 #: The declarations of production runs (`scripts/production_run.py`).
 PRODUCTION = "config/production"
 PRODUCTION_FORMAT = "production-run/1"
+#: Read by the inference service, and kept with the run's record of its speed settings.
+REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
+#: Read by the play process, and kept the same way.
+TRAP_SCENARIOS_ENV = "ARENEON_TRAP_SCENARIOS"
+#: The start settings that are variables of the environment.
+VARIABLES = {
+    start_settings.REGIMES_TOGETHER: (REGIMES_ENV, "together"),
+    start_settings.NEEDED_SCENARIOS: (TRAP_SCENARIOS_ENV, "needed"),
+}
 #: Where `scripts.production_run write` puts the run config, its limits and the record of what it was made of.
 PRODUCTION_FILES = ".tmp/production"
 
@@ -144,9 +153,22 @@ def still_open(declared: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys([*empty, *listed]))
 
 
-def check_production(root: Path, config: Mapping[str, Any], limits: Path | None) -> None:
+def strength_teams(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
+    """The reviewed file of the generated teams this production run's strength check is played with; it has one set."""
+    named = str(declared["strength_check"]["teams"])
+    if not re.fullmatch(r"config/evaluation/[a-z0-9][a-z0-9.-]*\.json", named):
+        raise Refused("strength_check: teams is a file of config/evaluation/")
+    teams = read(root / named, "the file of the strength check's teams")
+    if len(teams.get("sets", [])) != 1:
+        raise Refused("strength_check: the file of its teams has one set")
+    return teams
+
+
+def check_production(
+    root: Path, config: Mapping[str, Any], limits: Path | None
+) -> dict[str, Any] | None:
     """A production run starts from the config and the limits made of its declaration as it stands, and only when nothing in
-    that is open. Other limits could switch its collapse check off."""
+    that is open. Other limits could switch its collapse check off. Returns that declaration; None for any other run."""
     if config.get("format") == PRODUCTION_FORMAT:
         raise Refused("this is a declaration: `scripts.production_run write` makes the run config")
     run_key = config.get("seeds", {}).get("run_key")
@@ -176,6 +198,8 @@ def check_production(root: Path, config: Mapping[str, Any], limits: Path | None)
             )
         if made.get("limits_hash") != sha256_hex(jcs(read(limits, "the limits file"))):
             raise Refused("the limits file is not the one made with the run config")
+        return declared
+    return None
 
 
 def command(
@@ -190,7 +214,7 @@ def command(
     host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
     raw = read(config, "the run config")
     check_experiment(root, raw)
-    check_production(root, raw, limits)
+    declared = check_production(root, raw, limits)
     format_id = str(raw.get("format_id"))
     generation = raw.get("generation", {})
     table = engine_data(root, format_id)
@@ -200,9 +224,22 @@ def command(
     argv = [str(learner), *WATCHDOG, "--config", str(config), "--engine-data", str(table)]
     argv += ["--worker-python", str(shipped), "--node", f"{host['node_bin']}/node"]
     argv += ["--keep-records"]  # a results push that starts late needs them
+    variables = [word for word in rest if word in VARIABLES]
+    rest = [word for word in rest if word not in VARIABLES]
+    if start_settings.NEEDED_SCENARIOS in variables and any(
+        word.split("=")[0] == "--native-units" for word in rest
+    ):
+        # A contradiction must stop the whole run, and a run in shares does not count the scenarios.
+        raise Refused(f"{start_settings.NEEDED_SCENARIOS} is not for a run with --native-units")
+    if declared is not None and declared["strength_check"] != "off":
+        folder = root / ".tmp/inputs" / declared["run_key"] / "strength-teams"
+        teams = strength_teams(root, declared)["sets"][0]["dataset_id"]
+        argv += ["--plateau-teams", str(folder / teams)]
     if not generation.get("backends"):
         if profile is not None:
             raise Refused("--native-play is for a run whose config names a native engine")
+        if variables:
+            raise Refused(f"{variables[0]} is for a run whose config names a native engine")
         return Command([*argv, *rest], env)
     if host.get("native") is None:
         raise Refused("the run config names a native engine, and this machine was set up without")
@@ -222,6 +259,7 @@ def command(
             service_command(root, learner, format_id, table)
         ),
     }
+    env |= dict(VARIABLES[word] for word in variables)
     argv += ["--backend-ledger", str(root / run_host.LEDGER)]
     argv += ["--native-profile", str(settings.relative_to(root))]
     return Command([*argv, *rest], env)
@@ -299,8 +337,41 @@ def _checked_by_hand(root: Path, run_dir: Path, stop: Mapping[str, Any]) -> dict
     return dict(made)
 
 
-def accept_stop(root: Path, run_dir: Path, number: int) -> str:
-    """Accept the run's stop of this number; what was done. The record keeps its cause under another name."""
+def _owners_permit(run_dir: Path, number: int, given: Path | None) -> dict[str, Any] | None:
+    """What a stop of a run on the owner's teams is marked with once they have allowed to go on after exactly this one, in
+    their terminal or by their start permit; None for any other run. A run that never began has no config of its own yet: then the
+    `given` one says which kind it is, and without that a stop below `private-data` stays."""
+    path = run_dir / "run-config.json"
+    if not path.exists():
+        if given is None and "private-data" in run_dir.parts:
+            raise Refused(
+                "the run has no config yet: name it with --config, the stop stays until then"
+            )
+        path = given or path
+    config = read(path, "the run's config") if path.exists() else {}
+    if config.get("private_pool") is None:
+        return None
+    # Here, and not above: this file is also read where nothing is installed yet.
+    from areneon_ml.loop.run_limits import BY_OWNER  # noqa: PLC0415
+    from areneon_ml.private.owner_session import OwnerSessionError  # noqa: PLC0415
+    from areneon_ml.private.private_root import PrivateRootError  # noqa: PLC0415
+    from areneon_ml.private.start_permit import assert_owner_start  # noqa: PLC0415
+
+    try:
+        assert_owner_start(config, run_dir, stop=number)
+    except (OwnerSessionError, PrivateRootError) as exc:
+        raise Refused(str(exc)) from None
+    return {BY_OWNER: True}
+
+
+def _replace(stop: Path, record: Mapping[str, Any]) -> None:
+    partial = stop.with_name(".stop.json.partial")
+    partial.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+    partial.replace(stop)
+
+
+def accept_stop(root: Path, run_dir: Path, number: int, config: Path | None = None) -> str:
+    """Accept the run's stop of this number; what was done. `config` is the start's, if one was given. The record keeps its cause under another name."""
     folder = run_dir.with_name(f"{run_dir.name}.watch")
     stop, accepted = folder / "stop.json", folder / f"accepted-stop-{number}.json"
     if accepted.exists():
@@ -312,13 +383,12 @@ def accept_stop(root: Path, run_dir: Path, number: int) -> str:
     if number != (due := len(list(folder.glob("accepted-stop-*.json"))) + 1):
         raise Refused(f"the open stop is number {due}, not {number}: read its cause first")
     record = run_status.read(stop)
+    if (by_owner := _owners_permit(run_dir, number, config)) is not None:
+        record |= by_owner
+        _replace(stop, record)
     cause = record.get("cause")
     if cause == UNCHECKED and (made := _checked_by_hand(root, run_dir, record)) is not None:
-        partial = folder / ".stop.json.partial"
-        partial.write_text(
-            json.dumps(record | {"collapse_check": made}, sort_keys=True), encoding="utf-8"
-        )
-        partial.replace(stop)
+        _replace(stop, record | {"collapse_check": made})
     stop.rename(accepted)
     return f"accepted stop {number} ({cause})"
 
@@ -362,7 +432,7 @@ def main(
             if (words := check_budget(root, config, args.limits, args.run_dir)) is not None:
                 found.env[run_budget.ENV] = words
         if args.accept_stop is not None:
-            done = accept_stop(root, args.run_dir.resolve(), args.accept_stop)
+            done = accept_stop(root, args.run_dir.resolve(), args.accept_stop, args.config)
             print(f"start-run: {done}", file=sys.stderr, flush=True)
     except Refused as exc:
         print(f"start-run: refused: {exc}", file=sys.stderr)

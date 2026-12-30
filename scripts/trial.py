@@ -18,7 +18,9 @@ learner has room beside the inference service with those settings. Exit code 0: 
 `start` becomes the watchdog of one of the runs, through `scripts/start_run.py`, with the settings that `prepare` kept.
 
 `result` reads what the runs recorded of their second generation and says what the experiment would cost in each size,
-with one seed (a run of either kind) and what a second seed adds.
+with one seed (a run of either kind) and what a second seed adds. The first five generations of a run have the full audit and are
+slower. A run that went on to generation 7 also has the later speed: the slower of generations 6 and 7. In its own size every
+generation after the fifth is then counted with that. Without it all count as the second. The experiment's speed stop is always set from the second.
 With `--money`, the most it may cost, it also says for each size whether one seed fits, and whether two do. Exit code 0: the costs are there, and
 with `--money` at least one size fits; 1: none fits, or a run has no second generation; 2: a wrong command.
 """
@@ -39,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from areneon_contracts.backend_admission import read_backend_admission_lines_hashed
+from areneon_ml.loop.audit_schedule import FULL_GENERATIONS
 
 from scripts import (
     learning_rate_pilot,
@@ -63,6 +66,8 @@ GAMES = (run_host.TRIAL_GAMES, 768)
 PLACEHOLDER = "0" * 64
 #: The first generation also carries the start, so the second is the one that is timed.
 TIMED = 2
+#: The first two generations with a sampled audit, as all later ones of a run have it.
+LATER = (FULL_GENERATIONS + 1, FULL_GENERATIONS + 2)
 #: The most moves one Pokemon can show: four of a disguised one, four of the one it looks like, and Struggle.
 MAX_MOVES = 9
 #: Where `prepare` keeps the settings its runs start with; the experiment is then declared with them.
@@ -314,6 +319,20 @@ def memory(root: Path, settings: Mapping[str, Any]) -> tuple[bool, str]:
     )
 
 
+def later_seconds(run_dir: Path) -> int | None:
+    """The slower of the two generations after those with the full audit; None for a run without both."""
+    found: list[int] = []
+    for generation in LATER:
+        path = run_dir / "metrics" / f"g{generation:06d}.json"
+        if not path.is_file():
+            return None
+        metrics = json.loads(path.read_text(encoding="utf-8"))
+        if metrics.get("tensor_audit", {}).get("mode") != "sampled":
+            return None
+        found.append(sum(metrics["phase_ms"].values()) // 1000)
+    return max(found)
+
+
 def second_generation(run_dir: Path) -> dict[str, Any]:
     name = f"g{TIMED:06d}.json"
     try:
@@ -328,6 +347,7 @@ def second_generation(run_dir: Path) -> dict[str, Any]:
         # As planned: the metrics count only the games that were learned from.
         "games": sum(part["games"] for part in (plan, *plan["baseline_games"])),
         "routed_games": native["native"]["routed_games"],
+        "later_seconds": later_seconds(run_dir),
     }
 
 
@@ -359,6 +379,17 @@ def generation_seconds(runs: Mapping[str, Any], kind: str, games: int) -> float:
     return max(found, short * games / few) if games < few else found
 
 
+def run_seconds(runs: Mapping[str, Any], kind: str, games: int, generations: int) -> float:
+    """A whole run of this kind and size, without its start."""
+    second = generation_seconds(runs, kind, games)
+    timed = runs[KINDS[kind][0]]
+    later = timed.get("later_seconds")
+    if later is None or games != timed["games"]:
+        return generations * second
+    first = min(generations, FULL_GENERATIONS)
+    return first * second + (generations - first) * int(later)
+
+
 def size(text: str) -> tuple[int, int]:
     """`768x120`: games of a generation, and generations of each run."""
     try:
@@ -382,8 +413,8 @@ def cost(
 ) -> tuple[float, float]:
     """The hours and the USD of the whole experiment: a run of either kind for each seed, the hours on top, and what the
     trial's own machine has used, at the price of that one."""
-    each = sum(generation_seconds(runs, kind, games) for kind in KINDS)
-    hours = seeds * generations * each / 3600 + on_top
+    seed = sum(run_seconds(runs, kind, games, generations) for kind in KINDS)
+    hours = seeds * seed / 3600 + on_top
     if machine is None:
         return hours, hours * price
     used = float(machine["hours"])

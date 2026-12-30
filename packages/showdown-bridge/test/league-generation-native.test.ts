@@ -99,6 +99,22 @@ describe("the native play seam", () => {
     expect(readdirSync(join(dir, "mixed", "episodes")).some((n) => n.startsWith("."))).toBe(false);
   }, 300_000);
 
+  it("plays public teams natively too, and every Episode of that run is private", async () => {
+    const from = pool.teams.length - 3;
+    const public_teams = { path: "unread", snapshot_hash: "a".repeat(64), share_permille: 500 };
+    const mixed: TrainingPool = { ...pool, known_synthetic: new Set(pool.hashes.slice(0, from)) as unknown as TrainingPool["known_synthetic"], private: [{ source: "public", snapshot_hash: public_teams.snapshot_hash, count: 3, share_permille: 500, holdout: [false, false, false] }] };
+    const played = await playEntries(opts("public", { config: { ...config, public_teams }, pool: mixed, routed_policy_id: ROUTED, native: { route: (entries) => new Set(entries.map((e) => e.game)), play: nativePlay, writers: 2 } }));
+    expect(new Set(played.map((e) => e.row.engine))).toEqual(new Set(["native"]));
+    const plan = planGeneration({ ...config, public_teams }, 1, poolShape(mixed));
+    expect(plan.some((e) => e.teams.p1 >= from || e.teams.p2 >= from)).toBe(true);
+    const written = stored(played).map((hash) => JSON.parse(readFileSync(join(dir, "public", "episodes", `${hash}.json`), "utf8")) as { data_class: string; provenance: { collection: object } });
+    expect(written.length).toBeGreaterThan(0);
+    for (const episode of written) {
+      expect(episode.data_class).toBe("private");
+      expect(episode.provenance.collection).toMatchObject({ class_floor: "private" });
+    }
+  }, 300_000);
+
   it("refuses a seam without the spilled path, a route outside this process's games, and a routed id the generation lacks", async () => {
     const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
     const { episodes_dir: _drop, ...spill } = opts("a");
@@ -188,6 +204,22 @@ describe("the native play seam", () => {
     const change = { routed_policy_id: ROUTED, native: { route: () => all, play: short, writers: 1 } };
     await expect(playEntries(opts("short", change))).rejects.toThrow(/played 2 of the/);
     expect(existsSync(join(dir, "short", "episodes"))).toBe(false);
+  }, 300_000);
+});
+
+describe("the state counts of a native game's feature rows", () => {
+  it("are in the game's row, played or forfeited, and in no row of a game that has none", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const [counted, lost] = plan.map((e) => e.game) as [number, number];
+    const feature_state = { rows: 5, unpriced: { transformed: 2 } };
+    async function* play(entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord | import("../src/index.ts").NativeForfeit> {
+      for (const entry of entries) {
+        if (entry.game === lost) yield { plan_index: lost, loser: "p1", winner: "p2", cause: "crash", request_seq: 1, detail: "x", turns: 1, feature_state };
+        else for await (const record of nativePlay([entry])) yield entry.game === counted ? { ...record, feature_state } : record;
+      }
+    }
+    const played = await playEntries(opts("state-counts", { routed_policy_id: ROUTED, native: { route: () => new Set(plan.map((e) => e.game)), play, writers: 2 } }));
+    for (const { game, row } of played) expect((row as { feature_state?: unknown }).feature_state).toEqual(game === counted || game === lost ? feature_state : undefined);
   }, 300_000);
 });
 

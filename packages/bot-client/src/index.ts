@@ -1,4 +1,4 @@
-export { a2Episode, A2EpisodeError, type A2EpisodeOptions, timerRulesOf } from "./a2-episode.ts";
+export { a2Episode, A2EpisodeError, ACTOR_RULE_POLICY_ID, type A2EpisodeOptions, timerRulesOf } from "./a2-episode.ts";
 export { A2Channel, type A2ChannelBuild, A2ChannelError, type A2ChannelOptions } from "./a2-channel.ts";
 export {
   A2_BUDGET_CONFIG,
@@ -63,10 +63,28 @@ export {
   type A2SessionResult,
   type BattleResult,
   type DecisionRecord,
+  type PolicyOutcome,
+  type PolicyQuestion,
   runA2Bot,
   SessionError,
   type SessionLog,
+  type SessionPolicy,
 } from "./session.ts";
+export {
+  openPolicyStep,
+  type OpenedPolicyStep,
+  type OpenPolicyStepOptions,
+  type PolicyStep,
+  PolicyStepError,
+  type PolicyStepInput,
+  PolicyStepLateError,
+  type PolicyStepOptions,
+  type PolicyStepResult,
+  type PolicyStepSampling,
+  policyStep,
+  type StepClient,
+  unknownPokemon,
+} from "./policy-step.ts";
 export {
   type AutoChooseDetection,
   DEFAULT_SNAPSHOT_WAIT_MS,
@@ -76,3 +94,16 @@ export {
   type WatchdogOptions,
   type WatchdogReason,
 } from "./watchdog.ts";
+export { assertOwnPaths } from "./own-paths.ts";
+export {
+  type BotTeam,
+  changeTeamOnRequest,
+  chooseBotTeam,
+  type MadeUpTeam,
+  madeUpTeams,
+  readBotTeam,
+  type TeamInput,
+  teamInput,
+  type TeamMenuOptions,
+  teamStatus,
+} from "./team-menu.ts";

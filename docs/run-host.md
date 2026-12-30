@@ -53,6 +53,7 @@ bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon \
 | --- | --- |
 | `--generations`, `--games` | The plan of each run: how many generations, and all games of one generation (self-play and baselines) |
 | `--runs K` | Runs side by side on this machine (default 1) |
+| `--prune-keep N` | Only for a run that is started with this option: it needs less disk (below) |
 | `--ledger HEX12` | The battle ledger, by the end of the name of its routing form in `config/backends/` |
 | `--without-native` | Install no native engine |
 | `--without-gpu` | A host for Showdown-only runs with a CPU learner; needs `--without-native` |
@@ -62,7 +63,9 @@ bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon \
 Downloads that fail are tried again, and so is each install command. Running it again on the same directory and commit is safe, also after an interruption. Another commit needs another
 directory. A directory with changed files or Python files the commit does not have is refused.
 
-The free disk it asks for is 30 GiB for the install plus 1.1 MB for each game of the plan, times 1.5.
+The free disk it asks for is 30 GiB for the install plus 1.1 MB for each game of the plan, times 1.5. With `--prune-keep N`, for a run
+that is started with the same option, only the newest N generations count whole, and 12 more that may wait to be stored or for a strength
+check; each other generation counts 100 MiB. 435 generations of 2,304 games then need about 145 GiB instead of 1.6 TB.
 
 ## What it checks
 

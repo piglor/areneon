@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 from areneon_ml.inspector import collapse_check
 from areneon_ml.loop import native_service, watchdog
+from areneon_ml.loop.native_profile import SPEED_VARIABLES
+from areneon_ml.native_play import service as wave_service
 from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import run_host, run_status
@@ -73,6 +75,39 @@ def test_a_native_run_gets_the_gpu_python_the_ledger_and_the_service(root: Path)
     assert set(flags) == {"--worker-bin", "--dex", "--root", "--engine-data", "--slots"}
     assert flags["--dex"] == str(root / run_host.MODULE / f"data/format/{FORMAT}.json")
     assert flags["--engine-data"] == value(found.argv, "--engine-data")
+
+
+def test_both_kinds_of_games_at_once_is_a_variable_the_service_reads(root: Path) -> None:
+    alone = made(root, NATIVE, "a-card", "--profile")
+    found = made(root, NATIVE, "a-card", "--regimes-together", "--profile")
+    assert found.argv == alone.argv, "the run knows no such option"
+    assert found.env == alone.env | {wave_service.REGIMES_ENV: "together"}
+    assert "together" in wave_service.REGIMES
+    assert sr.REGIMES_ENV == wave_service.REGIMES_ENV in SPEED_VARIABLES
+    with pytest.raises(sr.Refused, match="names a native engine"):
+        made(root, NATIVE | {"generation": {}}, None, "--regimes-together")
+
+
+def test_the_trapping_scenarios_left_out_are_a_variable_the_play_process_reads(root: Path) -> None:
+    alone = made(root, NATIVE, "a-card", "--profile")
+    found = made(root, NATIVE, "a-card", "--needed-trap-scenarios", "--profile")
+    assert found.argv == alone.argv, "the run knows no such option"
+    assert found.env == alone.env | {sr.TRAP_SCENARIOS_ENV: "needed"}
+    assert sr.TRAP_SCENARIOS_ENV in SPEED_VARIABLES
+    pool = (ROOT / "packages/team-dataset/src/sheet-pool.ts").read_text()
+    assert f'TRAP_SCENARIOS_ENV = "{sr.TRAP_SCENARIOS_ENV}"' in pool
+    assert 'asked !== "all" && asked !== "needed"' in pool
+    with pytest.raises(sr.Refused, match="--needed-trap-scenarios is for a run whose config names"):
+        made(root, NATIVE | {"generation": {}}, None, "--needed-trap-scenarios")
+
+
+@pytest.mark.parametrize("units", [["--native-units", "2"], ["--native-units=2"]])
+def test_a_run_played_in_shares_leaves_no_trapping_scenario_out(
+    root: Path, units: list[str]
+) -> None:
+    with pytest.raises(sr.Refused, match="not for a run with --native-units"):
+        made(root, NATIVE, "a-card", "--needed-trap-scenarios", *units)
+    assert made(root, NATIVE, "a-card", *units).argv[-len(units) :] == units
 
 
 def test_a_showdown_run_on_a_host_without_a_gpu_plays_with_the_shipped_python(root: Path) -> None:

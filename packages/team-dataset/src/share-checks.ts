@@ -35,6 +35,7 @@ const RULES = {
   "audit-difference": "the audit found a difference",
   "extra-audit-difference": "an audit beyond the order found a difference",
   "refused-game-foreign": "it holds the record of a refused game that is not one of its games",
+  "unfeatured-game-foreign": "it names a game without feature rows that is not one of its native games",
   "shadow-not-as-ordered": "the shadow did not look at the games the order asks for",
   "shadow-difference": "the shadow found a difference",
   "file-missing": "a listed file is missing",
@@ -146,14 +147,35 @@ function checkDifferences({ play }: ShareManifest): void {
 /** The format of the record of a refused game, a file of a share. */
 export const REFUSED_GAME_FORMAT = "refused-game/1";
 
+/** The format of the list of the games without feature rows, a file of a share. */
+export const UNFEATURED_GAMES_FORMAT = "unfeatured-games/1";
+
+const nativeOf = (order: ShareOrder, own: OwnOrder): ReadonlySet<number> => new Set(order.play.kind === "native" && own.play.kind === "native" ? own.play.native_games : []);
+
+/** The games of a share that Showdown played because the native host could not build their feature rows, each with the rule that failed. */
+export function unfeaturedGames({ parts, games }: Pick<ShareManifest, "parts" | "games">, order: ShareOrder, own: OwnOrder, dir: string): Map<number, string> {
+  const native = nativeOf(order, own);
+  const listed = new Set([...games.played, ...games.forfeited, ...games.skipped]);
+  const unfeatured = new Map<number, string>();
+  for (const { format, path } of parts) {
+    if (format !== UNFEATURED_GAMES_FORMAT) continue;
+    for (const line of lines(readFileSync(join(dir, path), "utf8"))) {
+      const { game, why, ...more } = JSON.parse(line) as { game?: unknown; why?: unknown };
+      refuseUnless(typeof game === "number" && typeof why === "string" && Object.keys(more).length === 0 && native.has(game) && listed.has(game) && !unfeatured.has(game), "unfeatured-game-foreign");
+      unfeatured.set(game as number, why as string);
+    }
+  }
+  return unfeatured;
+}
+
 /**
- * The games of a share that the routing gives to the native engine and Showdown played, because the native engine offered a wrong list in them. Each has its
- * record in the share, and a record that is not of this play is refused.
+ * The games of a share that the routing gives to the native engine and Showdown played: the host could not build their feature rows, or the native engine offered
+ * a wrong list in them. Each of the latter has its record in the share, and a record that is not of this play is refused.
  */
 export function reroutedGames({ parts, games }: Pick<ShareManifest, "parts" | "games">, order: ShareOrder, own: OwnOrder, dir: string): Set<number> {
-  const native = new Set(own.play.kind === "native" ? own.play.native_games : []);
+  const native = nativeOf(order, own);
   const listed = new Set([...games.played, ...games.forfeited, ...games.skipped]);
-  const rerouted = new Set<number>();
+  const rerouted = new Set(unfeaturedGames({ parts, games }, order, own, dir).keys());
   for (const { format, path } of parts) {
     if (format !== REFUSED_GAME_FORMAT) continue;
     let record: RefusedGameRecord | undefined;
@@ -192,6 +214,7 @@ const FORMATS: Record<string, { records: (text: string) => string[]; labelled: (
   // The first line, and only that, is the header.
   [SPOOL]: { records: lines, labelled: (record, at) => (at === 0 ? record.format === SPOOL : record.observation?.data_class === "synthetic") },
   [REFUSED_GAME_FORMAT]: { records: (text) => [text], labelled: (record) => record.data_class === "synthetic" },
+  [UNFEATURED_GAMES_FORMAT]: { records: lines, labelled: () => true }, // plan places and the words of a rule
   "game-rows/1": { records: lines, labelled: () => true }, // seeds, policy ids and results: no team, no label
   "written-seats/1": { records: lines, labelled: () => true }, // hashes, request numbers and counts
   "shadow-evidence/1": { records: lines, labelled: () => true }, // counts by species, move, item and ability of synthetic teams

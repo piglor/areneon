@@ -46,14 +46,14 @@ Refused = base.Refused
 FORMAT = "speed-test/1"
 LABEL = "a measurement on this rented machine, not a window verdict, and not comparable with any other machine"
 #: The one run config of both arms, the smoke and the training loop. What the network reads is its encoder options.
-CONFIG = "config/training/colab-speed-test-inputs.json"
+CONFIG = "config/training/colab-speed-test-inputs-2.json"
 PLAN = "config/throughput/colab-speed-test-inputs-2.json"
 
 #: What the native module is built from: a checkout may use the module of another commit exactly when these are equal.
 MODULE_SOURCES = ("crates", "vendor/ninjask")
 #: The damage-aware seat's admission record: a public Release asset held to its SHA-256.
-SEAT_TAG = "native-seat-admission-f125d1307fba"
-SEAT_SHA256 = "a5c211570a35f64481c6f829ae55e20244b214483752fb3a73c47af010bc1674"
+SEAT_TAG = "native-seat-admission-2644900082e5"
+SEAT_SHA256 = "fae8503d27cf8ad9555bf11ea51b9eae6323b1eb576a41cfb96d06c76e558001"
 
 NATIVE, SHOWDOWN = "native-wave", "showdown"
 ARMS = (NATIVE, SHOWDOWN)
@@ -1110,6 +1110,7 @@ def learner_facts(run_dir: Path) -> dict[str, Any]:
                 | {key: round(seconds, 1) for key, seconds in wall.items()},
                 "audit": metrics.get("tensor_audit"),
                 "sheet_blocks": metrics.get("sheet_blocks"),
+                "sheet_cost": metrics.get("sheet_cost"),
                 "rescore": rescore_figures(run_dir / "native" / path.name),
                 "passes": metrics.get("learner_passes"),
                 "early_load": metrics.get("early_load"),

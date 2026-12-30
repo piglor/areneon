@@ -13,7 +13,7 @@
 //   - `refused-games/`              the records of its games that may not count as the native engine played them (`refused-games.ts`), when there are any;
 //   - `features/`                   the play-time rows, for a run whose pair reads candidate features or an opponent sheet.
 // A share that fails leaves nothing. A tensor that differs is a `NativeAuditError`, which ends native play for the run; a native host that fails is a
-// `NativeHostFailure`, which moves the run to Showdown. `shareFailure` says it in the record that the machine stores.
+// `NativeHostFailure`, which stops the generation. `shareFailure` says it in the record that the machine stores.
 //
 // A game in which the native engine offered a wrong list is Showdown's: the share is played again without it, and the record in `refused-games/` is what
 // tells the gatherer that another engine than the routing's played it.
@@ -51,12 +51,14 @@ import type { ShareManifest } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import { type AuditDigest, nativeRouting, nativeSeam, type RoutingInput } from "./native-seam.ts";
 import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
-import { OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
+import { countedGames, OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { checkOrder, type OwnOrder } from "./share-checks.ts";
 
 /** The files of a share beside its Episodes. */
 export const ROWS = "game-rows.jsonl";
 export const DIGESTS = "tensor-digests.jsonl";
+/** The games Showdown played because the native host could not build their feature rows; only there when there is one. */
+export const UNFEATURED = "unfeatured-games.jsonl";
 export const SEATS = "written-seats.jsonl";
 export const EVIDENCE = "shadow-evidence.jsonl";
 export const PRIORS = "rescore-priors";
@@ -129,6 +131,8 @@ export async function ownOrder(input: NativeOrderInput): Promise<OwnOrder> {
 /** What this machine computes itself about a native attempt: what an order is held against, and what the first order is made from. */
 export async function ownNativeOrder(input: NativeOrderInput): Promise<OwnOrder & { play: Extract<OwnOrder["play"], { kind: "native" }> }> {
   const { config, generation, pool } = input.options;
+  // Shares can be played on several machines, and those get generated teams only.
+  if (pool.private !== undefined) throw new Error("a generation is played in shares with generated teams only: this run names others, so play it in one process");
   const plan = planGeneration(config, generation, poolShape(pool));
   return {
     run_key: config.seeds.run_key,
@@ -237,7 +241,7 @@ async function play(input: NativeShareInput, asked: NativeOrder, own: Awaited<Re
     audit: { digest: audit.digest, seat, ...(everything ? {} : { game: sampled }) },
     keep_digests: true,
   });
-  const { seam, entries } = await withoutWrongLists(input, async (rerouted) => {
+  const { seam, entries, unfeatured } = await withoutRerouted(input, async (rerouted) => {
     if (input.priors_dir !== undefined) rmSync(input.priors_dir, { recursive: true, force: true });
     const made = seamWithout(rerouted);
     return { seam: made, entries: await playGames(input, made.native, native.length) };
@@ -245,6 +249,7 @@ async function play(input: NativeShareInput, asked: NativeOrder, own: Awaited<Re
   const records = input.refused_games?.() ?? [];
   if (records.length > 0) mkdirSync(join(dir, REFUSED_GAMES));
   for (const file of records) copyFileSync(file, join(dir, REFUSED_GAMES, basename(file)));
+  if (unfeatured.size > 0) writeShardFile(join(dir, UNFEATURED), [...unfeatured].sort(([a], [b]) => a - b).map(([game, why]) => ({ game, why })));
   writeShardFile(join(dir, SEATS), (seam.seen.written?.games ?? []).map(({ plan_index, seats }) => ({ game: plan_index, seats: seats ?? [] })));
   if (input.priors_dir !== undefined) takePriors(input.priors_dir, join(dir, PRIORS));
   writeShardFile(
@@ -258,17 +263,19 @@ async function play(input: NativeShareInput, asked: NativeOrder, own: Awaited<Re
   return { games: outcomes(entries), ...counts, ...replay };
 }
 
-/** Plays the share, again and again without the games in which the native engine offered a wrong list: those are Showdown's. */
-async function withoutWrongLists<T>({ dir, order, backend }: NativeShareInput, run: (rerouted: ReadonlySet<number>) => Promise<T>): Promise<T> {
+/** Plays the share, again and again without the games in which the native engine offered a wrong list or whose feature rows its host could not build: those are Showdown's. */
+async function withoutRerouted<T extends object>({ dir, order, backend }: NativeShareInput, run: (rerouted: ReadonlySet<number>) => Promise<T>): Promise<T & { unfeatured: ReadonlyMap<number, string> }> {
   const rerouted = new Set<number>();
+  const unfeatured = new Map<number, string>();
   for (;;) {
     try {
-      return await run(rerouted);
+      return { ...(await run(rerouted)), unfeatured };
     } catch (error) {
       if (!(error instanceof RerouteError)) throw error;
       // A share alone may use up the generation's cap, not more; the gatherer counts all of them together.
-      if (rerouted.size + error.games.size + error.skipped > skipCap(order.games)) throw new WaveSkipCapError("the share skipped games and sent games with a wrong list to Showdown: together more than the generation's cap allows");
       for (const game of error.games) rerouted.add(game);
+      for (const [game, why] of error.unfeatured) unfeatured.set(game, why);
+      if (rerouted.size + error.skipped > skipCap(order.games)) throw new WaveSkipCapError(`the share skipped games and sent games to Showdown: together more than the generation's cap allows: ${countedGames(rerouted.size, unfeatured, error.skipped)}`);
       backend.forget();
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(join(dir, "episodes"), { recursive: true });

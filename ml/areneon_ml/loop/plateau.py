@@ -1,7 +1,8 @@
 """Does a run still improve? Its newest pair against its own pair of some generations before.
 
 Every ``plateau_every`` generations the watchdog plays that match with the loop's own ``progress``
-command: the validation pairs, both seats, in the training mode, one query at a time on the CPU
+command: the run's validation pairs (or, when the limits name them by their hash, those of a team
+dataset of its own), both seats, in the training mode, one query at a time on the CPU
 (so the same pair gives the same record again), at the lowest priority beside the run. When
 ``plateau_results`` results in a row are under ``plateau_score_ppm``, further generations no longer
 pay. The records are ordinary progress records of the run, in ``<run-dir>.plateau/``, and each
@@ -24,6 +25,7 @@ from typing import Protocol
 
 from areneon_ml.loop import tether
 from areneon_ml.loop.run_limits import RunLimits
+from areneon_ml.progress.eval_dataset import EvalDataset
 
 OUTPUT = "plateau.json"
 LOG = "watchdog.log"
@@ -87,6 +89,8 @@ class Plateau:
     #: The last generation whose match was started.
     asked: int = 0
     kill: Callable[[int, int], None] = os.killpg
+    #: Where the dataset is whose hash the limits name.
+    teams: Path | None = None
 
     def __post_init__(self) -> None:
         self.asked = self.done
@@ -148,6 +152,9 @@ class Plateau:
         }
         options = [word for name, value in words.items() for word in (f"--{name}", str(value))]
         shared = shared_options(self.run_options)
+        if self.teams is not None:
+            own = EvalDataset(self.teams, str(self.limits.plateau_teams_hash))
+            shared = [*own.node_args(), *shared]
         # Like the run, it ends when the watchdog is gone.
         lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
         with (self.folder / OUTPUT).open("wb") as output, (self.folder / LOG).open("ab") as log:

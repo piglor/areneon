@@ -1,12 +1,12 @@
 // Whether a campaign with a learned pair meets the floors its run's native engine is admitted on (`check_1` and `pair_tests` of the versioned
 // native check rule): battles and steps by group, interaction classes in the pair's own steps, differences, audits, the sheet blocks the pair
-// read, and the pair's own tests. Fails closed: a floor whose figure is missing or could not be computed is NOT met, and says so with a
+// read, and the pair's own tests. The rule may allow one pair by name to miss one mark: the floor stays not met and the report says so. Fails closed: a floor whose figure is missing or could not be computed is NOT met, and says so with a
 // `found` of null. Counts and fixed words only.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { InteractionClasses } from "@areneon/differential/battle";
 import { type CampaignBattle, type CampaignLine, type CampaignSource, comparedSteps, isUnplayable, pairBlocks } from "./native-campaign.ts";
-import type { NativeCheckRule } from "./native-check-rule.ts";
+import type { NativeCheckRule, PairExceptionRule } from "./native-check-rule.ts";
 
 /** What the pair's test command measured (`--pair-tests`): figures, judged here, and the SHA-256 of each file they came from. Any part may be missing. */
 export interface PairTests {
@@ -94,8 +94,16 @@ export interface Floor {
   met: boolean;
 }
 
+/** The rule's exception where it was used: the pair, the mark it missed and by what decision it may play all the same. */
+export interface PairException extends PairExceptionRule {
+  needed_ppm: number;
+}
+
 export interface CheckOneReport {
+  /** Every floor is met. A mark missed by exception is missed: this is then false. */
   met: boolean;
+  /** Present when the one floor missed is the one the rule allows this very pair to miss. */
+  exception?: PairException;
   floors: Floor[];
   /** By mix, the pair's battles apart by their sheets. */
   groups: Record<string, GroupCount>;
@@ -123,6 +131,20 @@ export function pairTestFloors(rule: NativeCheckRule, tests: PairTests | undefin
     floor("t3_distance_ppm", "at_least", t.t3_min_distance_ppm, tests?.t3?.distance_ppm),
     floor("t3_scripted_distance_ppm", "below", t.t3_scripted_distance_below_ppm, tests?.t3?.scripted_distance_ppm),
   ];
+}
+
+/** The rule's exception, when the floors `missed` are the one it allows, of the very pair and the very figure it names. */
+export function pairException(rule: NativeCheckRule, tests: PairTests, missed: readonly Floor[]): PairException | undefined {
+  const { pair_exception: one } = rule;
+  const [only, more] = missed;
+  if (only?.id !== one.test || more !== undefined || only.found !== one.found_ppm || tests.policy_id !== one.policy_id) return undefined;
+  return { ...one, needed_ppm: only.need };
+}
+
+/** What the ledger is told of the check: whether the pair's battles count for the full tier, and by which exception of which rule. */
+export function checkOfLedger(check: Pick<CheckOneReport, "met" | "exception">, rule_sha256: string): { check_met: boolean; pair_exception?: PairException & { rule_sha256: string } } {
+  if (check.exception === undefined) return { check_met: check.met };
+  return { check_met: true, pair_exception: { ...check.exception, rule_sha256 } };
 }
 
 /** The combinations of two entities that acted in one compared step of a pair battle and in none of a scripted one. */
@@ -200,5 +222,7 @@ export function checkOne(rule: NativeCheckRule, source: CampaignSource, lines: r
   floors.push(...pairTestFloors(rule, tests));
   // The results file is not signed: a test counts here only when the files it names were given and are those files.
   for (const part of ["t1", "t2", "t3"] as const) floors.push(floor(`${part}_files_checked`, "exactly", 1, sources === undefined ? null : Number(sources[part] === "checked")));
-  return { met: floors.every((f) => f.met), floors, groups, pair_classes, new_combinations: newCombinations(pair, scripted) };
+  const missed = floors.filter((f) => !f.met);
+  const exception = tests === undefined ? undefined : pairException(rule, tests, missed);
+  return { met: missed.length === 0, ...(exception === undefined ? {} : { exception }), floors, groups, pair_classes, new_combinations: newCombinations(pair, scripted) };
 }

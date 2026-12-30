@@ -14,7 +14,14 @@ from areneon_ml.inspector.checkpoint_health import HealthError
 from areneon_ml.loop import pair_tests as module
 from areneon_ml.loop.native_check_rule import load_native_check_rule
 from areneon_ml.loop.pair_identity import PairIdentityError
-from areneon_ml.loop.pair_tests import PairTestsError, distance_ppm, missed, move_use, strength
+from areneon_ml.loop.pair_tests import (
+    PairTestsError,
+    allowed,
+    distance_ppm,
+    missed,
+    move_use,
+    strength,
+)
 from areneon_ml.progress.stats import bootstrap_stream_key, match_pair_scores, pair_interval
 from areneon_ml.reducer.errors import ReducerError
 
@@ -60,6 +67,44 @@ def test_one_figure_past_its_mark_fails_its_test_alone(
 
 def test_what_was_not_measured_is_not_passed() -> None:
     assert missed({}, load_native_check_rule()) == ["T1", "T2", "T3"]
+
+
+# ---- the exception ----
+
+
+def _excepted() -> dict[str, Any]:
+    one = load_native_check_rule()["pair_exception"]
+    return {**GOOD, "policy_id": one["policy_id"], "t3": GOOD["t3"] | {"distance_ppm": 193_164}}
+
+
+def test_the_one_pair_at_its_measured_figure_misses_t3_and_is_allowed() -> None:
+    rule, found = load_native_check_rule(), _excepted()
+    assert (missed(found, rule), allowed(found, rule)) == (["T3"], ["T3"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"policy_id": POLICY},
+        {"policy_id": None},
+        {"t3": GOOD["t3"] | {"distance_ppm": 193_163}},
+        {"t3": GOOD["t3"] | {"distance_ppm": 193_165}},
+        {"t3": GOOD["t3"] | {"distance_ppm": 199_999}},
+        {"t3": GOOD["t3"] | {"distance_ppm": 193_164, "steps_per_group": 29_999}},
+        {"t3": GOOD["t3"] | {"distance_ppm": 193_164, "scripted_distance_ppm": 100_000}},
+        {"t3": None},
+    ],
+)
+def test_the_exception_holds_for_nothing_else(change: dict[str, Any]) -> None:
+    rule, found = load_native_check_rule(), _excepted() | change
+    assert (missed(found, rule), allowed(found, rule)) == (["T3"], [])
+
+
+def test_the_exception_allows_no_other_test_and_nothing_that_is_passed() -> None:
+    rule, found = load_native_check_rule(), _excepted()
+    found |= {"t1": GOOD["t1"] | {"battle_alarm": True}, "t2": GOOD["t2"] | {"games": 399}}
+    assert (missed(found, rule), allowed(found, rule)) == (["T1", "T2", "T3"], ["T3"])
+    assert allowed({**GOOD, "policy_id": found["policy_id"]}, rule) == []
 
 
 # ---- T2 ----
@@ -284,7 +329,33 @@ def test_the_command_writes_the_figures_and_passes(
     }
     assert written["t1"]["report_sha256"] == hashlib.sha256(health).hexdigest()
     said = json.loads(capsys.readouterr().out)
-    assert said == {**written, "missed": [], "passed": True}
+    assert said == {**written, "missed": [], "allowed": [], "passed": True}
+
+
+def _except(monkeypatch: pytest.MonkeyPatch, distance: int) -> None:
+    """The rule's exception is this pair, with ``distance`` as its figure and a mark above it."""
+    rule = load_native_check_rule()
+    rule["pair_tests"] |= {"t2_games": 100, "t3_steps_per_group": 4}
+    rule["battle_ranges"]["pair_tests"] = RANGE
+    rule["pair_exception"] |= {"policy_id": POLICY, "found_ppm": distance}
+    rule["pair_tests"]["t3_min_distance_ppm"] = distance + 1
+    monkeypatch.setattr(module, "load_native_check_rule", lambda: rule)
+
+
+def test_an_allowed_miss_has_an_exit_status_of_its_own_and_is_not_called_passed(
+    command: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    distance = command()[1]["t3"]["distance_ppm"]
+    capsys.readouterr()
+    _except(monkeypatch, distance)
+    code, written = command()
+    assert code == module.ALLOWED == 3
+    assert set(written) == {"format", "policy_id", "t1", "t2", "t3"}, "no verdict in the file"
+    said = json.loads(capsys.readouterr().out)
+    assert (said["missed"], said["allowed"], said["passed"]) == (["T3"], ["T3"], False)
+    # with another test missed too, the pair is not allowed
+    monkeypatch.setattr(module, "check_run", lambda *_, **__: _health(preview=True))
+    assert command()[0] == 1
 
 
 def test_an_alarm_fails_the_command(

@@ -28,6 +28,27 @@ ENVIRONMENT_CHANGE = "environment-change.json"
 #: How the service is run; a test holds them to the fields its writer has.
 SERVICE_FIELDS = ("transport", "workers", "gpus", "host_register", "batching")
 _NOT_COMPARED = frozenset({"r_inv", *SERVICE_FIELDS})
+#: What can differ. A report shows these names, so a record with another text is refused; a test
+#: holds them to the fields its writer has.
+COMPARED_FIELDS = frozenset(
+    {
+        "gpu_name",
+        "sm_count",
+        "compute_capability",
+        "driver_version",
+        "cuda_runtime_version",
+        "cublas_version",
+        "cudnn_version",
+        "torch_version",
+        "cublas_workspace_config",
+        "matmul_allow_tf32",
+        "cudnn_allow_tf32",
+        "float32_matmul_precision",
+        "torch_compile",
+        "graph_config_hash",
+        "processor",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -51,7 +72,11 @@ def read_change(directory: Path) -> EnvironmentChange | None:
     raw = layout.read_json(path)
     if isinstance(raw, dict) and set(raw) == {"after_generation", "fields"}:
         after, names = raw["after_generation"], raw["fields"]
-        named = isinstance(names, list) and names and all(isinstance(n, str) for n in names)
+        named = (
+            isinstance(names, list)
+            and names
+            and all(isinstance(n, str) and n in COMPARED_FIELDS for n in names)
+        )
         if type(after) is int and after >= 0 and named:
             return EnvironmentChange(after, tuple(names))
     raise ValueError(f"{ENVIRONMENT_CHANGE} does not name a generation and the fields that changed")

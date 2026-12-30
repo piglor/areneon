@@ -56,6 +56,7 @@ export const RUN_INPUT_REFUSALS = [
   "config_invalid",
   "config_hash_mismatch",
   "config_other_run",
+  "config_private",
   "dataset_hash_mismatch",
   "dataset_invalid",
   "dataset_path_mismatch",
@@ -83,6 +84,7 @@ const MESSAGES: Readonly<Record<RunInputRefusal, string>> = {
   hash_mismatch: "an object's SHA-256 is not the hash the manifest lists",
   config_invalid: "the run config is not a valid TrainingRunConfig with a team dataset",
   config_hash_mismatch: "the run config does not hash to the manifest's run_config_hash",
+  config_private: "the run trains on teams that are not generated; its inputs are not stored as public ones",
   config_other_run: "the run config names another run than the manifest",
   dataset_hash_mismatch: "the dataset hash of the config, the manifest and the dataset directory are not all equal",
   dataset_invalid: "the dataset directory does not pass the dataset reader",
@@ -229,6 +231,7 @@ export async function buildRunInputs(input: BuildRunInputsInput): Promise<RunInp
     throw new RunInputError("config_invalid");
   }
   if (config.team_dataset === undefined) throw new RunInputError("config_invalid");
+  if (config.private_pool !== undefined || config.public_teams !== undefined) throw new RunInputError("config_private");
   let datasetHash: string;
   try {
     datasetHash = verifiedDatasetHash(input.engine, input.datasetDir, config.format_id);

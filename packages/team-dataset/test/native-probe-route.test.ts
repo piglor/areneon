@@ -245,12 +245,18 @@ describe("isolation: no evaluation, progress, search, sealed or admission path i
   const root = fileURLToPath(new URL("../../../", import.meta.url));
   const reaches = (source: string): boolean => /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["'][^"']*native-probe-route[^"']*["']/.test(source) || /\bnativeProbeRoute\b/.test(source);
   const tracked = (): string[] => execFileSync("git", ["ls-files", "-z", "--", "packages", "scripts", "ml", "services", "crates"], { cwd: root, encoding: "utf8" }).split("\0").filter((f) => /\.(ts|js|mjs|cjs)$/.test(f) && !f.includes("node_modules"));
-  // The router, its test, the composition root that wires it (`native-run.ts`, the native runner of play-generation) and the tests of that wiring: by exact path.
-  const ALLOWED = (f: string): boolean => /^packages\/team-dataset\/(src\/native-probe-route\.ts|src\/native-run\.ts|test\/native-probe-route\.test\.ts|test\/native-probe-wiring\.test\.ts)$/.test(f);
+  // The router, its test, the reader of its ledger for a run's workers (held to that below), the composition root that wires it (`native-run.ts`, the native runner of play-generation) and the tests of that wiring: by exact path.
+  const ALLOWED = (f: string): boolean => /^packages\/team-dataset\/(src\/native-probe-route\.ts|src\/native-run\.ts|src\/native-features-config\.ts|test\/native-probe-route\.test\.ts|test\/native-probe-wiring\.test\.ts)$/.test(f);
 
   it("is imported by no source but its own file and test and the composition root that wires it (native-run.ts)", () => {
     const found = tracked().filter((f) => !ALLOWED(f) && statSync(join(root, f), { throwIfNoEntry: false })?.isFile() === true && reaches(readFileSync(join(root, f), "utf8")));
     expect(found).toEqual([]);
+  });
+
+  it("the workers' features configuration takes only the ledger's reader, and nothing but training play imports it", () => {
+    expect(readFileSync(join(root, "packages/team-dataset/src/native-features-config.ts"), "utf8")).not.toMatch(/\bnativeProbeRoute\b/);
+    const importers = tracked().filter((f) => !f.includes("/test/") && statSync(join(root, f), { throwIfNoEntry: false })?.isFile() === true && /["'][^"']*\/native-features-config\.ts["']/.test(readFileSync(join(root, f), "utf8")));
+    expect(importers.sort()).toEqual(["packages/team-dataset/scripts/native-features-config.ts", "packages/team-dataset/src/native-run.ts"]);
   });
 
   it("the scan flags every way in and passes an unrelated import", () => {

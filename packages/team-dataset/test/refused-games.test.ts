@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BattleBackend } from "@areneon/differential/battle";
 import { playBackendGame } from "@areneon/native-engine-bridge";
-import { decodeRequestShared, enumerateCandidates, type GamePlan, jcs, type Json, loadEngine, type PokemonSet, showdownBattleBackend, teamHash, withoutTurnChoice, withWaitingSwitches } from "@areneon/showdown-bridge";
+import { decodeRequestShared, enumerateCandidates, type GamePlan, jcs, type Json, loadEngine, type OwnerSession, type PokemonSet, showdownBattleBackend, teamHash, withoutTurnChoice, withWaitingSwitches } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type WaveEvent, waveBackend } from "../src/native-wave-host.ts";
 import type { OfferedList, RecordWithLists } from "../src/offered-lists.ts";
@@ -72,8 +72,6 @@ describe("the lists of a finished game", () => {
   it("are the pinned enumerator's, or the game is found with the place, and the causes are told apart", () => {
     expect(longer.length).toBeGreaterThan(waiting.offered.length);
     expect(compareLists(record)).toBeNull();
-    const { forced_lists: _none, ...silent } = record;
-    expect(compareLists(silent)).toBeNull();
     const at = { player: "p1", turn: expect.any(Number) as number, request_seq: waiting.request_seq };
     expect(found()).toEqual({ cause: "candidate_list", at: [{ ...at, native: longer }], choices: record.choices });
     expect(found().at[0]?.turn).toBeGreaterThan(0);
@@ -94,6 +92,8 @@ describe("the lists of a finished game", () => {
     const { forced_lists: _none, ...silent } = record;
     expect(compareLists(silent, null)).toBeNull();
     expect(compareLists(silent, "own-waiting-switches/1")).toMatchObject({ cause: "other_list" });
+    // Without a named rule, the pin's own rule holds.
+    expect(compareLists(silent)?.cause).toBe("other_list");
     expect(compareLists(silent, "own-waiting-switches/1")?.at).toHaveLength(all.length);
     expect(compareLists(record, "own-waiting-switches/1")).toBeNull();
   });
@@ -135,8 +135,19 @@ describe("the kept record", () => {
     expect(none.at[0]?.showdown).toBeNull();
   });
 
+  it("is private in a run with other teams, and played again in the owner's terminal only", async () => {
+    const mixed = place("others", { known_synthetic: new Set([teamHash(teams.p1)]), others: new Set([teamHash(teams.p2)]) });
+    const kept = await keepRefusedGame(mixed, planned(), { game: 7, ...found() });
+    expect(kept.data_class).toBe("private");
+    expect(only(mixed.dir)).toEqual(kept);
+    const file = join(mixed.dir, readdirSync(mixed.dir)[0] as string);
+    const session = (env: Record<string, string>): OwnerSession => ({ env, isTerminal: { stdin: true, stdout: true, stderr: true }, openTerminal: () => ({ write: () => undefined, close: () => undefined }) });
+    await expect(replayCommand([file], { engine, open: () => showdown, session: session({ CLAUDECODE: "1" }) })).rejects.toThrow("an agent session is running this");
+    expect(await replayCommand([file], { engine, open: () => showdown, session: session({}) })).toContain("first difference: none");
+  });
+
   it("is refused for a team that is not known to be synthetic, and when it cannot be written; no message holds a value", async () => {
-    await expect(keepRefusedGame(place("private", { known_synthetic: new Set([teamHash(teams.p1)]) }), planned(), { game: 7, ...found() })).rejects.toThrow(/^a refused game is only kept when both teams are known to be synthetic$/);
+    await expect(keepRefusedGame(place("private", { known_synthetic: new Set([teamHash(teams.p1)]) }), planned(), { game: 7, ...found() })).rejects.toThrow(/^a refused game is only kept when both teams are the run's own$/);
     writeFileSync(join(dir, "a-file"), "");
     const blocked = place("a-file/below");
     await expect(keepRefusedGame(blocked, planned(), { game: 7, ...found() })).rejects.toThrow(/^the record of a refused game cannot be written: the attempt stops$/);
@@ -148,7 +159,7 @@ describe("the kept record", () => {
     const text = (value: unknown): string => `${jcs(value as Json)}\n`;
     expect(readRefusedGame(text(kept))).toEqual(kept);
     const { seed: _seed, ...short } = kept;
-    for (const bad of ["", "{}\n", text(null), JSON.stringify(kept), text(short), text({ ...kept, extra: 1 }), text({ ...kept, data_class: "private" }), text({ ...kept, cause: "x" }), text({ ...kept, at: [] }), text({ ...kept, schema_version: 2 }), text({ ...kept, teams: { p1: teams.p2, p2: teams.p2 } })]) {
+    for (const bad of ["", "{}\n", text(null), JSON.stringify(kept), text(short), text({ ...kept, extra: 1 }), text({ ...kept, data_class: "other" }), text({ ...kept, cause: "x" }), text({ ...kept, at: [] }), text({ ...kept, schema_version: 2 }), text({ ...kept, teams: { p1: teams.p2, p2: teams.p2 } })]) {
       expect(() => readRefusedGame(bad)).toThrow(/^the file is not the record of a refused game$/);
     }
   });

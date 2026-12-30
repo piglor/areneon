@@ -824,6 +824,16 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   // ADR-027 section 5 (#1153): a mixed-format run's config, and the records it writes. The open format differs from the
   // closed manifest in its format id and its rules hash; the manifests are listed in the order of their JCS bytes.
   const sheetRegimes = { open_format: "gen9championsvgc2026regmcbo3", closed_share_ppm: 500000, open_only_generations: 10, closed_sheet_source: "revealed-only/1" };
+  // Public teams beside a generated dataset.
+  const publicTeams = () => ({
+    team_dataset: { path: ".tmp/datasets/train-v1", dataset_hash: hexOf("5") },
+    public_teams: { path: "private-data/public-teams", snapshot_hash: hexOf("6"), share_permille: 300 } as Record<string, unknown>,
+  });
+  const withPublicTeams = (change: (named: Record<string, unknown>, c: Record<string, unknown>) => void) =>
+    runConfigWith((c) => {
+      Object.assign(c, publicTeams());
+      change(c.public_teams as Record<string, unknown>, c);
+    });
   const sheetRegimesWith = (change: (c: Record<string, unknown>) => void) =>
     runConfigWith((c) => {
       c.sheet_regimes = { ...sheetRegimes };
@@ -1065,6 +1075,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(runSection(c, "model"), "encoder").options = { history_facts: true, candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: hexOf("c") } };
     }),
     "training-run-config/team-dataset": runConfigWith((c) => (c.team_dataset = { path: ".tmp/datasets/train-v1", dataset_hash: hexOf("5") })),
+    "training-run-config/public-teams": withPublicTeams(() => undefined),
+    "training-run-config/public-teams-weights": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 4 }, { source_id: "league-b", weight: 1 }])),
     "training-run-config/warm-start": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("b") })),
     "training-run-config/search-distill": distilling(),
     "training-run-config/value-warmup": runConfigWith((c) => {
@@ -1215,7 +1227,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
     "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
+    "run-metrics/sheet-cost": runMetricsWith((r) => (r.sheet_cost = { blocks: 960, play_ms: 8200, writer_ms: 6100, load_ms: 410, total_ms: 14_710, episodes: 16, rebuilt_episodes: 1 })),
     "run-metrics/sheet-blocks": runMetricsWith((r) => (r.sheet_blocks = { decisions: 480, recomputed: 480, ms: 6100 })),
+    "run-metrics/sheet-blocks-scenarios": runMetricsWith((r) => (r.sheet_blocks = { decisions: 480, recomputed: 480, ms: 4100, scenarios: { skipped: 900, replayed: 20 } })),
     "run-metrics/inference-divergence": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2000, sampled: 256, differing: 3, max_prior_diff_ppm: 41, target_met: true })),
     "run-metrics/inference-device": runMetricsWith((r) => {
       r.inference_divergence = { max_batch: 2, device: "cuda", decisions: 2000, sampled: 256, differing: 5, max_prior_diff_ppm: 63, target_met: true };
@@ -1407,6 +1421,11 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       const games = runSection(c, "generation");
       games.baseline_games = [...(games.baseline_games as unknown[]), ...(games.baseline_games as unknown[])];
     }),
+    "training-run-config/public-teams-no-dataset": withPublicTeams((_p, c) => delete c.team_dataset),
+    "training-run-config/public-teams-population": populated((_p, c) => Object.assign(c, publicTeams())),
+    "training-run-config/public-teams-search-labels": distilling((c) => Object.assign(c, publicTeams())),
+    "training-run-config/public-teams-weights-unsorted": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-b", weight: 1 }, { source_id: "league-a", weight: 4 }])),
+    "training-run-config/public-teams-weights-repeated": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 1 }, { source_id: "league-a", weight: 4 }])),
     "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = SAMPLE_FORMAT)),
     "training-run-config/candidate-features-sheet-alone": runConfigWith((c) => {
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage-sheet/1", feature_set_hash: hexOf("c") } };
@@ -1759,6 +1778,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/no-learner-state": recordWith((r) => delete r.learner_state_hash),
     "run-metrics/extra-field": runMetricsWith((r) => (r.notes = "x")),
     "run-metrics/tensor-audit-extra-field": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 1, mismatched: 0, ms: 1, share: 1 })),
+    "run-metrics/sheet-cost-without-a-total": runMetricsWith((r) => (r.sheet_cost = { blocks: 1, play_ms: 1, writer_ms: 1, load_ms: 1, episodes: 1, rebuilt_episodes: 0 })),
+    "run-metrics/sheet-blocks-scenarios-half": runMetricsWith((r) => (r.sheet_blocks = { decisions: 1, recomputed: 1, ms: 1, scenarios: { skipped: 1 } })),
     "run-metrics/sheet-blocks-extra-field": runMetricsWith((r) => (r.sheet_blocks = { decisions: 1, recomputed: 1, ms: 1, share: 1 })),
     "run-metrics/tensor-audit-unknown-mode": runMetricsWith((r) => (r.tensor_audit = { mode: "some", checked: 1, mismatched: 0, ms: 1 })),
     "run-metrics/inference-divergence-extra-field": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0, target_met: true, share: 1 })),
@@ -1963,6 +1984,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(c, "generation").baseline_games = ["a", "b", "c", "d"].map((n) => ({ actor: "actor-rule", policy_id: `actor-rule@${n}`, games: 1 }));
     }),
     "training-run-config/dataset-short-hash": runConfigWith((c) => (c.team_dataset = { path: ".tmp/datasets/train-v1", dataset_hash: "abc" })),
+    "training-run-config/public-teams-no-share": withPublicTeams((p) => delete p.share_permille),
+    "training-run-config/public-teams-share-zero": withPublicTeams((p) => (p.share_permille = 0)),
+    "training-run-config/public-teams-weight-zero": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 0 }])),
     "training-run-config/dataset-no-path": runConfigWith((c) => (c.team_dataset = { dataset_hash: hexOf("5") })),
     "training-run-config/population-members-zero": populated((p) => (p.members = 0)),
     "training-run-config/population-members-seventeen": populated((p) => (p.members = 17)),

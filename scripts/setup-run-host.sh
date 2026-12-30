@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turns a fresh Linux machine into a training run host at one commit (docs/run-host.md).
-#   setup-run-host.sh --commit SHA --dir DIR --generations N --games G [--runs K] (--ledger HEX12 | --without-native) [--without-gpu]
+#   setup-run-host.sh --commit SHA --dir DIR --generations N --games G [--runs K] [--prune-keep N] (--ledger HEX12 | --without-native) [--without-gpu]
 # This part needs git, curl, tar and sha256sum only: it checks the public repository out at exactly SHA (with the pinned
 # Showdown source), downloads the uv named in config/run-host/requirements.json against its SHA-256, and hands over to
 # `scripts/run_host.py`, which checks the machine before it installs anything. It reads no credential and never uses sudo.

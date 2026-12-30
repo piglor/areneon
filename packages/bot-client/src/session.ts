@@ -49,6 +49,37 @@ export class SessionError extends Error {
   override name = "SessionError";
 }
 
+/** What the session asks a policy: one open request, as the bot's own player sees it. */
+export interface PolicyQuestion {
+  /** The battle room: one game. */
+  room: string;
+  /** The open request, numbered as the channel numbers it, with the slots the bot's own waiting switches take. */
+  request: SequencedRequest & { rqid: number };
+  /** The bot's own channel over every connection so far. Its last line is the request. */
+  channel: PlayerChannel;
+  /** The choices the bot has sent in this battle, by request number. */
+  own_choices: readonly OwnChoice[];
+  legal: LegalChoiceSet;
+  /** The bot's own team in this battle, as the format plays it. */
+  team: PokemonSet[];
+  /** What is left of the decision's time. An answer after it is not used. */
+  budget_ms: number;
+}
+
+/** A policy that decides asynchronously. The session never waits for it past the budget. */
+export interface SessionPolicy {
+  /** Who decides: recorded with every decision. */
+  readonly policy_id: string;
+  /** One of the candidates, `legal.choices` or `legal.pending`. A rejection makes the session play its fallback. */
+  decide(question: PolicyQuestion): Promise<{ choice: string }>;
+}
+
+/**
+ * How a decision with a policy configured came about. Anything but `answered` is the fallback, the first legal choice: the policy
+ * was `late`, it `failed`, its answer was `not_a_candidate`, or there was `no_time` to ask it (no timer state, or no budget).
+ */
+export type PolicyOutcome = "answered" | "late" | "failed" | "not_a_candidate" | "no_time";
+
 export interface A2BotOptions {
   engine: Engine;
   /** The rules snapshot for the pin, loaded once (`loadRulesSnapshot`). */
@@ -61,7 +92,11 @@ export interface A2BotOptions {
   challenger: string;
   /** The format the team is for. The team must pass the pinned validator for it. */
   format: string;
-  team: PokemonSet[];
+  /**
+   * The bot's team, or a function that is asked for it at the login and whenever a challenge is accepted: the battle that starts
+   * then is played with it, and one that runs keeps its own.
+   */
+  team: PokemonSet[] | (() => PokemonSet[]);
   /**
    * The synthetic teams there are (hashes, `syntheticTeamHashes`). The class of
    * every channel the session builds is proven from it, never given (ADR-008 §5):
@@ -98,10 +133,11 @@ export interface A2BotOptions {
   /**
    * The bot plays a search policy (ADR-026 section 6): the remaining bank (ms) below which it skips the search and plays the
    * pair's own choice (`SearchConfig.a2_clock_floor_ms`). The session records `search_skipped` on every battle decision made
-   * below it, so a replay does not expect a search there. The session still answers with the actor rule (no policy is wired
-   * into A2 yet), and A2 results are never evaluation.
+   * below it, so a replay does not expect a search there. It runs no search itself, and A2 results are never evaluation.
    */
   search?: { a2_clock_floor_ms: number };
+  /** Who chooses. Absent: the actor rule (the first legal choice) answers every request at once. */
+  policy?: SessionPolicy;
   /**
    * How long a request waits for the server's timer snapshot before it is
    * answered without one (the server skips it when the bank is 0 or only one
@@ -134,7 +170,7 @@ export interface A2BotOptions {
    * `fatal` set), just before `runA2Bot` rejects; an `onBattle` that throws
    * there does not change the rejection.
    */
-  onBattle?: (record: A2BattleRecord) => void;
+  onBattle?: (record: A2BattleRecord, team: PokemonSet[]) => void;
 }
 
 /** One answered request. Only the bot's own view: its request, its candidates, its choice. */
@@ -156,8 +192,10 @@ export interface DecisionRecord {
   budget: Budget;
   /** The update after an `[Unavailable choice]` keeps the original request's receipt and budget (ADR-005 §3). */
   inherited: boolean;
-  /** Set when the watchdog, not a timer snapshot, made this decision: the fallback went out unbudgeted. */
+  /** Set when the watchdog made this decision, with the fallback: `snapshot_missing` has a zero budget, `overrun` the real one. */
   watchdog?: WatchdogReason;
+  /** Set when the session has a policy: who it is and whether this choice is its own (see `PolicyOutcome`). */
+  policy?: { policy_id: string; outcome: PolicyOutcome };
   /**
    * Set when this decision was first made after a rejoin, with the timer on and no snapshot for it
    * (the server sent the snapshot to the old connection and does not replay it). An Episode cannot
@@ -247,6 +285,8 @@ export type SessionLog =
   | { event: "ots_failure"; room: string; reason: OtsFailure; detail: string }
   /** The watchdog sent the fallback: the snapshot never came, or the policy overran. */
   | { event: "watchdog"; room: string; rqid: number; request_seq: number; reason: WatchdogReason }
+  /** The policy failed or named no candidate: the first legal choice was played. `detail` is for the operator. */
+  | { event: "policy_fallback"; room: string; rqid: number; request_seq: number; reason: "failed" | "not_a_candidate"; detail: string }
   /** The server chose for the bot: a newer request arrived while this one was unanswered. */
   | { event: "server_auto_choose_detected"; room: string; detection: AutoChooseDetection }
   | { event: "battle_ended"; room: string; result: BattleResult; winner: string | null }
@@ -270,12 +310,23 @@ const ZERO_BUDGET: Budget = Object.freeze({ submit_within_ms: 0, policy_budget_m
 /** The decline's confirmation window when its preview request has no snapshot (see `declineWaitMs`). */
 const DEFAULT_DECLINE_WAIT_MS = 5_000;
 
-/** A request waiting for its timer snapshot. */
+/** A request the bot has not answered yet. */
 interface Pending {
   request: SequencedRequest & { rqid: number };
   legal: LegalChoiceSet;
+  channel: PlayerChannel;
   channel_request_seq: number;
   received_at: number;
+}
+
+/** A request the policy is deciding. */
+interface Thinking {
+  pending: Pending;
+  deadline: Deadline;
+  /** The connection was lost: nothing can be sent until the server sends the request again. */
+  detached: boolean;
+  /** What the policy came to while detached, applied on the rejoin. */
+  held: (() => void) | undefined;
 }
 
 interface Deadline {
@@ -288,16 +339,30 @@ interface Deadline {
   search_skipped?: SearchSkipReason;
 }
 
+/** The bot's team as the server has it. */
+interface HeldTeam {
+  /** What `A2BotOptions.team` gave: the same again needs no new `/utm`. */
+  given: PokemonSet[];
+  /** As the format plays it. */
+  team: PokemonSet[];
+  packed: string;
+  data_class: PlayerChannel["data_class"];
+}
+
 /** One battle room, across connections. */
 interface Battle {
   room: string;
+  held: HeldTeam;
   ots: OtsDecline;
   otsTimer: ReturnType<typeof setTimeout> | undefined;
   otsFailure: A2BattleRecord["ots_failure"];
   player: PlayerChannel["player"] | null;
   /** The open request, numbered as the current connection numbers it. */
   current: (CurrentRequest & { phase: SequencedRequest["phase"]; channel_request_seq: number }) | null;
+  /** The open request while it waits for its timer snapshot. */
   pending: Pending | undefined;
+  /** The open request while the policy decides it. An answer for any other is dropped. */
+  thinking: Thinking | undefined;
   /** The deadline of `pending` and the server auto-choose detector. */
   watchdog: DeadlineWatchdog;
   submission: (Submission & { rqid: number }) | undefined;
@@ -363,9 +428,12 @@ interface Connection {
  * - In a battle it sends `/timer on` at `|init|battle`, declines open team
  *   sheets through one `OtsDecline` per room that lives across reconnects,
  *   and sends its preview choice only through `submitPreview`.
- * - It answers every non-`wait` request with the actor rule over the
- *   request's candidates (`legalChoiceSet`, `judge: null`): the engine judges
- *   at submission, and refusals are classified by `classifyRefusal`.
+ * - It answers every non-`wait` request from the request's candidates
+ *   (`legalChoiceSet`, `judge: null`), with `policy`'s choice or, without a
+ *   policy, the actor rule's: the engine judges at submission, and refusals
+ *   are classified by `classifyRefusal`. A policy that is late, fails or names
+ *   no candidate is replaced by the actor rule, once; its answer to a request
+ *   that is no longer open is dropped.
  * - Each new request's budget comes from the server's timer snapshot that
  *   follows it (`previewBudget` / `battleBudget`); the update request after
  *   an `[Unavailable choice]` inherits the original's. A request with no
@@ -392,20 +460,16 @@ export async function runA2Bot(options: A2BotOptions): Promise<A2SessionResult> 
   if (options.opponent_team !== undefined && options.mode !== "harness") {
     throw new SessionError("an opponent team is given only to a bot-vs-bot harness run (mode harness): a human's team is never known");
   }
-  // Before the validator, which normalises the sets in place.
-  const dataClass = battleClassOf(options);
-  const format = resolveFormat(options.engine, options.format, options.snapshot);
   // A2 plays closed-sheet formats only (decideChallenge refuses an open one; there is no confirmready path).
   if (teamSheetsOf(options.snapshot.formats[options.format] ?? {}) === "open") {
     throw new SessionError(`${options.format} is an open-sheet format: the A2 bot client plays closed-sheet formats only`);
   }
-  const verdict = validateTeam(options.engine, format, options.team);
-  if (!verdict.valid) throw new SessionError(`the team is not valid for ${options.format}: ${verdict.problems.join("; ")}`);
+  const held = holdTeam(options);
   const decline = options.declineWaitMs ?? DEFAULT_DECLINE_WAIT_MS;
   if (!(Number.isSafeInteger(decline) && decline >= 1)) {
     throw new RangeError(`declineWaitMs must be a positive whole number of ms, not ${decline}`);
   }
-  return new Session(options, battles, dataClass).run();
+  return new Session(options, battles, held).run();
 }
 
 /**
@@ -414,27 +478,38 @@ export async function runA2Bot(options: A2BotOptions): Promise<A2SessionResult> 
  * `known_synthetic`. An opponent the bot cannot hash counts as `private`.
  * Taken before the validator, which normalises sets in place.
  */
-function battleClassOf(options: A2BotOptions): PlayerChannel["data_class"] {
+function battleClassOf(options: A2BotOptions, team: PokemonSet[]): PlayerChannel["data_class"] {
   const known = options.known_synthetic ?? new Set<string>();
-  const own = classOfSets(options.team, known);
+  const own = classOfSets(team, known);
   const rival = options.opponent_team === undefined ? "private" : classOfSets(options.opponent_team, known);
   return higherClass(own, rival);
 }
 
+/** Asks for the bot's team and checks it. */
+function holdTeam(options: A2BotOptions): HeldTeam {
+  const given = typeof options.team === "function" ? options.team() : options.team;
+  const data_class = battleClassOf(options, given);
+  const format = resolveFormat(options.engine, options.format, options.snapshot);
+  const verdict = validateTeam(options.engine, format, given);
+  if (!verdict.valid) throw new SessionError(`the team is not valid for ${options.format}: ${verdict.problems.join("; ")}`);
+  return { given, team: structuredClone(given), packed: options.engine.sim.Teams.pack(given), data_class };
+}
+
 class Session {
-  readonly #dataClass: PlayerChannel["data_class"];
   readonly #options: A2BotOptions;
   readonly #battlesWanted: number;
   readonly #clock: () => number;
   readonly #connect: (url: string) => Promise<Transport>;
   readonly #reconnect: { attempts: number; delayMs: number };
-  readonly #packedTeam: string;
+  #held: HeldTeam;
   readonly #battles = new Map<string, Battle>();
   #connection: Connection | undefined;
   #failures = 0;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
   #challenged = false;
   #accepting = false;
+  /** What the challenger said again while an accept waits for its battle. */
+  #saidAgain: RoomEvent | undefined;
   #acceptTimer: ReturnType<typeof setTimeout> | undefined;
   #onAbort: (() => void) | undefined;
   #ended = 0;
@@ -442,14 +517,13 @@ class Session {
   #settled = false;
   readonly #done = Promise.withResolvers<A2SessionResult>();
 
-  constructor(options: A2BotOptions, battles: number, dataClass: PlayerChannel["data_class"]) {
-    this.#dataClass = dataClass;
+  constructor(options: A2BotOptions, battles: number, held: HeldTeam) {
+    this.#held = held;
     this.#options = options;
     this.#battlesWanted = battles;
     this.#clock = options.clock ?? (() => performance.now());
     this.#connect = options.connect ?? ((url) => connectWebSocket(url));
     this.#reconnect = options.reconnect ?? { attempts: 5, delayMs: 200 };
-    this.#packedTeam = options.engine.sim.Teams.pack(options.team);
   }
 
   run(): Promise<A2SessionResult> {
@@ -523,6 +597,7 @@ class Session {
       if (battle !== undefined && battle.result === "unfinished") {
         // The rejoin re-sends the request, and a held one is answered then.
         battle.watchdog.cancel();
+        if (battle.thinking !== undefined) battle.thinking.detached = true;
         this.#keepChannel(battle, state);
       }
     }
@@ -574,7 +649,7 @@ class Session {
       }
       const fatal = { error: error instanceof Error ? error.name : "unknown", channel_complete };
       try {
-        this.#options.onBattle?.(this.#record(battle, fatal));
+        this.#options.onBattle?.(this.#record(battle, fatal), battle.held.team);
       } catch {
         // The rejection stays the fatal error; a failing sink cannot replace it.
       }
@@ -594,6 +669,7 @@ class Session {
     for (const battle of this.#battles.values()) {
       clearTimeout(battle.otsTimer);
       battle.watchdog.dispose();
+      battle.thinking = undefined;
     }
     fn();
   }
@@ -658,7 +734,7 @@ class Session {
     if (connection.loggedIn || named !== "1" || toId(userName(identity)) !== toId(this.#options.name)) return;
     connection.loggedIn = true;
     this.#failures = 0;
-    this.#send(`|/utm ${this.#packedTeam}`);
+    this.#send(`|/utm ${this.#held.packed}`);
     this.#log({ event: "logged_in", name: userName(identity) });
     // The server rejoins the user to its running battles on its own, but not to one that ended
     // while the bot was away: a `/join` is the only way to learn its end. For a room the
@@ -682,15 +758,26 @@ class Session {
       this.#send(decision.command);
       return this.#log({ event: "challenge_rejected", from, format, reason: decision.reason, detail: decision.detail });
     }
+    // The server says a challenge again when it is sent twice. To reject the second would cancel the first, whose battle is starting.
+    if (this.#accepting && !this.#stopping) {
+      this.#saidAgain = event;
+      return;
+    }
     const open = [...this.#battles.values()].filter((b) => b.result === "unfinished").length;
     // One accept at a time: the battle it makes shows only at `|init|battle`.
-    const busy = open > 0 || this.#accepting || this.#ended >= this.#battlesWanted;
+    const busy = open > 0 || this.#ended >= this.#battlesWanted;
     if (this.#stopping || busy) {
       this.#send(`|/reject ${toId(from)}`);
       const [reason, detail] = this.#stopping
         ? (["stopping", "the bot is stopping"] as const)
         : (["busy", "the bot plays one battle at a time"] as const);
       return this.#log({ event: "challenge_rejected", from, format, reason, detail });
+    }
+    // The server takes the team at the accept, so a battle that runs keeps its own.
+    const { team } = this.#options;
+    if (typeof team === "function" && team() !== this.#held.given) {
+      this.#held = holdTeam(this.#options);
+      this.#send(`|/utm ${this.#held.packed}`);
     }
     this.#send(decision.command);
     // A battle that starts after the timeout is still counted by `open`, so at
@@ -708,7 +795,11 @@ class Session {
     clearTimeout(this.#acceptTimer);
     const was = this.#accepting;
     this.#accepting = false;
+    const again = this.#saidAgain;
+    this.#saidAgain = undefined;
     if (was && reason !== undefined) this.#log({ event: "accept_abandoned", reason });
+    // No battle came: the challenger may have taken the first challenge back and made another.
+    if (reason === "timeout" && again !== undefined) this.#challenge(again);
   }
 
   /** `|init|battle`: a new channel for the room on this connection; a new battle, or a rejoin. */
@@ -722,12 +813,14 @@ class Session {
     }
     const battle: Battle = {
       room,
+      held: this.#held,
       ots: new OtsDecline({ room, botName: this.#options.name, send: (line) => this.#send(line) }),
       otsTimer: undefined,
       otsFailure: null,
       player: null,
       current: null,
       pending: undefined,
+      thinking: undefined,
       watchdog: new DeadlineWatchdog({
         clock: this.#clock,
         onFire: (fire) => this.#guard(() => this.#watchdogFired(battle, fire)),
@@ -768,7 +861,7 @@ class Session {
       throw new SessionError(`${battle.room}: a rejoin received a request for ${player}, not the bot's seat ${battle.player}`);
     }
     battle.player = player;
-    state.channel = new A2Channel({ room: battle.room, player, data_class: this.#dataClass });
+    state.channel = new A2Channel({ room: battle.room, player, data_class: battle.held.data_class });
     for (const kept of state.frames) state.channel.receive(kept);
     state.frames = [];
   }
@@ -822,6 +915,7 @@ class Session {
       case "request_closed":
         battle.current = null;
         battle.pending = undefined;
+        battle.thinking = undefined;
         battle.watchdog.cancel();
         return;
       case "error":
@@ -913,11 +1007,12 @@ class Session {
     battle.current = { request_seq: request.request_seq, rqid, legal, phase: request.phase, channel_request_seq, ...(unknown ? { own_turn_unknown: true as const } : {}) };
     const resent = resend || (rejoin && seen);
     if (!resent) this.#autoChoose(battle, request);
-    if (resent) return this.#resent(battle, sequenced, legal, rest, channel_request_seq);
+    if (resent) return this.#resent(battle, sequenced, legal, rest, channel, channel_request_seq);
     battle.refused = [];
     battle.pending = undefined;
+    battle.thinking = undefined;
     if (legal === null) return;
-    const pending: Pending = { request: sequenced, legal, channel_request_seq, received_at: now };
+    const pending: Pending = { request: sequenced, legal, channel, channel_request_seq, received_at: now };
     if (request.request.update === true) {
       const last = battle.last ?? { received_at: now, deadline: { timer: null, budget: ZERO_BUDGET, inherited: false } };
       const inherited = { ...pending, received_at: last.received_at };
@@ -939,6 +1034,7 @@ class Session {
     request: Pending["request"],
     legal: LegalChoiceSet | null,
     rest: RoomEvent[],
+    channel: PlayerChannel,
     channel_request_seq: number,
   ): void {
     const { room } = battle;
@@ -953,11 +1049,20 @@ class Session {
       this.#submit(battle, request, answered);
       return this.#log({ event: "resent_choice", room, request_seq, choice: answered });
     }
+    const { thinking } = battle;
+    if (thinking?.pending.request.rqid === rqid) {
+      // The policy goes on under the deadline it has, which no reconnect restarts.
+      const { pending, deadline, held } = thinking;
+      thinking.pending = { ...pending, request, legal: legal as LegalChoiceSet, channel, channel_request_seq };
+      thinking.detached = false;
+      battle.watchdog.armOverrun(rqid, pending.received_at, deadline.budget);
+      return held?.();
+    }
     const pending = battle.pending;
     if (pending?.request.rqid === rqid) {
       // Its snapshot went to the old connection: decide now, from the original receipt.
       battle.pending = undefined;
-      const refreshed = { ...pending, request, legal: legal as LegalChoiceSet, channel_request_seq };
+      const refreshed = { ...pending, request, legal: legal as LegalChoiceSet, channel, channel_request_seq };
       this.#decide(battle, refreshed, { timer: null, budget: ZERO_BUDGET, inherited: false, rejoin_without_snapshot: true });
     }
   }
@@ -971,14 +1076,14 @@ class Session {
   }
 
   /**
-   * A deadline ran out for the request held for its snapshot: the fallback goes out at once.
-   * The zero budget and null timer are right for `snapshot_missing` only, the one deadline
-   * the session arms. When a policy arms `overrun`, its real snapshot and budget must be
-   * passed here instead (the pending request will have to carry its `Deadline`).
+   * A deadline ran out: the fallback goes out at once. For `overrun` it carries the request's own snapshot and budget; for
+   * `snapshot_missing` there are none, so the timer is null and the budget zero.
    */
   #watchdogFired(battle: Battle, fire: WatchdogFire): void {
-    const pending = battle.pending as Pending;
+    const { thinking } = battle;
+    const pending = thinking?.pending ?? (battle.pending as Pending);
     battle.pending = undefined;
+    battle.thinking = undefined;
     this.#log({
       event: "watchdog",
       room: battle.room,
@@ -986,13 +1091,75 @@ class Session {
       request_seq: pending.request.request_seq,
       reason: fire.reason,
     });
-    this.#decide(battle, pending, { timer: null, budget: ZERO_BUDGET, inherited: false, watchdog: fire.reason });
+    this.#decide(battle, pending, { ...(thinking?.deadline ?? { timer: null, budget: ZERO_BUDGET, inherited: false }), watchdog: fire.reason });
   }
 
+  /** Answer a request: ask the policy if there is one and it has time, else send the actor rule's choice now. */
   #decide(battle: Battle, pending: Pending, deadline: Deadline): void {
-    const { request, legal, channel_request_seq, received_at } = pending;
-    battle.watchdog.settle(request.rqid);
-    const choice = actorRule(legal);
+    this.#declineSheets(battle, pending, deadline);
+    const { policy } = this.#options;
+    if (policy === undefined) return this.#commit(battle, pending, deadline, actorRule(pending.legal));
+    if (deadline.watchdog === "overrun") return this.#fallBack(battle, pending, deadline, "late");
+    if (deadline.watchdog !== undefined || deadline.budget.policy_budget_ms === 0) return this.#fallBack(battle, pending, deadline, "no_time");
+    this.#think(battle, policy, pending, deadline);
+  }
+
+  #fallBack(battle: Battle, pending: Pending, deadline: Deadline, outcome: PolicyOutcome): void {
+    this.#commit(battle, pending, deadline, actorRule(pending.legal), outcome);
+  }
+
+  /** Ask the policy, with the watchdog armed for the end of its budget. */
+  #think(battle: Battle, policy: SessionPolicy, pending: Pending, deadline: Deadline): void {
+    const { request, legal, channel, channel_request_seq, received_at } = pending;
+    const thinking: Thinking = { pending, deadline, detached: false, held: undefined };
+    battle.thinking = thinking;
+    if (deadline.inherited) battle.watchdog.inherit(request.rqid);
+    else battle.watchdog.armOverrun(request.rqid, received_at, deadline.budget);
+    const due = received_at + deadline.budget.policy_budget_ms;
+    const budget_ms = due - this.#clock();
+    // An inherited deadline can be past already: the watchdog then fires at once, and there is nothing to ask.
+    if (budget_ms <= 0) return;
+    const last = channel.lines.findLastIndex((line) => line.startsWith("|request|"));
+    const question: PolicyQuestion = {
+      room: battle.room,
+      request: { ...request, request_seq: channel_request_seq },
+      channel: { ...channel, lines: channel.lines.slice(0, last + 1) } as PlayerChannel,
+      own_choices: [...battle.own].map(([request_seq, choice]) => ({ request_seq, choice })),
+      legal,
+      team: battle.held.team,
+      budget_ms,
+    };
+    /** Applies what the policy came to, unless the request is gone or its time is up (then the watchdog answers). */
+    const settle = (apply: (pending: Pending) => void): void => {
+      const step = (): void => {
+        if (battle.thinking !== thinking) return;
+        if (thinking.detached) {
+          thinking.held = step;
+          return;
+        }
+        if (this.#clock() >= due) return;
+        battle.thinking = undefined;
+        apply(thinking.pending);
+      };
+      this.#guard(step);
+    };
+    const refuse = (reason: "failed" | "not_a_candidate", detail: string): void =>
+      settle((now) => {
+        this.#log({ event: "policy_fallback", room: battle.room, rqid: now.request.rqid, request_seq: now.request.request_seq, reason, detail });
+        this.#fallBack(battle, now, deadline, reason);
+      });
+    (async () => policy.decide(question))().then(
+      ({ choice }) => {
+        if (!legal.choices.includes(choice) && !legal.pending.includes(choice)) return refuse("not_a_candidate", choice);
+        settle((now) => this.#commit(battle, now, deadline, choice, "answered"));
+      },
+      (error: unknown) => refuse("failed", error instanceof Error ? `${error.name}: ${error.message}` : String(error)),
+    );
+  }
+
+  /** The first Team Preview request: decline the open team sheets, whoever chooses and however long that takes. */
+  #declineSheets(battle: Battle, pending: Pending, deadline: Deadline): void {
+    const { request, received_at } = pending;
     if (request.phase === "preview" && battle.ots.status === "idle") {
       // The decline's confirmation window. With the server's snapshot it is the preview
       // `policy_budget_ms` from the request's receipt. Without one (a rejoin that lost the
@@ -1014,6 +1181,13 @@ class Session {
       this.#ots(battle, () => battle.ots.onEvent(event, from, budget));
       this.#watchOts(battle, from + window);
     }
+  }
+
+  /** Records the choice and sends it: the one place a request is answered. */
+  #commit(battle: Battle, pending: Pending, deadline: Deadline, choice: string, outcome?: PolicyOutcome): void {
+    const { request, legal, channel_request_seq, received_at } = pending;
+    const { policy } = this.#options;
+    battle.watchdog.settle(request.rqid);
     const decision: DecisionRecord = {
       request_seq: request.request_seq,
       channel_request_seq,
@@ -1026,6 +1200,7 @@ class Session {
       budget: deadline.budget,
       inherited: deadline.inherited,
       ...(deadline.watchdog === undefined ? {} : { watchdog: deadline.watchdog }),
+      ...(policy === undefined || outcome === undefined ? {} : { policy: { policy_id: policy.policy_id, outcome } }),
       ...(deadline.rejoin_without_snapshot === undefined ? {} : { rejoin_without_snapshot: true as const }),
       ...(deadline.remaining_decisions_estimate === undefined
         ? {}
@@ -1103,10 +1278,11 @@ class Session {
     const result = winner === null ? "tie" : toId(winner) === toId(this.#options.name) ? "win" : "loss";
     clearTimeout(battle.otsTimer);
     battle.watchdog.dispose();
+    battle.thinking = undefined;
     // A rejoin of a room that ended while the bot was away replays the log with no request:
     // the channel of this connection is made from the replay, on the seat the bot had.
     if (state.channel === undefined && battle.player !== null) {
-      state.channel = new A2Channel({ room: battle.room, player: battle.player, data_class: this.#dataClass });
+      state.channel = new A2Channel({ room: battle.room, player: battle.player, data_class: battle.held.data_class });
       for (const kept of state.frames) state.channel.receive(kept);
       state.frames = [];
     }
@@ -1117,7 +1293,7 @@ class Session {
     battle.winner = winner;
     battle.result = result;
     this.#log({ event: "battle_ended", room: battle.room, result, winner });
-    this.#options.onBattle?.(this.#record(battle));
+    this.#options.onBattle?.(this.#record(battle), battle.held.team);
     this.#ended += 1;
     if (this.#ended >= this.#battlesWanted) this.#stop();
   }
