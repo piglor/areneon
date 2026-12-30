@@ -290,6 +290,13 @@ def _add_beside_checks(run: argparse.ArgumentParser) -> None:
         "not hold exactly the bytes it was made from (default: off; operational: every hash is "
         "the same)",
     )
+    run.add_argument(
+        "--hand-over-early",
+        action="store_true",
+        help="with --train-before-stream: take the early load workers' results over while games "
+        "are still played, so that the update starts sooner after the last one (default: off; "
+        "operational: every hash is the same)",
+    )
 
 
 def _add_run(commands: Any) -> None:
@@ -1503,6 +1510,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
         ("--load-beside-checks", args.load_beside_checks),
         ("--train-beside-checks", args.train_beside_checks),
         ("--train-before-stream", args.train_before_stream),
+        ("--hand-over-early", args.hand_over_early),
         ("--early-start-check", args.early_start_check),
         ("--learner-shared-parts", args.learner_shared_parts),
         ("--switch-learner-path", args.switch_learner_path),
@@ -1521,6 +1529,7 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.load_beside_checks = args.load_beside_checks
     loop.train_beside_checks = args.train_beside_checks
     loop.train_before_stream = args.train_before_stream
+    loop.hand_over_early = args.hand_over_early
 
 
 def _learner_profile(args: argparse.Namespace) -> None:
@@ -1558,6 +1567,8 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
         raise ConfigRefusedError("--train-beside-checks needs --load-beside-checks")
     if args.train_before_stream and not args.train_beside_checks:
         raise ConfigRefusedError("--train-before-stream needs --train-beside-checks")
+    if args.hand_over_early and not args.train_before_stream:
+        raise ConfigRefusedError("--hand-over-early needs --train-before-stream")
 
 
 def _run(args: argparse.Namespace) -> dict[str, object]:

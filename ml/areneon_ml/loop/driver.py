@@ -379,6 +379,9 @@ class Loop:
         #: ``--train-before-stream`` (operational): with ``train_beside_checks``, start the update
         #: when the last game is finished. It counts only if the stream holds the same bytes.
         self.train_before_stream = False
+        #: ``--hand-over-early`` (operational): with ``train_before_stream``, take the early load
+        #: workers' results over while games are still played.
+        self.hand_over_early = False
         #: Fetch the teacher draw (``ppo.imitation``) while the generation plays instead of in the
         #: train phase (operational: every file is the same bytes; off keeps the fetch in train).
         self.prefetch_teacher = True
@@ -470,6 +473,8 @@ class Loop:
 
     def _refuse_training_ahead(self) -> None:
         """``train_beside_checks`` where the update cannot be made from the games alone."""
+        if self.hand_over_early and not self.train_before_stream:
+            raise ConfigRefusedError("--hand-over-early needs --train-before-stream")
         if not self.train_beside_checks:
             if self.train_before_stream:
                 raise ConfigRefusedError("--train-before-stream needs --train-beside-checks")
@@ -749,7 +754,7 @@ class Loop:
                 word = self._finished_marker(generation)
                 games = Follow(word, word.with_name(f".episode-g{generation:06d}.jsonl"))
                 asked = games if self.train_before_stream else None
-                found.follow(stream, ahead.begin, ahead.close, asked)
+                found.follow(stream, ahead.begin, ahead.close, asked, self.hand_over_early)
         return found
 
     def _played_marker(self, generation: int) -> Path:

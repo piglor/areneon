@@ -64,6 +64,8 @@ ANSWER_SECONDS = 60.0
 FINISH_SECONDS = 30.0
 #: How often the driver looks whether the play side has written a stream.
 MARKER_SECONDS = 0.1
+#: How often the driver takes over what the workers have finished while games are still played.
+TAKE_SECONDS = 2.0
 #: The workers give way to the games that are still played.
 NICENESS = 10
 MIB = 1 << 20
@@ -241,7 +243,12 @@ class _Keeper:
         self._queue: list[tuple[Key, Path]] = []
         self._next_look = 0.0
         #: The SHA-256 of the lines an Episode was encoded from, and the piece as one blob.
-        self.kept: dict[Key, tuple[str, bytes]] = {}
+        #: No blob: the driver has it already.
+        self.kept: dict[Key, tuple[str, bytes | None]] = {}
+        #: The size of every kept blob, wherever it is: the limit is for all of them.
+        self._sizes: dict[Key, int] = {}
+        #: What the driver has of voided batches, to be named when it asks next.
+        self._dropped: list[Key] = []
         self.reasons: dict[Key, str] = {}
         self.errors: dict[Key, str] = {}
         self.bytes = 0
@@ -263,7 +270,9 @@ class _Keeper:
             self.reasons.pop(key, None)
             self.errors.pop(key, None)
             _, blob = self.kept.pop(key, ("", b""))
-            self.bytes -= len(blob)
+            self.bytes -= self._sizes.pop(key, 0)
+            if blob is None:
+                self._dropped.append(key)
         self._full = False
 
     def turn(self) -> bool:
@@ -317,7 +326,17 @@ class _Keeper:
                 self.reasons[key] = "limit"
                 return
             self.kept[key] = (hashlib.sha256(body).hexdigest(), blob)
+            self._sizes[key] = len(blob)
             self.bytes += len(blob)
+
+    def give(self) -> tuple[list[Key], list[bytes], list[Key]]:
+        """The results the driver has not got yet, which are its own from now on, and those it is
+        to drop. All of them stay known here, so ``answer`` still says which ones count."""
+        new = [(key, blob) for key, (_, blob) in self.kept.items() if blob is not None]
+        for key, _ in new:
+            self.kept[key] = (self.kept[key][0], None)
+        dropped, self._dropped = self._dropped, []
+        return [key for key, _ in new], [blob for _, blob in new], dropped
 
     def key_of(self, episode: str) -> Key | None:
         """A kept result of the Episode, whichever attempt it is from; None: there is none."""
@@ -374,6 +393,12 @@ def _serve(keeper: _Keeper, connection: Connection, parent: int) -> None:
             if ask is None:
                 connection.send_bytes(json.dumps(asdict(keeper.held())).encode())
                 continue
+            if "give" in ask:
+                keys, blobs, dropped = keeper.give()
+                connection.send_bytes(json.dumps({"keys": keys, "dropped": dropped}).encode())
+                while blobs:
+                    connection.send_bytes(blobs.pop(0))  # its memory goes as it is sent
+                continue
             finish = _now() + ask["finish_s"]
             while _now() < finish and keeper.turn():
                 pass
@@ -401,7 +426,8 @@ def _hand_over(keeper: _Keeper, connection: Connection, path: str | None, asked:
         given, reasons = keeper.answer(path, [(e, start, end) for e, start, end in asked])
     errors = Counter(name for key, name in keeper.errors.items() if key[1] in reasons)
     head = {
-        "given": [episode for _, episode in given],
+        "given": given,
+        "sent": [keeper.kept[key][1] is not None for key in given],
         "digests": [keeper.kept[key][0] for key in given],
         "reasons": reasons,
         "errors": errors,
@@ -410,7 +436,9 @@ def _hand_over(keeper: _Keeper, connection: Connection, path: str | None, asked:
     }
     connection.send_bytes(json.dumps(head).encode())
     for key in given:
-        connection.send_bytes(keeper.kept.pop(key)[1])  # its memory goes as it is sent
+        _, blob = keeper.kept.pop(key)
+        if blob is not None:
+            connection.send_bytes(blob)  # its memory goes as it is sent
 
 
 @dataclass
@@ -459,15 +487,17 @@ class _Ahead:
     once the stream is there and holds exactly the bytes they were made from.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913, PLR0917
         self,
         load: EarlyLoad,
         stream: Follow,
         games: Follow | None,
         then: Callable[[list[Trajectory]], None] | None,
         voided: Callable[[], None] | None,
+        take_over: bool,
     ) -> None:
         self._load = load
+        self._take_over = take_over
         self._then = then
         self._voided = voided
         self._stream = stream
@@ -534,9 +564,10 @@ class _Ahead:
     def _begin(self, games: Follow) -> _Games | None:
         """Wait for the last game, take the results over and give them away; None if the stream is
         to be read as without this."""
-        while not games.marker.exists():
-            if self._stream.marker.exists() or self._stop.wait(MARKER_SECONDS):
-                return None
+        with self._taking_over():
+            while not games.marker.exists():
+                if self._stream.marker.exists() or self._stop.wait(MARKER_SECONDS):
+                    return None
         found = None
         with self._timed("load_games"):
             finished = json.loads(games.marker.read_bytes())
@@ -551,6 +582,26 @@ class _Ahead:
         assert self._then is not None  # or nobody waits for the last game
         self._then(found.joined)
         return found
+
+    @contextmanager
+    def _taking_over(self) -> Iterator[None]:
+        """With ``take_over``: the results come over while this waits for the last game."""
+        if not self._take_over:
+            yield
+            return
+        ended = threading.Event()
+
+        def take() -> None:
+            with self._timed("take_over"):
+                self._load.take_over(ended)
+
+        thread = threading.Thread(target=take, name="take-over", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            ended.set()
+            thread.join()
 
     @contextmanager
     def _timed(self, phase: str) -> Iterator[None]:
@@ -617,6 +668,8 @@ class EarlyLoad:
         self.report: EarlyReport | None = None
         self._limit = limit
         self._connections: list[Connection] = []
+        #: The results taken over while games were still played.
+        self._taken: dict[Key, _Piece] = {}
         self._ahead: _Ahead | None = None
 
     @classmethod
@@ -668,6 +721,7 @@ class EarlyLoad:
         then: Callable[[list[Trajectory]], None] | None = None,
         voided: Callable[[], None] | None = None,
         games: Follow | None = None,
+        take_over: bool = False,
     ) -> None:
         """Read the stream as soon as the play side names it in ``stream.marker``, beside the checks
         that follow the games. Call it once, after ``start``. ``then`` gets the trajectories if the
@@ -675,8 +729,9 @@ class EarlyLoad:
         this stream. With ``games``, ``then`` gets that list already when the attempt's last game is
         finished, before the stream is written, if every Episode is encoded by then. ``voided`` is
         called after ``then`` if the stream turns out to hold other bytes, or if the play side
-        deletes the attempt, as it does when a check has voided it, before it plays another."""
-        self._ahead = _Ahead(self, stream, games, then, voided)
+        deletes the attempt, as it does when a check has voided it, before it plays another. With
+        ``games`` and ``take_over``, the results leave the workers while games are still played."""
+        self._ahead = _Ahead(self, stream, games, then, voided, take_over)
 
     def close(self) -> None:
         """End and reap every worker, with what it holds; safe at any time, and twice."""
@@ -770,6 +825,45 @@ class EarlyLoad:
         asked = [(s.episode, s.start, s.end) for s in spans if s.episode and s.episode in known]
         return _Read(spans, report, self._collect(path, asked, report, finish_s, {}))
 
+    def take_over(self, stop: threading.Event) -> None:
+        """Take over what the workers have finished, again and again until ``stop``, so that little
+        is left to take after the last game. Call it from a thread of its own, which gives way to
+        the games from then on, and ask the workers nothing else until it has returned."""
+        own = threading.get_native_id()  # on Linux a thread has a priority of its own
+        os.setpriority(os.PRIO_PROCESS, own, max(NICENESS, os.getpriority(os.PRIO_PROCESS, own)))
+        pairs = list(zip(self.processes, self._connections, strict=True))
+        while not stop.wait(TAKE_SECONDS):
+            for pair in pairs:
+                if stop.is_set() or not self._take(*pair):
+                    return
+
+    def _take(self, worker: BaseProcess, connection: Connection) -> bool:
+        """What one worker has that is not here yet; False if it has ended. One whose answer did not
+        come over whole is ended here: it counts its results as given, and the rest of the answer
+        would be read as the next one."""
+        try:
+            whole = self._take_over_from(worker, connection)
+        except BaseException:  # also when there is no memory for a result
+            worker.kill()
+            raise
+        if not whole:
+            worker.kill()
+        return whole
+
+    def _take_over_from(self, worker: BaseProcess, connection: Connection) -> bool:
+        answer = _receive(worker, connection) if _send(worker, connection, {"give": True}) else None
+        if answer is None:
+            return False
+        head = json.loads(answer)
+        for attempt, episode in head["dropped"]:
+            self._taken.pop((attempt, episode), None)
+        for attempt, episode in head["keys"]:
+            blob = _receive(worker, connection)
+            if blob is None:
+                return False
+            self._taken[(attempt, episode)] = parallel.unpack_piece(blob)
+        return True
+
     def _read_games(self, episodes: list[str]) -> _Games | None:
         """The results of these Episodes in this order, before their stream is written. None, with
         the workers as they were, if one of them has no result in ``FINISH_SECONDS``."""
@@ -851,13 +945,19 @@ class EarlyLoad:
             errors.update(head["errors"])
             report.held_bytes += head["bytes"]
             report.cpu_ms += head["cpu_ms"]
-            digests.update(zip(head["given"], head["digests"], strict=True))
-            for position, episode in enumerate(head["given"]):
+            given = [(attempt, episode) for attempt, episode in head["given"]]
+            names = [episode for _, episode in given]
+            digests.update(zip(names, head["digests"], strict=True))
+            for position, (key, sent_now) in enumerate(zip(given, head["sent"], strict=True)):
+                if not sent_now:
+                    found[key[1]] = self._taken.pop(key)  # taken over before
+                    continue
                 blob = _receive(worker, connection)
                 if blob is None:
-                    loaded["worker"] += len(head["given"]) - position
+                    loaded["worker"] += len(given) - position
                     break
-                found[episode] = parallel.unpack_piece(blob)
+                found[key[1]] = parallel.unpack_piece(blob)
+        self._taken.clear()
         report.used = len(found)
         report.loaded = {reason: n for reason, n in sorted(loaded.items()) if n}
         report.errors = dict(sorted(errors.items()))
