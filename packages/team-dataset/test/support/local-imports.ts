@@ -25,7 +25,8 @@ function target(root: string, from: string, specifier: string): string | undefin
   const key = `.${rest ?? ""}`;
   const pattern = Object.keys(exports).find((k) => k === key || (k.endsWith("*") && key.startsWith(k.slice(0, -1))));
   if (pattern === undefined) throw new Error(`${from}: ${specifier} is no entry of its package`);
-  return normalize(join("packages", name, (exports[pattern] as string).replace("*", key.slice(pattern.length - 1))));
+  const [before, after] = (exports[pattern] as string).split("*");
+  return normalize(join("packages", name, after === undefined ? (before as string) : `${before}${key.slice(pattern.length - 1)}${after}`));
 }
 
 /** The names a statement takes from its module; "all" for a side effect or a namespace. */

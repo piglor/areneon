@@ -170,8 +170,8 @@ export interface SeatAdmission {
 }
 
 /**
- * The files the seat reads its tables from, by what they are, relative to the repository root: what `seat_tables_sha256` of
- * `crates/areneon-loop/src/observed.rs` reads (CI compares the two hashes).
+ * The files the seat reads its tables from, by what they are, relative to the repository root: what `seat_tables_sha256` of the
+ * Rust seat reads (CI compares the two hashes).
  */
 export function seatTableFiles(root: string, format: string = ACTIVE_FORMAT): Record<string, string> {
   const golden = (name: string): string => `fixtures/showdown/${format}/${name}`;
