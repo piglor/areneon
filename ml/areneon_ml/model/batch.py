@@ -6,7 +6,6 @@ so a batch of one has no padding and the same tensors as the query itself.
 
 from __future__ import annotations
 
-import dataclasses
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -185,17 +184,16 @@ def _rows(queries: Sequence[EncodedQuery], stack: Callable[..., torch.Tensor]) -
     return out
 
 
-#: The fields whose second dimension follows the widest query of a batch, by what widens it.
-_BY_ROWS = ("token_mask", "own_mask", "mon_cat", "mon_num")
-_BY_CANDIDATES = ("cand_mask", "cand_cat", "cand_tok", "team_tok", "pending", "cand_num")
-_BY_THREATS = ("thr_idx", "thr_cat", "thr_num")
-_BY_FOES = ("foe_idx", "foe_cat", "foe_num")
+#: The fields whose rows follow the query, by what they are rows of.
 _GROUPS = {
-    "rows": _BY_ROWS,
-    "candidates": _BY_CANDIDATES,
-    "threats": _BY_THREATS,
-    "foes": _BY_FOES,
+    "rows": ("mon_cat", "mon_num"),
+    "candidates": ("cand_cat", "cand_tok", "team_tok", "pending", "cand_num"),
+    "threats": ("thr_idx", "thr_cat", "thr_num"),
+    "foes": ("foe_idx", "foe_cat", "foe_num"),
 }
+_GROUP_OF = {name: group for group, names in _GROUPS.items() for name in names}
+#: A row's place, a row count and ``n_own`` are int64.
+_INDEX_BYTES = 8
 #: The padding value of the fields that are not padded with zero (the others are 0 or False).
 _FILL = {"cand_tok": -1, "team_tok": -1, "thr_idx": -1, "foe_idx": -1}
 
@@ -208,13 +206,14 @@ class ResidentBudgetError(ValueError):
 
 
 class ResidentQueries:
-    """A set of queries padded once to its widest query and held on one device (#1689).
+    """A set of queries held on one device without padding, and padded as a batch is picked.
 
     ``gather(index)`` is exactly ``collate([queries[i] for i in index])`` (same dtypes, shapes,
-    values and contiguity): the rows are picked on the device and each field is cut back to the
-    width ``collate`` would pad this minibatch to. The padding the store holds is the padding
-    ``collate`` writes (zeros, -1 for token columns, False masks), so the cut is the same bytes.
-    It replaces the per-minibatch Python stacking and the host-to-device copy of a minibatch.
+    values and contiguity). A field whose rows follow the query (``_GROUPS``) is one tensor of all
+    queries' rows, one query after the other; a batch's rows are picked by where each query's begin,
+    and the places past its last row get the padding ``collate`` writes (zeros, -1 for token
+    columns, False masks). So the store takes the memory of the rows alone, whatever the widest
+    query. It replaces the per-minibatch Python stacking and the host-to-device copy.
     """
 
     def __init__(
@@ -233,88 +232,110 @@ class ResidentQueries:
                 f"a resident store of {size} bytes does not fit the budget of {max_bytes}"
             )
         self.device = device
+        self.kind = queries[0].kind
+        #: Per group, each query's rows: on the host (a batch's width) and on the device.
         self._widths = {
-            "rows": torch.tensor([q.mon_cat.shape[0] for q in queries]),
-            "candidates": torch.tensor([q.pending.shape[0] for q in queries]),
+            group: torch.tensor(counts) for group, counts in _row_counts(queries).items()
         }
-        if queries[0].thr_idx is not None:
-            self._widths["threats"] = torch.tensor([_count(q.thr_idx) for q in queries])
-            self._widths["foes"] = torch.tensor([_count(q.foe_idx) for q in queries])
-        # Built chunk by chunk: each chunk is collated (to its own widest query) and copied into
-        # a store allocated on the device at the widest query of the set and filled with the
-        # padding values, so the host never holds the padded set and a copy is one chunk's size.
+        self._counts = {group: rows.to(device) for group, rows in self._widths.items()}
+        self._starts = {
+            group: (rows.cumsum(0) - rows).to(device) for group, rows in self._widths.items()
+        }
+        self._own = torch.tensor([q.n_own for q in queries]).to(device)
+        # Chunk by chunk into a tensor allocated on the device, so the host never holds the set
+        # twice and a copy is one chunk's size.
         self._fields: dict[str, torch.Tensor] = {}
+        filled: dict[str, int] = {}
         for start in range(0, len(queries), BUILD_CHUNK):
-            chunk = collate(queries[start : start + BUILD_CHUNK])
-            for field in dataclasses.fields(Batch):
-                part = getattr(chunk, field.name)
-                if field.name == "kind":
-                    self.kind = part
-                    continue
-                if part is None:
-                    continue
-                if field.name not in self._fields:
-                    self._fields[field.name] = torch.full(
-                        (len(queries), *self._full_shape(field.name, part)),
-                        _FILL.get(field.name, 0),
-                        dtype=part.dtype,
-                        device=device,
-                    )
-                corner = (
-                    slice(start, start + part.shape[0]),
-                    *(slice(0, n) for n in part.shape[1:]),
-                )
-                self._fields[field.name][corner] = part.to(device)
+            parts = [q.tensors() for q in queries[start : start + BUILD_CHUNK]]
+            for name in parts[0]:
+                grouped = name in _GROUP_OF
+                rows = (torch.cat if grouped else torch.stack)([part[name] for part in parts])
+                total = int(self._widths[_GROUP_OF[name]].sum()) if grouped else len(queries)
+                filled[name] = self._append(name, rows, filled.get(name, 0), total)
+
+    def _append(self, name: str, rows: torch.Tensor, at: int, total: int) -> int:
+        """Copy one chunk's rows of a field behind those before it; where the next ones go."""
+        if name not in self._fields:
+            self._fields[name] = torch.empty(
+                (total, *rows.shape[1:]), dtype=rows.dtype, device=self.device
+            )
+        end = at + rows.shape[0]
+        self._fields[name][at:end] = rows.to(self.device)
+        return end
 
     @staticmethod
     def estimate(queries: Sequence[EncodedQuery]) -> int:
-        """The bytes the store of ``queries`` holds, from their widths alone (no allocation)."""
-        first = queries[0]
-        wide = {
-            "rows": max(q.mon_cat.shape[0] for q in queries),
-            "candidates": max(q.pending.shape[0] for q in queries),
-        }
-        if first.thr_idx is not None:
-            wide["threats"] = max(_count(q.thr_idx) for q in queries)
-            wide["foes"] = max(_count(q.foe_idx) for q in queries)
-        total = len(queries) * (2 * wide["rows"] + wide["candidates"])  # the bool masks
-        for name, tensor in first.tensors().items():
-            shape = list(tensor.shape)
-            for width, names in _GROUPS.items():
-                if name in names:
-                    shape[0] = wide[width]
-            total += len(queries) * math.prod(shape) * tensor.element_size()
+        """The bytes the store of ``queries`` holds, from their rows alone (no allocation)."""
+        counts = _row_counts(queries)
+        total = (2 * len(counts) + 1) * len(queries) * _INDEX_BYTES
+        for name, tensor in queries[0].tensors().items():
+            grouped = name in _GROUP_OF
+            rows = sum(counts[_GROUP_OF[name]]) if grouped else len(queries)
+            row = tensor.shape[1:] if grouped else tensor.shape
+            total += rows * math.prod(row) * tensor.element_size()
         return total
 
-    def _full_shape(self, name: str, part: torch.Tensor) -> tuple[int, ...]:
-        """The shape of a field after its first dimension, at the widest query of the set."""
-        shape = list(part.shape[1:])
-        for width, names in _GROUPS.items():
-            if name in names:
-                shape[0] = int(self._widths[width].max())
-        return tuple(shape)
-
     def __len__(self) -> int:
-        return int(self._widths["rows"].shape[0])
+        return int(self._own.shape[0])
 
     @property
     def nbytes(self) -> int:
         """Device memory the store holds."""
-        return sum(t.numel() * t.element_size() for t in self._fields.values())
+        held = [
+            *self._fields.values(),
+            *self._counts.values(),
+            *self._starts.values(),
+            self._own,
+        ]
+        return sum(t.numel() * t.element_size() for t in held)
 
     def gather(self, index: Sequence[int]) -> Batch:
         if not index:
             raise ValueError("a batch needs at least one query")
         rows = torch.tensor(list(index))
         pick = rows.to(self.device)
-        out: dict[str, Any] = {"kind": self.kind}
+        masks, places = {}, {}
+        for group, widths in self._widths.items():
+            place = torch.arange(int(widths[rows].max()), device=self.device)
+            mask = place < self._counts[group][pick, None]
+            masks[group] = mask
+            # A padded place reads row 0 and is written over below.
+            places[group] = ((self._starts[group][pick, None] + place) * mask).flatten()
+        out: dict[str, Any] = {}
         for name, tensor in self._fields.items():
-            part = tensor.index_select(0, pick)
-            for width, names in _GROUPS.items():
-                if name in names:
-                    part = part[:, : int(self._widths[width][rows].max())]
-            out[name] = part.contiguous()
-        return Batch(**out)
+            named = _GROUP_OF.get(name)
+            if named is None:
+                out[name] = tensor.index_select(0, pick)
+                continue
+            mask = masks[named]
+            shape = (*mask.shape, *tensor.shape[1:])
+            if not places[named].numel():
+                out[name] = tensor.new_empty(shape)
+                continue
+            padded = ~mask.view(*mask.shape, *(1 for _ in tensor.shape[1:]))
+            found = tensor.index_select(0, places[named]).view(shape)
+            out[name] = found.masked_fill_(padded, _FILL.get(name, 0))
+        own = torch.arange(masks["rows"].shape[1], device=self.device) < self._own[pick, None]
+        return Batch(
+            kind=self.kind,
+            token_mask=masks["rows"],
+            own_mask=own,
+            cand_mask=masks["candidates"],
+            **out,
+        )
+
+
+def _row_counts(queries: Sequence[EncodedQuery]) -> dict[str, list[int]]:
+    """Per group of fields, how many rows each query has."""
+    counts = {
+        "rows": [q.mon_cat.shape[0] for q in queries],
+        "candidates": [q.pending.shape[0] for q in queries],
+    }
+    if queries[0].thr_idx is not None:
+        counts["threats"] = [_count(q.thr_idx) for q in queries]
+        counts["foes"] = [_count(q.foe_idx) for q in queries]
+    return counts
 
 
 def _count(rows: torch.Tensor | None) -> int:

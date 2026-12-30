@@ -216,7 +216,7 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
 | `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
 | `--keep-records` | before each generation, copy the native event log and the run's records in `native/` to `<run-dir>.records/<generation>/`, for a results push that starts late ([run-results.md](run-results.md)). The push deletes the copies it has stored; without a push they stay | off |
-| `--learner-resident-mb N` | hold a role's decisions on the learner's device when they fit `N` MB and gather each minibatch there, cut to the width `collate` would pad it to, instead of collating and copying it; byte-neutral (gradients, checkpoints and reports equal the default path's bit for bit, proven on the CPU twin) | none (collate and copy) |
+| `--learner-resident-mb N` | hold a role's decisions on the learner's device when they fit `N` MB, without padding (about 41 KB a Battle decision and 145 KB a Preview decision of the damage-feature network), and build each minibatch there, padded as `collate` pads it, instead of collating and copying it; a role that does not fit, by the budget or by the memory the device has left, keeps the default path; byte-neutral (gradients, checkpoints and reports equal the default path's bit for bit, proven on the CPU twin) | none (collate and copy) |
 | `--learner-cuda-graphs` | replay the learner's micro-batch steps and no-gradient scoring passes as CUDA graphs, captured once per input shape; bit-identical to the eager path (weights, checkpoints and reports are the same bytes), so a run in progress may turn it on. The same as `learner.cuda_graphs: true` in the run config, which is part of the run's identity, where this flag is not. Needs `learner.device` `cuda` and `--learner-micro-batch`; refused for a population run. A capture that fails stops new captures and that step runs eagerly; one that runs out of device memory also drops every captured graph and frees its memory, and the run goes on eagerly | off (eager) |
 
 `--learner-micro-batch` is the one flag here that is not byte-neutral: it does not change the config
@@ -357,8 +357,12 @@ process counted, and the device's total. With `--native-workers` the inference s
 learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
 `learner_passes` says what the learner's minibatches held, for each network: `padded_candidates` over `candidates` is what
 padding costs (every decision of a pass is padded to the widest one), and `store` says whether `--learner-resident-mb`
-was used (`held`), not asked for (`off`) or over its budget (`too_big`).
+was used (`held`), not asked for (`off`), or over its budget or the device's free memory (`too_big`).
 The driver's figure is the process's high-water mark so far, not the generation's.
+
+After a change that must not change what a run computes, play the same config and seed before and after it, two
+generations or more, and compare: `python -m scripts.compare_rounds BEFORE_RUN AFTER_RUN`. It says for each generation
+whether games, weights and learner state are equal in every byte, and fails when they are not.
 
 ## 4. Look at a generation: the progress evaluation
 

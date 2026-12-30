@@ -1,11 +1,12 @@
 """``ResidentQueries``: a minibatch gathered from the device-resident store is byte-for-byte the
-batch ``collate`` pads from the same queries, whatever the rows (the padding the store holds is
-the padding ``collate`` writes, and the slice keeps exactly the width ``collate`` would pick)."""
+batch ``collate`` pads from the same queries, whatever the rows (the store holds no padding; the
+gather writes the padding ``collate`` writes, to exactly the width ``collate`` would pick)."""
 
 from __future__ import annotations
 
 import dataclasses
 import random
+from typing import Any
 
 import pytest
 import torch
@@ -88,16 +89,32 @@ def test_threat_and_foe_rows_are_cut_to_the_width_collate_pads_to(chunk: int) ->
             same(store.gather(index), collate([found[i] for i in index]))
 
 
-def test_the_store_says_how_many_bytes_it_holds() -> None:
+def test_the_store_holds_the_rows_of_the_queries_and_no_padding() -> None:
+    found = with_rows(queries("battle"))
+    rows = sum(t.numel() * t.element_size() for q in found for t in q.tensors().values())
+    # beside them, where each query's rows begin and how many it has (four groups), and n_own
+    assert ResidentQueries(found, CPU).nbytes == rows + len(found) * (2 * 4 + 1) * 8
+
+
+def wider(query: EncodedQuery, times: int) -> EncodedQuery:
+    """The query with its candidates ``times`` times over."""
+    names = ("cand_cat", "cand_tok", "team_tok", "pending", "cand_num")
+    parts: dict[str, Any] = {name: getattr(query, name) for name in names}
+    longer: dict[str, Any] = {
+        name: torch.cat([t] * times) for name, t in parts.items() if t is not None
+    }
+    return dataclasses.replace(query, **longer)
+
+
+def test_one_wide_query_costs_its_own_rows_only(chunk: int) -> None:
     found = queries("battle")
-    store = ResidentQueries(found, CPU)
-    whole = collate(found)
-    expected = sum(
-        getattr(whole, f.name).numel() * getattr(whole, f.name).element_size()
-        for f in dataclasses.fields(whole)
-        if isinstance(getattr(whole, f.name), torch.Tensor)
-    )
-    assert store.nbytes == expected
+    wide = [*found, wider(found[0], 50)]
+    grown = ResidentQueries.estimate(wide) - ResidentQueries.estimate(found)
+    own = sum(t.numel() * t.element_size() for t in wide[-1].tensors().values())
+    assert grown == own + (2 * 2 + 1) * 8
+    store = ResidentQueries(wide, CPU)
+    for index in ([0, 1], [len(found), 0], [len(found)]):
+        same(store.gather(index), collate([wide[i] for i in index]))
 
 
 def test_the_estimate_is_the_size_of_the_store_it_builds() -> None:
@@ -114,7 +131,7 @@ def test_a_store_over_its_budget_is_refused_before_anything_is_allocated(
     def allocated(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("the store allocated before the budget check")
 
-    monkeypatch.setattr(torch, "full", allocated)
+    monkeypatch.setattr(torch, "empty", allocated)
     with pytest.raises(ResidentBudgetError, match="does not fit the budget"):
         ResidentQueries(found, CPU, max_bytes=size - 1)
     monkeypatch.undo()
