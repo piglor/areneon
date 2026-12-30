@@ -816,16 +816,22 @@ class Learner:
         return size if self.micro_batch is None else min(size, self.micro_batch)
 
     def _resident(self, steps: Sequence[Step]) -> ResidentQueries | None:
-        """The decisions held on the device, or ``None`` when the budget is off or too small."""
+        """The decisions held on the device, or ``None`` when the budget is off or too small, or
+        the device has no room for them."""
         if self.resident_bytes is None or not steps:
             return None
         # One budget for every store alive in this update (a table keeps its role's until the
-        # update ends), checked from the widths before anything is allocated.
+        # update ends), checked from the row counts before anything is allocated.
         try:
-            store = ResidentQueries(
+            store: ResidentQueries | None = ResidentQueries(
                 [s.query for s in steps], self.device, self.resident_bytes - self._resident_used
             )
         except ResidentBudgetError:
+            return None
+        except torch.cuda.OutOfMemoryError:
+            store = None  # given back below: the handler's traceback holds the half-built store
+        if store is None:
+            torch.cuda.empty_cache()
             return None
         self._resident_used += store.nbytes
         return store
