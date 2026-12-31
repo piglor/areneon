@@ -91,7 +91,7 @@ def test_the_committed_pytest_weights_name_real_files_and_items() -> None:
     for item in weights["items"]:
         assert item.split("::", 1)[0] in weights["files"], item
         assert "[" in item
-    assert ci_shard.check(8, None) == []
+    assert ci_shard.check(10, None) == []
 
 
 def test_check_reports_a_list_that_was_not_run(tmp_path: Path) -> None:
