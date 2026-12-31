@@ -362,17 +362,20 @@ def test_the_new_run_plays_with_the_earlier_runs_training_teams_file_only(earlie
     reseal(earlier, ROUND)
     config, run_dir = branch(earlier), new_run(earlier)
     import_start_point(earlier, run_dir, config, session=OWNER)
-    loop = lambda: make_loop(run_dir, config, PrivatePlayer(config=config))  # noqa: E731
-    loop().run(0)
+
+    def run(generations: int) -> None:
+        make_loop(run_dir, config, PrivatePlayer(config=config)).run(generations)
+
+    run(0)
     assert layout.read_json(layout.generation_dir(run_dir, 0) / RECORD) == record
     path.write_text("another")
     with pytest.raises(LoopError, match="not the one this run has played with"):
-        loop().run(1)
+        run(1)
     path.unlink()
     with pytest.raises(LoopError, match="is not there"):
-        loop().run(1)
+        run(1)
     path.write_text("stand-in")
-    loop().run(1)
+    run(1)
     assert layout.read_json(layout.generation_dir(run_dir, 1) / RECORD) == record
 
 
