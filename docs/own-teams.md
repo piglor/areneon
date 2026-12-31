@@ -251,7 +251,8 @@ uv run python -m areneon_ml.private.start_permit --config private-data/runs/my-r
   than is left.
 - One session at a time: each further one needs `--last-ended-well`, which says that the last session ended well and your team files are deleted
   on its machine. After a fault the agent has to ask you again.
-- After another yes of yours the agent gives the new limits with `--new-yes`. The old ones stay in the file.
+- After another yes of yours the agent gives the new limits with `--new-yes`. The old ones stay in the file. Limits that are in the file already
+  are refused, so a new yes has at least another latest end.
 - On the machine the permit counts only with that kind of card (`L4`, or `G4` for an RTX PRO 6000), and the run does not start with a later last round.
 - From the machine an agent reads only what `scripts.private_status` prints.
 

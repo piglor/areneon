@@ -10,7 +10,8 @@ its session may cost.
 One session at a time, and a fault ends the row: a further permit is asked for with
 ``--last-ended-well``, which says that the last session ended well and its team files are deleted on
 that machine. After anything else the owner has to look. Their next yes begins new limits with
-``--new-yes``; the old ones stay in the record.
+``--new-yes``; the old ones stay in the record. Limits that are recorded already are no new yes:
+they would only set the counts back.
 
 The permit carries the card and the last round to the machine. There it counts only on such a card,
 and neither the watchdog's start nor the loop takes a later round.
@@ -173,6 +174,11 @@ def count(root: Path, permit: Mapping[str, Any], want: Asked, *, now: float) -> 
     with _alone(folder):
         path = folder / f"{run_key}.json"
         record = _read(path, run_key)
+        if want.new_yes and any(yes["limits"] == limits for yes in record["yes"]):
+            raise LimitsError(
+                "--new-yes is for new limits, and these are recorded already: a new yes has at"
+                " least another latest end"
+            )
         if want.new_yes or not record["yes"]:
             record["yes"].append({"given_unix": int(now), "limits": limits, "sessions": []})
         yes = record["yes"][-1]

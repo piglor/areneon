@@ -215,6 +215,18 @@ def test_the_limits_change_only_with_another_yes(
     assert [len(yes["sessions"]) for yes in record(run_dir)["yes"]] == [1, 1]
 
 
+def test_a_new_yes_to_recorded_limits_does_not_set_the_counts_back(
+    run_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert give(run_dir) == 0
+    assert give(run_dir, "--new-yes") == 2
+    assert "recorded already" in capsys.readouterr().err
+    # Nor by way of other limits in between.
+    assert give(run_dir, "--new-yes", latest=day(41)) == 0
+    assert give(run_dir, "--new-yes") == 2
+    assert [len(yes["sessions"]) for yes in record(run_dir)["yes"]] == [1, 1]
+
+
 def test_after_a_safety_stop_an_agent_gets_no_permit(run_dir: Path) -> None:
     assert give(run_dir, "--accept-stop", "1") == 2
     for run in (run_dir, run_dir.parent / "runs" / "a-run"):
