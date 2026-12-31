@@ -710,7 +710,7 @@ def test_the_run_from_the_stored_round_is_decided_for_the_machine_of_the_earlier
     declared = pr.read(STARTS)
     assert start_run.still_open(declared) == []
     assert declared["start_settings"] == committed()["start_settings"]
-    limits = pr.experiment.limits(
+    limits = se.limits(
         declared["run_key"], declared["seconds_per_generation"], declared["generations"], 2
     )
     assert limits["calibration_generation"] == 2
