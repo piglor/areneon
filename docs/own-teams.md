@@ -245,7 +245,8 @@ uv run python -m areneon_ml.private.start_permit --config private-data/runs/my-r
 ```
 
 - `--session-units` is the most this one session may cost. The program does not read your account; what starts the machine has to end it in time.
-- The command writes the limits and each session to `private-data/agent-sessions/my-run.json`. It refuses a permit when a limit is missing or
+- The command writes the limits and each session to `private-data/agent-sessions/my-run.json` of this checkout, wherever `--out` points. So start all
+  sessions of a run from one checkout. It refuses a permit when a limit is missing or
   differs from your yes, when all sessions were started, when the permit would end after the latest end, and when the session could cost more
   than is left.
 - One session at a time: each further one needs `--last-ended-well`, which says that the last session ended well and your team files are deleted

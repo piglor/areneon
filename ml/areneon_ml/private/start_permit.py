@@ -34,7 +34,7 @@ from typing import Any, Final
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
-from areneon_ml.private import session_limits
+from areneon_ml.private import agent_permission, session_limits
 from areneon_ml.private.agent_permission import OWN_TEAMS, RENTED_SESSION
 from areneon_ml.private.owner_session import (
     OwnerSession,
@@ -202,10 +202,12 @@ def check(
     run_dir: Path,
     *,
     stop: int | None = None,
+    last_round: int | None = None,
     now: float | None = None,
 ) -> None:
     """Raise :class:`PermitError` unless the permit is for this run, the training teams file that
-    is here, this machine and now, and for ``stop`` when a stop is to be accepted."""
+    is here, this machine and now, for ``stop`` when a stop is to be accepted, and as
+    far as ``last_round`` when rounds are to be played."""
     root = private_data(run_dir)
     permit = read(root)
     if held_out_here(root, raw):
@@ -222,6 +224,9 @@ def check(
         raise PermitError("other_machine")
     if _LIMITS in permit and not session_limits.right_card(permit[_LIMITS]["gpu"]):
         raise PermitError("other_card")
+    limits = permit.get(_LIMITS)
+    if limits is not None and last_round is not None and last_round > limits["last_round"]:
+        raise PermitError("past_the_last_round")
     # One that would last longer than any the command writes was not written by it.
     if not 0 < left <= MAX_HOURS * 3600:
         raise PermitError("expired")
@@ -241,6 +246,7 @@ def assert_owner_start(
     session: OwnerSession | None = None,
     *,
     stop: int | None = None,
+    last_round: int | None = None,
 ) -> None:
     """The owner's own terminal, their permit, or an agent they have allowed it. To go on after a
     safety stop is never an agent's decision: while one is open, an agent starts nothing there."""
@@ -251,7 +257,7 @@ def assert_owner_start(
         if error.code == "agent_session":
             raise
         try:
-            check(raw, run_dir, stop=stop)
+            check(raw, run_dir, stop=stop, last_round=last_round)
         except PermitError as refused:
             if refused.code == "missing":
                 raise error from None  # nobody meant to use one: say what the guard says
@@ -263,10 +269,7 @@ def assert_permitted(
 ) -> None:
     """The permit alone. A watchdog's run has no terminal, wherever the watchdog was started."""
     assert_guarded_child(env)
-    check(raw, run_dir)
-    limits = read(private_data(run_dir)).get(_LIMITS)
-    if limits is not None and last_round > limits["last_round"]:
-        raise PermitError("past_the_last_round")
+    check(raw, run_dir, last_round=last_round)
 
 
 def teams_sha256(raw: Mapping[str, Any], run_dir: Path) -> str | None:
@@ -303,7 +306,8 @@ def main(argv: Sequence[str] | None = None, *, session: OwnerSession | None = No
         root = private_data(args.out.parent.absolute())
         want = session_limits.asked(args, now)
         if agent_refusal_code(here.env) is not None:
-            if stopped(root / "runs" / str(raw["seeds"]["run_key"])):
+            places = (root, agent_permission.PLACE)
+            if any(stopped(at / "runs" / str(raw["seeds"]["run_key"])) for at in places):
                 raise OwnerSessionError("agent_session")
             if want is None:
                 raise ValueError("an agent has to give the limits of the owner's yes (--help)")
@@ -319,7 +323,8 @@ def main(argv: Sequence[str] | None = None, *, session: OwnerSession | None = No
         if want is not None:
             if os.path.lexists(args.out):
                 raise PrivateRootError("exists")
-            session_limits.count(root, permit, want, now=now)
+            # Beside the permission, wherever the permit goes: another --out begins no new count.
+            session_limits.count(agent_permission.PLACE, permit, want, now=now)
         write_private_file(args.out.parent.absolute(), args.out.name, jcs(permit) + b"\n")
     except (OwnerSessionError, PrivateRootError) as error:
         return _refused(str(error))

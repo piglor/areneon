@@ -69,11 +69,12 @@ def guarded_run[T](
     body: Callable[[], T],
     *,
     session: OwnerSession | None = None,
+    last_round: int | None = None,
 ) -> T:
     """``body()``; for a run on the owner's teams after the checks, with its errors kept back."""
     if not is_private_run(raw):
         return body()
-    assert_owner_start(raw, run_dir.absolute(), session)
+    assert_owner_start(raw, run_dir.absolute(), session, last_round=last_round)
     root = assert_private_root(run_dir.absolute())
     scratch = _scratch(root)
     before = os.umask(0o077), tempfile.tempdir, os.environ.get("TMPDIR")

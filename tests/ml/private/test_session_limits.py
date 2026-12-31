@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import time
@@ -9,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.loop import __main__ as loop
+from areneon_ml.private import agent_permission
 from areneon_ml.private import session_limits as sl
 from areneon_ml.private import start_permit as sp
 from areneon_ml.private.agent_permission import OWN_TEAMS, RENTED_SESSION
@@ -53,6 +56,13 @@ def give(run_dir: Path, *more: str, machine: str = HERE, who: Any = AGENT, **cha
 
 def record(run_dir: Path) -> Any:
     return json.loads((run_dir.parent / sl.FOLDER / "a-run.json").read_text())
+
+
+@pytest.fixture(autouse=True)
+def home(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The checkout's own ``private-data``, where the permission lies."""
+    monkeypatch.setattr(agent_permission, "PLACE", run_dir.parent)
+    return run_dir.parent
 
 
 @pytest.fixture(autouse=True)
@@ -152,6 +162,36 @@ def test_sessions_and_units_are_counted(run_dir: Path, capsys: pytest.CaptureFix
     assert [one["machine"] for one in record(run_dir)["yes"][0]["sessions"]] == [HERE, OTHER]
 
 
+def elsewhere(run_dir: Path, tmp_path: Path, *more: str) -> tuple[Path, list[str]]:
+    """The same command with its permit in another ``private-data``."""
+    stage = tmp_path / "stage" / "private-data"
+    stage.mkdir(parents=True, mode=0o700)
+    words = command(run_dir, *limits(sessions="1"), *more, machine=OTHER)
+    words[words.index("--out") + 1] = str(stage / "start-permit.json")
+    return stage, words
+
+
+def test_the_count_does_not_start_again_for_a_permit_written_elsewhere(
+    run_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert give(run_dir, sessions="1") == 0
+    stage, words = elsewhere(run_dir, tmp_path, "--last-ended-well")
+    assert sp.main(words, session=AGENT) == 2
+    assert "all sessions" in capsys.readouterr().err
+    assert list(stage.iterdir()) == []
+
+
+def test_a_stop_in_this_checkout_counts_for_a_permit_written_elsewhere(
+    run_dir: Path, tmp_path: Path
+) -> None:
+    watch = run_dir.parent / "runs" / "a-run.watch"
+    watch.mkdir(parents=True)
+    (watch / sp.STOP).write_text("{}")
+    stage, words = elsewhere(run_dir, tmp_path)
+    assert sp.main(words, session=AGENT) == 2
+    assert list(stage.iterdir()) == []
+
+
 def test_the_next_session_needs_the_last_one_to_have_ended_well(
     run_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -241,6 +281,21 @@ def test_the_permit_ends_at_the_last_round(run_dir: Path) -> None:
     sp.assert_permitted(RAW, run_dir, {}, last_round=300)
     with pytest.raises(sp.PermitError, match="earlier round"):
         sp.assert_permitted(RAW, run_dir, {}, last_round=301)
+
+
+def test_the_loop_itself_ends_at_the_last_round_too(
+    run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert give(run_dir) == 0
+    monkeypatch.setattr("areneon_ml.private.owner_session.OwnerSession", lambda: MACHINE)
+    monkeypatch.setattr(loop, "_train", lambda *_: {"played": True})
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(RAW))
+    asked = argparse.Namespace(config=config, run_dir=run_dir, generations=300)
+    assert loop._run(asked) == {"played": True}
+    asked.generations = 301
+    with pytest.raises(sp.PermitError, match="earlier round"):
+        loop._run(asked)
 
 
 @pytest.mark.parametrize(

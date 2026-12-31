@@ -2,9 +2,10 @@
 
 An agent may write a start permit (``start_permit.py``) only with the word ``rented_session`` in the
 owner's permission, and only with all of these limits: the kind of card, the last round, the number
-of sessions, a latest end and the most units for all of them together. The first permit records
-them in ``private-data/agent-sessions/RUN.json``. Every later one has to name the same limits, and
-counts against them: its session, its end and the most its session may cost.
+of sessions, a latest end and the most units for all of them together. The first permit records them
+in ``private-data/agent-sessions/RUN.json`` of this checkout, wherever the permit is written. Every
+later one has to name the same limits, and counts against them: its session, its end and the most
+its session may cost.
 
 One session at a time, and a fault ends the row: a further permit is asked for with
 ``--last-ended-well``, which says that the last session ended well and its team files are deleted on
@@ -12,7 +13,7 @@ that machine. After anything else the owner has to look. Their next yes begins n
 ``--new-yes``; the old ones stay in the record.
 
 The permit carries the card and the last round to the machine. There it counts only on such a card,
-and the watchdog's start refuses a later round.
+and neither the watchdog's start nor the loop takes a later round.
 
 A record of what an agent was told, and accident prevention: no program can see the owner's yes, or
 that a machine is gone.
@@ -160,7 +161,7 @@ def _read(path: Path, run_key: str) -> dict[str, Any]:
 
 
 def count(root: Path, permit: Mapping[str, Any], want: Asked, *, now: float) -> None:
-    """Record the session of this permit under ``root`` (the ``private-data``), or raise
+    """Record the session of this permit under ``root`` (the checkout's ``private-data``), or raise
     `LimitsError`."""
     run_key = str(permit["run_key"])
     if _RUN_KEY.fullmatch(run_key) is None:
