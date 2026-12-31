@@ -36,10 +36,10 @@ def config(options: dict[str, Any]) -> EncoderConfig:
 
 @cache
 def positions() -> tuple[dict[str, Any], ...]:
-    """Every decision of four stored random games, both seats."""
+    """Every decision of three stored random games, both seats; game 24 has an Ally Switch."""
     picker = random.Random(3)
     return tuple(
-        e for i in range(4) for seat in ("p1", "p2") for e in episode_lines(i, seat, picker)
+        e for i in (0, 1, 24) for seat in ("p1", "p2") for e in episode_lines(i, seat, picker)
     )
 
 
@@ -94,6 +94,11 @@ def test_the_positions_hold_every_kind_of_target_and_place() -> None:
     names = encoder.layout.mon_num
     used = {n for i, n in enumerate(names) if bool((batch.mon_num[..., i] != 0).any())}
     assert {f"last_target_{side}_{p}" for side in ("own", "opponent") for p in "ab"} <= used
+
+
+def test_a_position_with_an_ally_switch_is_among_them() -> None:
+    lines = {line for e in battles() for line in e["observation"]["log"]}
+    assert any(line.startswith("|swap|") for line in lines)
 
 
 def test_picture_0_is_the_batch_itself() -> None:
