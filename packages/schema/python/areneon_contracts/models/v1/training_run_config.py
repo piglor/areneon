@@ -198,6 +198,20 @@ class Shaping(BaseModel):
     """
 
 
+class MirroredPasses(BaseModel):
+    """
+    Optional (a minor change within v1): each pass over a round's decisions shows the learner the next equal picture of every decision instead of the same one. A battle has four: as played, the foes' two places swapped, the own two swapped, both. A Team Preview order has four equal orders: as played, its two leads turned round, its other two turned round, both. Pass p (from 0) shows picture p mod 4. The chosen action is renamed with the picture; advantages, returns and the frozen values are those of the decision as played. Only the learner changes: games, workers and native inference see every decision as it is. Reader rules: not with a population, warm_start, aux_moves, aux_opponent, shared_trunk, opponent_sheet or a candidate feature set with rows other than the own moves' damage; not with target_kl_micro when old_probability is played; max_picks is 4 and generation.excluded_abilities holds Illusion. Absent keeps every byte, report and hash.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    old_probability: Literal["picture", "played"]
+    """
+    The denominator of the PPO ratio in a mirrored pass. picture: the frozen policy's probability of the renamed action in that same picture (one more scoring pass per picture; the ratio starts at 1; an approximation, because the action was drawn in the played picture). played: its probability of the action in the picture it was drawn in.
+    """
+
+
 class AuxMoves(BaseModel):
     """
     Optional (a minor change within v1, ADR-010 erratum A12.2, #1384): the Battle role's loss gains coef * the mean cross-entropy of the auxiliary move-reveal head (model.options.aux_move_head) over the unmasked (decision, opponent entry) targets of a minibatch: a softmax over the move vocabulary with the entry's already revealed moves masked, against the uniform distribution over the moves it first reveals at the next later decision where it reveals any. The labels come from the player's own later channel; an entry never revealing a move later, a Transformed one and Struggle are masked, never a negative. coef = coef_micro / 10^6. During ppo.value_warmup the term trains the head alone (the trunk is frozen). Needs model.options.aux_move_head, and the head needs this term (both readers). Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
@@ -1379,6 +1393,10 @@ class Ppo(BaseModel):
     uniform_kl: UniformKl | MISSING = MISSING
     """
     Optional (a minor change within v1, ADR-010 erratum A14.1, #1433): a zero-avoiding term. The Battle role's loss gains lambda(t) * the mean over its decisions with at least two non-pending candidates of KL(u || pi_theta) = -ln n - (1/n) * sum over the n non-pending real candidates of ln pi_i, where u is uniform on the non-pending real candidates and pi_theta is the softmax over ALL real candidates (pending ones included) at the play temperature (generation.play); a decision with fewer than two non-pending candidates has no term. lambda = coef_micro / 10^6 for a constant schedule; for a linear one, with t the update index from 0, lambda(t) = coef_micro + trunc((final_micro - coef_micro) * min(t, generations) / generations) in exact integers (the rule of the anchor's schedule). The term is off (lambda 0) during ppo.value_warmup and t counts from the first policy update, as the anchor's does. It needs no warm start. Absent keeps every byte, report and hash; a config that carries it is a new run from generation 0.
+    """
+    mirrored_passes: MirroredPasses | MISSING = MISSING
+    """
+    Optional (a minor change within v1): each pass over a round's decisions shows the learner the next equal picture of every decision instead of the same one. A battle has four: as played, the foes' two places swapped, the own two swapped, both. A Team Preview order has four equal orders: as played, its two leads turned round, its other two turned round, both. Pass p (from 0) shows picture p mod 4. The chosen action is renamed with the picture; advantages, returns and the frozen values are those of the decision as played. Only the learner changes: games, workers and native inference see every decision as it is. Reader rules: not with a population, warm_start, aux_moves, aux_opponent, shared_trunk, opponent_sheet or a candidate feature set with rows other than the own moves' damage; not with target_kl_micro when old_probability is played; max_picks is 4 and generation.excluded_abilities holds Illusion. Absent keeps every byte, report and hash.
     """
     aux_moves: AuxMoves | MISSING = MISSING
     """

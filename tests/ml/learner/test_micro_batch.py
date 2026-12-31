@@ -117,7 +117,12 @@ def uniform_aux_opponent() -> Case:
     return Case(config, work=opp_trajectories(config))
 
 
+def mirrored_passes() -> Case:
+    return Case(tiny_config(epochs=4, mirrored_passes={"old_probability": "picture"}))
+
+
 CASES: dict[str, Callable[[], Case]] = {
+    "mirrored-passes": mirrored_passes,
     "plain": plain,
     "anchor": anchor,
     "anchor-warmup": anchor_warmup,

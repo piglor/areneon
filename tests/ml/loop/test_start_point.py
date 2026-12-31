@@ -256,6 +256,7 @@ CHANGES: dict[str, Edit] = {
     "entropy schedule": _ppo(
         entropy_schedule={"kind": "linear", "final_micro": 1, "generations": 4}
     ),
+    "mirrored passes": _ppo(mirrored_passes={"old_probability": "picture"}),
     "games": lambda raw: raw["generation"].update(games=5),
     "opponents": lambda raw: raw["generation"].update(baseline_games=[]),
     "experiment arm": lambda raw: raw.update(experiment_arm=True),

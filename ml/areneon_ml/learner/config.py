@@ -257,6 +257,9 @@ class PPOSettings:
     uniform_kl: UniformKlSettings | None = None
     # ``ppo.aux_opponent`` (ADR-010 erratum A14.2): None when absent (no opponent-head terms).
     aux_opponent: AuxOpponentSettings | None = None
+    # ``ppo.mirrored_passes.old_probability``: "picture" or "played" (see the trainer's
+    # ``_picture_log_probs``). None when absent: every pass shows each decision as it was played.
+    mirrored_passes: str | None = None
 
 
 @dataclass(frozen=True)
@@ -723,6 +726,50 @@ def _check_learner(raw: dict[str, Any]) -> None:
         )
 
 
+#: Feature sets whose rows ``model.mirror`` can swap (TS twin: ``MIRRORED_FEATURE_SETS``).
+MIRRORED_FEATURE_SETS = ("probe-damage/1", "probe-damage/4")
+
+
+def _check_mirrored_passes(raw: dict[str, Any]) -> None:
+    """The rules of ``ppo.mirrored_passes`` the profile cannot say (TS ``checkMirroredPasses``): the
+    parts of the learner and the encoder whose values it does not mirror are refused."""
+    ppo = raw["ppo"]
+    found = ppo.get("mirrored_passes")
+    if found is None:
+        return
+    options, encoder = raw["model"].get("options", {}), raw["model"]["encoder"].get("options", {})
+    features = encoder.get("candidate_features", {}).get("feature_set")
+    refused = (
+        ("population" in raw, "a population"),
+        ("warm_start" in raw, "warm_start"),
+        *((name in ppo, f"ppo.{name}") for name in ("aux_moves", "aux_opponent")),
+        ("shared_trunk" in options, "model.options.shared_trunk"),
+        ("opponent_sheet" in encoder, "the opponent_sheet encoder option"),
+        (
+            features is not None and features not in MIRRORED_FEATURE_SETS,
+            f"candidate feature set {features}",
+        ),
+        (
+            "target_kl_micro" in ppo and found["old_probability"] == "played",
+            "ppo.target_kl_micro when old_probability is played (the KL is then between pictures)",
+        ),
+    )
+    for wrong, what in refused:
+        if wrong:
+            raise RunConfigError(
+                f"training-run-config: ppo.mirrored_passes cannot be combined with {what}"
+            )
+    if "Illusion" not in raw["generation"]["excluded_abilities"]:
+        raise RunConfigError(
+            "training-run-config: ppo.mirrored_passes needs Illusion in"
+            " generation.excluded_abilities (it copies the last Pokemon brought, so orders differ)"
+        )
+    if raw["model"]["encoder"]["max_picks"] != 4:  # noqa: PLR2004
+        raise RunConfigError(
+            "training-run-config: ppo.mirrored_passes needs max_picks 4 (two leads, two others)"
+        )
+
+
 def _check_start_from(raw: dict[str, Any]) -> None:
     """``start_from`` (TS ``checkStartFrom``): one start, of a single lineage, two checkpoints. That
     the other settings are the earlier run's is checked by the loop, which holds both configs."""
@@ -782,6 +829,7 @@ def read_run_config(raw: object) -> RunConfig:
     _check_threatened_anchor(raw)
     _check_aux_moves(raw, model)
     _check_aux_opponent(raw, model)
+    _check_mirrored_passes(raw)
     if "population" in raw:
         if warm is not None and "preview" in warm:
             raise RunConfigError(
@@ -861,6 +909,7 @@ def read_run_config(raw: object) -> RunConfig:
             aux_moves=_aux_moves(ppo),
             uniform_kl=_uniform_kl(ppo),
             aux_opponent=_aux_opponent(ppo),
+            mirrored_passes=ppo.get("mirrored_passes", {}).get("old_probability"),
         ),
         device=raw["learner"]["device"],
         threads=raw["learner"]["threads"],

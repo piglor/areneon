@@ -1032,6 +1032,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/uniform-kl-linear": runConfigWith((c) => {
       runSection(c, "ppo").uniform_kl = { coef_micro: 10000, schedule: { kind: "linear", final_micro: 0, generations: 20 } };
     }),
+    "training-run-config/mirrored-passes": runConfigWith((c) => {
+      runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
+    }),
     "training-run-config/aux-moves": runConfigWith((c) => {
       runSection(c, "model").options = { aux_move_head: true };
       runSection(c, "ppo").aux_moves = { coef_micro: 50000 };
@@ -1489,6 +1492,29 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(c, "model").options = { shared_trunk: true };
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
     }),
+    "training-run-config/mirrored-passes-warm-start": runConfigWith((c) => {
+      runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
+      c.warm_start = { battle: hexOf("b") };
+    }),
+    "training-run-config/mirrored-passes-shared-trunk": runConfigWith((c) => {
+      runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
+      runSection(c, "model").options = { shared_trunk: true };
+    }),
+    "training-run-config/mirrored-passes-threat-rows": runConfigWith((c) => {
+      runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
+      runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/2", feature_set_hash: hexOf("2") } };
+    }),
+    "training-run-config/mirrored-passes-illusion": runConfigWith((c) => {
+      runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
+      runSection(c, "generation").excluded_abilities = [];
+    }),
+    "training-run-config/mirrored-passes-three-picks": runConfigWith((c) => {
+      runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
+      runSection(runSection(c, "model"), "encoder").max_picks = 3;
+    }),
+    "training-run-config/mirrored-passes-played-target-kl": runConfigWith((c) => {
+      Object.assign(runSection(c, "ppo"), { mirrored_passes: { old_probability: "played" }, target_kl_micro: 10000 });
+    }),
     "training-run-config/aux-moves-no-head": runConfigWith((c) => {
       runSection(c, "ppo").aux_moves = { coef_micro: 50000 };
     }),
@@ -1934,6 +1960,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/uniform-kl-extra-field": runConfigWith((c) => {
       runSection(c, "ppo").uniform_kl = { coef_micro: 10000, schedule: { kind: "constant" }, support: "all" };
     }),
+    "training-run-config/mirrored-passes-unknown": runConfigWith((c) => (runSection(c, "ppo").mirrored_passes = { old_probability: "new" })),
+    "training-run-config/mirrored-passes-empty": runConfigWith((c) => (runSection(c, "ppo").mirrored_passes = {})),
     "training-run-config/aux-moves-zero": runConfigWith((c) => {
       runSection(c, "model").options = { aux_move_head: true };
       runSection(c, "ppo").aux_moves = { coef_micro: 0 };
