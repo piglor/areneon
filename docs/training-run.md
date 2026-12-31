@@ -77,9 +77,9 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 *A run that goes on from a stored round.* A declaration with `"start": {"run_key": "RUN-1", "generation": 100, "optimiser": "carried"}` is
 [a new run from that round](#starting-a-run-from-a-stored-round-of-an-earlier-run-start_from). Give `write` what `start-point` printed for it with
 `--start-point FILE`. With `"minibatch": "declared"` its `minibatch_size` counts in place of the template's. Rounds count from 1 again: the
-strength check, and the check of the native engine with the run's own model, are due at the same rounds as in any new run. Two such files wait for decisions:
-`gen9championsvgc2026regmd.from-248.v1.json` goes on from round 248 of the first production run, and `gen9championsvgc2026regmd.from-zero.v1.json`
-starts from fresh networks. `open` prints what they wait for.
+strength check, and the check of the native engine with the run's own model, are due at the same rounds as in any new run. `gen9championsvgc2026regmd.from-248.v1.json` goes on from round 248 of the first production run, on an L4. Its `seconds_per_generation` is the time
+of round 2, which the watchdog compares, not that of a later, shorter round. `gen9championsvgc2026regmd.from-zero.v1.json` starts from fresh networks
+and waits for decisions; `open` prints which.
 
 *Another weight of later decisions.* `"gae_lambda_micro": 800000` in a declaration counts in place of the template's `ppo.gae_lambda_micro`.
 

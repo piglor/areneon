@@ -684,12 +684,12 @@ def started(root: Path, declared: object, printed: object = None) -> dict[str, A
     return config
 
 
-def test_both_forms_of_the_next_run_wait_for_the_same_decisions() -> None:
+def test_both_forms_of_the_next_run_are_the_earlier_one_but_for_what_they_name() -> None:
     before = committed()
+    assert "start_settings" in start_run.still_open(pr.read(FRESH))
     for file, rounds in ((STARTS, before["generations"] - 248), (FRESH, before["generations"])):
         declared = pr.read(file)
         assert declared["generations"] == rounds
-        assert "start_settings" in start_run.still_open(declared)
         assert declared["minibatch_size"] == 256
         free = {
             *("run_key", "seed", "generations", "open", "start", "minibatch", "gae_lambda_micro"),
@@ -702,6 +702,21 @@ def test_both_forms_of_the_next_run_wait_for_the_same_decisions() -> None:
     assert len(set(keys)) == len(keys)
     assert pr.read(STARTS)["start"] == START | {"run_key": before["run_key"]}
     assert "start" not in pr.read(FRESH)
+
+
+def test_the_run_from_the_stored_round_is_decided_for_the_machine_of_the_earlier_one() -> None:
+    """Its limits hold round 2 to the declared time. With these settings that round took 343 s; the
+    241 s of the earlier run's late rounds would stop a sound run there."""
+    declared = pr.read(STARTS)
+    assert start_run.still_open(declared) == []
+    assert declared["start_settings"] == committed()["start_settings"]
+    limits = pr.experiment.limits(
+        declared["run_key"], declared["seconds_per_generation"], declared["generations"], 2
+    )
+    assert limits["calibration_generation"] == 2
+    allowed = limits["calibration_seconds"] * limits["calibration_permille"]
+    assert 241 * limits["calibration_permille"] < 343_000 < allowed
+    assert limits["max_hours"] == 23
 
 
 @pytest.mark.parametrize("size", [256, 1024])
