@@ -979,6 +979,12 @@ ancestry: two branches of one run are reported as related, never as independent.
 of the same team dataset). Every other difference is refused, with the settings named. A change under
 `model` or of `format_id` is refused because the stored networks would not fit it.
 
+**A new `ppo.gae_lambda_micro` also changes what the win estimate learns towards.** Its target is
+the advantage plus the old estimate, so a smaller value leans more on the estimate itself and less on
+the result of the game. What it estimates stays the same. The explained variance in the train report is
+measured against that target, so do not compare it across the change; `calibration` is measured
+against the results and can be compared.
+
 **Schedules count from the branch's first update.** An unchanged linear learning rate or entropy
 schedule would go back to its first value, so it is refused; the message says what value the earlier
 run had reached. Set that value without a schedule, or give a new schedule. A finished
