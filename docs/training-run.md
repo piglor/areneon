@@ -81,6 +81,8 @@ strength check, and the check of the native engine with the run's own model, are
 `gen9championsvgc2026regmd.from-248.v1.json` goes on from round 248 of the first production run, and `gen9championsvgc2026regmd.from-zero.v1.json`
 starts from fresh networks. `open` prints what they wait for.
 
+*Another weight of later decisions.* `"gae_lambda_micro": 800000` in a declaration counts in place of the template's `ppo.gae_lambda_micro`.
+
 *A pair for the native engine's campaign.* `config/production/gen9championsvgc2026regmd.check-pair.v1.json` is a run of the same kind that
 only makes a learned pair for `docs/native-pair-campaign.md`: the sheet arm from fresh networks, 80 generations, generated teams. Its last generation is
 the one to test. No later run may build on it, because its battle ledger is provisional. Keep its generation 0 whole.
