@@ -252,6 +252,9 @@ class InferenceService:
         self.host_register = "copy"
         self.batching = "mixed" if mix_workers else "per_worker"
         self.rings: list[ServiceRing] = []
+        self._call_log = os.environ.get(CALL_LOG_ENV) or None
+        # per (role, bucket): the calls by their decisions, and the workers' sections by theirs
+        self._calls: dict[tuple[str, int], tuple[Counter[int], Counter[int]]] = {}
         self.processes: list[subprocess.Popen[bytes]] = []
         try:
             for index in range(workers):
@@ -264,9 +267,6 @@ class InferenceService:
         self.reloads = 0  # reloads by checkpoint id since start
         # rows served in this generation and in the one before, per (role, bucket)
         self._reservoirs: dict[tuple[str, int], cache.Reservoir] = {}
-        self._call_log = os.environ.get(CALL_LOG_ENV) or None
-        # per (role, bucket): the calls by their decisions, and the workers' sections by theirs
-        self._calls: dict[tuple[str, int], tuple[Counter[int], Counter[int]]] = {}
         self._previous: dict[tuple[str, int], cache.Reservoir] = {}
         self._started: _Started | None = None
         self._reloaded: _Reloaded | None = None  # a reload that has not been gated yet
