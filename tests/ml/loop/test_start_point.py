@@ -518,6 +518,18 @@ def test_the_import_is_repeatable_and_replaces_nothing(earlier: Path, tmp_path: 
         import_start_point(earlier, tmp_path, tiny_config())
 
 
+def test_nothing_is_copied_into_another_runs_directory(
+    earlier: Path, finished: Path, tmp_path: Path
+) -> None:
+    with pytest.raises(StartPointError, match="the directory of another run"):
+        import_start_point(earlier, earlier, branch(earlier))
+    assert not folder(earlier).exists()
+    run_dir = tmp_path / "run"
+    shutil.copytree(finished, run_dir)
+    import_start_point(earlier, run_dir, branch(earlier))  # its own, already begun: a no-op
+    assert manifests(run_dir) == manifests(finished)
+
+
 def test_a_copy_without_the_older_rounds_games_is_enough(
     earlier: Path, finished: Path, tmp_path: Path
 ) -> None:

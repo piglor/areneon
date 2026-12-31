@@ -129,6 +129,9 @@ def import_start_point(earlier: Path, run_dir: Path, config: RunConfig) -> dict[
     start = config.start_from
     if start is None:
         raise StartPointError("the run config has no start_from")
+    held = run_dir / layout.CONFIG
+    if held.is_file() and layout.read_json(held) != config.raw:
+        raise StartPointError("--run-dir is the directory of another run: nothing is copied there")
     files, block, before = _collect(earlier, start["generation"])
     other = sorted(key for key, value in block.items() if start[key] != value)
     if other:
