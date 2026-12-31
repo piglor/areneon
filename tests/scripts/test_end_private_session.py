@@ -194,6 +194,8 @@ def counted(run_dir: Path, generation: int) -> tuple[dict[str, int] | None, list
 
 def carry(from_: Path, to: Path) -> None:
     """Copy the run as the guide says: the run directory and those beside it, no hidden names."""
+    # A new machine has no such directory yet, and the disk may name a plain file first.
+    to.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     for beside in from_.parent.glob("run*"):
         target, hidden = to.parent / beside.name, shutil.ignore_patterns(".*")
         if beside.is_dir():

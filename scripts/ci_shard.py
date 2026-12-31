@@ -47,8 +47,9 @@ def collect_files(root: Path = ROOT) -> list[str]:
 
 
 PYTEST_WEIGHTS = ROOT / "scripts" / "ci_pytest_weights.json"
-# A test file the pytest weights do not know yet counts as this many seconds.
-NEW_PYTEST_FILE_SECONDS = 10
+# A test file the pytest weights do not know yet counts as this many seconds: the mean of
+# the files added between two refreshes.
+NEW_PYTEST_FILE_SECONDS = 17
 DESELECT = "--deselect="
 
 
