@@ -59,6 +59,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,6 +91,8 @@ STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
 #: (``apart``, also when it is unset) or both at the same time. The games are the same either way.
 REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
 LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
+#: Names a file that gets, for each generation, how many decisions the graph calls held.
+CALL_LOG_ENV = "ARENEON_CALL_LOG"
 REGIMES = ("apart", "together")
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
@@ -249,6 +252,9 @@ class InferenceService:
         self.host_register = "copy"
         self.batching = "mixed" if mix_workers else "per_worker"
         self.rings: list[ServiceRing] = []
+        self._call_log = os.environ.get(CALL_LOG_ENV) or None
+        # per (role, bucket): the calls by their decisions, and the workers' sections by theirs
+        self._calls: dict[tuple[str, int], tuple[Counter[int], Counter[int]]] = {}
         self.processes: list[subprocess.Popen[bytes]] = []
         try:
             for index in range(workers):
@@ -796,6 +802,7 @@ class InferenceService:
             self._reply(replies_fd, {"kind": "refused", "rule": f"{type(exc).__name__}: {exc}"})
             return 1 if self._failed else None
         try:
+            self.note_calls(request["generation"])
             report = self.reload_gate(request["generation"], say)
         except (ServiceError, RinvFailed) as exc:
             self._reply(replies_fd, {"kind": "refused", "rule": f"{type(exc).__name__}: {exc}"})
@@ -881,6 +888,10 @@ class InferenceService:
         queries = [q for item in batch for q in item.queries]
         _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
         self.replays_served += 1
+        if self._call_log is not None:
+            calls, sections = self._calls.setdefault((role, bucket), (Counter(), Counter()))
+            calls[len(queries)] += 1
+            sections.update(len(item.queries) for item in batch)
         # before the answers are out: the queries are views of the sections' memory, which a worker
         # may overwrite as soon as it has its answer. Only a row that is kept is copied.
         reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
@@ -891,6 +902,26 @@ class InferenceService:
             n = len(item.queries)
             self.rings[item.ring].complete(item.section, probabilities[at : at + n])
             at += n
+
+    def note_calls(self, before: int | None) -> None:
+        """Append what was counted since the last line to the file of ``ARENEON_CALL_LOG``, before
+        generation ``before`` (None: the service ends). A line that cannot be written is lost."""
+        counted, self._calls = self._calls, {}
+        if self._call_log is None or not counted:
+            return
+        graphs = [
+            {
+                "role": role,
+                "width": self.inference.buckets[bucket].max_candidates,
+                "rows": self.inference.buckets[bucket].rows,
+                "calls": {str(n): calls[n] for n in sorted(calls)},
+                "sections": {str(n): sections[n] for n in sorted(sections)},
+            }
+            for (role, bucket), (calls, sections) in sorted(counted.items())
+        ]
+        line = json.dumps({"before": before, "graphs": graphs}) + "\n"
+        with contextlib.suppress(OSError), Path(self._call_log).open("a", encoding="utf-8") as log:
+            log.write(line)
 
     # -- workers ------------------------------------------------------------------------------
 
@@ -983,6 +1014,7 @@ class InferenceService:
         self.stopping = True
         for ring in self.rings:
             ring.stop()
+        self.note_calls(None)
         for process in self.processes:
             if process.poll() is None:
                 process.terminate()

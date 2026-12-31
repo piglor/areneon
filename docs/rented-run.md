@@ -71,6 +71,8 @@ a GPU with 24 GB or more.
   ([training run](training-run.md)). It is not measured on an L4 yet.
   `config/experiments/start-settings-l4-v7.json` adds `--train-beside-checks`, `--train-before-stream` and `--hand-over-early`: the update
   starts when the last game is finished. Do not use it in a run before it is measured on an L4.
+  `config/experiments/start-settings-l4-v8.json` has the settings of v7, and inference graphs of 128 rows. Rounding differs, so take it
+  for a new run only, and not before whole rounds are measured on an L4.
 
 - [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
   that is thrown away, with `scripts/learner_memory_check.py`:

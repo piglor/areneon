@@ -1065,6 +1065,7 @@ class Loop:
             self.native.workers,
             self.native.threads,
             None if self.native.profile is None else self.native.profile.service_slots,
+            None if self.native.profile is None else self.native.profile.service_rows,
             standing.get("writers", DEFAULT_WRITERS),
             "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
             self.native.units,

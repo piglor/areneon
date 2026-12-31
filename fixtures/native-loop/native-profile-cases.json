@@ -53,7 +53,7 @@
    "case": "another format",
    "rule": "format",
    "profile": {
-    "format": "native-play-profile/3",
+    "format": "native-play-profile/4",
     "name": "case",
     "status": "provisional",
     "basis": "a test",
@@ -749,6 +749,186 @@
      "seed": 1
     },
     "writers": 1.5
+   }
+  },
+  {
+   "case": "the settings with the rows of a graph",
+   "rule": "",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "the third format without the rows",
+   "rule": "fields",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4
+   }
+  },
+  {
+   "case": "the third format without the writers",
+   "rule": "fields",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "the rows in the second format",
+   "rule": "fields",
+   "profile": {
+    "format": "native-play-profile/2",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "one row, which mixes no workers",
+   "rule": "service_rows",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 1
+   }
+  },
+  {
+   "case": "more rows than today's",
+   "rule": "service_rows",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 513
+   }
+  },
+  {
+   "case": "half a row",
+   "rule": "service_rows",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 64.5
    }
   }
  ]
