@@ -57,6 +57,7 @@ SWITCHES = (
     "--hand-over-early",
     "--early-start-check",
     "--rescore-every-graph",
+    "--writer-threads",
     REGIMES_TOGETHER,
     NEEDED_SCENARIOS,
 )

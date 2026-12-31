@@ -111,6 +111,7 @@ export { type CloneRunConfig, CloneRunConfigError, cloneRunConfigHash, readClone
 export { decisionObservations, EpisodeError, episodeFromRecord, type EpisodeOptions, type EpisodeSource, readEpisode, readEpisodeObserved } from "./episode-io.ts";
 export {
   NativeRecordError,
+  type NativeRecordCode,
   nativeEpisodeSource,
   nativeSeatEpisodes,
   NATIVE_CANDIDATE_RULE,
@@ -124,7 +125,8 @@ export {
   type SkipCause,
   skipCap,
 } from "./native-episode.ts";
-export { type AuditDifference, NativeAuditError, type NativeAttemptResult, type WrittenDecision, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type BuiltSheets, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
+export { type AuditDifference, NativeAuditError, type NativeAttemptResult, type WrittenDecision, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type BuiltSheets, type SheetBuild, writeNativeAttempt, type WrittenRecord } from "./native-writer.ts";
+export { type AttemptTask, type RecordTask, type RecordTools, type RecordWriter, writeRecordTask } from "./native-record-task.ts";
 export { type AuditDigest, type AuditExtras, type AuditSheet, auditNativeTensors, differingSheets, nativePlayRows, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,

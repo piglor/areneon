@@ -2,7 +2,7 @@
 // the generation's plan, and the `native` seam of the generation code with the writers' tensor audit.
 import { gameEntities, routePlan, type RouteCounts, type SheetRouteData, type Standing } from "@areneon/native-engine-bridge";
 import type { FormTable } from "@areneon/differential/battle";
-import type { GamePlan, GenerationOptions, NativeAttemptResult, NativeGameRecord, NativePlay, NativeWriterOptions, SheetBuild } from "@areneon/showdown-bridge";
+import type { GamePlan, GenerationOptions, NativeAttemptResult, NativeGameRecord, NativePlay, NativeWriterOptions, RecordWriter, SheetBuild } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import { keepingDigests } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
@@ -64,6 +64,8 @@ export interface NativeSeamInput {
   spool: string;
   writers: number;
   sheet_build?: SheetBuild;
+  /** Writes each finished game elsewhere (`writer-pool.ts`). */
+  record_writer?: RecordWriter;
   /** The writers' tensor audit: `game` narrows it to some plan indices, `seat` to some seats. */
   audit?: { digest: AuditDigest; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
   /** Called once the writers have ended, with what they wrote: before the pass that writes missing rows files and before the stream. */
@@ -105,6 +107,7 @@ export function nativeSeam(input: NativeSeamInput): NativeSeam {
     route: () => routed,
     writers: input.writers,
     ...(input.sheet_build === undefined ? {} : { sheet_build: input.sheet_build }),
+    ...(input.record_writer === undefined ? {} : { record_writer: input.record_writer }),
     sheet_hashes: backend.sheet_hashes === true,
     ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
     play: (entries, tools) => {

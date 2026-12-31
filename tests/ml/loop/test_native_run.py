@@ -172,6 +172,14 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     made.native = NativeRun({}, {}, wave=True, rescore_every_graph=True)
     made.run(1)
     assert every.states[0]["rescore_every_graph"] is True
+    # The finished games are written on the play thread unless the run asks for threads.
+    assert "writer_threads" not in player.states[0]
+    written = NativePlayer()
+    made = make_loop(tmp_path / "written", player=written)
+    made.native = NativeRun({}, {}, wave=True, writer_threads=True)
+    made.run(1)
+    assert written.states[0]["writer_threads"] is True
+    assert [one.requests[0].native.writer_threads for one in (player, written)] == [False, True]
     # Each check has one part unless the run asks for more.
     assert "check_processes" not in player.states[0]
     assert "rows_check_threads" not in player.states[0]

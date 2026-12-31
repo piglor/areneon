@@ -9,7 +9,8 @@ import signal
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from areneon_contracts.backend_admission import admission_hash, backend_admission_lines
@@ -20,7 +21,7 @@ from areneon_ml.loop import __main__ as module
 from areneon_ml.loop import layout, state_rows
 from areneon_ml.loop.__main__ import EXIT_FAULT, EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
-from areneon_ml.loop.driver import Loop, LoopError
+from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError
 from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
 from areneon_ml.loop.native_run import NativeRun
@@ -693,6 +694,7 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
             (("--native-wave", "--check-processes", "0"), "a whole number from 1 to 8"),
             (("--native-wave", "--check-processes", "9"), "a whole number from 1 to 8"),
             (("--native-wave", "--rows-check-threads", "4"), "needs --parallel-checks"),
+            (("--writer-threads",), "--writer-threads is for a --native-wave run"),
             *(
                 (
                     ("--native-wave", "--parallel-checks", "--rows-check-threads", number),
@@ -716,9 +718,28 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     main(run(config, tmp_path / "r1", 1, *with_ledger, "--native-wave"))
     main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--check-processes", "3"))
     own = ("--native-wave", "--parallel-checks", "--rows-check-threads", "4")
-    main(run(config, tmp_path / "r3", 1, *with_ledger, *own))
+    main(run(config, tmp_path / "r3", 1, *with_ledger, *own, "--writer-threads"))
     assert [native.check_processes for native in made] == [1, 3, 1]
     assert [native.rows_check_threads for native in made] == [None, None, 4]
+    assert [native.writer_threads for native in made] == [False, False, True]
+
+
+def test_the_writers_have_no_threads_for_a_pair_that_reads_opponent_sheets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "_native_profile", lambda args, config: None)
+    monkeypatch.setattr(module, "_check_native_wave", lambda args, raw, profile: None)
+    config, _ = backend_config(tmp_path)
+    raw = json.loads(config.read_text())
+    raw["model"]["encoder"]["options"] = {"opponent_sheet": {}}
+    for asked in (False, True):
+        args = argparse.Namespace(writer_threads=asked)
+        read = cast("Any", SimpleNamespace(raw=raw))
+        if asked:
+            with pytest.raises(ConfigRefusedError, match="reads opponent sheets"):
+                module._native_settings(args, read)
+        else:
+            assert module._native_settings(args, read) is None
 
 
 def test_training_beside_the_checks_is_asked_for_and_only_with_loading_beside_them(
@@ -922,6 +943,11 @@ def test_the_units_and_the_parallel_checks_are_not_taken_for_each_other(
             ("--native-wave", "--native-workers=3", "--native-units=2", "--check-processes=2"),
             ON_CPU,
             "--check-processes is for a run with one play unit",
+        ),
+        (
+            ("--native-wave", "--native-workers=3", "--native-units=2", "--writer-threads"),
+            ON_CPU,
+            "--writer-threads is for a run with one play unit",
         ),
         (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
     ],

@@ -51,6 +51,7 @@ import { isHostFailure, WaveSkipCapError } from "./native-wave-host.ts";
 import { countedGames, OfferedListError, REFUSED_GAMES, RerouteError } from "./refused-games.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { type EarlyRows, earlyRows } from "./rows-check.ts";
+import type { WriterThreads } from "./writer-pool.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
 import { nativeRouting, nativeSeam } from "./native-seam.ts";
@@ -93,6 +94,8 @@ export interface NativeGenerationInput {
   writers: number;
   /** Builds the writers' opponent sheet blocks elsewhere (worker threads); absent, the writers build them themselves. */
   sheet_build?: SheetBuild;
+  /** Starts the threads that write an attempt's finished native games, one per writer (`writer-pool.ts`); absent, this thread writes them. */
+  writer_threads?: () => WriterThreads;
   now: () => number;
   audit?: NativeAuditInput;
   max_attempts?: number;
@@ -363,6 +366,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         const sample = rowsSample(dir, natives.filter(({ id }) => backend.has(id)).map(({ id }) => id), written);
         begun = { sample, check: earlyRows((episodes, rows) => phasedAsync("play", "rows_shadow", () => compareRows(episodes, rows)), sample.episodes, join(dir, "features")) };
       };
+      // They load while the first games are played, and end when the last one is written.
+      const threads = shared === undefined && routed.size > 0 ? input.writer_threads?.() : undefined;
       const { native, seen: kept, recorded: heard, digest: timedDigest } = nativeSeam({
         backend,
         ctx: { generation, attempt, ledger_hash },
@@ -370,11 +375,15 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         spool,
         writers: input.writers,
         ...(input.sheet_build === undefined ? {} : { sheet_build: input.sheet_build }),
+        ...(threads === undefined ? {} : { record_writer: threads.write }),
         ...(audit.mode === "off" || digest === undefined
           ? {}
           : { audit: { digest, ...(audit.seat === undefined ? {} : { seat: audit.seat }), ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}) } }),
         keep_digests: audit.mode === "sampled",
-        ...(input.early_rows === true && options.features !== undefined && input.rescore !== undefined ? { written: beginRows } : {}),
+        written: (written) => {
+          void threads?.close();
+          if (input.early_rows === true && options.features !== undefined && input.rescore !== undefined) beginRows(written);
+        },
       });
       if (shared?.native !== null && shared !== undefined) kept.written = shared.native.written;
       const recorded = shared?.native?.recorded ?? heard;
@@ -385,6 +394,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       let result: GenerationResult;
       try {
         result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined && options.sheet === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), ...(input.on_finished === undefined || shared !== undefined ? {} : { on_finished: (episodes: string[]) => input.on_finished?.({ attempt, spool, episodes }) }), native, ...(shared === undefined ? {} : { played: shared.entries }) });
+        await threads?.close(); // it began when the last game was written
         checked = kept.written?.audit.checked ?? 0;
         if (sampledBy !== undefined && kept.written !== undefined) {
           const floorEnded = startPhase("play", "audit_floor");
@@ -395,6 +405,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           floor = { eligible: seen.eligible, required: seen.required, sampled: seen.sampled };
         }
       } catch (error) {
+        await threads?.close();
         await begun?.check.ended; // it reads the attempt's files, which go now or are written again
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
@@ -489,7 +500,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           const late = nextFollowUp(standing, generation, attempt, await storedFailures(input.shares, { run_key, generation, attempt }));
           if (late !== null) return followUp(late);
         }
-        state.set(attempt, { result, natives: shadowed, routed: [...routed].filter((game) => !rerouted.has(game)).length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
+        state.set(attempt, { result, natives: shadowed, routed: [...routed].filter((game) => !rerouted.has(game)).length, audit: { mode: audited?.kind ?? audit.mode, checked, ms: Math.round(kept.digest_ms + (threads?.digestMs() ?? 0)), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
         return attemptPlay(shadowed);
       } finally {
         await begun?.check.ended; // an attempt that failed before its checks leaves nobody reading its files

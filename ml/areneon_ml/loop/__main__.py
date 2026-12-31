@@ -299,6 +299,25 @@ def _add_beside_checks(run: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_native_switches(run: argparse.ArgumentParser) -> None:
+    """What a native generation may do otherwise with the same outcome."""
+    run.add_argument(
+        "--writer-threads",
+        action="store_true",
+        help="with --native-wave: write each finished native game on a thread of its writer's own, "
+        "not in turns on the thread that plays (operational; the same files are written, the same "
+        "things are checked and the same things fail; each thread takes memory; not for a pair "
+        "that reads the opponent sheet, and only with one play unit)",
+    )
+    run.add_argument(
+        "--rescore-every-graph",
+        action="store_true",
+        help="with --native-wave: score at least 32 decisions of each inference graph a generation "
+        "used again, on top of the 1%% of all its decisions (operational; more is checked and "
+        "nothing else changes; about 2 to 4 s a generation of 2,304 games on an L4, calculated)",
+    )
+
+
 def _add_run(commands: Any) -> None:
     """The ``run`` command and its operational flags."""
     run = commands.add_parser("run", help="play, train and freeze generations")
@@ -420,13 +439,7 @@ def _add_run(commands: Any) -> None:
         f"(1 to {MAX_CHECK_PROCESSES}; operational; default: --check-processes threads after the "
         "stream; the same rows are checked and the same things fail; each thread takes memory)",
     )
-    run.add_argument(
-        "--rescore-every-graph",
-        action="store_true",
-        help="with --native-wave: score at least 32 decisions of each inference graph a generation "
-        "used again, on top of the 1%% of all its decisions (operational; more is checked and "
-        "nothing else changes; about 2 to 4 s a generation of 2,304 games on an L4, calculated)",
-    )
+    _add_native_switches(run)
     run.add_argument(
         "--native-workers",
         type=int,
@@ -1410,9 +1423,12 @@ def _check_switches(args: argparse.Namespace) -> None:
     for name, given in (
         ("--parallel-checks", args.parallel_checks),
         ("--rescore-every-graph", args.rescore_every_graph),
+        ("--writer-threads", args.writer_threads),
     ):
         if given and not args.native_wave:
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
+    if args.writer_threads and args.native_units > 1:
+        raise ConfigRefusedError("--writer-threads is for a run with one play unit")
     if args.rows_check_threads is not None:
         if not args.parallel_checks:
             raise ConfigRefusedError("--rows-check-threads needs --parallel-checks")
@@ -1485,6 +1501,9 @@ def _check_audited(args: argparse.Namespace, declared: bool) -> None:
 def _native_settings(args: argparse.Namespace, config: RunConfig) -> NativeProfile | None:
     profile = _native_profile(args, config)
     _check_native_wave(args, config.raw, profile)
+    encoder = config.raw["model"]["encoder"]
+    if args.writer_threads and "opponent_sheet" in encoder.get("options", {}):
+        raise ConfigRefusedError("--writer-threads is not for a pair that reads opponent sheets")
     return profile
 
 
@@ -1637,6 +1656,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
             check_processes=args.check_processes,
             rows_check_threads=args.rows_check_threads,
             rescore_every_graph=args.rescore_every_graph,
+            writer_threads=args.writer_threads,
             units=args.native_units,
         )
     else:
