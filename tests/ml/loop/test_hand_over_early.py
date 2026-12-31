@@ -14,13 +14,17 @@ import pytest
 from areneon_ml.learner import early, parallel
 from areneon_ml.learner.early import EarlyLoad
 from areneon_ml.loop.driver import Loop, LoopError
+from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayRequest
+from areneon_ml.loop.start_point_import import import_start_point
 
 from tests.ml.learner.test_early import bodies, spool
+from tests.ml.loop import test_early_load
 from tests.ml.loop import test_train_beside as beside
-from tests.ml.loop.support import manifests
+from tests.ml.loop.support import make_loop, manifests
 from tests.ml.loop.test_early_load import scratch
 from tests.ml.loop.test_native_run import NativePlayer
+from tests.ml.loop.test_start_point import branch
 from tests.ml.loop.test_train_before_stream import FinishedPlayer, early_loop, nothing, until
 from tests.ml.loop.test_train_beside import files, threads
 
@@ -95,6 +99,35 @@ def test_rounds_whose_results_came_over_during_the_games_are_the_same_bytes(
     assert files(tmp_path) == files(plain)
     assert scratch(tmp_path) == []
     assert all(load._taken == {} for load in loads)
+
+
+def test_a_run_from_a_stored_round_is_the_same_bytes_with_every_early_step(
+    tmp_path: Path, trained_by: list[str], monkeypatch: pytest.MonkeyPatch, loads: list[EarlyLoad]
+) -> None:
+    """Its first update begins with the earlier run's Adam state, before its stream is there."""
+    earlier, usual, over = (tmp_path / name for name in ("earlier", "usual", "over"))
+    make_loop(earlier).run(2)
+    config = branch(earlier)
+    for run_dir in (usual, over):
+        import_start_point(earlier, run_dir, config)
+    player = NativePlayer()
+    player.config = config
+    loop = make_loop(usual, config, player)
+    loop.native = NativeRun({}, {}, wave=True, parallel_checks=True)
+    loop.run(3)
+    trained_by.clear()
+
+    def during(_out: Path, games: int) -> None:
+        until(lambda: loads and len(loads[-1]._taken) == games)
+
+    monkeypatch.setattr(
+        test_early_load, "make_loop", lambda run_dir, player: make_loop(run_dir, config, player)
+    )
+    loop = over_loop(over, during)
+    vars(loop.player)["config"] = config
+    loop.run(3)
+    assert trained_by == ["train-beside"] * 3
+    assert files(over) == files(usual)
 
 
 def test_the_results_of_a_voided_attempt_are_dropped(
