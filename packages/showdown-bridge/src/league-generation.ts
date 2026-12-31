@@ -41,8 +41,9 @@ import { addSince, countDecisions, profiling, startTimer, timedAsync } from "./p
 import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-harness.ts";
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
 import { goldenWorldFactsData } from "./world-facts-data.ts";
+import type { AttemptTask, RecordTask, RecordWriter } from "./native-record-task.ts";
 import { type NativeAttemptResult, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
-import { type NativeForfeit, type NativeGameRecord, type NativeSkip, SKIP_REFUSED_CHOICE, SKIP_READER_CAPACITY, type SkipCause, skipCap } from "./native-episode.ts";
+import { type NativeForfeit, type NativeGameRecord, NativeRecordError, type NativeSkip, SKIP_REFUSED_CHOICE, SKIP_READER_CAPACITY, type SkipCause, skipCap } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
@@ -1274,6 +1275,8 @@ export interface NativePlay {
   sheet_hashes?: boolean;
   /** Builds the writers' opponent sheet blocks elsewhere (worker threads); absent, this thread builds them. */
   sheet_build?: SheetBuild;
+  /** Writes each finished game elsewhere (worker threads), with the same files and errors; absent, this thread writes them. Not for a run that reads opponent sheet blocks. */
+  record_writer?: RecordWriter;
   /** Called with the writers' result once the attempt's Episodes are written (the audit's count). */
   on_written?: (result: NativeAttemptResult) => void;
   /**
@@ -1389,6 +1392,31 @@ function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: G
   return { baseline: { policy_id: fresh.policy_id, identity_hash: fresh.identity_hash, counts } };
 }
 
+/** The writer's `elsewhere` over a `RecordWriter`: each record with what the plan and the pool say of its game and what the attempt is written with. */
+function recordsElsewhere(options: GenerationOptions, native: NativePlay, write: RecordWriter, manifestOf: (record: NativeGameRecord) => VersionManifest, sidesOf: (record: NativeGameRecord) => Record<Player, string>): NonNullable<NativeWriterOptions["elsewhere"]> {
+  const { config, policy_id, routed_policy_id, pool, episodes_dir, features_dir } = options;
+  if (options.sheet !== undefined) throw new GenerationError("a run that reads opponent sheet blocks writes its native games in the play process's own thread");
+  const attempt: AttemptTask = {
+    dir: dirname(episodes_dir as string),
+    run_id: config.seeds.run_key,
+    private_pool: pool.private !== undefined,
+    own: { policy_id, ...(routed_policy_id === undefined ? {} : { routed_policy_id }) },
+    ...(options.features === undefined || features_dir === undefined ? {} : { features_dir }),
+    ...(native.spool === undefined ? {} : { train: { spool_dir: native.spool, ...privateRun(pool, config.seeds.run_key), ...formatsOf(config), limits: options.stream_limits ?? {} } }),
+  };
+  const team = (index: number): RecordTask["teams"]["p1"] => {
+    const found = pool.teams[index];
+    if (found === undefined) throw new NativeRecordError("bad_team_index");
+    return found;
+  };
+  const { audit } = native;
+  return async (record, keep) => {
+    const sides = sidesOf(record);
+    const audited = audit === undefined || audit.game?.(record.plan_index) === false ? [] : [sides.p1, sides.p2].filter((side) => audit.seat?.(side) ?? true);
+    return write({ attempt, record, manifest: manifestOf(record), sides, teams: { p1: team(record.team_indices.p1), p2: team(record.team_indices.p2) }, audited, keep });
+  };
+}
+
 /** Play the routed games natively and write their Episodes; returns their entries by game. */
 async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[], signal: AbortSignal, rowsWritten: Set<string>): Promise<PlayedEntry[]> {
   const { config, policy_id, pool, episodes_dir } = options;
@@ -1435,9 +1463,11 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   }
   // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
   const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
-  const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: manifestOf, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir, written: rowsWritten }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
+  const spool_memory = native.spool === undefined ? undefined : { into: spooledInMemory.set(native, new Map()).get(native) as Map<string, Spooled>, max_chars: native.spool_memory_chars ?? SPOOL_MEMORY_CHARS };
+  const elsewhere = native.record_writer === undefined ? undefined : recordsElsewhere(options, native, native.record_writer, manifestOf, sidesOf);
+  const result = await writeNativeAttempt(seen(), { ...(elsewhere === undefined ? {} : { elsewhere }), dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: manifestOf, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir, written: rowsWritten }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
     ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...formatsOf(config), seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), hashed: native.sheet_hashes === true, ...(native.sheet_build === undefined ? {} : { build: native.sheet_build }) } }),
-    ...(native.spool === undefined ? {} : { train: { setup: { known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...trainSetupParts(options, config, options.engine) }, spool_dir: native.spool, seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), limits: options.stream_limits ?? {}, memory: { into: spooledInMemory.set(native, new Map()).get(native) as Map<string, Spooled>, max_chars: native.spool_memory_chars ?? SPOOL_MEMORY_CHARS } } }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
+    ...(native.spool === undefined ? {} : { train: { setup: { known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...privateRun(pool, config.seeds.run_key), ...trainSetupParts(options, config, options.engine) }, spool_dir: native.spool, seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), limits: options.stream_limits ?? {}, memory: spool_memory as NonNullable<typeof spool_memory> } }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);
   const played = result.games.map(({ plan_index, stored, seats }) => {
     const entry = byGame.get(plan_index) as GamePlan;

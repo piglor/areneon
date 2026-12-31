@@ -94,6 +94,9 @@ class NativeRun:
     #: The re-score takes at least 32 decisions of each used inference graph as well
     #: (``--rescore-every-graph``). It decides only what is checked, so it enters no hash.
     rescore_every_graph: bool = False
+    #: Each writer of finished native games has a thread of its own (``--writer-threads``). The same
+    #: files, checks and failures, so it enters no hash.
+    writer_threads: bool = False
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1
@@ -137,6 +140,7 @@ class NativeRequest:
     #: Only for the memory they take, as the writers.
     check_processes: int = 1
     rows_threads: int = 0
+    writer_threads: bool = False
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

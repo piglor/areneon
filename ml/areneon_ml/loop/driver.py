@@ -1034,6 +1034,7 @@ class Loop:
         asked = {
             "parallel_checks": self.native.parallel_checks,
             "rescore_every_graph": self.native.rescore_every_graph,
+            "writer_threads": self.native.writer_threads,
         }
         standing |= {name: True for name, given in asked.items() if given}
         standing |= self._words_asked(generation)
@@ -1071,6 +1072,7 @@ class Loop:
             self.native.units,
             self.native.check_processes,
             rows_threads(self.native, features_hash(self.config) is not None),
+            self.native.writer_threads,
         )
 
     def _say_checkout_changed(self, when: str) -> None:

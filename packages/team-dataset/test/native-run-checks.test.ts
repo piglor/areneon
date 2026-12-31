@@ -27,6 +27,9 @@ vi.mock("../src/native-wave-host.ts", async (original) => {
 /** What each comparison on threads was asked. */
 const compared = vi.hoisted((): unknown[][] => []);
 vi.mock("../src/rows-check.ts", async (original) => ({ ...(await original<object>()), compareRowsOnThreads: (...given: unknown[]) => (compared.push(given), Promise.resolve()) }));
+/** What the writers' threads were started with. */
+const started = vi.hoisted((): unknown[][] => []);
+vi.mock("../src/writer-pool.ts", async (original) => ({ ...(await original<object>()), writerThreads: (...given: unknown[]) => void started.push(given) }));
 const scratch = mkdtempSync(join(tmpdir(), "areneon-run-checks-"));
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -76,6 +79,15 @@ it("runs the two checks after the play at once when the standing file says so, a
   // A number of its own for the row check: as many threads, which start when the last native game is written.
   expect(asked.slice(-4).map((input) => input.early_rows)).toEqual([undefined, undefined, undefined, true]);
   expect(asked.at(-1)?.check_processes).toBe(3);
+  // The writers have threads, with the same engine, feature set and teams, only when the standing file says so; a run that reads opponent sheet blocks is refused before anything starts.
+  expect(asked.every((input) => input.writer_threads === undefined)).toBe(true);
+  const base = { engine, config, generation: 1, pair: { preview: "a".repeat(64), battle: "b".repeat(64) }, policy_id: `policy:${"c".repeat(64)}`, routed_policy_id: `policy:${"d".repeat(64)}`, client: {}, pool, out: "/nowhere", state: { ...state, writer_threads: true, writers: 5 }, native_wave: {}, batch1: () => ({}) };
+  for (const change of [{ features }, {}]) {
+    await expect(run({ ...base, ...change } as never)).rejects.toThrow("only the input is wanted");
+    asked.at(-1)?.writer_threads?.();
+  }
+  expect(started).toEqual([configuredSetHash(engine, features), null].map((feature_set_hash) => [5, { config, showdown_commit: engine.commit, feature_set_hash, known_synthetic: [...pool.known_synthetic] }]));
+  await expect(run({ ...base, sheet: {} } as never)).rejects.toThrow("opponent sheet blocks");
   const episodes = [{ hash: "e".repeat(64), path: "/nowhere/e.json" }];
   for (const each of compare) await each?.(episodes, "/nowhere/rows");
   expect(compared.map(([threads]) => threads)).toEqual([3, 1, 4]);

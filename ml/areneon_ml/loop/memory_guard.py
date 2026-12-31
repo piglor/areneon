@@ -60,6 +60,9 @@ REPLAY_THREAD_BYTES = GIB // 2
 #: them): its own copy of the pinned engine and of the run's feature set. An estimate: such a
 #: thread took 0.19 GiB on a laptop before its first game.
 ROWS_THREAD_BYTES = GIB // 2
+#: A thread that writes finished native games (``--writer-threads``): its own copy of the pinned
+#: engine and of the run's feature set. An estimate: such a thread took about 0.2 GiB on a PC.
+WRITER_THREAD_BYTES = GIB // 2
 MEMINFO = Path("/proc/meminfo")
 
 
@@ -89,6 +92,8 @@ class NativePlay:
     check_processes: int = 1
     #: The threads that compute a sample of the damage rows again after the games.
     rows_threads: int = 0
+    #: The threads that write finished native games (``--writer-threads``).
+    writer_threads: int = 0
 
     @property
     def parts(self) -> dict[str, int]:
@@ -113,6 +118,10 @@ class NativePlay:
         if self.rows_threads > 0:
             found[f"{self.rows_threads} threads that check the damage rows"] = (
                 ROWS_THREAD_BYTES * self.rows_threads
+            )
+        if self.writer_threads > 0:
+            found[f"{self.writer_threads} threads that write native games"] = (
+                WRITER_THREAD_BYTES * self.writer_threads
             )
         if self.early_load_workers > 0:
             found[f"{self.early_load_workers} early load workers and what they hold"] = (
