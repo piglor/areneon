@@ -248,6 +248,7 @@ def _ppo(**values: Any) -> Edit:
 CHANGES: dict[str, Edit] = {
     "epochs": _ppo(epochs=1),
     "minibatch": _ppo(minibatch_size=64),
+    "gae lambda": _ppo(gae_lambda_micro=900_000),
     "learning rate": _ppo(learning_rate_micro=77),
     "learning rate schedule": _ppo(
         learning_rate_schedule={"kind": "linear", "final_micro": 1, "generations": 4}

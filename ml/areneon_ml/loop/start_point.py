@@ -67,6 +67,7 @@ FREE = (
     "generation.baseline_games",
     "ppo.epochs",
     "ppo.minibatch_size",
+    "ppo.gae_lambda_micro",
     "ppo.learning_rate_micro",
     "ppo.learning_rate_schedule",
     "ppo.entropy_coef_micro",
