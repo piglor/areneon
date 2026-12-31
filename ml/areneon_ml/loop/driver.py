@@ -8,7 +8,9 @@ files are built in a ``.partial`` directory and committed by one rename
 next start and replays it from the plan, which is a pure function of the run
 config. Generation 0 is the seeded random initialisation (ADR-010 §4) or, when the config
 declares ``warm_start``, the cloned pair it names, frozen as it is with no learner step
-(``warm_start.py``); the learner's Adam state then starts fresh from the cloned weights.
+(``warm_start.py``); the learner's Adam state then starts fresh from the cloned weights. With
+``start_from`` it is a stored generation of an earlier run, with its Adam state or without
+(``start_point.py``).
 Resuming restores the learner from the last committed generation and refuses unless every hash
 agrees: the state's, the checkpoints', the records'.
 
@@ -45,7 +47,7 @@ from areneon_ml.learner.early import DEFAULT_LIMIT_MB, EarlyLoad, Follow, SpoolD
 from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
-from areneon_ml.learner.state import pack_state, restore_state
+from areneon_ml.learner.state import adopt_state, pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
 from areneon_ml.loop import layout, refused_games, teacher_prefetch, training_teams
 from areneon_ml.loop.audit_schedule import Programs, audit_setting
@@ -121,6 +123,13 @@ from areneon_ml.loop.records import (
 from areneon_ml.loop.routed_id import routed_policy_id_of
 from areneon_ml.loop.sheet_cost import sheet_cost
 from areneon_ml.loop.sheet_regimes import manifests_problem
+from areneon_ml.loop.start_point import (
+    Ancestry,
+    StartPoint,
+    StartPointError,
+    ancestry,
+    load_start_point,
+)
 from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
 from areneon_ml.loop.train_ahead import TrainAhead
 from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start
@@ -229,7 +238,7 @@ class Sealing:
     teams: tuple[str, ...]
     version_manifest: dict[str, Any]
     #: Records to write as they are (a warm start's clone records, for the warm-started roles
-    #: only) instead of building new ones.
+    #: only, or the earlier run's of a start from its generation) instead of building new ones.
     records: dict[str, CheckpointRecord] | None = None
     #: Hashes of the label sets (``label-set.json``, ADR-026 erratum E2) the update was trained on,
     #: listed with the training set in each record's ``training_set_hashes``.
@@ -565,8 +574,13 @@ class Loop:
 
     def _initial(self) -> Frozen:
         records = None
+        teams: tuple[str, ...] = ()
         warm_ids = self.config.warm_start
-        if warm_ids is None:
+        if self.config.start_from is not None:
+            start = self._start_point()
+            self._learner = self._adopted(start)
+            records, teams = start.records, start.teams
+        elif warm_ids is None:
             self._learner = self._new_learner()
         else:
             # The cloned pair as it is, no learner step. The optimiser moments and the generator
@@ -584,7 +598,7 @@ class Loop:
             if sheet is None
             else tuple(sorted([manifest, self.player.manifest(sheet.open_format)], key=jcs))
         )
-        sealing = Sealing(None, None, (), manifest, records, game_manifests=game_manifests)
+        sealing = Sealing(None, None, teams, manifest, records, game_manifests=game_manifests)
         return self._seal(0, work, sealing, Timing(self.clock))
 
     def _warm_pair(self, warm_ids: Mapping[str, str]) -> WarmPair:
@@ -595,7 +609,53 @@ class Loop:
         except WarmStartError as exc:
             raise LoopError(f"warm_start: {exc}") from exc
 
+    def _start_point(self) -> StartPoint:
+        try:
+            return load_start_point(self.config, self.run_dir, self.encoder_version)
+        except StartPointError as exc:
+            raise ConfigRefusedError(f"start_from: {exc}") from exc
+
+    def _adopted(self, point: StartPoint) -> Learner:
+        """This run's learner with the earlier generation's networks and, if carried, its Adam
+        state. The generator is seeded from this run's config, and generations count from 0."""
+        start = self.config.start_from
+        assert start is not None
+        learner = self._new_learner()
+        adopt_state(
+            learner,
+            point.tensors,
+            point.sidecar,
+            start["learner_state_hash"],
+            run_config_hash=start["run_config_hash"],
+            generation=start["generation"],
+            optimiser=start["optimiser"] == "carried",
+        )
+        for role in ROLES:
+            if checkpoint_id(checkpoint_bytes(learner.networks[role], self.game)) != start[role]:
+                raise ConfigRefusedError(
+                    f"start_from: the {role} network, written for this run's engine data, is not "
+                    "the checkpoint the config names"
+                )
+        return learner
+
     # -- resume --------------------------------------------------------------
+
+    def _given_roles(self, records: Mapping[str, CheckpointRecord]) -> frozenset[str]:
+        """The roles whose generation 0 was given to the run, once their records are the imported
+        ones."""
+        warm_ids = self.config.warm_start
+        if warm_ids is not None:
+            # The records are the clone records, the pair is the one the run's checkpoint store
+            # holds under the declared ids.
+            warm = self._warm_pair(warm_ids)
+            if {role: records[role] for role in warm_ids} != warm.records:
+                raise LoopError("generation 0: its records are not the warm-start clone records")
+            return frozenset(warm_ids)
+        if self.config.start_from is None:
+            return frozenset()
+        if records != self._start_point().records:
+            raise LoopError("generation 0: its records are not those of the earlier run")
+        return frozenset(ROLES)
 
     def _resume(self, newest: layout.Committed) -> Frozen:
         facts = newest.manifest
@@ -616,15 +676,7 @@ class Loop:
         if learner.generation != newest.generation:
             raise LoopError("the learner state is of another generation than its directory")
         records = {role: self._read_record(newest.path, role) for role in ROLES}
-        warm_ids = self.config.warm_start
-        warm_zero = newest.generation == 0 and warm_ids is not None
-        warm_roles = frozenset(warm_ids or ()) if warm_zero else frozenset()
-        if warm_ids is not None and warm_zero:
-            # Generation 0 of a warm-started run: the records are the clone records, the pair
-            # is the one the run's checkpoint store holds under the declared ids.
-            warm = self._warm_pair(warm_ids)
-            if {r: records[r] for r in warm_roles} != warm.records:
-                raise LoopError("generation 0: its records are not the warm-start clone records")
+        given_roles = self._given_roles(records) if newest.generation == 0 else frozenset()
         for role in ROLES:
             found = checkpoint_bytes(learner.networks[role], self.game)
             record = records[role]
@@ -636,10 +688,10 @@ class Loop:
                 raise LoopError(
                     f"generation {newest.generation}: the {role} record names another checkpoint"
                 )
-            if role in warm_roles:
-                # The records are the clone run's: their training sets, state hash and run
-                # config hash are not this run's, and equality with the imported records above
-                # is the check.
+            if role in given_roles:
+                # The records are the clone run's or the earlier run's: their training sets, state
+                # hash and run config hash are not this run's, and equality with the imported
+                # records above is the check.
                 write_checkpoint(self.run_dir, found)
                 continue
             if record.training_set_hashes != tuple(
@@ -1458,11 +1510,22 @@ def _record_sets(training_set_hash: str | None, label_sets: tuple[str, ...]) -> 
     return sorted(held)
 
 
-def sources_registry(run_dir: Path, *, allow_pruned: bool = False) -> dict[str, list[str]]:
+def _ancestry(run_dir: Path) -> Ancestry | None:
+    try:
+        return ancestry(run_dir)
+    except StartPointError as exc:
+        raise LoopError(f"start_from: {exc}") from exc
+
+
+def sources_registry(
+    run_dir: Path, *, allow_pruned: bool = False, last: int | None = None
+) -> dict[str, list[str]]:
     """Training-set hash to the checkpoints that generated it (the C1/C6 checker's registry).
 
     Generation ``g``'s set was played by the pair frozen at ``g - 1``. ``allow_pruned`` (read-only
-    evaluation only) lets a generation older than the newest lack its bulk files.
+    evaluation only) lets a generation older than the newest lack its bulk files. ``last`` ends the
+    registry of a single lineage at an earlier generation. A run that started from a generation of
+    an earlier one begins with that run's registry.
     """
     registry: dict[str, list[str]] = {}
     newest = layout.latest_complete(run_dir)
@@ -1470,13 +1533,16 @@ def sources_registry(run_dir: Path, *, allow_pruned: bool = False) -> dict[str, 
         return registry
     if "members" in newest.manifest:
         return _population_inputs(run_dir, newest, allow_pruned=allow_pruned)[1]
+    before = _ancestry(run_dir)
+    if before is not None:
+        registry.update(before.sources)
     previous: dict[str, str] | None = None
-    for generation in range(newest.generation + 1):
+    for generation in range((newest.generation if last is None else last) + 1):
         path = layout.generation_dir(run_dir, generation)
         facts = layout.verify_without_games(
             run_dir, generation, allow_pruned=allow_pruned and generation < newest.generation
         )
-        if generation == 0:
+        if generation == 0 and before is None:
             # A warm start's generation 0 holds the clone records: their training sets are
             # outside behaviour-cloning sources (an empty list), the teacher in the ancestry.
             for role in ROLES:
@@ -1513,18 +1579,21 @@ def _population_inputs(
         raise LoopError(f"population: {exc}") from exc
 
 
-def _lineage_paths(run_dir: Path, newest: int) -> list[Path]:
-    """The record files of a single lineage's committed generations."""
-    return [
+def lineage_paths(run_dir: Path, newest: int) -> list[Path]:
+    """The record files of a single lineage's committed generations up to ``newest``, after those
+    of the earlier run it started from, if any. Each checkpoint has one."""
+    before = _ancestry(run_dir)
+    own = [
         layout.generation_dir(run_dir, g) / "records" / f"{role}.json"
         for g in range(newest + 1)
         for role in ROLES
     ]
+    return own if before is None else [*before.records, *own]
 
 
 def _lineage_records(run_dir: Path, newest: int) -> list[CheckpointRecord]:
     """The records of a single lineage's committed generations."""
-    return [read_record(layout.read_json(path)) for path in _lineage_paths(run_dir, newest)]
+    return [read_record(layout.read_json(path)) for path in lineage_paths(run_dir, newest)]
 
 
 def provenance_inputs(
@@ -1546,8 +1615,9 @@ def provenance_inputs(
     return records, sources_registry(run_dir, allow_pruned=allow_pruned)
 
 
-def provenance_graph(run_dir: Path) -> ProvenanceGraph:
-    """The C1/C6 provenance graph of every committed generation of a run."""
+def provenance_graph(run_dir: Path, *, allow_pruned: bool = False) -> ProvenanceGraph:
+    """The C1/C6 provenance graph of every committed generation of a run. ``allow_pruned``: as in
+    ``sources_registry``."""
     newest = layout.latest_complete(run_dir)
     if newest is None:
         raise LoopError("the run directory holds no committed generation")
@@ -1558,11 +1628,11 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
         )
     held = [
         (read_record(layout.read_json(path)), path)
-        for path in _lineage_paths(run_dir, newest.generation)
+        for path in lineage_paths(run_dir, newest.generation)
     ]
     return ProvenanceGraph(
         [record for record, _ in held],
-        sources_registry(run_dir),
+        sources_registry(run_dir, allow_pruned=allow_pruned),
         _tainted_checkpoints(run_dir, held),
     )
 
@@ -1624,11 +1694,9 @@ def export_provenance(run_dir: Path, out_dir: Path, adoption: bytes | None = Non
         raise LoopError("a run with natively played games is exported with its adoption answer")
     shutil.rmtree(out_dir, ignore_errors=True)
     (out_dir / "records").mkdir(parents=True)
-    for generation in range(newest.generation + 1):
-        for role in ROLES:
-            source = layout.generation_dir(run_dir, generation) / "records" / f"{role}.json"
-            record = read_record(layout.read_json(source))
-            (out_dir / "records" / f"{record.checkpoint_id}.json").write_bytes(source.read_bytes())
+    for source in lineage_paths(run_dir, newest.generation):
+        record = read_record(layout.read_json(source))
+        (out_dir / "records" / f"{record.checkpoint_id}.json").write_bytes(source.read_bytes())
     registry = jcs(sources_registry(run_dir))
     (out_dir / "sources.json").write_bytes(registry)
     if adoption is not None:

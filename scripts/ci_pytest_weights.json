@@ -162,6 +162,7 @@
     "tests/ml/loop/test_sheet_counts.py": 1,
     "tests/ml/loop/test_sheet_regimes.py": 2,
     "tests/ml/loop/test_slot_copy.py": 1,
+    "tests/ml/loop/test_start_point.py": 15,
     "tests/ml/loop/test_state_rows.py": 1,
     "tests/ml/loop/test_switch_backend.py": 13,
     "tests/ml/loop/test_teacher_marker.py": 39,

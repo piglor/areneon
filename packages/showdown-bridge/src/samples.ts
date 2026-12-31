@@ -882,6 +882,22 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     game_manifests: gameManifests,
   };
   // ADR-026 erratum E2 (#1291): a search-distilling run's two blocks, on a warm start with a value warm-up.
+  // A run that starts from a stored generation of an earlier one.
+  const startingFrom = (change?: (start: Record<string, unknown>, c: Record<string, unknown>) => void) =>
+    runConfigWith((c) => {
+      const start: Record<string, unknown> = {
+        run_key: "earlier-run",
+        run_config_hash: hexOf("6"),
+        generation: 100,
+        preview: hexOf("a"),
+        battle: hexOf("b"),
+        learner_state_hash: hexOf("7"),
+        ancestry_hash: hexOf("8"),
+        optimiser: "carried",
+      };
+      c.start_from = start;
+      change?.(start, c);
+    });
   const distilling = (edit?: (c: Record<string, unknown>) => void) =>
     runConfigWith((c) => {
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
@@ -1078,6 +1094,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/public-teams": withPublicTeams(() => undefined),
     "training-run-config/public-teams-weights": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 4 }, { source_id: "league-b", weight: 1 }])),
     "training-run-config/warm-start": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("b") })),
+    "training-run-config/start-from": startingFrom(),
+    "training-run-config/start-from-same-games": startingFrom((_start, c) => (runSection(c, "seeds").games_key = "both-branches")),
+    "training-run-config/start-from-fresh-optimiser": startingFrom((start) => (start.optimiser = "fresh")),
     "training-run-config/search-distill": distilling(),
     "training-run-config/value-warmup": runConfigWith((c) => {
       c.warm_start = { preview: hexOf("a"), battle: hexOf("b") };
@@ -1461,6 +1480,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/game-manifests-unsorted": recordWith((r) => (r.game_manifests = [...gameManifests].reverse())),
     "checkpoint-record/game-manifests-lack-manifest": recordWith((r) => (r.game_manifests = [openManifest])),
     "training-run-config/warm-start-same-id": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("a") })),
+    "training-run-config/same-games-no-start": runConfigWith((c) => (runSection(c, "seeds").games_key = "both-branches")),
+    "training-run-config/start-from-same-id": startingFrom((start) => (start.preview = start.battle)),
+    "training-run-config/start-from-warm-start": startingFrom((_start, c) => (c.warm_start = { battle: hexOf("b") })),
+    "training-run-config/start-from-population": startingFrom((_start, c) => (c.population = populationBlock())),
     // Schema-valid, refused by the CloneRunConfig reader: the model rules the profile cannot say.
     "training-run-config/shared-trunk-warm-start": runConfigWith((c) => {
       runSection(c, "model").options = { shared_trunk: true };
@@ -1996,6 +2019,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/population-fractional-share": populated((p) => (p.shares = { ladder_ppm: 500000.5, self_play_ppm: 250000, past_pool_ppm: 249999.5 })),
     "training-run-config/population-bound-missing-max": populated((p) => (bounds(p).epochs = { min: 1 })),
     "training-run-config/population-override-no-member": populated((p) => (p.member_ppo = [{ epochs: 3 }])),
+    "training-run-config/start-from-generation-zero": startingFrom((start) => (start.generation = 0)),
+    "training-run-config/start-from-unknown-optimiser": startingFrom((start) => (start.optimiser = "restored")),
+    "training-run-config/start-from-no-ancestry": startingFrom((start) => delete start.ancestry_hash),
+    "training-run-config/start-from-extra-field": startingFrom((start) => (start.path = "runs/earlier")),
     "training-run-config/warm-start-short-id": runConfigWith((c) => (c.warm_start = { preview: "abc", battle: hexOf("b") })),
     "training-run-config/warm-start-upper-case": runConfigWith((c) => (c.warm_start = { preview: "A".repeat(64), battle: hexOf("b") })),
     "training-run-config/warm-start-missing-battle": runConfigWith((c) => (c.warm_start = { preview: hexOf("a") })),

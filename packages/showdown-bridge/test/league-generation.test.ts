@@ -108,6 +108,18 @@ describe("the excluded abilities", () => {
 });
 
 describe("planGeneration", () => {
+  it("draws the games of two branches with one games_key alike, whatever each is called", () => {
+    const branch = (seeds: object, file = "start-from-same-games") => {
+      const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${file}.json`), "utf8"));
+      return planGeneration(readTrainingRunConfig({ ...raw, seeds: { ...raw.seeds, ...seeds } }), 3, 7);
+    };
+    const plan = branch({ run_key: "branch-a" });
+    expect(branch({ run_key: "branch-b" })).toEqual(plan);
+    expect(branch({ games_key: "other" })).not.toEqual(plan);
+    // The key takes the run key's place and nothing else changes.
+    expect(branch({ run_key: "both-branches" }, "start-from")).toEqual(plan);
+  });
+
   it("plans the self-play games, then each baseline's, from the config alone", () => {
     const plan = planGeneration(config, 1, pool.teams.length);
     expect(plan.map((g) => g.game)).toEqual([0, 1, 2, 3, 4, 5]);

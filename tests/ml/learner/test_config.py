@@ -75,6 +75,15 @@ def test_the_committed_run_configs_are_valid() -> None:
         assert {b.actor for b in config.generation.baselines} == {"random-legal", "actor-rule"}
 
 
+def test_a_run_may_start_from_a_stored_generation_and_the_default_does_not() -> None:
+    assert read_run_config(raw()).start_from is None
+    carried = read_run_config(raw("valid/start-from.json"))
+    fresh = read_run_config(raw("valid/start-from-fresh-optimiser.json"))
+    assert carried.start_from is not None
+    assert carried.start_from["optimiser"] == "carried"
+    assert len({carried.hash, fresh.hash, read_run_config(raw()).hash}) == 3
+
+
 def test_the_value_warm_up_sample_reads_and_hashes_apart() -> None:
     config = read_run_config(raw("valid/value-warmup.json"))
     assert config.ppo.value_warmup == 2
@@ -126,6 +135,10 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("picks-exceed-team.json", "max_picks cannot exceed max_team"),
         ("duplicate-baseline.json", "may be listed once"),
         ("warm-start-same-id.json", "one checkpoint for both roles"),
+        ("same-games-no-start.json", r"seeds\.games_key needs start_from"),
+        ("start-from-same-id.json", "start_from: names one checkpoint for both roles"),
+        ("start-from-warm-start.json", "start_from: cannot be combined with warm_start"),
+        ("start-from-population.json", "start_from: cannot be combined with a population"),
         ("value-warmup-no-warm-start.json", "needs warm_start"),
         ("anchor-no-warm-start.json", "ppo.anchor needs warm_start"),
         ("imitation-no-warm-start.json", r"ppo\.imitation needs warm_start"),
@@ -183,7 +196,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 58
+    assert len(READER_INVALID) == 62
 
 
 @pytest.mark.parametrize("name", INVALID)

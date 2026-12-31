@@ -476,7 +476,7 @@ def check_generation_plan(
     if len(plan) != record.games:
         raise LeagueRecordError("the match plan has another number of games than the record")
     for index, entry in enumerate(plan):
-        expected = league_game_seed(config.run_key, record.generation, index)
+        expected = league_game_seed(config.games_key, record.generation, index)
         if (
             not isinstance(entry, dict)
             or entry.get("game") != index

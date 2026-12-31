@@ -295,13 +295,65 @@ def restore_state(learner: Learner, tensors: bytes, sidecar: bytes, expected_has
     or format, and tensors that are not exactly the networks', optimiser moments and generator
     state the sidecar describes. The learner is changed only once everything has been checked.
     """
+    described = _described(tensors, sidecar, expected_hash)
+    generation = _check_sidecar(described, learner)
+    steps = _steps(described, learner)
+    loaded = _loaded(learner, tensors, steps)
+    _set_networks(learner, loaded)
+    _set_optimisers(learner, loaded, steps)
+    learner.generator.set_state(loaded["rng.learner"])
+    learner.generation = generation
+    _apply_schedule(learner)
+
+
+def adopt_state(  # noqa: PLR0913 (what the state must be, each by name)
+    learner: Learner,
+    tensors: bytes,
+    sidecar: bytes,
+    expected_hash: str,
+    *,
+    run_config_hash: str,
+    generation: int,
+    optimiser: bool,
+) -> None:
+    """Start ``learner``, a new run's, from the state another run stored at ``generation``.
+
+    The networks are taken and, with ``optimiser``, Adam's moments and step counts. The generation
+    counter, the generator and every rate stay the new run's own: its config sets them. Refused
+    is what ``restore_state`` refuses, but for the config, which must be the stated earlier one.
+    """
+    described = _described(tensors, sidecar, expected_hash)
+    if described.get("schema_version") != STATE_FORMAT:
+        raise LearnerStateError(
+            f"unsupported learner state format {described.get('schema_version')!r}"
+        )
+    if described.get("model_options") != (model_options_of(learner.config.model) or None):
+        raise LearnerOptionsError("the learner state was made under other model options")
+    if (described.get("run_config_hash"), described.get("generation")) != (
+        run_config_hash,
+        generation,
+    ):
+        raise LearnerStateError("the learner state is of another run or generation than stated")
+    steps = _steps(described, learner)
+    loaded = _loaded(learner, tensors, steps)
+    _set_networks(learner, loaded)
+    if optimiser:
+        _set_optimisers(learner, loaded, steps)
+
+
+def _described(tensors: bytes, sidecar: bytes, expected_hash: str) -> dict[str, Any]:
     described = _sidecar(sidecar)
     if state_hash(tensors, described) != expected_hash:
         raise LearnerStateError(
             "the learner state does not hash to the expected learner_state_hash"
         )
-    generation = _check_sidecar(described, learner)
-    steps = _steps(described, learner)
+    return described
+
+
+def _loaded(
+    learner: Learner, tensors: bytes, steps: Mapping[str, Mapping[str, int]]
+) -> dict[str, torch.Tensor]:
+    """The file's tensors, once they are exactly those of the networks, moments and generator."""
     expected: dict[str, tuple[torch.dtype, tuple[int, ...]]] = {
         "rng.learner": (torch.uint8, tuple(learner.generator.get_state().shape))
     }
@@ -321,6 +373,10 @@ def restore_state(learner: Learner, tensors: bytes, sidecar: bytes, expected_has
     except CheckpointFileError as exc:
         raise LearnerStateError(str(exc)) from exc
     _check_trunk(learner, loaded)
+    return loaded
+
+
+def _set_networks(learner: Learner, loaded: Mapping[str, torch.Tensor]) -> None:
     for role in ROLES:
         network = learner.networks[role]
         prefix = f"net.{role}."
@@ -332,6 +388,13 @@ def restore_state(learner: Learner, tensors: bytes, sidecar: bytes, expected_has
             },
             strict=True,
         )
+
+
+def _set_optimisers(
+    learner: Learner,
+    loaded: Mapping[str, torch.Tensor],
+    steps: Mapping[str, Mapping[str, int]],
+) -> None:
     for optimiser, entries in learner.optimiser_groups():
         state: dict[int, dict[str, torch.Tensor]] = {}
         for index, (role, name, parameter) in enumerate(entries):
@@ -344,6 +407,3 @@ def restore_state(learner: Learner, tensors: bytes, sidecar: bytes, expected_has
         optimiser.load_state_dict(
             {"state": state, "param_groups": optimiser.state_dict()["param_groups"]}
         )
-    learner.generator.set_state(loaded["rng.learner"])
-    learner.generation = generation
-    _apply_schedule(learner)

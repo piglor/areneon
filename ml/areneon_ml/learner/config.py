@@ -304,6 +304,14 @@ class RunConfig:
     #: ``learner.cuda_graphs``: the learner replays its steps and scoring passes as CUDA graphs
     #: (bit-identical to the eager path); absent is ``False``, the eager path.
     cuda_graphs: bool = False
+    #: ``start_from``: the stored generation of an earlier run that this run starts from, or
+    #: ``None``. The loop checks the files (``loop/start_point.py``).
+    start_from: Mapping[str, Any] | None = None
+
+    @property
+    def games_key(self) -> str:
+        """What the games are drawn from: ``seeds.games_key``, or without it the run key."""
+        return str(self.raw["seeds"].get("games_key", self.run_key))
 
     @property
     def data_class(self) -> str:
@@ -715,6 +723,26 @@ def _check_learner(raw: dict[str, Any]) -> None:
         )
 
 
+def _check_start_from(raw: dict[str, Any]) -> None:
+    """``start_from`` (TS ``checkStartFrom``): one start, of a single lineage, two checkpoints. That
+    the other settings are the earlier run's is checked by the loop, which holds both configs."""
+    start = raw.get("start_from")
+    if start is None:
+        if "games_key" in raw["seeds"]:
+            raise RunConfigError("training-run-config: seeds.games_key needs start_from")
+        return
+    for refused, why in (
+        (start["preview"] == start["battle"], "names one checkpoint for both roles"),
+        ("warm_start" in raw, "cannot be combined with warm_start: a run has one start"),
+        (
+            "population" in raw,
+            "cannot be combined with a population: the start is the pair of a single lineage",
+        ),
+    ):
+        if refused:
+            raise RunConfigError(f"training-run-config: start_from: {why}")
+
+
 def read_run_config(raw: object) -> RunConfig:
     """Validate ``raw`` against the contract and the reader rules; copy nothing mutable out."""
     try:
@@ -740,6 +768,7 @@ def read_run_config(raw: object) -> RunConfig:
             "training-run-config: model.options.shared_trunk cannot be combined with a warm_start "
             "that names the preview role (two cloned trunks conflict; use a Battle-only warm start)"
         )
+    _check_start_from(raw)
     if "value_warmup" in raw["ppo"] and warm is None:
         raise RunConfigError(
             "training-run-config: ppo.value_warmup needs warm_start "
@@ -842,4 +871,5 @@ def read_run_config(raw: object) -> RunConfig:
         hash=sha256_hex(jcs(raw)),
         sheet_regimes=sheet_regimes,
         cuda_graphs="cuda_graphs" in raw["learner"],
+        start_from=MappingProxyType(dict(raw["start_from"])) if "start_from" in raw else None,
     )
