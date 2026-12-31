@@ -14,8 +14,8 @@ import { exportEngineData } from "../src/engine-data.ts";
 import { loadSampleEngine } from "../src/sample-engine.ts";
 
 // The Ajv classification below compiles every contract and checks every sample: CPU-bound work that
-// grows with each contract. As one test it took 66 to 112 s on CI runners and once ran into this
-// limit, so each contract is a test of its own.
+// grows with each contract. When every sample compiled its schema again it took 66 to 112 s on CI
+// runners and once ran into this limit.
 const CORPUS_TEST_TIMEOUT_MS = 120_000;
 
 const SCHEMAS = new URL("../../schema/contracts/v1/", import.meta.url);
@@ -74,13 +74,13 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
   });
 
   it.each(CONTRACTS)("%s is classified by Ajv as its directory says: only invalid fails; reader-invalid is schema-valid", (contract) => {
-    // Parsed once: Ajv compiles per object, so parsing it again for every sample would compile it each time.
+    // One schema object and one Ajv for all samples: a new one of either compiles the schema again.
     const schema = JSON.parse(readFileSync(new URL(`${contract}.schema.json`, SCHEMAS), "utf8")) as { $id: string };
-    const profile = schema.$id.includes(":engine:") ? "engine-mirror" : "contract";
+    const ajv = ajvFor(schema.$id.includes(":engine:") ? "engine-mirror" : "contract");
     const samples = Object.entries(fresh).filter(([file]) => file.startsWith(`v1/${contract}/`));
     expect(samples).not.toEqual([]);
     for (const [file, content] of samples) {
-      expect(ajvFor(profile).validate(schema, content), file).toBe(file.split("/")[2] !== "invalid");
+      expect(ajv.validate(schema, content), file).toBe(file.split("/")[2] !== "invalid");
     }
   }, CORPUS_TEST_TIMEOUT_MS);
 
