@@ -1,7 +1,10 @@
 {
-  "written": "{\"allows\":[\"own_teams\"],\"format\":\"agent-permission/1\"}\n",
+  "written": "{\"allows\":[\"own_teams\",\"rented_session\"],\"format\":\"agent-permission/1\"}\n",
   "cases": [
-    { "name": "as the command writes it", "text": "{\"allows\":[\"own_teams\"],\"format\":\"agent-permission/1\"}\n", "word": "own_teams", "permits": true },
+    { "name": "both words, the first", "text": "{\"allows\":[\"own_teams\",\"rented_session\"],\"format\":\"agent-permission/1\"}\n", "word": "own_teams", "permits": true },
+    { "name": "both words, the second", "text": "{\"allows\":[\"own_teams\",\"rented_session\"],\"format\":\"agent-permission/1\"}\n", "word": "rented_session", "permits": true },
+    { "name": "the first word is not the second", "text": "{\"allows\":[\"own_teams\"],\"format\":\"agent-permission/1\"}\n", "word": "rented_session", "permits": false },
+    { "name": "the first word alone", "text": "{\"allows\":[\"own_teams\"],\"format\":\"agent-permission/1\"}\n", "word": "own_teams", "permits": true },
     { "name": "a later word beside it", "text": "{\"allows\":[\"own_teams\",\"another_word\"],\"format\":\"agent-permission/1\"}\n", "word": "own_teams", "permits": true },
     { "name": "a word it does not name", "text": "{\"allows\":[\"own_teams\"],\"format\":\"agent-permission/1\"}\n", "word": "another_word", "permits": false },
     { "name": "part of a word", "text": "{\"allows\":[\"own_teams_too\"],\"format\":\"agent-permission/1\"}\n", "word": "own_teams", "permits": false },

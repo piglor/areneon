@@ -689,9 +689,10 @@ def test_both_forms_of_the_next_run_wait_for_the_same_decisions() -> None:
     for file, rounds in ((STARTS, before["generations"] - 248), (FRESH, before["generations"])):
         declared = pr.read(file)
         assert declared["generations"] == rounds
-        assert {"minibatch_size", "start_settings"} <= set(start_run.still_open(declared))
+        assert "start_settings" in start_run.still_open(declared)
+        assert declared["minibatch_size"] == 256
         free = {
-            *("run_key", "seed", "generations", "open", "start", "minibatch"),
+            *("run_key", "seed", "generations", "open", "start", "minibatch", "gae_lambda_micro"),
             *("minibatch_size", "start_settings", "seconds_per_generation"),
         }
         assert {k: v for k, v in declared.items() if k not in free} == {
@@ -764,3 +765,26 @@ def test_an_open_minibatch_is_only_for_a_declaration_that_sets_its_own(root: Pat
         pr.read(file)
     file.write_text(json.dumps(closed(minibatch_size=None, minibatch="declared")))
     assert start_run.still_open(pr.read(file)) == ["minibatch_size"]
+
+
+# ---- the weight of later decisions ----
+
+
+def test_the_form_from_fresh_networks_has_its_own_gae_lambda(root: Path) -> None:
+    fresh = pr.read(FRESH)
+    assert fresh["gae_lambda_micro"] == 800_000
+    assert "gae_lambda_micro" not in start_run.still_open(fresh)
+    assert "gae_lambda_micro" not in pr.read(STARTS)
+    config, _ = written(root, closed(gae_lambda_micro=800_000))
+    assert config["ppo"]["gae_lambda_micro"] == 800_000
+    shutil.rmtree(root / pr.FILES)
+    plain, _ = written(root, closed())
+    config["ppo"]["gae_lambda_micro"] = plain["ppo"]["gae_lambda_micro"]
+    assert plain["ppo"]["gae_lambda_micro"] == 950_000
+    assert config == plain
+
+
+@pytest.mark.parametrize("value", [0.8, -1, 1_000_001, "800000", True])
+def test_a_gae_lambda_is_a_share_in_millionths(root: Path, value: object) -> None:
+    with pytest.raises(pr.Refused, match="gae_lambda_micro is a whole number from 0 to 1000000"):
+        written(root, closed(gae_lambda_micro=value))
