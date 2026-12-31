@@ -4,7 +4,9 @@ the stream then holds the very bytes it was made from and every check passes."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import signal
 import threading
 import time
 from collections.abc import Callable
@@ -12,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.training import stream_episodes
+from areneon_ml.learner import early
 from areneon_ml.learner.early import EarlyLoad, _Keeper
 from areneon_ml.learner.state import pack_state
 from areneon_ml.learner.trainer import Learner
@@ -103,14 +107,14 @@ def early_loop(run_dir: Path, player: FinishedPlayer | None = None) -> Loop:
 def test_rounds_trained_before_their_stream_are_the_same_bytes(
     tmp_path: Path, plain: Path, trained_by: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    early: list[bool] = []
+    began: list[bool] = []
 
     def before(out: Path) -> None:
         beside.wait_for_the_update(out)  # it ends before there is a stream
-        early.append((out / "attempts" / "1" / "stream.jsonl").exists())
+        began.append((out / "attempts" / "1" / "stream.jsonl").exists())
 
     early_loop(tmp_path, FinishedPlayer(before)).run(3)
-    assert early == [False] * 3
+    assert began == [False] * 3
     assert trained_by == ["train-beside"] * 3
     assert files(tmp_path) == files(plain)
     said = capsys.readouterr().err
@@ -121,6 +125,81 @@ def test_rounds_trained_before_their_stream_are_the_same_bytes(
     metrics = layout.read_json(tmp_path / "metrics" / "g000002.json")["early_load"]
     assert metrics["used"] == metrics["episodes"] > 0
     assert set(metrics["loaded"].values()) == {0}
+
+
+def readers(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Callable[[], set[int]]:
+    """The processes that read a whole stream to compare it, by a file each of them leaves."""
+    real = stream_episodes
+    directory.mkdir()
+
+    def read(*args: Any) -> Any:
+        (directory / str(os.getpid())).touch()
+        return real(*args)
+
+    monkeypatch.setattr(early, "stream_episodes", read)
+    return lambda: {int(path.name) for path in directory.iterdir()}
+
+
+def test_the_stream_is_compared_outside_the_process_that_trains(
+    tmp_path: Path, plain: Path, trained_by: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Its reading would share the interpreter with the update, which then waits for its turns.
+    found = readers(monkeypatch, tmp_path / "readers")
+    log = tmp_path / "phases.jsonl"
+    monkeypatch.setenv("ARENEON_PHASE_LOG", str(log))
+    run = tmp_path / "run"
+    early_loop(run).run(2)
+    assert len(found()) == 2  # one a generation
+    assert os.getpid() not in found()
+    assert not any(Path(f"/proc/{pid}").exists() for pid in found())
+    assert trained_by == ["train-beside"] * 2
+    assert manifests(run)["g000002"] == manifests(plain)["g000002"]
+    phases = [json.loads(line)["phase"] for line in log.read_text().splitlines()]
+    assert phases.count("confirm_stream") == 2
+    assert "load_beside" not in phases  # that is a stream the update waits for
+
+
+@pytest.mark.parametrize("how", ["ended", "failed", "stopped"])
+def test_a_comparing_process_that_does_not_answer_costs_only_time(
+    tmp_path: Path, plain: Path, trained_by: list[str], monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    driver, real = os.getpid(), stream_episodes
+
+    def read(*args: Any) -> Any:
+        if os.getpid() != driver:
+            if how == "failed":
+                raise MemoryError
+            os.kill(os.getpid(), signal.SIGKILL if how == "ended" else signal.SIGSTOP)
+        return real(*args)
+
+    monkeypatch.setattr(early, "stream_episodes", read)
+    monkeypatch.setattr(early, "CONFIRM_SECONDS", 0.5)
+    early_loop(tmp_path).run(1)
+    assert trained_by == ["train-beside"]
+    assert manifests(tmp_path)["g000001"] == manifests(plain)["g000001"]
+
+
+def test_closing_ends_a_comparison_under_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver, real, began = os.getpid(), stream_episodes, tmp_path / "began"
+
+    def read(*args: Any) -> Any:
+        assert os.getpid() != driver  # nothing is read again for a play that has failed
+        began.touch()
+        time.sleep(WAIT)
+        return real(*args)
+
+    monkeypatch.setattr(early, "stream_episodes", read)
+
+    def fails(_out: Path) -> None:
+        until(began.exists)
+        raise LoopError("the re-score differs")
+
+    since = time.monotonic()
+    with pytest.raises(LoopError, match="re-score differs"):
+        early_loop(tmp_path / "run", FinishedPlayer(verdict=fails)).run(1)
+    assert time.monotonic() - since < WAIT
 
 
 def test_an_update_that_outlasts_the_checks_is_waited_for(

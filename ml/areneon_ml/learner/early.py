@@ -62,6 +62,8 @@ ANSWER_SECONDS = 60.0
 #: How long the workers may go on with finished Episodes when the stream is read ahead of the load
 #: phase, before they hand over: well below ``ANSWER_SECONDS``.
 FINISH_SECONDS = 30.0
+#: A process that has not compared a stream after this long is ended and the driver does it itself.
+CONFIRM_SECONDS = 180.0
 #: How often the driver looks whether the play side has written a stream.
 MARKER_SECONDS = 0.1
 #: How often the driver takes over what the workers have finished while games are still played.
@@ -441,6 +443,40 @@ def _hand_over(keeper: _Keeper, connection: Connection, path: str | None, asked:
             connection.send_bytes(blob)  # its memory goes as it is sent
 
 
+def _digests(
+    path: Path, manifest: dict[str, Any], private_pool: bool
+) -> list[tuple[EpisodeSpan, str]]:
+    """The checks of the whole file, and the SHA-256 of each Episode's lines."""
+    spans = stream_episodes(path, manifest, private_pool)
+    found = []
+    with path.open("rb") as handle:
+        for span in spans:  # they cover the file in its order
+            found.append((span, hashlib.sha256(handle.read(span.end - span.start)).hexdigest()))
+    return found
+
+
+def _serve_digests(connection: Connection, parent: int) -> None:
+    """A process that waits for one stream, answers with its ``_digests`` and ends. It keeps the
+    driver's priority: the generation waits for it."""
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # the driver ends it
+    set_pdeathsig()
+    try:
+        while os.getppid() == parent:
+            if connection.poll(LOOK_SECONDS):
+                ask = json.loads(connection.recv_bytes())
+                found = _digests(Path(ask["path"]), ask["manifest"], ask["private_pool"])
+                answer = [(asdict(span), digest) for span, digest in found]
+                connection.send_bytes(json.dumps(answer).encode())
+                return
+    except Exception as error:
+        # Only the class: a message may hold a value. The driver reads the stream itself then.
+        sys.stderr.write(f"the comparison with the stream ended: {type(error).__name__}\n")
+        sys.stderr.flush()
+        raise SystemExit(1) from None
+
+
 @dataclass
 class _Read:
     """A stream whose early results are here."""
@@ -480,7 +516,8 @@ class _Ahead:
     The play side leaves word in ``stream.marker`` once an attempt's stream is written. A link
     keeps that file while the attempt is moved or voided. What was read counts only if the load
     phase asks for the same file and the same TrainingSet; it asks only after every check has
-    passed. The thread starts no process. Whatever goes wrong here costs time and nothing else.
+    passed. The thread starts no process: the one that compares the stream is there before it.
+    Whatever goes wrong here costs time and nothing else.
 
     With ``games``, the play side also leaves word when the attempt's last game is finished, and
     ``then`` gets the trajectories at that moment if the workers have them all. They count only
@@ -531,7 +568,7 @@ class _Ahead:
 
     def _follow_stream(self, begun: _Games | None) -> None:
         link = self._stream.link
-        with self._timed("load_beside"):
+        with self._timed("load_beside" if begun is None else "confirm_stream"):
             played = json.loads(self._stream.marker.read_bytes())
             os.link(played["stream_path"], link)
             seen = link.stat()
@@ -671,6 +708,9 @@ class EarlyLoad:
         #: The results taken over while games were still played.
         self._taken: dict[Key, _Piece] = {}
         self._ahead: _Ahead | None = None
+        #: The process that compares the stream with results given away before it was written.
+        self._reader: tuple[BaseProcess, Connection] | None = None
+        self._closed = False
 
     @classmethod
     def start(  # noqa: PLR0913
@@ -731,10 +771,23 @@ class EarlyLoad:
         called after ``then`` if the stream turns out to hold other bytes, or if the play side
         deletes the attempt, as it does when a check has voided it, before it plays another. With
         ``games`` and ``take_over``, the results leave the workers while games are still played."""
+        if games is not None and then is not None:
+            self._reader = self._start_reader()  # before there is a thread
         self._ahead = _Ahead(self, stream, games, then, voided, take_over)
+
+    def _start_reader(self) -> tuple[BaseProcess, Connection]:
+        context = multiprocessing.get_context("fork")
+        ours, theirs = context.Pipe()
+        process = context.Process(target=_serve_digests, args=(theirs, os.getpid()), daemon=True)
+        process.start()
+        theirs.close()
+        return process, ours
 
     def close(self) -> None:
         """End and reap every worker, with what it holds; safe at any time, and twice."""
+        self._closed = True
+        if self._reader is not None:
+            self._reader[0].kill()
         for process in self.processes:
             process.kill()
         if self._ahead is not None:
@@ -743,6 +796,9 @@ class EarlyLoad:
             process.join()
         for connection in self._connections:
             connection.close()
+        if self._reader is not None:
+            self._reader[0].join()
+            self._reader[1].close()
 
     def held(self) -> Held:
         """What the workers hold now; a worker that has ended holds nothing."""
@@ -887,17 +943,32 @@ class EarlyLoad:
         joined = parallel.merge_pieces(pieces)
         return None if joined is None else _Games(episodes, digests, pieces, joined, report)
 
+    def _stream_digests(
+        self, path: Path, manifest: dict[str, Any]
+    ) -> list[tuple[EpisodeSpan, str]]:
+        """``_digests`` from a process of its own: read here, a stream takes the interpreter from
+        the update again and again. Read here all the same if that process does not answer."""
+        private_pool = self.options.private_pool
+        if self._reader is not None:
+            ask = {"path": str(path), "manifest": manifest, "private_pool": private_pool}
+            sent = _send(*self._reader, ask)
+            answer = _receive(*self._reader, CONFIRM_SECONDS) if sent else None
+            if answer is not None:
+                return [(EpisodeSpan(**span), digest) for span, digest in json.loads(answer)]
+            self._reader[0].kill()
+        if self._closed:
+            raise EarlyLoadError("the early load was closed")
+        return _digests(path, manifest, private_pool)
+
     def _confirm(self, games: _Games, path: Path, manifest: dict[str, Any]) -> _Read | None:
         """The games as the read of the stream they are now in; None if it is not made of exactly
         their bytes. The file and the TrainingSet are checked as when the stream is read."""
-        spans = stream_episodes(path, manifest, self.options.private_pool)
+        found = self._stream_digests(path, manifest)
+        spans = [span for span, _ in found]
         if [span.episode for span in spans] != games.episodes:
             return None
-        with path.open("rb") as handle:
-            for span, episode in zip(spans, games.episodes, strict=True):
-                lines = handle.read(span.end - span.start)  # the spans cover the file in its order
-                if hashlib.sha256(lines).hexdigest() != games.digests[episode]:
-                    return None
+        if any(digest != games.digests[str(span.episode)] for span, digest in found):
+            return None
         parallel.check_pieces(games.pieces, manifest, self.options.private_pool)
         return _Read(spans, games.report, {}, games.joined)
 
@@ -989,10 +1060,12 @@ def _send(worker: BaseProcess, connection: Connection, message: object) -> bool:
     return True
 
 
-def _receive(worker: BaseProcess, connection: Connection) -> bytes | None:
+def _receive(
+    worker: BaseProcess, connection: Connection, seconds: float | None = None
+) -> bytes | None:
     """A worker's next answer; None if it has ended or does not answer."""
     try:
-        if not connection.poll(ANSWER_SECONDS):
+        if not connection.poll(ANSWER_SECONDS if seconds is None else seconds):
             return None
         with _limited(worker):
             return connection.recv_bytes()
