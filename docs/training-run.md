@@ -994,8 +994,8 @@ branch with an unchanged branch, not with the earlier run.
 **A run with your own teams** (`private_pool`) may be the start of another such run, and of no other
 run. The new run is as private as the earlier one and names the same teams with the same shares, so
 the same teams stay kept back for testing. Do steps 1 to 3 in your own terminal, on the computer
-where the earlier run lies: both commands refuse an AI agent's session, and a start permit does not
-count for them. Both run directories lie inside `private-data/`, open to you only:
+where the earlier run lies: both commands refuse an AI agent unless you have
+[allowed it](own-teams.md#let-an-ai-agent-do-it), and a start permit does not count for them. Both run directories lie inside `private-data/`, open to you only:
 
 ```bash
 mkdir -m 700 private-data/runs/RUN-2
@@ -1319,9 +1319,9 @@ with `aux_move_head` (A12.2), `shared_trunk` and the value warm-up.
 
 The private test (ADR-015 erratum E1, item 2) measures one frozen pair on your own teams, from
 both seats, with nothing trained and nothing but counts and scores written. Run it in your own
-terminal (a plain terminal or tmux). It refuses, with no override, when `CLAUDECODE` or
-`AI_AGENT` is set, unless stdin, stdout and stderr are terminals and `/dev/tty` opens: an
-agent session cannot run it, and an agent never runs it on real teams.
+terminal (a plain terminal or tmux): it refuses unless stdin, stdout and stderr are terminals and
+`/dev/tty` opens. It also refuses an AI agent (`CLAUDECODE` or `AI_AGENT` is set) unless you have
+[allowed it](own-teams.md#let-an-ai-agent-do-it).
 
 ```bash
 mkdir -m 700 private-data/tests      # the output root: existing, mode 0700, a private-data path segment
@@ -1664,7 +1664,8 @@ deadline, that both engines still agree when its own model plays. Experiment arm
    command goes on. It ends with exit code 0 (a pass), 1 (a difference, or too few steps), 2 (a wrong request, nothing was
    played) or 3 (not finished). It names a difference as soon as it sees one, and still plays the other battles.
    For a run on real teams it takes the networks from a private run directory only, and plays the same battles on generated
-   teams. If the run has the owner's teams, this command and `record-check` need the owner's terminal or start permit.
+   teams. If the run has the owner's teams, this command and `record-check` need the owner's terminal, their start permit, or an agent that
+   they [allowed](own-teams.md#let-an-ai-agent-do-it).
 3. Stop the driver, record the result file (`RUN.check-400000/result.json`), also when it is no pass, and start the driver again:
 
    ```bash

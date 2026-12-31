@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  AGENTS_WITH_OWN_TEAMS,
   assertGuardedChild,
   type BeliefFeaturesFactory,
   type Engine,
@@ -54,11 +55,11 @@ const HEX64 = /^[0-9a-f]{64}$/;
  * interpreter of the policy worker (an environment with `areneon_ml`). With `engineData` the identity states the encoder version
  * the worker will state at that table: a checkpoint of the old cut is played at this one through the approved encoder rebind (#1636).
  * `allowPruned` takes a generation whose games, training stream and optimizer state were deleted: a run that goes on deletes them.
- * `allowPrivate` takes a pair that learned on real teams, from a private run directory and never in an agent's session (asked here: Python gets no
+ * `allowPrivate` takes a pair that learned on real teams, from a private run directory and in an agent's session only with the owner's permission (asked here: Python gets no
  * environment). The identity then has `data_class: "private"`, and what is made with it stays private.
  */
 export function readPairIdentity(runDir: string, generation: number, member: string | null, python: string, engineData?: string, encoderRebindDir?: string, allowPruned = false, allowPrivate = false): PairIdentity {
-  if (allowPrivate) assertGuardedChild();
+  if (allowPrivate) assertGuardedChild(undefined, AGENTS_WITH_OWN_TEAMS);
   let out: string;
   try {
     out = execFileSync(python, ["-I", "-m", "areneon_ml.loop.pair_identity", "--run-dir", runDir, "--generation", String(generation), ...(member === null ? [] : ["--member", member]), ...(engineData === undefined ? [] : ["--engine-data", engineData]), ...(encoderRebindDir === undefined ? [] : ["--encoder-rebind-dir", encoderRebindDir]), ...(allowPruned ? ["--allow-pruned"] : []), ...(allowPrivate ? ["--allow-private"] : [])], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {} });

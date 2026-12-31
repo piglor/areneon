@@ -103,7 +103,7 @@ and checkpoints. Do not publish any of them. A run on generated teams alone refu
 
 **It can be played on the native battle engine** in one process. A generation split into shares, over processes or machines, is for generated
 teams only and is refused. The record kept of a game that the native engine played wrongly is private too: only the project owner plays it again,
-in their own terminal.
+in their own terminal, or an agent that they [allowed](own-teams.md#let-an-ai-agent-do-it).
 
 What the native engine would play of such a run can be counted without playing a game. Take a run config that names both the snapshot and the
 native engine, and the ledger it names:

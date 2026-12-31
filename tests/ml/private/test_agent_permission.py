@@ -1,0 +1,200 @@
+"""The owner's recorded permission for agents, its command and who accepts it."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from pathlib import Path
+from typing import Any
+
+import pytest
+from areneon_ml.private import agent_permission, allow_agents, start_permit
+from areneon_ml.private.agent_permission import NAME, OWN_TEAMS, PLACE, permits
+from areneon_ml.private.own_paths import OwnPathError, assert_own_path
+from areneon_ml.private.owner_session import (
+    OwnerSession,
+    OwnerSessionError,
+    assert_guarded_child,
+    assert_owner_session,
+)
+from areneon_ml.private.private_run import guarded_run, guarded_start
+
+from tests.ml.private.test_owner_session import session
+from tests.ml.private.test_private_root import root
+
+REPO = Path(__file__).resolve().parents[3]
+SHARED = json.loads((REPO / "fixtures/private-guard/agent-permission.json").read_text())
+AGENT = {"CLAUDECODE": "1"}
+
+
+def place(tmp_path: Path, case: dict[str, Any]) -> Path:
+    """The case on disk; the directory to look in."""
+    directory = tmp_path / "private-data"
+    directory.mkdir()
+    file = directory / NAME
+    target = tmp_path / "elsewhere" if case.get("link") == "file" else file
+    target.write_text(case["text"])
+    target.chmod(int(case.get("mode", "600"), 8))
+    if target != file:
+        file.symlink_to(target)
+    directory.chmod(int(case.get("directory_mode", "700"), 8))
+    if case.get("link") == "directory":
+        (tmp_path / "link").symlink_to(directory)
+        return tmp_path / "link"
+    return directory
+
+
+def allowed(*words: str) -> OwnerSession:
+    """An agent's session, without any terminal, whose owner has allowed these words."""
+    agent = session(env=AGENT, flags=(False, False, False), fail_open=True)
+    return OwnerSession(
+        agent.env, agent.is_terminal, agent.open_terminal, lambda word: word in words
+    )
+
+
+@pytest.mark.parametrize("case", SHARED["cases"], ids=lambda case: case["name"])
+def test_what_counts_as_the_permission(tmp_path: Path, case: dict[str, Any]) -> None:
+    assert permits(case["word"], place(tmp_path, case)) is case["permits"]
+
+
+def test_nothing_there_or_no_plain_file_is_no_permission(tmp_path: Path) -> None:
+    assert not permits(OWN_TEAMS, tmp_path / "none")
+    directory = tmp_path / "private-data"
+    directory.mkdir(mode=0o700)
+    assert not permits(OWN_TEAMS, directory)
+    os.mkfifo(directory / NAME, 0o600)  # must not wait for a writer
+    assert not permits(OWN_TEAMS, directory)
+
+
+def test_another_users_file_or_directory_does_not_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = place(tmp_path, SHARED["cases"][0])
+    monkeypatch.setattr(agent_permission, "_me", lambda: os.getuid() + 1)
+    assert not permits(OWN_TEAMS, directory)
+
+
+def test_the_file_counts_for_the_checkout_it_lies_in() -> None:
+    assert PLACE == REPO / "private-data"
+
+
+# ---- the guards ----
+
+
+def test_an_agent_passes_only_where_the_command_accepts_a_word_that_was_allowed() -> None:
+    assert_owner_session(allowed(OWN_TEAMS), accepts=OWN_TEAMS)
+    for who, accepts in (
+        (allowed(OWN_TEAMS), None),
+        (allowed("another_word"), OWN_TEAMS),
+        (allowed(), OWN_TEAMS),
+    ):
+        with pytest.raises(OwnerSessionError) as caught:
+            assert_owner_session(who, accepts=accepts)
+        assert caught.value.code == "agent_session"
+
+
+def test_the_permission_is_for_agents_and_replaces_nobody_elses_terminal() -> None:
+    who = session(flags=(False, True, True))
+    piped = OwnerSession(who.env, who.is_terminal, who.open_terminal, lambda _: True)
+    with pytest.raises(OwnerSessionError) as caught:
+        assert_owner_session(piped, accepts=OWN_TEAMS)
+    assert caught.value.code == "not_a_terminal"
+
+
+def test_a_child_asks_the_same(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    directory = place(tmp_path, SHARED["cases"][0])
+    monkeypatch.setattr(agent_permission, "PLACE", directory)
+    assert_guarded_child(AGENT, accepts=OWN_TEAMS)
+    with pytest.raises(OwnerSessionError):
+        assert_guarded_child(AGENT)
+    (directory / NAME).unlink()
+    with pytest.raises(OwnerSessionError):
+        assert_guarded_child(AGENT, accepts=OWN_TEAMS)
+
+
+def test_an_agents_run_still_needs_its_private_place(tmp_path: Path) -> None:
+    raw = {"private_pool": {}, "seeds": {"run_key": "r"}}
+    run_dir = root(tmp_path, name="run")
+    assert guarded_run(raw, run_dir, lambda: 1, session=allowed(OWN_TEAMS)) == 1
+    assert guarded_start(run_dir, lambda: 2, session=allowed(OWN_TEAMS)) == 2
+    run_dir.chmod(0o755)
+    with pytest.raises(Exception, match="mode 0700"):
+        guarded_run(raw, run_dir, lambda: 1, session=allowed(OWN_TEAMS))
+
+
+def test_a_safety_stop_and_a_start_permit_stay_the_owners(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = {"private_pool": {}, "seeds": {"run_key": "r"}}
+    with pytest.raises(OwnerSessionError) as caught:
+        start_permit.assert_owner_start(raw, root(tmp_path, name="run"), allowed(OWN_TEAMS), stop=1)
+    assert caught.value.code == "agent_session"
+    argv = ["--config", "c", "--teams", "t", "--machine", "m", "--out", "o"]
+    assert start_permit.main(argv, session=allowed(OWN_TEAMS)) == 2
+    assert "agent session" in capsys.readouterr().err
+
+
+def test_the_command_that_shows_a_networks_own_answers_stays_refused(tmp_path: Path) -> None:
+    """``own_paths`` guards read-only commands of public runs; it takes no permission."""
+    with pytest.raises(OwnPathError):
+        assert_own_path("--run-dir", tmp_path / "private-data" / "run", AGENT)
+
+
+# ---- the owner's command ----
+
+
+def test_the_owner_writes_it_once_and_deletes_it_to_take_it_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = tmp_path / "private-data"
+    directory.mkdir(mode=0o700)
+    monkeypatch.setattr(agent_permission, "PLACE", directory)
+    assert allow_agents.main([], session=session()) == 0
+    said = capsys.readouterr().out
+    assert "part of the chat" in said
+    assert f"rm {directory / NAME}" in said
+    assert (directory / NAME).read_text() == SHARED["written"]
+    assert stat.S_IMODE((directory / NAME).stat().st_mode) == 0o600
+    assert permits(OWN_TEAMS, directory)
+    assert allow_agents.main([], session=session()) == 0
+    assert "already" in capsys.readouterr().out
+    (directory / NAME).unlink()
+    assert not permits(OWN_TEAMS, directory)
+
+
+def test_a_file_that_does_not_count_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = place(tmp_path, SHARED["cases"][5])
+    monkeypatch.setattr(agent_permission, "PLACE", directory)
+    assert allow_agents.main([], session=session()) == 2
+    assert "already exists" in capsys.readouterr().err
+
+
+def test_no_agent_writes_it_not_even_with_a_permission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = tmp_path / "private-data"
+    directory.mkdir(mode=0o700)
+    monkeypatch.setattr(agent_permission, "PLACE", directory)
+    for who in (allowed(OWN_TEAMS), session(flags=(True, False, True))):
+        assert allow_agents.main([], session=who) == 2
+    assert "refusing" in capsys.readouterr().err
+    assert list(directory.iterdir()) == []
+
+
+def test_without_a_private_directory_nothing_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(agent_permission, "PLACE", tmp_path / "private-data")
+    assert allow_agents.main([], session=session()) == 2
+    assert "cannot be read" in capsys.readouterr().err
+
+
+def test_both_guards_name_the_same_word_file_and_format() -> None:
+    twin = (REPO / "packages/showdown-bridge/src/agent-permission.ts").read_text()
+    assert f'"{NAME}"' in twin
+    assert f'"{OWN_TEAMS}"' in twin
+    assert re.search(r"agent-permission\\/1", twin)

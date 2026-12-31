@@ -50,7 +50,8 @@ def session(
         if opened is not None:
             opened.append(1)
 
-    return OwnerSession(env=env or {}, is_terminal=lambda: flags, open_terminal=open_terminal)
+    # What the owner of this checkout has allowed is not what a test is about.
+    return OwnerSession(env or {}, lambda: flags, open_terminal, permits=lambda _: False)
 
 
 def code_of(run: Callable[[], object]) -> str:

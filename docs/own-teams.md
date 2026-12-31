@@ -1,7 +1,7 @@
 # Your own teams
 
-How to check your own teams and make a fixed copy of them. Then a run can train on them. You do all this yourself, in your own terminal. The command
-refuses to run for an AI agent.
+How to check your own teams and make a fixed copy of them. Then a run can train on them. You do all this yourself, in your own terminal, or let an AI
+agent do it: every command here refuses an agent until you [allow it](#let-an-ai-agent-do-it).
 
 It uses no network and no password. It prints only counts, file numbers, Pokemon numbers, line numbers and a fixed sentence for each
 problem, so the output is safe to show to others. Everything it writes stays in `private-data/`, which git ignores.
@@ -82,7 +82,8 @@ number in `private-data/pool-salt`: do not share or delete that file.
 
 ## 4. Train with them
 
-You start such a run yourself, in your own terminal. An assistant can write the run config but is refused when it tries to start the run.
+You start such a run yourself, in your own terminal. An AI agent can write the run config, but it can start the run only when you have
+[allowed it](#let-an-ai-agent-do-it).
 
 The run config needs a `lineage_id` that starts with `private-`, a generated dataset (`team_dataset`) and the two values of step 3:
 
@@ -137,7 +138,7 @@ says. Delete it when the run has ended.
 
 A production run on a rented or Colab machine has no terminal of yours. There it needs a **start permit** that you write on your own
 computer. It counts for a run that a declaration in `config/production/` names, with its share of real teams, and for no other. It allows one run, with one config and one training teams file, on one machine until that machine restarts, for at most 14 hours.
-Nothing is accepted in an agent's session, with or without a permit. The held-out teams stay at home: where a team snapshot, your team files or their `pool-salt` are found, nothing starts by permit. So nothing does on
+An agent never writes a permit, and in its session a permit counts for nothing. The held-out teams stay at home: where a team snapshot, your team files or their `pool-salt` are found, nothing starts by permit. So nothing does on
 your own computer either; there you start runs in your terminal.
 
 1. On the machine, read its number: `cat /proc/sys/kernel/random/boot_id`.
@@ -210,7 +211,25 @@ The permit prevents accidents. It does not stop a program that writes such a fil
 ### See how it goes
 
 `progress` and `report` show it, on generated teams: [Follow such a run](public-teams.md#follow-such-a-run). For a run with your own teams they
-run in your own terminal, or with your start permit, only. If one of them stops, the reason is in `last-error.txt` beside the reports. Do not paste it anywhere.
+run in your own terminal, with your start permit, or for an agent that you [allowed](#let-an-ai-agent-do-it). If one of them stops, the reason is in `last-error.txt` beside the reports. Do not paste it anywhere.
+
+## Let an AI agent do it
+
+By default every command that reads your teams refuses an AI agent. To allow agents to read your teams and to start commands and runs on
+them on this computer, run this once in your own terminal:
+
+```bash
+uv run python -m areneon_ml.private.allow_agents
+```
+
+It writes `private-data/agent-permission.json`, which counts for this checkout only. To take the permission back, delete that file. A run that
+is already playing goes on.
+
+- **What an agent reads becomes part of the chat.** So it goes to the company that runs the AI model.
+- Agents still cannot write this permission or a start permit, let a run go on after a safety stop, start the team inventory, or use a command
+  that holds a key.
+- Your test teams stay kept back from training, and everything a run makes stays private, whoever starts it.
+- The file prevents accidents and records your yes. It does not stop a program that writes the file itself.
 
 ## Later changes
 

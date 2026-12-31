@@ -36,6 +36,7 @@ from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.node_flags import NODE_FLAGS
+from areneon_ml.private.agent_permission import OWN_TEAMS
 from areneon_ml.private.owner_session import OwnerSession, OwnerSessionError, assert_owner_session
 from areneon_ml.private.private_root import (
     PrivateRootError,
@@ -353,7 +354,9 @@ def run_private_test(
     player: PrivateTestPlayer | None = None,
 ) -> dict[str, Any]:
     """Guard, root, run, play, read, write, log the look; returns the display (counts only)."""
-    assert_owner_session(session)  # before any team, any run file or any flag is looked at
+    assert_owner_session(
+        session, accepts=OWN_TEAMS
+    )  # before any team, any run file or any flag is looked at
     root = assert_private_root(request.out_root)
     _check_request(request)
     run_dir = request.run_dir.resolve()
