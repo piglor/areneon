@@ -357,11 +357,11 @@ export interface TrainingRunConfig {
       schedule: AnchorSchedule;
     };
     /**
-     * Optional (a minor change within v1): each pass over a round's decisions shows the learner the next equal picture of every decision instead of the same one. A battle has four: as played, the foes' two places swapped, the own two swapped, both. A Team Preview order has four equal orders: as played, its two leads turned round, its other two turned round, both. Pass p (from 0) shows picture p mod 4. The chosen action is renamed with the picture; advantages, returns and the frozen values are those of the decision as played. Only the learner changes: games, workers and native inference see every decision as it is. Reader rules: not with a population, warm_start, aux_moves, aux_opponent, shared_trunk, opponent_sheet or a candidate feature set with rows other than the own moves' damage; not with target_kl_micro when old_probability is played; max_picks is 4. Absent keeps every byte, report and hash.
+     * Optional (a minor change within v1): each pass over a round's decisions shows the learner the next equal picture of every decision instead of the same one. A battle has four: as played, the foes' two places swapped, the own two swapped, both. A Team Preview order has four equal orders: as played, its two leads turned round, its other two turned round, both. Pass p (from 0) shows picture p mod 4. The chosen action is renamed with the picture; advantages, returns and the frozen values are those of the decision as played. Only the learner changes: games, workers and native inference see every decision as it is. Reader rules: not with a population, warm_start, aux_moves, aux_opponent, shared_trunk, opponent_sheet or a candidate feature set with rows other than the own moves' damage; not with target_kl_micro when old_probability is played; max_picks is 4 and generation.excluded_abilities holds Illusion. Absent keeps every byte, report and hash.
      */
     mirrored_passes?: {
       /**
-       * The denominator of the PPO ratio in a mirrored pass. picture: the frozen policy's probability of the renamed action in that same picture (one more scoring pass per picture; the ratio starts at 1). played: its probability of the action in the picture it was drawn in.
+       * The denominator of the PPO ratio in a mirrored pass. picture: the frozen policy's probability of the renamed action in that same picture (one more scoring pass per picture; the ratio starts at 1; an approximation, because the action was drawn in the played picture). played: its probability of the action in the picture it was drawn in.
        */
       old_probability: "picture" | "played";
     };

@@ -759,6 +759,11 @@ def _check_mirrored_passes(raw: dict[str, Any]) -> None:
             raise RunConfigError(
                 f"training-run-config: ppo.mirrored_passes cannot be combined with {what}"
             )
+    if "Illusion" not in raw["generation"]["excluded_abilities"]:
+        raise RunConfigError(
+            "training-run-config: ppo.mirrored_passes needs Illusion in"
+            " generation.excluded_abilities (it copies the last Pokemon brought, so orders differ)"
+        )
     if raw["model"]["encoder"]["max_picks"] != 4:  # noqa: PLR2004
         raise RunConfigError(
             "training-run-config: ppo.mirrored_passes needs max_picks 4 (two leads, two others)"

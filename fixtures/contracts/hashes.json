@@ -1981,6 +1981,7 @@
   "v1/training-run-config/reader-invalid/inference-search-labels.json": "c41f488f716e7bdedbac1b85e8a09a6e0c06649e9a6b3400e1f64c17afb94656",
   "v1/training-run-config/reader-invalid/learner-cuda-graphs-cpu.json": "01dfe113b52595eb892f313dcb2fed4fa2c96c27c0002e34f7cfc9261cfc8fa1",
   "v1/training-run-config/reader-invalid/learner-cuda-graphs-population.json": "c78dbb192ecc2fe4887d5261e70af19bd40cc51f7eb2cff1cbf84748bf01172a",
+  "v1/training-run-config/reader-invalid/mirrored-passes-illusion.json": "2aceacb7e96b5f24de6ebea4414a23f77a58071f830bdb02e2f0ee7c84b42a62",
   "v1/training-run-config/reader-invalid/mirrored-passes-played-target-kl.json": "b82fa3e7d43fca112637f15e887524590e2ee1224b23e9a503ceb50da712cdd3",
   "v1/training-run-config/reader-invalid/mirrored-passes-shared-trunk.json": "ea455e08bd3de80acaffbd893314c4961e11140d0e5364de9ff7f19551826e5a",
   "v1/training-run-config/reader-invalid/mirrored-passes-threat-rows.json": "627240bef16777cc4bd9285c7a339d4a100424449523932b2c3a57b40eb4acde",

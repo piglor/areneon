@@ -263,6 +263,7 @@ function checkMirroredPasses(config: TrainingRunConfig): void {
     [ppo.target_kl_micro !== undefined && mirrored.old_probability === "played", "ppo.target_kl_micro when old_probability is played (the KL is then between pictures)"],
   ];
   for (const [wrong, what] of refused) if (wrong) throw new TrainingRunConfigError(`ppo.mirrored_passes cannot be combined with ${what}`);
+  if (!config.generation.excluded_abilities.includes("Illusion")) throw new TrainingRunConfigError("ppo.mirrored_passes needs Illusion in generation.excluded_abilities (it copies the last Pokemon brought, so orders differ)");
   if (model.encoder.max_picks !== 4) throw new TrainingRunConfigError("ppo.mirrored_passes needs max_picks 4 (two leads, two others)");
 }
 

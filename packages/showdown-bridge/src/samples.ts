@@ -1504,6 +1504,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/2", feature_set_hash: hexOf("2") } };
     }),
+    "training-run-config/mirrored-passes-illusion": runConfigWith((c) => {
+      runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
+      runSection(c, "generation").excluded_abilities = [];
+    }),
     "training-run-config/mirrored-passes-three-picks": runConfigWith((c) => {
       runSection(c, "ppo").mirrored_passes = { old_probability: "picture" };
       runSection(runSection(c, "model"), "encoder").max_picks = 3;

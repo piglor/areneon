@@ -188,6 +188,7 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("mirrored-passes-warm-start.json", "mirrored_passes cannot be combined with warm_start"),
         ("mirrored-passes-shared-trunk.json", r"combined with model\.options\.shared_trunk"),
         ("mirrored-passes-threat-rows.json", "candidate feature set probe-damage/2"),
+        ("mirrored-passes-illusion.json", "needs Illusion in generation.excluded_abilities"),
         ("mirrored-passes-three-picks.json", "ppo.mirrored_passes needs max_picks 4"),
         ("mirrored-passes-played-target-kl.json", "target_kl_micro when old_probability is played"),
         ("learner-cuda-graphs-cpu.json", r"learner\.cuda_graphs needs learner\.device cuda"),
@@ -201,7 +202,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 67
+    assert len(READER_INVALID) == 68
 
 
 @pytest.mark.parametrize("name", INVALID)

@@ -13,6 +13,14 @@ def _traded(line: str, player: str) -> str:
     return line.replace(a, hold).replace(b, a).replace(hold, b)
 
 
+def _place_named(line: str, player: str) -> str:
+    """``|swap|`` (Ally Switch) also says as a number which place the Pokemon goes to."""
+    parts = line.split("|")
+    if parts[1] == "swap" and parts[2].startswith(player) and parts[3] in {"0", "1"}:
+        parts[3] = {"0": "1", "1": "0"}[parts[3]]
+    return "|".join(parts)
+
+
 def _request(line: str) -> str:
     body = json.loads(line.removeprefix("|request|"))
     for key in ("active", "forceSwitch"):
@@ -48,7 +56,7 @@ def mirrored_example(example: dict[str, Any], foes: bool, own: bool) -> dict[str
             continue
         told = line
         for side in sides:
-            told = _traded(told, side)
+            told = _place_named(_traded(told, side), side)
         log.append(told)
     observation["log"] = log
     for candidate in out["candidates"]:

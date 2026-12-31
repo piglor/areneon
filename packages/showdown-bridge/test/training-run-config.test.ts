@@ -112,6 +112,7 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
       ["warm-start", "warm_start"],
       ["shared-trunk", "shared_trunk"],
       ["threat-rows", "candidate feature set probe-damage/2"],
+      ["illusion", "needs Illusion in generation.excluded_abilities"],
       ["three-picks", "max_picks 4"],
       ["played-target-kl", "target_kl_micro when old_probability is played"],
     ] as const) {

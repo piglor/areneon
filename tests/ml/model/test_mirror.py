@@ -36,9 +36,11 @@ def config(options: dict[str, Any]) -> EncoderConfig:
 
 @cache
 def positions() -> tuple[dict[str, Any], ...]:
-    """Every decision of two stored random games, both seats."""
+    """Every decision of four stored random games, both seats."""
     picker = random.Random(3)
-    return tuple(e for i in (0, 1) for seat in ("p1", "p2") for e in episode_lines(i, seat, picker))
+    return tuple(
+        e for i in range(4) for seat in ("p1", "p2") for e in episode_lines(i, seat, picker)
+    )
 
 
 def battles() -> list[dict[str, Any]]:

@@ -1255,14 +1255,21 @@ decision as played. Without the block every byte, report and hash stays the same
 `old_probability` is what the new probability of the action is divided by in a mirrored pass:
 
 - `picture`: the round's network's probability of the renamed action in that same picture. The ratio
-  starts at 1. It takes one more scoring pass for each mirrored picture.
+  starts at 1. It takes one more scoring pass for each mirrored picture. It is an approximation: the
+  action was drawn in the played picture, and the factor between the two probabilities is left out.
 - `played`: its probability of the action in the picture it was drawn in. This is the true
   probability of the draw and costs nothing. When the network answers two pictures differently, the
-  ratio does not start at 1 and the clip can stop some decisions from the first step.
+  ratio does not start at 1. The clip can then stop some decisions from the first step, and an
+  action with a negative advantage can start with a large, unclipped ratio. `approx_kl` and
+  `clip_fraction` of the training report then also hold the difference between the pictures, so set
+  the watchdog's `kl_ppm` and `clip_ppm` from a trial, not from a run without this block.
 
 The config is refused with what is not mirrored: a population, `warm_start`, `ppo.aux_moves`,
 `ppo.aux_opponent`, `shared_trunk`, `opponent_sheet`, candidate feature sets with threat or foe rows,
-`max_picks` other than 4, and `ppo.target_kl_micro` together with `played`. An encoder column that may
+`max_picks` other than 4, and `ppo.target_kl_micro` together with `played`. `Illusion` must be in
+`generation.excluded_abilities`: it copies the last Pokemon brought, so the two back places of an
+order are not equal with it. One rare difference stays: a Pokemon that switches in and copies the foe
+opposite (Imposter) copies the other foe in a mirrored picture. An encoder column that may
 name a place and is not known to the swap stops the run at its start (`model/mirror.py`).
 
 ### Keeping every move alive: `ppo.uniform_kl`
