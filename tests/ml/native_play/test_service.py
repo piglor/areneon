@@ -228,6 +228,47 @@ def test_rows_of_three_workers_in_one_replay_give_each_worker_exactly_its_own_an
         service.stop()
 
 
+def test_the_calls_are_counted_by_width_and_size_only_when_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bucket, queries = bucket_queries("battle", 4)
+    log = tmp_path / "calls.jsonl"
+
+    def play() -> None:
+        service = make_service(2)
+        oracle(service)
+        try:
+            service.set_ready()
+            pair = [attach(service, 0), attach(service, 1)]
+            drive(
+                service,
+                pair,
+                [(0, "battle", bucket, queries[:2]), (0, "battle", bucket, queries[:1])],
+            )
+            service.note_calls(2)
+            drive(
+                service,
+                pair,
+                [(0, "battle", bucket, queries[:3]), (0, "battle", bucket, queries[:3])],
+            )
+        finally:
+            service.stop()
+
+    play()
+    assert not log.exists()
+    monkeypatch.setenv("ARENEON_CALL_LOG", str(log))
+    play()
+    first, last = [json.loads(line) for line in log.read_text().splitlines()]
+    assert first["before"] == 2
+    width = make_buckets(WIDTHS, ROWS)[bucket].max_candidates
+    graph = {"role": "battle", "width": width, "rows": ROWS}
+    # calls: how many held so many decisions; sections: how many of one worker did
+    assert first["graphs"] == [{**graph, "calls": {"3": 1}, "sections": {"1": 1, "2": 1}}]
+    assert last == {"before": None, "graphs": [{**graph, "calls": {"3": 2}, "sections": {"3": 2}}]}
+    monkeypatch.setenv("ARENEON_CALL_LOG", str(tmp_path / "absent" / "calls.jsonl"))
+    play()  # a log that cannot be written is lost, never the service
+
+
 def test_a_full_replay_splits_sections_without_cutting_them() -> None:
     bucket, queries = bucket_queries("battle", ROWS)
     service = make_service(2)
