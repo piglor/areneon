@@ -44,9 +44,10 @@ from areneon_ml.loop.start_point import (
     folder,
     refuse_private,
 )
+from areneon_ml.loop.training_teams import RECORD as TRAINING_TEAMS
 from areneon_ml.model.network import ROLES
 from areneon_ml.private.owner_session import OwnerSession
-from areneon_ml.private.private_root import PrivateRootError
+from areneon_ml.private.private_root import PrivateRootError, write_private_file
 from areneon_ml.private.private_run import guarded_run, guarded_start, is_private_run
 
 
@@ -81,8 +82,12 @@ def _tensors(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _below_private_data(directory: Path) -> bool:
-    return "private-data" in Path(os.path.realpath(directory)).parts
+def _below_private_data(run_dir: Path) -> bool:
+    """Whether the run, or the config a link there leads to, lies below a ``private-data``."""
+    return any(
+        "private-data" in Path(os.path.realpath(path)).parts
+        for path in (run_dir, run_dir / layout.CONFIG)
+    )
 
 
 def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str, Any], RunConfig]:
@@ -90,7 +95,7 @@ def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str
     config = read_run_config(layout.read_json(earlier / layout.CONFIG))
     owners = is_private_run(config.raw)
     refuse_private(config.data_class, owners=owners)
-    if owners and not _below_private_data(earlier):
+    if owners and "private-data" not in Path(os.path.realpath(earlier)).parts:
         raise PrivateRootError("no_private_data_segment")
     if config.population:
         raise StartPointError("the earlier run is a population: it has no single pair")
@@ -108,6 +113,7 @@ def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str
         refuse_private(record.data_class, owners=owners)
         records[record.checkpoint_id] = path.read_bytes()
     adoption = _adoption(earlier, generation, list(pair.values()))
+    played_with = source / TRAINING_TEAMS
     binding = binding_bytes(records, registry, adoption)
     files = {
         layout.CONFIG: (earlier / layout.CONFIG).read_bytes(),
@@ -117,6 +123,7 @@ def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str
         SOURCES: registry,
         **{f"records/{key}.json": data for key, data in records.items()},
         **({} if adoption is None else {ADOPTION_NAME: adoption}),
+        **({TRAINING_TEAMS: played_with.read_bytes()} if played_with.is_file() else {}),
         BINDING_NAME: binding,  # last: a copy that was cut off has none
     }
     block = {
@@ -144,6 +151,26 @@ def describe(
     return guarded_start(earlier, body, session=session)
 
 
+def write_block(
+    earlier: Path,
+    generation: int,
+    optimiser: str,
+    out: Path,
+    *,
+    session: OwnerSession | None = None,
+) -> dict[str, Any]:
+    """The block in a new file. The owner's terminal check refuses a command whose output is sent to
+    a file, so for a run on their teams this is the way to one; it lies below ``private-data``."""
+    block = describe(earlier, generation, optimiser, session=session)
+    data = jcs({"start_from": block}) + b"\n"
+    if _below_private_data(earlier):
+        write_private_file(out.parent.absolute(), out.name, data)
+    else:
+        with out.open("xb") as file:
+            file.write(data)
+    return {"written": str(out)}
+
+
 def import_start_point(
     earlier: Path, run_dir: Path, config: RunConfig, *, session: OwnerSession | None = None
 ) -> dict[str, Any]:
@@ -155,6 +182,10 @@ def import_start_point(
     if not owners and not _below_private_data(earlier):
         return _import(earlier, run_dir, config, start)
     refuse_private("private", owners=owners)
+    before, after = Path(os.path.realpath(earlier)), Path(os.path.realpath(run_dir))
+    if before == after or before in after.parents:
+        # Not even the words of an error go there.
+        raise StartPointError("--run-dir is in the earlier run's directory, which is only read")
     return guarded_start(
         earlier,
         lambda: guarded_run(

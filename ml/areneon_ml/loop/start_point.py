@@ -16,9 +16,11 @@ directory. Nothing is read from the earlier run after that:
   sources registry up to that generation, so the C1/C6 checker knows the whole ancestry;
 * ``adoption.json``: for a pair with natively played games in its ancestry, whether it may be
   adopted;
-* ``provenance.json``: the binding of the three before. Its hash is ``start_from.ancestry_hash``.
+* ``provenance.json``: the binding of the three before. Its hash is ``start_from.ancestry_hash``;
+* ``training-teams.json``: for a run on real teams that played with a training teams file, that
+  file's hash. The new run plays with the same file only.
 
-Every file is held to a hash that the config names, directly or through a record. Generation 0
+Every other file is held to a hash that the config names, directly or through a record. Generation 0
 keeps the earlier records byte for byte: a checkpoint has one record.
 """
 
@@ -43,6 +45,7 @@ from areneon_ml.checkpoint.binding import (
 from areneon_ml.checkpoint.record import CheckpointRecord, RecordError, read_record
 from areneon_ml.learner.config import LinearSchedule, RunConfig, RunConfigError, read_run_config
 from areneon_ml.loop import layout
+from areneon_ml.loop.training_teams import TrainingTeamsError, recorded
 from areneon_ml.model.network import ROLES
 from areneon_ml.private.private_run import is_private_run
 
@@ -88,6 +91,8 @@ class StartPoint:
     sidecar: bytes
     records: dict[str, CheckpointRecord]
     teams: tuple[str, ...]
+    #: The training teams file the earlier run played with; None when it read the snapshots.
+    training_teams: str | None = None
 
 
 @dataclass(frozen=True)
@@ -289,7 +294,11 @@ def load_start_point(config: RunConfig, run_dir: Path, encoder_version: str) -> 
         sidecar = (folder(run_dir) / STATE_SIDECAR).read_bytes()
     except OSError as exc:
         raise StartPointError(f"the stored learner state cannot be read: {exc}") from exc
-    return StartPoint(tensors, sidecar, records, tuple(teams["teams"]))
+    try:
+        played_with = recorded(folder(run_dir))
+    except (OSError, layout.RunDirError, TrainingTeamsError) as exc:
+        raise StartPointError(f"{START_DIR}: {exc}") from exc
+    return StartPoint(tensors, sidecar, records, tuple(teams["teams"]), played_with)
 
 
 def ancestry(run_dir: Path) -> Ancestry | None:

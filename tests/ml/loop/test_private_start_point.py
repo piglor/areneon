@@ -19,10 +19,11 @@ from areneon_ml.checkpoint.provenance import ProvenanceError
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.loop import layout, start_point_import
 from areneon_ml.loop.__main__ import EXIT_REFUSED, main
-from areneon_ml.loop.driver import ConfigRefusedError, provenance_graph
+from areneon_ml.loop.driver import ConfigRefusedError, LoopError, provenance_graph
 from areneon_ml.loop.play import PlayRequest
 from areneon_ml.loop.start_point import StartPointError, check_settings, folder
-from areneon_ml.loop.start_point_import import describe, import_start_point
+from areneon_ml.loop.start_point_import import describe, import_start_point, write_block
+from areneon_ml.loop.training_teams import RECORD, file_path
 from areneon_ml.model.network import ROLES
 from areneon_ml.private import start_permit
 from areneon_ml.private.owner_session import OwnerSessionError
@@ -30,7 +31,7 @@ from areneon_ml.private.private_root import PrivateRootError
 from areneon_ml.private.private_run import ERROR_FILE, PrivateRunError
 
 from tests.ml.learner.support import edited_config, tiny_config
-from tests.ml.loop.support import FakePlayer, make_loop, manifests
+from tests.ml.loop.support import FakePlayer, make_loop, manifests, reseal
 from tests.ml.private.test_owner_session import session
 from tests.ml.private.test_private_root import root
 
@@ -290,3 +291,94 @@ def test_a_public_record_below_the_owners_run_is_refused(earlier: Path) -> None:
     layout.write_json(path, layout.read_json(path) | {"data_class": "synthetic"})
     with pytest.raises((ProvenanceError, layout.RunDirError)):
         provenance_graph(run_dir)
+
+
+# -- what a review found -------------------------------------------------------------------------
+
+
+def test_the_block_goes_to_a_private_file_and_a_redirected_command_is_refused(
+    earlier: Path, tmp_path: Path
+) -> None:
+    earlier.parent.chmod(0o700)
+    out = earlier.parent / "start.json"
+    asked = (earlier, ROUND, "carried")
+    # What a shell's ">" makes of the owner's terminal.
+    with pytest.raises(OwnerSessionError):
+        write_block(*asked, out, session=session(flags=(True, False, True)))
+    assert not out.exists()
+    assert write_block(*asked, out, session=OWNER) == {"written": str(out)}
+    assert json.loads(out.read_text()) == {"start_from": describe(*asked, session=OWNER)}
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    for place in (out, tmp_path / "start.json"):  # never over a file, never outside
+        with pytest.raises(PrivateRootError):
+            write_block(*asked, place, session=OWNER)
+    assert not (tmp_path / "start.json").exists()
+
+
+def test_the_command_writes_the_block_of_a_run_on_generated_teams(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_loop(tmp_path / "run").run(1)
+    out = tmp_path / "start.json"
+    asked = ["start-point", "--earlier-run-dir", str(tmp_path / "run"), "--generation", "1"]
+    assert main([*asked, "--out", str(out)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"written": str(out)}
+    assert json.loads(out.read_text()) == {"start_from": describe(tmp_path / "run", 1, "carried")}
+    assert main([*asked, "--out", str(out)]) == EXIT_REFUSED
+
+
+@pytest.mark.parametrize("inside", ["", "branch"])
+def test_nothing_goes_into_the_earlier_runs_directory(earlier: Path, inside: str) -> None:
+    config = branch(earlier)
+    target = earlier / inside
+    target.mkdir(mode=0o700, exist_ok=True)
+    files = sorted(earlier.rglob("*"))
+    with pytest.raises(StartPointError, match="only read"):
+        import_start_point(earlier, target, config, session=OWNER)
+    assert sorted(earlier.rglob("*")) == files
+
+
+def test_a_link_to_the_owners_config_is_not_followed_without_them(
+    earlier: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o700)
+    (outside / layout.CONFIG).symlink_to(earlier / layout.CONFIG)
+    with pytest.raises(OwnerSessionError):
+        describe(outside, ROUND, "carried", session=AGENT)
+    with pytest.raises(PrivateRootError):
+        describe(outside, ROUND, "carried", session=OWNER)
+
+
+def test_the_new_run_plays_with_the_earlier_runs_training_teams_file_only(earlier: Path) -> None:
+    """Another file of the same name could hold teams that the earlier one had left out."""
+    path = file_path(edited_config(owners), earlier)
+    assert path is not None
+    path.parent.mkdir(mode=0o700)
+    path.write_text("stand-in")
+    record = {"sha256": layout.sha256_file(path)}
+    # As the driver writes it for a round played with the file.
+    layout.write_json(layout.generation_dir(earlier, ROUND) / RECORD, record)
+    reseal(earlier, ROUND)
+    config, run_dir = branch(earlier), new_run(earlier)
+    import_start_point(earlier, run_dir, config, session=OWNER)
+    loop = lambda: make_loop(run_dir, config, PrivatePlayer(config=config))  # noqa: E731
+    loop().run(0)
+    assert layout.read_json(layout.generation_dir(run_dir, 0) / RECORD) == record
+    path.write_text("another")
+    with pytest.raises(LoopError, match="not the one this run has played with"):
+        loop().run(1)
+    path.unlink()
+    with pytest.raises(LoopError, match="is not there"):
+        loop().run(1)
+    path.write_text("stand-in")
+    loop().run(1)
+    assert layout.read_json(layout.generation_dir(run_dir, 1) / RECORD) == record
+
+
+def test_a_damaged_record_of_the_training_teams_is_refused(earlier: Path) -> None:
+    config, run_dir = branch(earlier), new_run(earlier)
+    import_start_point(earlier, run_dir, config, session=OWNER)
+    layout.write_json(folder(run_dir) / RECORD, {"sha256": 1})
+    with pytest.raises(ConfigRefusedError, match="does not name one file"):
+        make_loop(run_dir, config, PrivatePlayer(config=config)).run(0)

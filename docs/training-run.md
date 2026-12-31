@@ -999,12 +999,13 @@ count for them. Both run directories lie inside `private-data/`, open to you onl
 
 ```bash
 mkdir -m 700 private-data/runs/RUN-2
-umask 077
-.venv/bin/python -m areneon_ml.loop start-point --earlier-run-dir private-data/runs/RUN-1 --generation 100 > private-data/start-point-RUN-2.json
+.venv/bin/python -m areneon_ml.loop start-point --earlier-run-dir private-data/runs/RUN-1 --generation 100 --out private-data/start-point-RUN-2.json
 .venv/bin/python -m areneon_ml.loop import-start-point --earlier-run-dir private-data/runs/RUN-1 --run-dir private-data/runs/RUN-2 --config CONFIG.json
 ```
 
-The printed block holds hashes and numbers only. When a command stops with an error, the reason is
+Use `--out`, not `>`: a command that reads such a run refuses when its output does not go to the
+terminal. The file holds hashes and numbers only. When the earlier run played with a training teams
+file, the new run plays with that same file only. When a command stops with an error, the reason is
 in `private-data/tmp/last-error.txt` or in the new run directory's `last-error.txt`: it can quote a
 team, so do not paste it anywhere. The earlier run is only read, so it can still go on by itself.
 
