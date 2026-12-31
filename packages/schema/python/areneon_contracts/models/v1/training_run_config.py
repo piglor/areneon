@@ -29,6 +29,12 @@ class Seeds(BaseModel):
     """
     Names the run in the battle seeds, the team draws and each Episode's collection record.
     """
+    games_key: Annotated[
+        StrictStr | MISSING, Field(pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    ] = MISSING
+    """
+    Optional (a minor change within v1), only with start_from: takes the place of run_key in every draw a game is made of (battle seed, teams, scripted opponent's stream, sheet regime). Runs with the same games_key play the same seeds and teams, game by game, while each keeps its own run_key as its name. Absent: run_key, with today's bytes and hash.
+    """
     init_preview: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
     """
     Seed of the Preview network's random initialisation.
@@ -329,6 +335,48 @@ class WarmStart(BaseModel):
     battle: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
     """
     Checkpoint id (SHA-256 of the safetensors file) of the cloned Battle network.
+    """
+
+
+class StartFrom(BaseModel):
+    """
+    Optional (a minor change within v1): generation 0 is the frozen pair of a stored generation of an earlier run, with its optimiser state or without it, instead of the seeded random pair. The files are copied into the run directory by an explicit import command, never fetched, and every hash below is checked at the start of the run. The run is a new one: its own run_key, its own config hash, generations counted from 0, schedules counted from its first update and a learner generator seeded from seeds.learner. Generation 0 freezes the pair with no learner step and keeps the earlier run's checkpoint records. The other settings must be the earlier run's but for a fixed list (a rule of the loop, which holds both configs). Reader rules: not together with warm_start or population, and preview and battle differ. Absent keeps today's bytes and run_config_hash. An older reader refuses a config that has it.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    run_key: Annotated[StrictStr, Field(pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+    """
+    seeds.run_key of the earlier run, for its reader: the hash beside it is what identifies the run.
+    """
+    run_config_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of the JCS bytes of the earlier run's TrainingRunConfig.
+    """
+    generation: Annotated[StrictInt, Field(ge=1, le=1000000)]
+    """
+    The generation of the earlier run whose pair this run starts from.
+    """
+    preview: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    Checkpoint id (SHA-256 of the safetensors file) of that generation's Team Preview network.
+    """
+    battle: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    Checkpoint id (SHA-256 of the safetensors file) of that generation's Battle network.
+    """
+    learner_state_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    learner_state_hash of that generation: both networks, the optimiser state and the generator.
+    """
+    ancestry_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    SHA-256 of the binding file (provenance.json) of the earlier run's records and sources registry up to that generation.
+    """
+    optimiser: Literal["carried", "fresh"]
+    """
+    carried: Adam's moments and step counts go on from the stored state. fresh: they start at zero.
     """
 
 
@@ -1392,6 +1440,10 @@ class TrainingRunConfig(BaseModel):
     warm_start: WarmStart | MISSING = MISSING
     """
     Optional (a minor change within v1; ADR-010 erratum A2, ADR-019 section 4): generation 0 is this declared pair of cloned checkpoints instead of the seeded random pair. The ids name checkpoints already in the run's checkpoint store (copied in by an explicit import command, never fetched). At run start each must hash to its id, hold the network of its role, and match the run's encoder version, engine-data hash and model section, and its CheckpointRecord must be a clone record (non-empty training_set_hashes, no parent, synthetic); anything else refuses the run. Generation 0 freezes the pair with no learner step, and the learner state starts fresh from the cloned weights. Naming battle alone (#1165) warm-starts the Battle role only: ppo.value_warmup and ppo.anchor then act on the Battle role only, and Team Preview trains as PPO from the first update. Absent keeps the seeded initialisation and today's bytes and run_config_hash. An older reader refuses a config that has it.
+    """
+    start_from: StartFrom | MISSING = MISSING
+    """
+    Optional (a minor change within v1): generation 0 is the frozen pair of a stored generation of an earlier run, with its optimiser state or without it, instead of the seeded random pair. The files are copied into the run directory by an explicit import command, never fetched, and every hash below is checked at the start of the run. The run is a new one: its own run_key, its own config hash, generations counted from 0, schedules counted from its first update and a learner generator seeded from seeds.learner. Generation 0 freezes the pair with no learner step and keeps the earlier run's checkpoint records. The other settings must be the earlier run's but for a fixed list (a rule of the loop, which holds both configs). Reader rules: not together with warm_start or population, and preview and battle differ. Absent keeps today's bytes and run_config_hash. An older reader refuses a config that has it.
     """
     sheet_regimes: SheetRegimes | MISSING = MISSING
     """

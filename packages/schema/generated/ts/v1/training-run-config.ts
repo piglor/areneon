@@ -51,6 +51,10 @@ export interface TrainingRunConfig {
      */
     run_key: string;
     /**
+     * Optional (a minor change within v1), only with start_from: takes the place of run_key in every draw a game is made of (battle seed, teams, scripted opponent's stream, sheet regime). Runs with the same games_key play the same seeds and teams, game by game, while each keeps its own run_key as its name. Absent: run_key, with today's bytes and hash.
+     */
+    games_key?: string;
+    /**
      * Seed of the Preview network's random initialisation.
      */
     init_preview: number;
@@ -470,6 +474,43 @@ export interface TrainingRunConfig {
      * Checkpoint id (SHA-256 of the safetensors file) of the cloned Battle network.
      */
     battle: string;
+  };
+  /**
+   * Optional (a minor change within v1): generation 0 is the frozen pair of a stored generation of an earlier run, with its optimiser state or without it, instead of the seeded random pair. The files are copied into the run directory by an explicit import command, never fetched, and every hash below is checked at the start of the run. The run is a new one: its own run_key, its own config hash, generations counted from 0, schedules counted from its first update and a learner generator seeded from seeds.learner. Generation 0 freezes the pair with no learner step and keeps the earlier run's checkpoint records. The other settings must be the earlier run's but for a fixed list (a rule of the loop, which holds both configs). Reader rules: not together with warm_start or population, and preview and battle differ. Absent keeps today's bytes and run_config_hash. An older reader refuses a config that has it.
+   */
+  start_from?: {
+    /**
+     * seeds.run_key of the earlier run, for its reader: the hash beside it is what identifies the run.
+     */
+    run_key: string;
+    /**
+     * SHA-256 of the JCS bytes of the earlier run's TrainingRunConfig.
+     */
+    run_config_hash: string;
+    /**
+     * The generation of the earlier run whose pair this run starts from.
+     */
+    generation: number;
+    /**
+     * Checkpoint id (SHA-256 of the safetensors file) of that generation's Team Preview network.
+     */
+    preview: string;
+    /**
+     * Checkpoint id (SHA-256 of the safetensors file) of that generation's Battle network.
+     */
+    battle: string;
+    /**
+     * learner_state_hash of that generation: both networks, the optimiser state and the generator.
+     */
+    learner_state_hash: string;
+    /**
+     * SHA-256 of the binding file (provenance.json) of the earlier run's records and sources registry up to that generation.
+     */
+    ancestry_hash: string;
+    /**
+     * carried: Adam's moments and step counts go on from the stored state. fresh: they start at zero.
+     */
+    optimiser: "carried" | "fresh";
   };
   /**
    * Optional (a minor change within v1; ADR-027 section 5, ADR-010 erratum A8, #1153): the run trains on games of two sheet regimes. `format_id` stays the closed (target) format; `open_format` is the engine's open-sheet format of the same regulation (its rules record says `team_sheets: open` and the sheet-variant check passes: the engine-side checks are made where an engine is loaded, the readers check the shape). Each generation's self-play games are assigned a regime by the purpose `sheet-regime/1` over the run key, generation and game: generations 1 to `open_only_generations` are open only, then exactly round(games * closed_share_ppm / 10^6) closed games, chosen by hash order. Baseline games are always played in the closed format. `closed_sheet_source` names the block source of the closed games (`belief` is accepted by the contract and refused by the readers until it is built). Absent keeps today's plan, records and bytes. An older reader refuses a config that has it.

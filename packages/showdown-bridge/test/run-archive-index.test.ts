@@ -46,6 +46,9 @@ const MESSAGES: Record<string, string> = {
   "left-out-and-archived": LEFT_OUT,
 };
 
+/** What `import-start-point` writes into a run directory (`areneon_ml.loop.start_point`). */
+const START_POINT_FILES = ["adoption.json", "learner.json", "learner.safetensors", "provenance.json", `records/${"a".repeat(64)}.json`, "run-config.json", "sources.json", "team-set.json"].map((name) => `start-point/${name}`);
+
 describe("the RunArchiveIndex reader", () => {
   it("reads every valid sample and hands back a copy", () => {
     for (const name of names("valid")) {
@@ -72,10 +75,10 @@ describe("the RunArchiveIndex reader", () => {
   it("holds the run's files and this generation's, and every record in native/ by whatever name", () => {
     expect(generationName(12)).toBe("g000012");
     const growing = ["backend-events.jsonl", "native/host.json", "native/ledger-delta.json", "native/profile.json", "native/a-later-record.json"];
-    const fixed = ["metrics/g000012.json", "native/g000012.json", "run-config.json", "warm-start/records/battle.json", "warm-start/records/preview.json"];
+    const fixed = ["metrics/g000012.json", "native/g000012.json", "run-config.json", "warm-start/records/battle.json", "warm-start/records/preview.json", ...START_POINT_FILES];
     for (const path of [...growing, ...fixed]) expect(isArchivedRunFile(path, 12), path).toBe(true);
     expect([...growing, ...fixed].filter(isGrowingRunFile)).toEqual(growing);
-    for (const path of ["native/g000011.json", "metrics/g000013.json", "native/.summary-g000012.json", "native/x/y.json", "native/x.txt", "teacher/x.json", "notes.json"]) expect(isArchivedRunFile(path, 12), path).toBe(false);
+    for (const path of ["native/g000011.json", "metrics/g000013.json", "native/.summary-g000012.json", "native/x/y.json", "native/x.txt", "teacher/x.json", "notes.json", "start-point/other.json", "start-point/records/battle.json", "start-point/other.safetensors"]) expect(isArchivedRunFile(path, 12), path).toBe(false);
   });
 
   it("stores the index as its JCS bytes and names it by their hash", async () => {

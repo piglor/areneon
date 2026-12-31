@@ -11,6 +11,9 @@
   run directory, so a run config with ``warm_start`` can start generation 0 from them (ADR-010
   erratum A2). Never fetched: the clone directory is a local path. Prints the ids by role.
   ``--roles battle`` imports the Battle checkpoint and record alone (a Battle-only warm start).
+* ``start-point``: print the ``start_from`` block for a run config that starts from a stored
+  generation of an earlier run. ``import-start-point`` copies what that block names into the new
+  run directory. The earlier run is only read.
 * ``import-teacher``: copy a teacher TrainingSet's ``stream.jsonl`` and ``training-set.json`` into
   ``<run dir>/teacher/<hash>/``, so a run config with ``ppo.imitation`` can read them (ADR-010
   erratum A11.3). Never fetched; checked against the manifest and the config; a rerun is a no-op.
@@ -116,6 +119,8 @@ from areneon_ml.loop.own_model_check import (
 from areneon_ml.loop.play import FEATURES_CONFIG, SHEET_CONFIG, NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
+from areneon_ml.loop.start_point import StartPointError
+from areneon_ml.loop.start_point_import import describe, import_start_point
 from areneon_ml.loop.state_rows import older_set_words
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 from areneon_ml.loop.teacher import import_teacher
@@ -737,6 +742,27 @@ class _WholeNames(argparse.ArgumentParser):
         super().__init__(*args, **{"allow_abbrev": False, **options})
 
 
+def _add_start_point_parsers(commands: Any) -> None:
+    shown = commands.add_parser(
+        "start-point", help="print the start_from block for a stored generation of an earlier run"
+    )
+    shown.add_argument("--earlier-run-dir", type=Path, required=True)
+    shown.add_argument("--generation", type=int, required=True)
+    shown.add_argument(
+        "--fresh-optimiser",
+        action="store_true",
+        help="start Adam's moments at zero (default: they go on from the stored state)",
+    )
+    copied = commands.add_parser(
+        "import-start-point", help="copy the start a run config names into a new run directory"
+    )
+    copied.add_argument("--earlier-run-dir", type=Path, required=True)
+    copied.add_argument("--run-dir", type=Path, required=True)
+    copied.add_argument(
+        "--config", type=Path, required=True, help="the new run's config, with its start_from"
+    )
+
+
 def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     parser = _WholeNames(prog="areneon_ml.loop")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -778,6 +804,7 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="`battle` imports only the Battle checkpoint and record, for a Battle-only "
         "warm_start (default: both)",
     )
+    _add_start_point_parsers(commands)
     teacher = commands.add_parser(
         "import-teacher",
         help="copy a teacher TrainingSet's stream and manifest into a run directory "
@@ -1855,6 +1882,16 @@ def _loop_share(args: argparse.Namespace) -> dict[str, object]:
 
 
 _SIMPLE = {
+    "start-point": lambda args: {
+        "start_from": describe(
+            args.earlier_run_dir, args.generation, "fresh" if args.fresh_optimiser else "carried"
+        )
+    },
+    "import-start-point": lambda args: import_start_point(
+        args.earlier_run_dir,
+        args.run_dir,
+        read_run_config(json.loads(args.config.read_text(encoding="utf-8"))),
+    ),
     "adoptable": lambda args: adoptable(args.run_dir, args.generation),
     "declare-check": lambda args: declare_check(
         args.run_dir,
@@ -1977,6 +2014,7 @@ def main(argv: list[str] | None = None) -> int:
         NativeCheckRuleError,
         BackendEventError,
         NativeStandingError,
+        StartPointError,
         WarmStartError,
         layout.RunDirError,
         LearnerError,
