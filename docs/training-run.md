@@ -973,7 +973,7 @@ Generation 0 is the stored pair with no learner step, so generation 1 is played 
 networks. It keeps the earlier run's checkpoint records, and `loop provenance` lists the whole
 ancestry: two branches of one run are reported as related, never as independent.
 
-**What a branch may change:** `ppo.epochs`, `ppo.minibatch_size`, `generation.games`,
+**What a branch may change:** `ppo.epochs`, `ppo.minibatch_size`, `ppo.gae_lambda_micro`, `generation.games`,
 `ppo.learning_rate_micro` and its schedule, `ppo.entropy_coef_micro` and its schedule,
 `generation.baseline_games`, and what names the run (`seeds`, `lineage_id`, `experiment_arm`, the path
 of the same team dataset). Every other difference is refused, with the settings named. A change under
