@@ -93,7 +93,9 @@ def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str
     pair = {role: manifest["checkpoints"][role] for role in ROLES}
     records = {}
     for path in lineage_paths(earlier, generation):
-        records[layout.read_json(path)["checkpoint_id"]] = path.read_bytes()
+        record = read_record(layout.read_json(path))
+        refuse_private(record.data_class)
+        records[record.checkpoint_id] = path.read_bytes()
     adoption = _adoption(earlier, generation, list(pair.values()))
     binding = binding_bytes(records, registry, adoption)
     files = {

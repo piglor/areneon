@@ -66,14 +66,18 @@ ROUND = 2
 
 
 def branch(
-    earlier: Path, *edits: Edit, key: str = "branch-a", optimiser: str = "carried"
+    earlier: Path,
+    *edits: Edit,
+    key: str = "branch-a",
+    optimiser: str = "carried",
+    generation: int = ROUND,
 ) -> RunConfig:
     """The earlier run's config, started from its round 2 under another run key, then edited."""
     raw = copy.deepcopy(json.loads((earlier / layout.CONFIG).read_text()))
     for gone in ("warm_start", "start_from"):
         raw.pop(gone, None)
     raw["seeds"]["run_key"] = key
-    raw["start_from"] = describe(earlier, ROUND, optimiser)
+    raw["start_from"] = describe(earlier, generation, optimiser)
     for edit in edits:
         edit(raw)
     return read_run_config(raw)
@@ -404,6 +408,19 @@ def test_a_run_with_real_teams_is_no_start(earlier: Path, tmp_path: Path) -> Non
         check_settings(*_pair(tiny_config(), _public_teams))
 
 
+def test_a_real_team_anywhere_in_the_ancestry_is_no_start(earlier: Path, tmp_path: Path) -> None:
+    """The run's own config says synthetic; a record of an older round says otherwise."""
+    run_dir = tmp_path / "run"
+    shutil.copytree(earlier, run_dir)
+    path = layout.generation_dir(run_dir, 1) / "records" / "battle.json"
+    raw = layout.read_json(path)
+    raw["data_class"] = "private"
+    layout.write_json(path, raw)
+    reseal(run_dir, 1)
+    with pytest.raises(StartPointError, match="trained on real teams"):
+        describe(run_dir, ROUND, "carried")
+
+
 def _rebind(run_dir: Path, config: RunConfig) -> RunConfig:
     """The config that names ``start-point/`` as it is now: what a forger would write."""
     base = folder(run_dir)
@@ -707,8 +724,16 @@ def test_only_an_experiment_arm_starts_from_a_provisional_engines_run(tmp_path: 
     config = branch(earlier)  # not an arm: refused by its reader, as the backends are the same
     import_start_point(earlier, tmp_path / "arm", config)
     make_loop(tmp_path / "arm", config, NativePlayer([0], config=config)).run(1)
-    reasons = adoption_answer(tmp_path / "arm")["reasons"]
-    assert any("provisional-tier" in reason for reason in reasons)
+    for generation in (0, 1):
+        answer = adoption_answer(tmp_path / "arm", generation)
+        assert not answer["adoptable"]
+        assert any("provisional-tier" in reason for reason in answer["reasons"])
+    # No pair of the arm leaves it as one to adopt, and the arm's own arms are no way round that.
+    assert main(["provenance", "--run-dir", str(tmp_path / "arm"), "--out", str(tmp_path / "o")])
+    again = branch(tmp_path / "arm", key="branch-c", generation=1)
+    import_start_point(tmp_path / "arm", tmp_path / "second", again)
+    make_loop(tmp_path / "second", again, NativePlayer([0], config=again)).run(0)
+    assert not adoption_answer(tmp_path / "second")["adoptable"]
 
 
 # -- the commands --------------------------------------------------------------------------------
