@@ -53,7 +53,8 @@ def file_path(config: RunConfig, run_dir: Path) -> Path | None:
     return root / DIRECTORY / f"{pool_key(config.raw)}.json"
 
 
-def _recorded(directory: Path) -> str | None:
+def recorded(directory: Path) -> str | None:
+    """The hash of the file the generation in ``directory`` was played with; None without one."""
     path = directory / RECORD
     if not path.exists():
         return None
@@ -71,12 +72,12 @@ def same_file(config: RunConfig, run_dir: Path, last: Path) -> str | None:
     if path is None:
         return None
     found = layout.sha256_file(path) if path.is_file() else None
-    recorded = _recorded(last)
-    if recorded is not None and found is None:
+    before = recorded(last)
+    if before is not None and found is None:
         raise TrainingTeamsError(
             "the training teams file this run has played with is not there: put it back"
         )
-    if recorded is not None and found != recorded:
+    if before is not None and found != before:
         raise TrainingTeamsError(
             "the training teams file is not the one this run has played with: put that one back"
         )

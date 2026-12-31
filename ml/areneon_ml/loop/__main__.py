@@ -120,7 +120,7 @@ from areneon_ml.loop.play import FEATURES_CONFIG, SHEET_CONFIG, NodePlayer, Play
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
 from areneon_ml.loop.start_point import StartPointError
-from areneon_ml.loop.start_point_import import describe, import_start_point
+from areneon_ml.loop.start_point_import import describe, import_start_point, write_block
 from areneon_ml.loop.state_rows import older_set_words
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 from areneon_ml.loop.teacher import import_teacher
@@ -752,6 +752,11 @@ def _add_start_point_parsers(commands: Any) -> None:
         "--fresh-optimiser",
         action="store_true",
         help="start Adam's moments at zero (default: they go on from the stored state)",
+    )
+    shown.add_argument(
+        "--out",
+        type=Path,
+        help="write the block to this new file; for a run on your own teams, below private-data",
     )
     copied = commands.add_parser(
         "import-start-point", help="copy the start a run config names into a new run directory"
@@ -1881,12 +1886,19 @@ def _loop_share(args: argparse.Namespace) -> dict[str, object]:
     return run_loop_share(args.run_dir, args.generation)
 
 
+def _start_point(args: argparse.Namespace) -> dict[str, object]:
+    asked = (
+        args.earlier_run_dir,
+        args.generation,
+        "fresh" if args.fresh_optimiser else "carried",
+    )
+    if args.out is None:
+        return {"start_from": describe(*asked)}
+    return write_block(*asked, args.out)
+
+
 _SIMPLE = {
-    "start-point": lambda args: {
-        "start_from": describe(
-            args.earlier_run_dir, args.generation, "fresh" if args.fresh_optimiser else "carried"
-        )
-    },
+    "start-point": _start_point,
     "import-start-point": lambda args: import_start_point(
         args.earlier_run_dir,
         args.run_dir,

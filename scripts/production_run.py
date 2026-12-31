@@ -32,6 +32,10 @@ nothing is written. Such a run is private, and starts with the owner's permit on
 `strength_check` is "off", or how often the newest networks play their own earlier ones, with which generated teams
 (`config/evaluation/`), and when that stops the run. The start finds these teams in `.tmp/inputs/<run_key>/strength-teams/`.
 
+`start` is there only for a run that starts from a stored round of an earlier run: `{"run_key": ..., "generation": N, "optimiser":
+"carried"}`. `write` then needs `--start-point FILE`, what `python -m areneon_ml.loop start-point` printed for that round. `minibatch`
+is there only when the run learns with another `minibatch_size` than the template: `"declared"`.
+
 A decision is filled in in the declaration until the first game. After that the file stays as it is: a new version is a new file with another
 `run_key`.
 """
@@ -75,6 +79,12 @@ KEYS = {
     *("generations", "open_only_generations", "seed", "seconds_per_generation"),
     *("start_settings", "strength_check", "teams", "open"),
 }
+#: Only in the declaration of a run that starts from a stored round of an earlier run.
+START = "start"
+START_KEYS = {"run_key", "generation", "optimiser"}
+#: Only in one whose `minibatch_size` counts in place of the template's.
+MINIBATCH = "minibatch"
+DECLARED = "declared"
 #: The least each number may be.
 NUMBERS = {
     "minibatch_size": 1,
@@ -122,8 +132,27 @@ class Refused(Exception):
     """What keeps the config from being written; the message states the rule."""
 
 
+def expected_of_start(name: str, value: Any) -> str | None:
+    """As `expected`, for the two fields that a declaration may leave out."""
+    if name == MINIBATCH:
+        return None if value == DECLARED else f'"{DECLARED}", or left out'
+    good = (
+        isinstance(value, dict)
+        and set(value) == START_KEYS
+        and isinstance(value["run_key"], str)
+        and value["run_key"] != ""
+        and type(value["generation"]) is int
+        and value["generation"] > 0
+        and value["optimiser"] in ("carried", "fresh")
+    )
+    rule = "an object with the earlier run's run_key, a generation from 1, and optimiser, carried or fresh"
+    return None if good else rule
+
+
 def expected(name: str, value: Any) -> str | None:
     """What this value has to be, or None when it is that: "768" is no number, and "no" would count as true."""
+    if name in (START, MINIBATCH):
+        return expected_of_start(name, value)
     if name in NUMBERS:
         good = type(value) is int and value >= NUMBERS[name]
         rule = f"a whole number from {NUMBERS[name]}"
@@ -173,10 +202,12 @@ def expected(name: str, value: Any) -> str | None:
 
 def read(path: Path) -> dict[str, Any]:
     declared = start_run.read(path, "the declaration")
-    if declared.get("format") != FORMAT or set(declared) != KEYS:
+    if declared.get("format") != FORMAT or set(declared) - {START, MINIBATCH} != KEYS:
         raise Refused(f"the file is not a {FORMAT} declaration with all its fields")
     for name, value in declared.items():
-        undecided = value is None and name in UNDECIDED
+        undecided = value is None and (
+            name in UNDECIDED or (name == "minibatch_size" and MINIBATCH in declared)
+        )
         if not undecided and (rule := expected(name, value)) is not None:
             raise Refused(f"{name} is {rule}")
     return declared
@@ -278,6 +309,23 @@ def real_teams(declared: Mapping[str, Any], file: Path | None) -> dict[str, Any]
     }
 
 
+def start_from(declared: Mapping[str, Any], file: Path | None) -> dict[str, Any]:
+    """What a run that starts from a stored round has more in its config: the block that names every hash of it."""
+    named = declared.get(START)
+    if named is None:
+        if file is not None:
+            raise Refused("--start-point is for a declaration with a start")
+        return {}
+    if named["run_key"] == declared["run_key"]:
+        raise Refused("run_key is the earlier run's: the new run needs its own")
+    if file is None:
+        raise Refused("the run starts from a stored round: give --start-point FILE")
+    block = start_run.read(file, "--start-point").get("start_from")
+    if not isinstance(block, dict) or any(block.get(name) != named[name] for name in START_KEYS):
+        raise Refused("--start-point is not of the run, the round and the optimiser declared")
+    return {"start_from": block}
+
+
 def run_config(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
     """The run as the sheet experiment would play it, under its own name; the source hashes are placeholders still."""
     arm = declared["arm"]
@@ -287,6 +335,8 @@ def run_config(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
         raise Refused("open_only_generations is below generations")
     template = start_run.read(root / declared["template"], "the template")
     template["ppo"] |= learning_rate_pilot.rate(root, declared["learning_rate"])
+    if MINIBATCH in declared:
+        template["ppo"]["minibatch_size"] = declared["minibatch_size"]
     config = experiment.run_config(
         template,
         arm,
@@ -321,6 +371,7 @@ def write(
     experiment_file: Path | None = None,
     matches: Sequence[Path] = (),
     real_teams_file: Path | None = None,
+    start_point_file: Path | None = None,
     node: str = "node",
     run: Callable[..., str] | None = None,
 ) -> Path:
@@ -341,7 +392,8 @@ def write(
     try:
         arm, chosen = by_experiment(declared, experiment_file, matches)
         real = real_teams(declared, real_teams_file)
-        config = run_config(root, declared | {"arm": arm}) | real
+        start = start_from(declared, start_point_file)
+        config = run_config(root, declared | {"arm": arm}) | real | start
         limits = experiment.limits(
             key,
             declared["seconds_per_generation"],
@@ -396,6 +448,11 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     make.add_argument(
         "--real-teams", type=Path, help="the snapshots of a run with real teams, by their hashes"
     )
+    make.add_argument(
+        "--start-point",
+        type=Path,
+        help="what `python -m areneon_ml.loop start-point` printed, for a run with a start",
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "write":
@@ -403,6 +460,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
                 "experiment_file": args.experiment,
                 "matches": args.match,
                 "real_teams_file": args.real_teams,
+                "start_point_file": args.start_point,
             }
             print(write(root, args.declaration, **asked_of))
             return 0

@@ -145,6 +145,7 @@
     "tests/ml/loop/test_preview_solve_identity.py": 1,
     "tests/ml/loop/test_private_class.py": 5,
     "tests/ml/loop/test_private_refusals.py": 1,
+    "tests/ml/loop/test_private_start_point.py": 10,
     "tests/ml/loop/test_prune.py": 1,
     "tests/ml/loop/test_pruned_runs.py": 20,
     "tests/ml/loop/test_rating.py": 3,

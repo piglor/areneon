@@ -12,6 +12,7 @@ import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.run_limits import read_limits
+from areneon_ml.loop.start_point import _differences, _without_free
 from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
 
 from scripts import learning_rate_pilot, native_profile, start_run, trial
@@ -657,3 +658,109 @@ def test_the_start_gives_the_watchdog_the_teams_of_the_strength_check(root: Path
     argv = start_run.command(root, path, None, [], limits=root / LIMITS).argv
     folder = root / ".tmp/inputs/md-production-1/strength-teams/eval-rate-pilot"
     assert argv[argv.index("--plateau-teams") + 1] == str(folder)
+
+
+# ---- a run that starts from a stored round of an earlier one ----
+
+STARTS = ROOT / pr.FOLDER / f"{ACTIVE_FORMAT}.from-248.v1.json"
+FRESH = ROOT / pr.FOLDER / f"{ACTIVE_FORMAT}.from-zero.v1.json"
+START = {"run_key": "earlier-1", "generation": 248, "optimiser": "carried"}
+BLOCK: dict[str, Any] = START | {
+    "run_config_hash": "1" * 64,
+    "preview": "2" * 64,
+    "battle": "3" * 64,
+    "learner_state_hash": "4" * 64,
+    "ancestry_hash": "5" * 64,
+}
+
+
+def started(root: Path, declared: object, printed: object = None) -> dict[str, Any]:
+    file, start_file, real = (root / f"{name}.json" for name in ("declaration", "start", "real"))
+    file.write_text(json.dumps(declared))
+    start_file.write_text(json.dumps({"start_from": BLOCK} if printed is None else printed))
+    real.write_text(json.dumps(REAL))
+    path = pr.write(root, file, real_teams_file=real, start_point_file=start_file, run=fill)
+    config: dict[str, Any] = json.loads(path.read_text())
+    return config
+
+
+def test_both_forms_of_the_next_run_wait_for_the_same_decisions() -> None:
+    before = committed()
+    for file, rounds in ((STARTS, before["generations"] - 248), (FRESH, before["generations"])):
+        declared = pr.read(file)
+        assert declared["generations"] == rounds
+        assert {"minibatch_size", "start_settings"} <= set(start_run.still_open(declared))
+        free = {
+            *("run_key", "seed", "generations", "open", "start", "minibatch"),
+            *("minibatch_size", "start_settings", "seconds_per_generation"),
+        }
+        assert {k: v for k, v in declared.items() if k not in free} == {
+            k: v for k, v in before.items() if k not in free
+        }
+    keys = [pr.read(file)["run_key"] for file in (FILE, PAIR_FILE, STARTS, FRESH)]
+    assert len(set(keys)) == len(keys)
+    assert pr.read(STARTS)["start"] == START | {"run_key": before["run_key"]}
+    assert "start" not in pr.read(FRESH)
+
+
+@pytest.mark.parametrize("size", [256, 1024])
+@pytest.mark.parametrize("settings", ["start-settings-l4-v8", "start-settings-g4-v1"])
+def test_the_run_from_the_stored_round_is_the_earlier_one_but_for_what_a_branch_may_change(
+    root: Path, size: int, settings: str
+) -> None:
+    named = json.loads((ROOT / f"config/experiments/{settings}.json").read_text())["start_settings"]
+    chosen = {"start_settings": named, "minibatch_size": size, "seconds_per_generation": 523}
+    declared = pr.read(STARTS) | chosen | {"open": []}
+    block = BLOCK | {"run_key": "md-production-1"}
+    config = started(root, declared, {"start_from": block})
+    read_run_config(config)
+    assert config["start_from"] == block
+    assert config["ppo"]["minibatch_size"] == size
+    shutil.rmtree(root / pr.FILES)
+    (root / "v1.json").write_text(json.dumps(committed()))
+    before = json.loads(
+        pr.write(root, root / "v1.json", real_teams_file=root / "real.json", run=fill).read_text()
+    )
+    assert list(_differences(_without_free(before), _without_free(config))) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "printed", "rule"),
+    [
+        ({}, {"start_from": BLOCK | {"generation": 247}}, "not of the run, the round"),
+        ({}, {"start_from": BLOCK | {"run_key": "x"}}, "not of the run, the round"),
+        ({}, {"start_from": BLOCK | {"optimiser": "fresh"}}, "not of the run, the round"),
+        ({}, {"start_from": None}, "not of the run, the round"),
+        ({}, {"start_from": BLOCK | {"preview": 1}}, "not a valid run config"),
+        ({"run_key": "earlier-1"}, None, "needs its own"),
+        ({"start": None}, None, "start is an object"),
+        ({"start": START | {"generation": 0}}, None, "start is an object"),
+        ({"start": START | {"generation": True}}, None, "start is an object"),
+        ({"start": START | {"optimiser": "x"}}, None, "start is an object"),
+        ({"start": START | {"more": 1}}, None, "start is an object"),
+        ({"minibatch": "template"}, None, "minibatch is"),
+    ],
+)
+def test_a_start_that_is_not_the_declared_one_is_refused(
+    root: Path, change: dict[str, Any], printed: object, rule: str
+) -> None:
+    declared = closed(start=START, teams={"real_permille": 300}) | change
+    with pytest.raises(pr.Refused, match=rule):
+        started(root, declared, printed)
+    assert not (root / pr.FILES).exists()
+
+
+def test_a_start_is_asked_for_by_the_declaration_and_named_by_the_file(root: Path) -> None:
+    with pytest.raises(pr.Refused, match="give --start-point"):
+        written(root, closed(start=START))
+    with pytest.raises(pr.Refused, match="a declaration with a start"):
+        started(root, closed(teams={"real_permille": 300}))
+
+
+def test_an_open_minibatch_is_only_for_a_declaration_that_sets_its_own(root: Path) -> None:
+    file = root / "declaration.json"
+    file.write_text(json.dumps(closed(minibatch_size=None)))
+    with pytest.raises(pr.Refused, match="minibatch_size is a whole number"):
+        pr.read(file)
+    file.write_text(json.dumps(closed(minibatch_size=None, minibatch="declared")))
+    assert start_run.still_open(pr.read(file)) == ["minibatch_size"]

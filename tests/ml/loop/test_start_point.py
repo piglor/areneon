@@ -42,6 +42,7 @@ from areneon_ml.loop.start_point_import import describe, import_start_point
 from areneon_ml.loop.warm_start import import_clone
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.network import ROLES
+from areneon_ml.private.owner_session import OwnerSessionError
 from areneon_ml.progress.run import RELATED_LABEL, versus_relation
 
 from tests.ml.learner.support import edited_config, tiny_config
@@ -52,6 +53,7 @@ from tests.ml.loop.test_native_records import NativePlayer, natively
 from tests.ml.loop.test_sheet_regimes import mixed_config
 from tests.ml.loop.test_warm_start import clone_ids, clone_output, warm_config
 from tests.ml.model.support import game
+from tests.ml.private.test_owner_session import session
 
 PROVISIONAL = {
     "kind": "battle-native",
@@ -401,8 +403,9 @@ def test_a_run_with_real_teams_is_no_start(earlier: Path, tmp_path: Path) -> Non
     with pytest.raises(StartPointError, match="trained on real teams"):
         describe(tmp_path / "run", ROUND, "carried")
     # By its place alone, before anything there is opened: this directory does not even exist.
-    with pytest.raises(StartPointError, match="trained on real teams"):
-        describe(tmp_path / "private-data" / "run", ROUND, "carried")
+    agent = session(env={"CLAUDECODE": "1"})
+    with pytest.raises(OwnerSessionError):
+        describe(tmp_path / "private-data" / "run", ROUND, "carried", session=agent)
     # A branch cannot bring them in either.
     with pytest.raises(StartPointError, match=r"public_teams, team_dataset: .*may change"):
         check_settings(*_pair(tiny_config(), _public_teams))

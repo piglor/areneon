@@ -575,11 +575,12 @@ class Loop:
     def _initial(self) -> Frozen:
         records = None
         teams: tuple[str, ...] = ()
+        played_with = None
         warm_ids = self.config.warm_start
         if self.config.start_from is not None:
             start = self._start_point()
             self._learner = self._adopted(start)
-            records, teams = start.records, start.teams
+            records, teams, played_with = start.records, start.teams, start.training_teams
         elif warm_ids is None:
             self._learner = self._new_learner()
         else:
@@ -591,6 +592,7 @@ class Loop:
             records = warm.records
         work = layout.partial_dir(self.run_dir, 0)
         work.mkdir(parents=True)
+        training_teams.record(work, played_with)
         manifest = self.player.manifest(self.config.format_id)
         sheet = self.config.sheet_regimes
         game_manifests = (
