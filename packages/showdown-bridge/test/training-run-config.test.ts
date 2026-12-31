@@ -102,6 +102,24 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     }
   });
 
+  it("reads ppo.mirrored_passes, hashes it apart from none and refuses what the learner does not mirror", async () => {
+    const mirrored = readTrainingRunConfig(sample("mirrored-passes"));
+    expect(mirrored.ppo.mirrored_passes).toEqual({ old_probability: "picture" });
+    expect(readTrainingRunConfig(sample("tiny")).ppo).not.toHaveProperty("mirrored_passes");
+    expect(await runConfigHash(mirrored)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("tiny"))));
+    const read = (dir: string, name: string) => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/${dir}/mirrored-passes-${name}.json`), "utf8"));
+    for (const [name, what] of [
+      ["warm-start", "warm_start"],
+      ["shared-trunk", "shared_trunk"],
+      ["threat-rows", "candidate feature set probe-damage/2"],
+      ["three-picks", "max_picks 4"],
+      ["played-target-kl", "target_kl_micro when old_probability is played"],
+    ] as const) {
+      expect(() => readTrainingRunConfig(read("reader-invalid", name))).toThrow(what);
+    }
+    for (const name of ["empty", "unknown"]) expect(() => readTrainingRunConfig(read("invalid", name))).toThrow(TrainingRunConfigError);
+  });
+
   it("reads ppo.aux_opponent with its heads, hashes it apart from none and refuses either alone (ADR-010 erratum A14.2)", async () => {
     const opp = readTrainingRunConfig(sample("aux-opponent"));
     expect(opp.ppo.aux_opponent).toEqual({ action_micro: 50000, item_micro: 25000, ability_micro: 25000 });

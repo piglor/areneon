@@ -52,6 +52,7 @@ from areneon_ml.learner.ppo import (
 from areneon_ml.learner.shaping import phi, shaped
 from areneon_ml.learner.transfer import batch_fields, prefetched
 from areneon_ml.model.batch import Batch, ResidentBudgetError, ResidentQueries, collate
+from areneon_ml.model.mirror import PICTURES, Mirror
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, shared_trunk_of, tie_trunk
 
 
@@ -306,6 +307,9 @@ class _Table:
     #: The drawn teacher steps held on the device (``resident_bytes``); ``None`` when off or too
     #: big, or with no teacher steps.
     teacher_resident: ResidentQueries | None = None
+    #: Under ``ppo.mirrored_passes``: ``old_log_prob`` for each picture a pass may show, picture 0
+    #: (as played) first; empty without the block.
+    picture_log_probs: tuple[torch.Tensor, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -570,6 +574,12 @@ class Learner:
         if self.shared_trunk:
             tie_trunk(networks["battle"], networks["preview"])
         self.networks = {role: networks[role].to(device) for role in ROLES}
+        #: ``ppo.mirrored_passes``: what makes the equal pictures of each role's batches.
+        self._mirrors = (
+            {role: Mirror(network.layout) for role, network in self.networks.items()}
+            if config.ppo.mirrored_passes is not None
+            else {}
+        )
         # The frozen warm-start pair (ppo.anchor): evaluation mode, no gradient, never trained and
         # not part of the learner state (the loop loads it from the run's checkpoint store).
         self.anchors: dict[str, PolicyNetwork] = {}
@@ -888,9 +898,14 @@ class Learner:
         return (self._batch(steps, store, index) for index in indexes)
 
     def _score(
-        self, role: str, steps: Sequence[Step], store: ResidentQueries | None = None
+        self,
+        role: str,
+        steps: Sequence[Step],
+        store: ResidentQueries | None = None,
+        picture: int = 0,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Log-probability of the chosen candidate and the value of each step, no gradient."""
+        """Log-probability of the chosen candidate and the value of each step, no gradient; with
+        ``picture``, those the network gives when it sees that equal picture of each step."""
         network = self.networks[role]
         size = self._pass_size()
         tau = self.config.generation.temperature_ppm
@@ -909,10 +924,31 @@ class Learner:
             for start, batch in zip(starts, batches, strict=True):
                 chunk = steps[start : start + size]
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
-                log_prob, value = self._scored(f"score:{role}", network, score, batch, chosen)
+                shown = self._shown(role, batch, picture)
+                log_prob, value = self._scored(f"score:{role}", network, score, shown, chosen)
                 log_probs.append(log_prob)
                 values.append(value)
         return torch.cat(log_probs), torch.cat(values)
+
+    def _shown(self, role: str, batch: Batch, picture: int) -> Batch:
+        """``batch`` in the equal picture ``picture`` (``ppo.mirrored_passes``); 0 is as played."""
+        return self._mirrors[role].mirrored(batch, picture) if picture else batch
+
+    def _picture_log_probs(
+        self, role: str, steps: Sequence[Step], store: ResidentQueries | None, played: torch.Tensor
+    ) -> tuple[torch.Tensor, ...]:
+        """The frozen policy's log-probability of each chosen action per picture the passes show.
+
+        ``picture``: in that same picture, so every pass starts at ratio 1 also when the network
+        does not treat the pictures alike. ``played``: in the picture the action was drawn in.
+        """
+        mirrored = self.config.ppo.mirrored_passes
+        if mirrored is None:
+            return ()
+        others = range(1, min(self.config.ppo.epochs, len(PICTURES)))
+        if mirrored == "played":
+            return (played, *(played for _ in others))
+        return (played, *(self._score(role, steps, store, picture)[0] for picture in others))
 
     def _scored(
         self,
@@ -1113,6 +1149,7 @@ class Learner:
             int(shaped_abs / len(steps) * MICRO) if shaping and steps else (0 if shaping else None),
             *self._uniform_frozen(role, steps, warm, resident),
             resident=resident,
+            picture_log_probs=self._picture_log_probs(role, steps, resident, old_log_prob),
             chosen=torch.tensor([s.chosen for s in steps], device=self.device),
             threatened=torch.tensor([bool(s.threatened) for s in steps], device=self.device),
             teacher_resident=drawn_store,
@@ -1281,6 +1318,7 @@ class Learner:
         teacher_index: list[int] | None = None,
         shares: tuple[float, ...] = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
         batch: Batch | None = None,
+        picture: int = 0,
     ) -> tuple[torch.Tensor, Any, torch.Tensor | None]:
         """One minibatch of one role: the tensor to backpropagate, the loss terms and, with an
         anchor, the (detached-by-the-caller) mean KL to the anchor.
@@ -1292,6 +1330,8 @@ class Learner:
         minibatch's. At 1.0 (the default) nothing is multiplied."""
         if batch is None:
             batch = self._batch(table.steps, table.resident, index)
+        batch = self._shown(role, batch, picture)
+        old_log_prob = table.picture_log_probs[picture] if picture else table.old_log_prob
         # One host-to-device copy of the minibatch's rows; every per-step tensor is picked by it.
         rows = torch.tensor(index, device=self.device)
         assert table.chosen is not None  # set by _table
@@ -1306,7 +1346,7 @@ class Learner:
         inputs = _StepInputs(
             batch,
             table.chosen[rows],
-            Targets(table.old_log_prob[rows], table.advantages[rows], table.returns[rows]),
+            Targets(old_log_prob[rows], table.advantages[rows], table.returns[rows]),
             None
             if table.anchor_log_probs is None
             else table.anchor_log_probs.rows(rows, batch.cand_mask.shape[1]),
@@ -1560,6 +1600,7 @@ class Learner:
         weights: LossWeights,
         label_index: list[int] | None,
         teacher_index: list[int] | None,
+        picture: int = 0,
     ) -> tuple[LossParts, torch.Tensor | None]:
         """Micro-batched ``_minibatch_loss``: the minibatch in chunks of at most
         ``self.micro_batch`` decisions, each backpropagated at once (its graph freed) and scaled by
@@ -1613,6 +1654,7 @@ class Learner:
                 teachers[k],
                 (main, label, teacher, aux_share, uniform_share, *head_shares),
                 batch,
+                picture,
             )
             torch.autograd.backward(backward)
             terms = (
@@ -1822,6 +1864,8 @@ class Learner:
         epochs_run = 0
         kl_stopped = False
         for epoch in range(ppo.epochs):
+            # ppo.mirrored_passes: each pass shows the next equal picture of every decision.
+            picture = 0 if ppo.mirrored_passes is None else epoch % len(PICTURES)
             epoch_kl: list[torch.Tensor] = []
             minibatches = 0
             order = torch.randperm(len(table.steps), generator=self.generator).tolist()
@@ -1841,6 +1885,7 @@ class Learner:
                         weights,
                         label_chunks[k] if label_chunks else None,
                         teacher_chunks[k] if teacher_chunks else None,
+                        picture=picture,
                     )
                     torch.autograd.backward(backward)
                 else:
@@ -1852,6 +1897,7 @@ class Learner:
                         weights,
                         label_chunks[k] if label_chunks else None,
                         teacher_chunks[k] if teacher_chunks else None,
+                        picture=picture,
                     )
                 if kl is not None:
                     kl_sum += kl.detach()

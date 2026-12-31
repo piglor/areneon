@@ -62,6 +62,7 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
   if (oppTerm !== undefined && !oppHeads) throw new TrainingRunConfigError("ppo.aux_opponent needs model.options.aux_opponent_heads: the terms train the heads");
   if (oppHeads && oppTerm === undefined) throw new TrainingRunConfigError("model.options.aux_opponent_heads needs ppo.aux_opponent: heads nothing trains are refused");
   if (oppTerm !== undefined && Object.keys(oppTerm).length === 0) throw new TrainingRunConfigError("ppo.aux_opponent needs at least one of action_micro, item_micro, ability_micro");
+  checkMirroredPasses(config);
   if (generation.play?.temperature_ppm === 1_000_000) {
     throw new TrainingRunConfigError("generation.play.temperature_ppm 1000000 is the default: omit generation.play (one rule, one encoding)");
   }
@@ -240,6 +241,29 @@ function checkSearchDistillation(config: TrainingRunConfig): void {
     throw new TrainingRunConfigError(`search distillation cannot be combined with candidate feature set ${features}: its value reads candidate rows`);
   }
   if (config.team_dataset === undefined) throw new TrainingRunConfigError("search distillation needs a team_dataset: the belief prior is generator-matched");
+}
+
+/** Feature sets whose rows the learner can mirror: the damage of the own moves, per foe location, and nothing else. */
+const MIRRORED_FEATURE_SETS: readonly string[] = ["probe-damage/1", "probe-damage/4"];
+
+/** The rules of `ppo.mirrored_passes` the profile cannot say: the parts of the learner and the encoder whose values it does not mirror are refused. */
+function checkMirroredPasses(config: TrainingRunConfig): void {
+  const { ppo, model } = config;
+  const mirrored = ppo.mirrored_passes;
+  if (mirrored === undefined) return;
+  const features = model.encoder.options?.candidate_features?.feature_set;
+  const refused: readonly (readonly [boolean, string])[] = [
+    [config.population !== undefined, "a population"],
+    [config.warm_start !== undefined, "warm_start"],
+    [ppo.aux_moves !== undefined, "ppo.aux_moves"],
+    [ppo.aux_opponent !== undefined, "ppo.aux_opponent"],
+    [model.options?.shared_trunk !== undefined, "model.options.shared_trunk"],
+    [model.encoder.options?.opponent_sheet !== undefined, "the opponent_sheet encoder option"],
+    [features !== undefined && !MIRRORED_FEATURE_SETS.includes(features), `candidate feature set ${features}`],
+    [ppo.target_kl_micro !== undefined && mirrored.old_probability === "played", "ppo.target_kl_micro when old_probability is played (the KL is then between pictures)"],
+  ];
+  for (const [wrong, what] of refused) if (wrong) throw new TrainingRunConfigError(`ppo.mirrored_passes cannot be combined with ${what}`);
+  if (model.encoder.max_picks !== 4) throw new TrainingRunConfigError("ppo.mirrored_passes needs max_picks 4 (two leads, two others)");
 }
 
 const START_FIELDS = ["learning_rate_micro", "entropy_coef_micro", "epochs", "clip_micro", "target_kl_micro"] as const;

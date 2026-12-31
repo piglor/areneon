@@ -293,6 +293,12 @@ def test_a_term_with_host_reads_is_refused(make: Callable[[], RunConfig], block:
     ("name", "make", "anchors", "generation"),
     [
         ("plain", tiny_config, None, 0),
+        (
+            "mirrored passes",
+            lambda: tiny_config(epochs=4, mirrored_passes={"old_probability": "picture"}),
+            None,
+            0,
+        ),
         ("anchor", anchored, lambda _config: other_anchors(), 0),
         ("imitation", lambda: imitating(coef=1_000_000, share=1_000_000), None, 0),
         ("production, policy updates", lambda: production_like(2), battle_anchor, 3),

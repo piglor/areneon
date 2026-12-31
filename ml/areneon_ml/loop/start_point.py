@@ -71,6 +71,7 @@ FREE = (
     "ppo.learning_rate_schedule",
     "ppo.entropy_coef_micro",
     "ppo.entropy_schedule",
+    "ppo.mirrored_passes",
     # Counted in generations, which start again: held to the rules of ``_check_counted``.
     "ppo.value_warmup",
     "sheet_regimes.open_only_generations",
