@@ -1626,7 +1626,10 @@ def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
 def _run(args: argparse.Namespace) -> dict[str, object]:
     raw = json.loads(args.config.read_text(encoding="utf-8"))
     return guarded_run(
-        raw if isinstance(raw, dict) else {}, args.run_dir, lambda: _train(args, raw)
+        raw if isinstance(raw, dict) else {},
+        args.run_dir,
+        lambda: _train(args, raw),
+        last_round=args.generations,
     )
 
 

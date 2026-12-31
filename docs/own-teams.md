@@ -138,7 +138,7 @@ says. Delete it when the run has ended.
 
 A production run on a rented or Colab machine has no terminal of yours. There it needs a **start permit** that you write on your own
 computer. It counts for a run that a declaration in `config/production/` names, with its share of real teams, and for no other. It allows one run, with one config and one training teams file, on one machine until that machine restarts, for at most 14 hours.
-An agent never writes a permit, and in its session a permit counts for nothing. The held-out teams stay at home: where a team snapshot, your team files or their `pool-salt` are found, nothing starts by permit. So nothing does on
+An agent writes a permit only with this command and [within your yes](#rented-sessions-that-an-agent-starts), and a permit does not let an agent that works on the machine itself start anything. The held-out teams stay at home: where a team snapshot, your team files or their `pool-salt` are found, nothing starts by permit. So nothing does on
 your own computer either; there you start runs in your terminal.
 
 1. On the machine, read its number: `cat /proc/sys/kernel/random/boot_id`.
@@ -215,22 +215,48 @@ run in your own terminal, with your start permit, or for an agent that you [allo
 
 ## Let an AI agent do it
 
-By default every command that reads your teams refuses an AI agent. To allow agents to read your teams and to start commands and runs on
-them on this computer, run this once in your own terminal:
+By default every command that reads your teams refuses an AI agent. One command changes that. Run it once in your own terminal. It says what you
+allow and asks for one yes:
 
 ```bash
 uv run python -m areneon_ml.private.allow_agents
 ```
 
-It writes `private-data/agent-permission.json`, which counts for this checkout only. To take the permission back, delete that file. A run that
-is already playing goes on.
+It allows agents two things: to read your teams and start commands and runs on them on this computer, and to
+[start rented sessions](#rented-sessions-that-an-agent-starts) with your training teams. It writes `private-data/agent-permission.json`, which
+counts for this checkout only. To take the permission back, delete that file. A run that is already playing goes on.
 
 - **What an agent reads becomes part of the chat.** So it goes to the company that runs the AI model.
-- Agents still cannot write this permission or a start permit, or let a run go on after a safety stop: while the watchdog's stop is open, an agent
-  can neither start that run, nor start another run from one of its rounds, nor make its reports. They also cannot start the team inventory, or use a command
-  that holds a key.
+- Agents still cannot write this permission, or let a run go on after a safety stop: while the watchdog's stop is open, an agent
+  can neither start that run, nor start another run from one of its rounds, nor make its reports, nor write a permit for it. They also cannot
+  start the team inventory, or use a command that holds a key.
 - Your test teams stay kept back from training, and everything a run makes stays private, whoever starts it.
 - The file prevents accidents and records your yes. It does not stop a program that writes the file itself.
+
+### Rented sessions that an agent starts
+
+An agent asks you before each run, and starts nothing without your yes to these limits: the card, the last round, the number of sessions, the
+latest end, and the most units for all of them together. It then writes the start permit with the same command as you, and has to give your limits:
+
+```bash
+uv run python -m areneon_ml.private.start_permit --config private-data/runs/my-run/CONFIG.json \
+  --teams private-data/training-teams/KEY.json --machine NUMBER --out private-data/permits/session-1.json --hours 13 \
+  --gpu L4 --last-round 300 --sessions 4 --latest "2027-01-03 18:00" --most-units 140 --session-units 35
+```
+
+- `--session-units` is the most this one session may cost. The program does not read your account; what starts the machine has to end it in time.
+- The command writes the limits and each session to `private-data/agent-sessions/my-run.json` of this checkout, wherever `--out` points. So start all
+  sessions of a run from one checkout. It refuses a permit when a limit is missing or
+  differs from your yes, when all sessions were started, when the permit would end after the latest end, and when the session could cost more
+  than is left.
+- One session at a time: each further one needs `--last-ended-well`, which says that the last session ended well and your team files are deleted
+  on its machine. After a fault the agent has to ask you again.
+- After another yes of yours the agent gives the new limits with `--new-yes`. The old ones stay in the file. Limits that are in the file already
+  are refused, so say another latest end when you allow the same again.
+- On the machine the permit counts only with that kind of card (`L4`, or `G4` for an RTX PRO 6000), and the run does not start with a later last round.
+- From the machine an agent reads only what `scripts.private_status` prints.
+
+The program cannot see whether you said yes, or whether a machine is gone. The file shows you afterwards what each agent said.
 
 ## Later changes
 

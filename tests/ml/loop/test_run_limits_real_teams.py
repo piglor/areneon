@@ -95,6 +95,16 @@ def test_an_agents_session_is_refused_with_everything_there(
     assert codes(replace(start, environ={"CLAUDECODE": "1"})) == ("owner_start",)
 
 
+def test_an_agents_permit_does_not_reach_past_the_last_round_of_the_yes(
+    start: rl.Start, run_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("areneon_ml.private.session_limits.card_names", lambda: ["NVIDIA L4"])
+    permit.give(run_dir, limits={"gpu": "L4", "last_round": start.generations})
+    rl.preflight(start)
+    permit.give(run_dir, limits={"gpu": "L4", "last_round": start.generations - 1})
+    assert codes(start) == ("owner_start",)
+
+
 def test_a_place_that_is_not_private_is_refused(start: rl.Start, run_dir: Path) -> None:
     elsewhere = write(start.repo / "elsewhere.json", RAW)
     assert codes(replace(start, config=elsewhere)) == ("private_place",)

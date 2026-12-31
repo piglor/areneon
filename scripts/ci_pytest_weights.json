@@ -239,6 +239,7 @@
     "tests/ml/private/test_private_run.py": 1,
     "tests/ml/private/test_private_test.py": 36,
     "tests/ml/private/test_private_test_record.py": 1,
+    "tests/ml/private/test_session_limits.py": 2,
     "tests/ml/private/test_start_permit.py": 1,
     "tests/ml/progress/test_ablation.py": 1,
     "tests/ml/progress/test_best_response.py": 16,
