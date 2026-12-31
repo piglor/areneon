@@ -310,6 +310,14 @@ class _Table:
     #: Under ``ppo.mirrored_passes``: ``old_log_prob`` for each picture a pass may show, picture 0
     #: (as played) first; empty without the block.
     picture_log_probs: tuple[torch.Tensor, ...] = ()
+    #: The equal picture this table's minibatches are shown in; ``old_log_prob`` belongs to it.
+    picture: int = 0
+
+    def of_picture(self, picture: int) -> _Table:
+        """The same decisions for a pass that shows them in ``picture``: ``ppo.mirrored_passes``."""
+        return dataclasses.replace(
+            self, picture=picture, old_log_prob=self.picture_log_probs[picture]
+        )
 
 
 @dataclass(frozen=True)
@@ -1318,7 +1326,6 @@ class Learner:
         teacher_index: list[int] | None = None,
         shares: tuple[float, ...] = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
         batch: Batch | None = None,
-        picture: int = 0,
     ) -> tuple[torch.Tensor, Any, torch.Tensor | None]:
         """One minibatch of one role: the tensor to backpropagate, the loss terms and, with an
         anchor, the (detached-by-the-caller) mean KL to the anchor.
@@ -1330,8 +1337,7 @@ class Learner:
         minibatch's. At 1.0 (the default) nothing is multiplied."""
         if batch is None:
             batch = self._batch(table.steps, table.resident, index)
-        batch = self._shown(role, batch, picture)
-        old_log_prob = table.picture_log_probs[picture] if picture else table.old_log_prob
+        batch = self._shown(role, batch, table.picture)
         # One host-to-device copy of the minibatch's rows; every per-step tensor is picked by it.
         rows = torch.tensor(index, device=self.device)
         assert table.chosen is not None  # set by _table
@@ -1346,7 +1352,7 @@ class Learner:
         inputs = _StepInputs(
             batch,
             table.chosen[rows],
-            Targets(old_log_prob[rows], table.advantages[rows], table.returns[rows]),
+            Targets(table.old_log_prob[rows], table.advantages[rows], table.returns[rows]),
             None
             if table.anchor_log_probs is None
             else table.anchor_log_probs.rows(rows, batch.cand_mask.shape[1]),
@@ -1600,7 +1606,6 @@ class Learner:
         weights: LossWeights,
         label_index: list[int] | None,
         teacher_index: list[int] | None,
-        picture: int = 0,
     ) -> tuple[LossParts, torch.Tensor | None]:
         """Micro-batched ``_minibatch_loss``: the minibatch in chunks of at most
         ``self.micro_batch`` decisions, each backpropagated at once (its graph freed) and scaled by
@@ -1654,7 +1659,6 @@ class Learner:
                 teachers[k],
                 (main, label, teacher, aux_share, uniform_share, *head_shares),
                 batch,
-                picture,
             )
             torch.autograd.backward(backward)
             terms = (
@@ -1864,8 +1868,8 @@ class Learner:
         epochs_run = 0
         kl_stopped = False
         for epoch in range(ppo.epochs):
-            # ppo.mirrored_passes: each pass shows the next equal picture of every decision.
-            picture = 0 if ppo.mirrored_passes is None else epoch % len(PICTURES)
+            if ppo.mirrored_passes is not None:
+                table = table.of_picture(epoch % len(PICTURES))
             epoch_kl: list[torch.Tensor] = []
             minibatches = 0
             order = torch.randperm(len(table.steps), generator=self.generator).tolist()
@@ -1885,7 +1889,6 @@ class Learner:
                         weights,
                         label_chunks[k] if label_chunks else None,
                         teacher_chunks[k] if teacher_chunks else None,
-                        picture=picture,
                     )
                     torch.autograd.backward(backward)
                 else:
@@ -1897,7 +1900,6 @@ class Learner:
                         weights,
                         label_chunks[k] if label_chunks else None,
                         teacher_chunks[k] if teacher_chunks else None,
-                        picture=picture,
                     )
                 if kl is not None:
                     kl_sum += kl.detach()

@@ -170,12 +170,10 @@ def test_the_passes_say_what_the_minibatches_held(
     trained: dict[str, list[tuple[int, int]]] = {role: [] for role in ROLES}
     original = Learner._minibatch_loss
 
-    def spy(
-        self: Learner, role: str, table: Any, warm: bool, index: list[int], *rest: Any, **named: Any
-    ) -> Any:
+    def spy(self: Learner, role: str, table: Any, warm: bool, index: list[int], *rest: Any) -> Any:
         own = [table.steps[i].query.pending.shape[0] for i in index]
         trained[role].append((sum(own), max(own) * len(own)))
-        return original(self, role, table, warm, index, *rest, **named)
+        return original(self, role, table, warm, index, *rest)
 
     monkeypatch.setattr(Learner, "_minibatch_loss", spy)
     student, _, _ = run(CASES[name](), micro, tmp_path)
