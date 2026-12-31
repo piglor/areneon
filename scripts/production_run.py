@@ -85,6 +85,10 @@ START_KEYS = {"run_key", "generation", "optimiser"}
 #: Only in one whose `minibatch_size` counts in place of the template's.
 MINIBATCH = "minibatch"
 DECLARED = "declared"
+#: Only in one that does not take the template's: how much later decisions count in the grade of a choice, in millionths.
+LAMBDA = "gae_lambda_micro"
+MICRO = 1_000_000
+OPTIONAL = {START, MINIBATCH, LAMBDA}
 #: The least each number may be.
 NUMBERS = {
     "minibatch_size": 1,
@@ -133,7 +137,10 @@ class Refused(Exception):
 
 
 def expected_of_start(name: str, value: Any) -> str | None:
-    """As `expected`, for the two fields that a declaration may leave out."""
+    """As `expected`, for the fields that a declaration may leave out."""
+    if name == LAMBDA:
+        share = type(value) is int and 0 <= value <= MICRO
+        return None if share else "a whole number from 0 to 1000000"
     if name == MINIBATCH:
         return None if value == DECLARED else f'"{DECLARED}", or left out'
     good = (
@@ -151,7 +158,7 @@ def expected_of_start(name: str, value: Any) -> str | None:
 
 def expected(name: str, value: Any) -> str | None:
     """What this value has to be, or None when it is that: "768" is no number, and "no" would count as true."""
-    if name in (START, MINIBATCH):
+    if name in OPTIONAL:
         return expected_of_start(name, value)
     if name in NUMBERS:
         good = type(value) is int and value >= NUMBERS[name]
@@ -202,11 +209,11 @@ def expected(name: str, value: Any) -> str | None:
 
 def read(path: Path) -> dict[str, Any]:
     declared = start_run.read(path, "the declaration")
-    if declared.get("format") != FORMAT or set(declared) - {START, MINIBATCH} != KEYS:
+    if declared.get("format") != FORMAT or set(declared) - OPTIONAL != KEYS:
         raise Refused(f"the file is not a {FORMAT} declaration with all its fields")
     for name, value in declared.items():
         undecided = value is None and (
-            name in UNDECIDED or (name == "minibatch_size" and MINIBATCH in declared)
+            name in UNDECIDED | {LAMBDA} or (name == "minibatch_size" and MINIBATCH in declared)
         )
         if not undecided and (rule := expected(name, value)) is not None:
             raise Refused(f"{name} is {rule}")
@@ -335,6 +342,8 @@ def run_config(root: Path, declared: Mapping[str, Any]) -> dict[str, Any]:
         raise Refused("open_only_generations is below generations")
     template = start_run.read(root / declared["template"], "the template")
     template["ppo"] |= learning_rate_pilot.rate(root, declared["learning_rate"])
+    if LAMBDA in declared:
+        template["ppo"][LAMBDA] = declared[LAMBDA]
     if MINIBATCH in declared:
         template["ppo"]["minibatch_size"] = declared["minibatch_size"]
     config = experiment.run_config(

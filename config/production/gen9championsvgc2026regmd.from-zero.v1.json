@@ -4,8 +4,9 @@
   "run_key": "md-production-3",
   "template": "config/training/colab-speed-test-inputs.json",
   "learning_rate": "steady",
-  "minibatch_size": null,
+  "minibatch_size": 256,
   "minibatch": "declared",
+  "gae_lambda_micro": 800000,
   "feature_sets": {
     "sheet": "probe-damage-sheet/1",
     "control": "probe-damage/4"
@@ -37,11 +38,6 @@
   },
   "open": [
     {
-      "name": "minibatch_size",
-      "waits_for": "minibatch test",
-      "question": "256 or 1024: what the test of two branches from one stored round decides."
-    },
-    {
       "name": "start_settings",
       "waits_for": "machine",
       "question": "For an L4 those of config/experiments/start-settings-l4-v8.json without --regimes-together and --needed-trap-scenarios, which only a run with opponent sheets uses; for a G4 those of a config/experiments/start-settings-g4 file that has been measured."
@@ -54,7 +50,7 @@
     {
       "name": "whether this form is used",
       "waits_for": "owner",
-      "question": "For new inputs or another network only: then feature_sets, encoder_format, engine_data and the template are set to the new ones here, and ledger to one that covers them."
+      "question": "For new inputs or another network only: then feature_sets, encoder_format, engine_data and the template are set to the new ones here, and ledger to one that covers them. gae_lambda_micro is decided: from fresh networks 0.8 beat 0.95 with two training seeds, 52.5% (51.6 to 53.5) and 53.4% (52.4 to 54.3) of 5,000 games each."
     }
   ]
 }
