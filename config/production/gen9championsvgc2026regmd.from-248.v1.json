@@ -11,6 +11,7 @@
   "learning_rate": "steady",
   "minibatch_size": 256,
   "minibatch": "declared",
+  "gae_lambda_micro": 800000,
   "feature_sets": {
     "sheet": "probe-damage-sheet/1",
     "control": "probe-damage/4"

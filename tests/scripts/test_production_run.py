@@ -732,6 +732,7 @@ def test_the_run_from_the_stored_round_is_the_earlier_one_but_for_what_a_branch_
     read_run_config(config)
     assert config["start_from"] == block
     assert config["ppo"]["minibatch_size"] == size
+    assert config["ppo"]["gae_lambda_micro"] == 800_000
     shutil.rmtree(root / pr.FILES)
     (root / "v1.json").write_text(json.dumps(committed()))
     before = json.loads(
@@ -785,11 +786,11 @@ def test_an_open_minibatch_is_only_for_a_declaration_that_sets_its_own(root: Pat
 # ---- the weight of later decisions ----
 
 
-def test_the_form_from_fresh_networks_has_its_own_gae_lambda(root: Path) -> None:
+def test_both_forms_of_the_next_run_have_their_own_gae_lambda(root: Path) -> None:
     fresh = pr.read(FRESH)
     assert fresh["gae_lambda_micro"] == 800_000
     assert "gae_lambda_micro" not in start_run.still_open(fresh)
-    assert "gae_lambda_micro" not in pr.read(STARTS)
+    assert pr.read(STARTS)["gae_lambda_micro"] == 800_000
     config, _ = written(root, closed(gae_lambda_micro=800_000))
     assert config["ppo"]["gae_lambda_micro"] == 800_000
     shutil.rmtree(root / pr.FILES)
