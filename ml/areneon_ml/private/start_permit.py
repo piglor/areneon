@@ -1,12 +1,14 @@
 """The owner's yes to one session of a run with their teams, on a machine without their terminal.
 
 ``python -m areneon_ml.private.start_permit`` asks for the owner's own terminal, like every command
-of that kind (``owner_session.py``), and writes a small file. It names one run by its key and its
+of that kind (``owner_session.py``), and writes a small file. An agent may write one only with the
+owner's permission for rented sessions, and only within the limits of their yes to this run
+(``session_limits.py``). It names one run by its key and its
 config's hash, the training teams file by its hash, one start of one machine, and the time it ends,
 ``MAX_HOURS`` later at most. On that machine the file lies in ``private-data/start-permit.json``;
-there :func:`assert_owner_start` takes it in place of a terminal. In an agent's session it counts
-for nothing: an agent starts a run only with the owner's own permission for agents
-(``agent_permission.py``).
+there :func:`assert_owner_start` takes it in place of a terminal. For an agent that works on that
+machine itself it counts for nothing: an agent starts a run only with the owner's own permission
+for agents (``agent_permission.py``).
 
 The permit counts for a production run alone: one whose key and share of real teams a declaration in
 ``config/production/`` states. And it counts only where no held-out team can be: not beside a team
@@ -32,10 +34,12 @@ from typing import Any, Final
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
-from areneon_ml.private.agent_permission import OWN_TEAMS
+from areneon_ml.private import agent_permission, session_limits
+from areneon_ml.private.agent_permission import OWN_TEAMS, RENTED_SESSION
 from areneon_ml.private.owner_session import (
     OwnerSession,
     OwnerSessionError,
+    agent_refusal_code,
     assert_guarded_child,
     assert_owner_session,
 )
@@ -64,6 +68,8 @@ REFUSALS: Final[dict[str, str]] = {
     "other_run": "the start permit is for another run or another run config",
     "other_teams": "the start permit is for another training teams file",
     "other_machine": "the start permit is for another machine, or this one was started again",
+    "other_card": "the start permit is for another kind of card",
+    "past_the_last_round": "the owner's yes ends at an earlier round",
     "expired": "the start permit has ended",
     "stop_not_named": "the start permit does not accept this stop",
 }
@@ -71,6 +77,8 @@ _KEYS: Final = {
     *("format", "run_key", "run_config_hash", "training_teams_sha256", "machine"),
     *("ends_unix", "accepts_stop"),
 }
+#: Only in one that was asked for with the limits of the owner's yes.
+_LIMITS: Final = "limits"
 _MACHINE: Final = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -134,6 +142,7 @@ def make(  # noqa: PLR0913
     *,
     hours: int = MAX_HOURS,
     accepts_stop: int | None = None,
+    limits: session_limits.Limits | None = None,
     now: float,
 ) -> dict[str, Any]:
     """The permit's content. ``teams`` is hashed and not read as teams."""
@@ -154,6 +163,7 @@ def make(  # noqa: PLR0913
         "machine": machine,
         "ends_unix": int(now) + hours * 3600,
         "accepts_stop": accepts_stop,
+        **({} if limits is None else {_LIMITS: session_limits.carried(limits)}),
     }
 
 
@@ -177,7 +187,8 @@ def read(root: Path) -> dict[str, Any]:
         about.st_uid != _me()
         or about.st_mode & 0o077
         or not isinstance(permit, dict)
-        or set(permit) != _KEYS
+        or set(permit) - {_LIMITS} != _KEYS
+        or (_LIMITS in permit and not session_limits.is_carried(permit[_LIMITS]))
         or permit["format"] != FORMAT
         or type(permit["ends_unix"]) is not int
         or type(permit["accepts_stop"]) not in (int, type(None))
@@ -191,10 +202,12 @@ def check(
     run_dir: Path,
     *,
     stop: int | None = None,
+    last_round: int | None = None,
     now: float | None = None,
 ) -> None:
     """Raise :class:`PermitError` unless the permit is for this run, the training teams file that
-    is here, this machine and now, and for ``stop`` when a stop is to be accepted."""
+    is here, this machine and now, for ``stop`` when a stop is to be accepted, and as
+    far as ``last_round`` when rounds are to be played."""
     root = private_data(run_dir)
     permit = read(root)
     if held_out_here(root, raw):
@@ -209,6 +222,11 @@ def check(
         raise PermitError("other_teams")
     if permit["machine"] != this_machine():
         raise PermitError("other_machine")
+    if _LIMITS in permit and not session_limits.right_card(permit[_LIMITS]["gpu"]):
+        raise PermitError("other_card")
+    limits = permit.get(_LIMITS)
+    if limits is not None and last_round is not None and last_round > limits["last_round"]:
+        raise PermitError("past_the_last_round")
     # One that would last longer than any the command writes was not written by it.
     if not 0 < left <= MAX_HOURS * 3600:
         raise PermitError("expired")
@@ -228,6 +246,7 @@ def assert_owner_start(
     session: OwnerSession | None = None,
     *,
     stop: int | None = None,
+    last_round: int | None = None,
 ) -> None:
     """The owner's own terminal, their permit, or an agent they have allowed it. To go on after a
     safety stop is never an agent's decision: while one is open, an agent starts nothing there."""
@@ -238,17 +257,19 @@ def assert_owner_start(
         if error.code == "agent_session":
             raise
         try:
-            check(raw, run_dir, stop=stop)
+            check(raw, run_dir, stop=stop, last_round=last_round)
         except PermitError as refused:
             if refused.code == "missing":
                 raise error from None  # nobody meant to use one: say what the guard says
             raise
 
 
-def assert_permitted(raw: Mapping[str, Any], run_dir: Path, env: Mapping[str, str]) -> None:
+def assert_permitted(
+    raw: Mapping[str, Any], run_dir: Path, env: Mapping[str, str], *, last_round: int
+) -> None:
     """The permit alone. A watchdog's run has no terminal, wherever the watchdog was started."""
     assert_guarded_child(env)
-    check(raw, run_dir)
+    check(raw, run_dir, last_round=last_round)
 
 
 def teams_sha256(raw: Mapping[str, Any], run_dir: Path) -> str | None:
@@ -274,18 +295,36 @@ def main(argv: Sequence[str] | None = None, *, session: OwnerSession | None = No
     parser.add_argument(
         "--out", type=Path, required=True, help="a new file in a directory below private-data"
     )
+    session_limits.add_arguments(parser)
     args = parser.parse_args(argv)
+    here, now = session if session is not None else OwnerSession(), time.time()
     try:
-        assert_owner_session(session)
+        # To go on after a safety stop is the owner's word alone, wherever the run's files lie.
+        owner_only = args.accept_stop is not None or stopped(args.config.absolute().parent)
+        assert_owner_session(here, accepts=None if owner_only else RENTED_SESSION)
         raw = json.loads(args.config.read_text(encoding="utf-8"))
+        root = private_data(args.out.parent.absolute())
+        want = session_limits.asked(args, now)
+        if agent_refusal_code(here.env) is not None:
+            places = (root, agent_permission.PLACE)
+            if any(stopped(at / "runs" / str(raw["seeds"]["run_key"])) for at in places):
+                raise OwnerSessionError("agent_session")
+            if want is None:
+                raise ValueError("an agent has to give the limits of the owner's yes (--help)")
         permit = make(
             raw,
             args.teams,
             args.machine,
             hours=args.hours,
             accepts_stop=args.accept_stop,
-            now=time.time(),
+            limits=None if want is None else want.limits,
+            now=now,
         )
+        if want is not None:
+            if os.path.lexists(args.out):
+                raise PrivateRootError("exists")
+            # Beside the permission, wherever the permit goes: another --out begins no new count.
+            session_limits.count(agent_permission.PLACE, permit, want, now=now)
         write_private_file(args.out.parent.absolute(), args.out.name, jcs(permit) + b"\n")
     except (OwnerSessionError, PrivateRootError) as error:
         return _refused(str(error))
