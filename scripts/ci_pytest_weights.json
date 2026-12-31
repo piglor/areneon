@@ -233,6 +233,7 @@
     "tests/ml/native_play/test_wave_host.py": 7,
     "tests/ml/native_play/test_wave_host_real.py": 1,
     "tests/ml/preview/test_solver.py": 2,
+    "tests/ml/private/test_agent_permission.py": 1,
     "tests/ml/private/test_owner_session.py": 1,
     "tests/ml/private/test_private_root.py": 1,
     "tests/ml/private/test_private_run.py": 1,

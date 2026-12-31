@@ -1,6 +1,6 @@
 // The owner's command for their own teams: `check` says which files are ready, `snapshot` makes the fixed, local
 // copy a run names. It reads `private-data/teams/*.txt`, writes only below `private-data/`, uses no
-// network and no token, and refuses in an agent session before it looks at any file. What it prints is numbers,
+// network and no token, and refuses an agent without the owner's permission before it looks at any file. What it prints is numbers,
 // fixed words and the snapshot's hash.
 //
 // A later snapshot goes on from the last one: a team keeps its id, and with it its side of the split
@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ACTIVE_FORMAT,
+  AGENTS_WITH_OWN_TEAMS,
   assertOwnerSession,
   assertPrivateRoot,
   canonicalJson,
@@ -204,7 +205,7 @@ async function makeSnapshot(engine: Engine, files: readonly StagedFile[], privat
 
 async function run(argv: readonly string[], ports: OwnTeamsPorts): Promise<number> {
   const args = parseArgs(argv, ports.defaultPrivateDir);
-  assertOwnerSession(ports.session);
+  assertOwnerSession(ports.session, AGENTS_WITH_OWN_TEAMS);
   if (args.snapshot) assertPrivateRoot(args.privateDir);
   // A byte order mark, as some Windows editors write it, is not part of the team.
   const files = guarded("teams_unreadable", () => teamFiles(join(args.privateDir, "teams")).map((file, i) => ({ name: String(i).padStart(8, "0"), text: readFileSync(file, "utf8").replace(/^\uFEFF/, "") })));

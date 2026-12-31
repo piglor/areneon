@@ -1,7 +1,8 @@
 """The start of a training run on the owner's own teams (``private_pool`` in its run config).
 
 Only the owner starts one, in their own terminal or, on a machine without it, by the permit they
-wrote there (``start_permit.py``), and everything it writes stays below their
+wrote there (``start_permit.py``), or an agent whom they have allowed it (``agent_permission.py``).
+And everything it writes stays below their
 ``private-data/``: the run directory must be a private root and the scratch files of its
 processes go to ``private-data/tmp``. An error's own words can quote a team, so they go to a file
 in the run directory and the terminal shows fixed words only.
@@ -17,13 +18,14 @@ from pathlib import Path
 from typing import Any, Final
 
 from areneon_ml.learner.config import RunConfig
+from areneon_ml.private.agent_permission import OWN_TEAMS
 from areneon_ml.private.owner_session import (
     OwnerSession,
     OwnerSessionError,
     assert_owner_session,
 )
 from areneon_ml.private.private_root import PrivateRootError, assert_private_root, place_refusal
-from areneon_ml.private.start_permit import assert_owner_start
+from areneon_ml.private.start_permit import assert_owner_start, stopped
 
 #: The loop script of such a run, which alone reads the owner's teams: one file, in the package that
 #: no other code names.
@@ -97,9 +99,10 @@ def guarded_start[T](
 ) -> T:
     """``body()``, which reads the owner's run ``earlier`` as the start of another one.
 
-    Only in the owner's own terminal: a start permit does not count, for the earlier run is at home.
+    Only in the owner's own terminal or by an agent they have allowed it: a start permit does not
+    count, for the earlier run is at home. While the watchdog's stop of that run is open, no agent.
     That run is only read, so the words of an error go to ``private-data/tmp``."""
-    assert_owner_session(session)
+    assert_owner_session(session, accepts=None if stopped(earlier.absolute()) else OWN_TEAMS)
     scratch = _scratch(assert_private_root(earlier.absolute()))
     return _kept_back(scratch, body, "the start was not made", "private-data/tmp")
 

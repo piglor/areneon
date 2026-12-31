@@ -707,6 +707,7 @@ export {
   writeTeacherRun,
 } from "./teacher-generation.ts";
 export { runTeacherCli } from "./teacher-cli.ts";
+export { OWN_TEAMS as AGENTS_WITH_OWN_TEAMS } from "./agent-permission.ts";
 export {
   agentRefusalCode,
   assertGuardedChild,

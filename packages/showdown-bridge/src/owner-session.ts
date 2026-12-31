@@ -2,7 +2,8 @@
 // reads private teams calls it before it reads any team: it refuses in an
 // agent session (`CLAUDECODE` or `AI_AGENT` set) and, for the top-level
 // command, unless stdin, stdout and stderr are terminals and `/dev/tty`
-// opens. There is no override. A child process a guarded driver starts has
+// opens. An agent passes only where the command names what it accepts and the
+// owner has recorded that permission (`agent-permission.ts`). A child process a guarded driver starts has
 // pipes for stdio, so it checks the environment only (`assertGuardedChild`).
 // The Python twin is `ml/areneon_ml/private/owner_session.py`; both say the
 // same fixed words, which `fixtures/private-guard/refusals.json` pins in a
@@ -10,6 +11,7 @@
 // Node built-ins only.
 
 import { closeSync, openSync, writeSync } from "node:fs";
+import { agentPermits } from "./agent-permission.ts";
 
 export const OWNER_SESSION_REFUSALS = {
   agent_session: "refusing: an agent session is running this; use your own terminal",
@@ -45,6 +47,8 @@ export interface OwnerSession {
   env: Readonly<Record<string, string | undefined>>;
   isTerminal: TerminalFlags;
   openTerminal: () => TerminalHandle;
+  /** Whether the owner has allowed agents this word; the recorded permission by default. */
+  permits?: (word: string) => boolean;
 }
 
 /** Open `/dev/tty` for writing; the fixed refusal if the process has no controlling terminal. `device` is a seam for tests. */
@@ -82,18 +86,22 @@ export function terminalRefusal(env: Readonly<Record<string, string | undefined>
 /**
  * The top-level check: environment, then the three stdio, then `/dev/tty`
  * (opened and closed at once). Throws an `OwnerSessionError`; call it before
- * reading any team.
+ * reading any team. An agent's session passes, without a terminal, when the
+ * owner has allowed what the command `accepts`.
  */
-export function assertOwnerSession(session: OwnerSession = currentSession()): void {
+export function assertOwnerSession(session: OwnerSession = currentSession(), accepts?: string): void {
   const code = agentRefusalCode(session.env);
-  if (code !== null) throw new OwnerSessionError(code);
+  if (code !== null) {
+    if (accepts !== undefined && (session.permits ?? agentPermits)(accepts)) return;
+    throw new OwnerSessionError(code);
+  }
   const { stdin, stdout, stderr } = session.isTerminal;
   if (!stdin || !stdout || !stderr) throw new OwnerSessionError("not_a_terminal");
   session.openTerminal().close();
 }
 
 /** A child of a guarded driver: its stdio are pipes, so only the environment is checked. */
-export function assertGuardedChild(env: Readonly<Record<string, string | undefined>> = process.env): void {
+export function assertGuardedChild(env: Readonly<Record<string, string | undefined>> = process.env, accepts?: string, permits: (word: string) => boolean = agentPermits): void {
   const code = agentRefusalCode(env);
-  if (code !== null) throw new OwnerSessionError(code);
+  if (code !== null && !(accepts !== undefined && permits(accepts))) throw new OwnerSessionError(code);
 }

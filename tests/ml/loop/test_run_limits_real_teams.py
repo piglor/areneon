@@ -160,7 +160,7 @@ def test_a_stop_before_the_run_began_waits_for_its_config(
 ) -> None:
     monkeypatch.setattr(
         "areneon_ml.private.start_permit.assert_owner_session",
-        lambda _: (_ for _ in ()).throw(OwnerSessionError("not_a_terminal")),
+        lambda *_, **__: (_ for _ in ()).throw(OwnerSessionError("not_a_terminal")),
     )
     folder = stopped(run_dir)
     (run_dir / "run-config.json").unlink()
@@ -181,7 +181,7 @@ def test_a_stop_is_accepted_with_the_owners_permit_for_it(
 ) -> None:
     monkeypatch.setattr(
         "areneon_ml.private.start_permit.assert_owner_session",
-        lambda _: (_ for _ in ()).throw(OwnerSessionError("not_a_terminal")),
+        lambda *_, **__: (_ for _ in ()).throw(OwnerSessionError("not_a_terminal")),
     )
     folder = stopped(run_dir)
     assert accept(run_dir) == 2
@@ -262,7 +262,7 @@ def test_the_owners_terminal_accepts_a_stop_too(
     owner = session()
     monkeypatch.setattr(
         "areneon_ml.private.start_permit.assert_owner_session",
-        lambda _: assert_owner_session(owner),
+        lambda *_, **__: assert_owner_session(owner),
     )
     stopped(run_dir)
     assert accept(run_dir) == 0

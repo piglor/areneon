@@ -4,8 +4,9 @@
 of that kind (``owner_session.py``), and writes a small file. It names one run by its key and its
 config's hash, the training teams file by its hash, one start of one machine, and the time it ends,
 ``MAX_HOURS`` later at most. On that machine the file lies in ``private-data/start-permit.json``;
-there :func:`assert_owner_start` takes it in place of a terminal. In an agent's session nothing
-is accepted, with or without the file.
+there :func:`assert_owner_start` takes it in place of a terminal. In an agent's session it counts
+for nothing: an agent starts a run only with the owner's own permission for agents
+(``agent_permission.py``).
 
 The permit counts for a production run alone: one whose key and share of real teams a declaration in
 ``config/production/`` states. And it counts only where no held-out team can be: not beside a team
@@ -31,6 +32,7 @@ from typing import Any, Final
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
+from areneon_ml.private.agent_permission import OWN_TEAMS
 from areneon_ml.private.owner_session import (
     OwnerSession,
     OwnerSessionError,
@@ -46,6 +48,8 @@ from areneon_ml.private.private_root import (
 FORMAT: Final = "start-permit/1"
 NAME: Final = "start-permit.json"
 MAX_HOURS: Final = 14
+#: The watchdog's record of a stop, in ``<run>.watch`` (``areneon_ml.loop.watchdog``).
+STOP: Final = "stop.json"
 REPO: Final = Path(__file__).resolve().parents[3]
 #: The declarations of production runs (``scripts/production_run.py``).
 PRODUCTION: Final = REPO / "config" / "production"
@@ -212,6 +216,12 @@ def check(
         raise PermitError("stop_not_named")
 
 
+def stopped(run_dir: Path) -> bool:
+    """Whether the watchdog has stopped the run and the owner has not accepted that stop yet."""
+    places = {run_dir, Path(os.path.realpath(run_dir))}
+    return any(os.path.lexists(p.with_name(f"{p.name}.watch") / STOP) for p in places)
+
+
 def assert_owner_start(
     raw: Mapping[str, Any],
     run_dir: Path,
@@ -219,9 +229,11 @@ def assert_owner_start(
     *,
     stop: int | None = None,
 ) -> None:
-    """The owner's own terminal, or their permit. Never in an agent's session."""
+    """The owner's own terminal, their permit, or an agent they have allowed it. To go on after a
+    safety stop is never an agent's decision: while one is open, an agent starts nothing there."""
+    owner_only = stop is not None or stopped(run_dir)
     try:
-        assert_owner_session(session)
+        assert_owner_session(session, accepts=None if owner_only else OWN_TEAMS)
     except OwnerSessionError as error:
         if error.code == "agent_session":
             raise

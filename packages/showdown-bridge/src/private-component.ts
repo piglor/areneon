@@ -6,6 +6,7 @@
 
 import type { PokemonSet } from "./engine.ts";
 import { GenerationError, type PrivateComponent, type TrainingPool } from "./league-generation.ts";
+import { OWN_TEAMS } from "./agent-permission.ts";
 import { assertGuardedChild } from "./owner-session.ts";
 import type { TrainingRunConfig } from "./training-run-config.ts";
 
@@ -90,10 +91,10 @@ export function checkNativeTeams(pool: TrainingPool): void {
  * The guard of a generation: it plays exactly the components its run config names, `private_pool` (the owner's teams) and `public_teams`, each
  * the named snapshot at the stated share and without a held-out team. Another one is refused, because its Episodes would be written into a run
  * directory made for others; and so is a pool that lacks a named one, which would silently train on the generated teams alone.
- * A run on the owner's teams is the owner's to start: in an agent's session it is refused before anything else (`owner-session.ts`).
+ * A run on the owner's teams is the owner's to start: in an agent's session without their permission it is refused before anything else (`owner-session.ts`).
  */
 export function checkPrivateComponents(pool: TrainingPool, config: Pick<TrainingRunConfig, "private_pool" | "public_teams">, env = process.env): void {
-  if (config.private_pool !== undefined) assertGuardedChild(env);
+  if (config.private_pool !== undefined) assertGuardedChild(env, OWN_TEAMS);
   const held = pool.private ?? [];
   for (const [source, named] of [["owner", config.private_pool], ["public", config.public_teams]] as const) {
     const found = held.filter((component) => component.source === source);

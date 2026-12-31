@@ -31,6 +31,7 @@ from areneon_ml.model import encoder
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import sheet_set
+from areneon_ml.private.agent_permission import OWN_TEAMS
 from areneon_ml.private.owner_session import OwnerSessionError, assert_guarded_child
 from areneon_ml.private.private_root import PrivateRootError, assert_private_root
 from areneon_ml.progress.run import ProgressError, _source
@@ -176,12 +177,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-private",
         action="store_true",
-        help="also a run on real teams, in a private directory; not in an agent's session",
+        help="also a run on real teams, privately; an agent needs the owner's permission",
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         if args.allow_private:
-            assert_guarded_child(os.environ)
+            assert_guarded_child(os.environ, accepts=OWN_TEAMS)
         sys.stdout.write(
             jcs(
                 pair_identity(

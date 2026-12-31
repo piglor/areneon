@@ -1,7 +1,7 @@
 // The command that plays the kept record of a refused game again on both engines (`scripts/compare-refused-game.ts`) and says where they first differ.
 import { readFileSync } from "node:fs";
 import type { BattleBackend } from "@areneon/differential/battle";
-import { assertOwnerSession, type Engine, type OwnerSession } from "@areneon/showdown-bridge";
+import { AGENTS_WITH_OWN_TEAMS, assertOwnerSession, type Engine, type OwnerSession } from "@areneon/showdown-bridge";
 import { readRefusedGame, RefusedGameError, type RefusedGameRecord, replayRefusedGame } from "./refused-games.ts";
 
 export interface ReplayPorts {
@@ -18,8 +18,8 @@ export async function replayCommand(argv: readonly string[], { engine, open, ses
   const [file, ...more] = argv;
   if (file === undefined || more.length > 0) throw new RefusedGameError("usage: compare-refused-game.ts <record file>");
   const record = readRefusedGame(readFileSync(file, "utf8"));
-  // The output names Pokemon and moves, so a record of real teams is for the owner's own terminal.
-  if (record.data_class === "private") assertOwnerSession(session);
+  // The output names Pokemon and moves, so a record of real teams is for the owner's own terminal, or an agent they have allowed it.
+  if (record.data_class === "private") assertOwnerSession(session, AGENTS_WITH_OWN_TEAMS);
   const lines = [`game ${record.game} of generation ${record.generation}, attempt ${record.attempt}: ${record.cause}`];
   for (const { player, turn, request_seq, native, showdown, choice } of record.at) {
     lines.push(`  ${player}, turn ${turn}, request ${request_seq}: the native engine offered ${native.length} choices, ${showdown === null ? "Showdown did not come to this request" : `Showdown ${showdown.length}`}`);

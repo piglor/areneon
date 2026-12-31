@@ -416,6 +416,15 @@ describe("every refusal", () => {
     }
   });
 
+  it("lets an agent pass that the owner has allowed their teams", async () => {
+    vi.stubEnv("CLAUDECODE", "1");
+    const asked = vi.fn((word: string) => word === "own_teams");
+    const run = await runPrivateTestCli([], () => undefined, noSources, () => undefined, { permits: asked });
+    // Past the guard: the missing arguments are what is refused.
+    expect(run).toBe(2);
+    expect(asked).toHaveBeenCalledWith("own_teams");
+  });
+
   it("names a code only for each bad input", async () => {
     const w = world(2);
     const cases: [string[], string[], string][] = [

@@ -12,6 +12,7 @@
 // file name, validator text, engine text or stack ever reaches an output.
 // Exit 0 ok, 1 a refusal or failure, 2 a usage error.
 
+import { OWN_TEAMS } from "./agent-permission.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -124,6 +125,8 @@ export interface PrivateTestSources {
 /** Test seams: the default starts the real policy worker. */
 export interface PrivateTestSeams {
   clientFor?: (args: FrozenPairClientOptions) => WorkerClient;
+  /** Whether the owner has allowed agents this word; the recorded permission by default. */
+  permits?: (word: string) => boolean;
 }
 type WorkerClient = PolicyClient & { beginGame?: () => Promise<void>; start: () => Promise<unknown>; close: () => Promise<unknown> };
 
@@ -168,7 +171,7 @@ const integer = (text: string | undefined, least: number): number => {
 /** Run the private test; prints one JSON line with `print` and returns the process exit code. */
 export async function runPrivateTestCli(argv: readonly string[], print: (line: string) => void, sources: PrivateTestSources, report: (line: string) => void, seams: PrivateTestSeams = {}): Promise<number> {
   try {
-    assertGuardedChild();
+    assertGuardedChild(undefined, OWN_TEAMS, seams.permits);
     return await run(argv, print, sources, seams);
   } catch (error) {
     if (error instanceof PrivateTestRefusal) {
