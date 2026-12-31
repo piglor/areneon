@@ -23,7 +23,10 @@ from typing import Final
 NAME: Final = "agent-permission.json"
 #: Read the owner's own teams and start commands and runs on them, on this computer.
 OWN_TEAMS: Final = "own_teams"
-WRITTEN: Final = b'{"allows":["own_teams"],"format":"agent-permission/1"}\n'
+#: Start a rented session of a run on them, each run within the limits of its own yes
+#: (``session_limits.py``). Only the Python side asks for it.
+RENTED_SESSION: Final = "rented_session"
+WRITTEN: Final = b'{"allows":["own_teams","rented_session"],"format":"agent-permission/1"}\n'
 #: Set by the tests, for every process they start: the checkout's own file then counts for nothing.
 #: It can only take a permission away.
 IGNORE: Final = "ARENEON_IGNORE_AGENT_PERMISSION"

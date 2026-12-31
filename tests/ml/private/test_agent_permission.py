@@ -13,7 +13,14 @@ import pytest
 from areneon_ml.loop.watchdog import STOP as watchdog_stop
 from areneon_ml.loop.watchdog import watch_dir
 from areneon_ml.private import agent_permission, allow_agents, start_permit
-from areneon_ml.private.agent_permission import IGNORE, NAME, OWN_TEAMS, PLACE, permits
+from areneon_ml.private.agent_permission import (
+    IGNORE,
+    NAME,
+    OWN_TEAMS,
+    PLACE,
+    RENTED_SESSION,
+    permits,
+)
 from areneon_ml.private.own_paths import OwnPathError, assert_own_path
 from areneon_ml.private.owner_session import (
     OwnerSession,
@@ -175,52 +182,82 @@ def test_the_command_that_shows_a_networks_own_answers_stays_refused(tmp_path: P
 # ---- the owner's command ----
 
 
-def test_the_owner_writes_it_once_and_deletes_it_to_take_it_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def yes(_: str) -> str:
+    return " Yes "
+
+
+@pytest.fixture
+def here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The ``private-data`` the owner's command writes to."""
     directory = tmp_path / "private-data"
     directory.mkdir(mode=0o700)
     monkeypatch.setattr(agent_permission, "PLACE", directory)
     monkeypatch.delenv(IGNORE)
-    assert allow_agents.main([], session=session()) == 0
+    return directory
+
+
+def test_one_yes_allows_both_and_deleting_the_file_takes_them_back(
+    here: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert allow_agents.main([], session=session(), ask=yes) == 0
     said = capsys.readouterr().out
-    assert "part of the chat" in said
-    assert f"rm {directory / NAME}" in said
-    assert (directory / NAME).read_text() == SHARED["written"]
-    assert stat.S_IMODE((directory / NAME).stat().st_mode) == 0o600
-    assert permits(OWN_TEAMS, directory)
-    assert allow_agents.main([], session=session()) == 0
+    for words in ("part of the chat", "Rented sessions", "costs money", "safety stop"):
+        assert words in said
+    assert f"rm {here / NAME}" in said
+    assert (here / NAME).read_text() == SHARED["written"]
+    assert stat.S_IMODE((here / NAME).stat().st_mode) == 0o600
+    assert permits(OWN_TEAMS)
+    assert permits(RENTED_SESSION)
+    # A second time it asks nothing.
+    assert allow_agents.main([], session=session(), ask=lambda _: pytest.fail("asked")) == 0
     assert "already" in capsys.readouterr().out
-    (directory / NAME).unlink()
-    assert not permits(OWN_TEAMS, directory)
+    (here / NAME).unlink()
+    assert not permits(OWN_TEAMS)
+
+
+def test_the_first_word_alone_becomes_both_after_the_yes(tmp_path: Path, here: Path) -> None:
+    one = b'{"allows":["own_teams"],"format":"agent-permission/1"}\n'
+    (here / NAME).write_bytes(one)
+    (here / NAME).chmod(0o600)
+    assert allow_agents.main([], session=session(), ask=lambda _: "no") == 1
+    assert (here / NAME).read_bytes() == one
+    assert allow_agents.main([], session=session(), ask=yes) == 0
+    assert permits(RENTED_SESSION)
+
+
+def no_answer(_: str) -> str:
+    raise EOFError
+
+
+@pytest.mark.parametrize("ask", [lambda _: "", lambda _: "y", no_answer])
+def test_without_a_yes_nothing_is_written(here: Path, ask: Any) -> None:
+    assert allow_agents.main([], session=session(), ask=ask) == 1
+    assert list(here.iterdir()) == []
 
 
 def test_a_file_that_does_not_count_is_not_replaced(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    here: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    directory = place(tmp_path, SHARED["cases"][5])
-    monkeypatch.setattr(agent_permission, "PLACE", directory)
-    assert allow_agents.main([], session=session()) == 2
+    (here / NAME).write_text("something else")
+    assert allow_agents.main([], session=session(), ask=yes) == 2
     assert "already exists" in capsys.readouterr().err
+    assert (here / NAME).read_text() == "something else"
 
 
 def test_no_agent_writes_it_not_even_with_a_permission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    here: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    directory = tmp_path / "private-data"
-    directory.mkdir(mode=0o700)
-    monkeypatch.setattr(agent_permission, "PLACE", directory)
-    for who in (allowed(OWN_TEAMS), session(flags=(True, False, True))):
-        assert allow_agents.main([], session=who) == 2
+    for who in (allowed(OWN_TEAMS, RENTED_SESSION), session(flags=(True, False, True))):
+        assert allow_agents.main([], session=who, ask=yes) == 2
     assert "refusing" in capsys.readouterr().err
-    assert list(directory.iterdir()) == []
+    assert list(here.iterdir()) == []
 
 
 def test_without_a_private_directory_nothing_is_written(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    here: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(agent_permission, "PLACE", tmp_path / "private-data")
-    assert allow_agents.main([], session=session()) == 2
+    here.rmdir()
+    assert allow_agents.main([], session=session(), ask=yes) == 2
     assert "cannot be read" in capsys.readouterr().err
 
 

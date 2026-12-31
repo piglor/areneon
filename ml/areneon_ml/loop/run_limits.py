@@ -370,7 +370,7 @@ def _owner_codes(start: Start, raw: Mapping[str, Any]) -> tuple[list[str], str]:
     codes, detail = [], ""
     try:
         # Before the team file is read, so that an agent's session never does.
-        assert_permitted(raw, run_dir, start.environ)
+        assert_permitted(raw, run_dir, start.environ, last_round=start.generations)
         teams = teams_sha256(raw, run_dir)
     except (OwnerSessionError, PrivateRootError) as error:
         return ["owner_start"], str(error)
