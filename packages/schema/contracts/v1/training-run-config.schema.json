@@ -45,6 +45,11 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
+        "games_key": {
+          "description": "Optional (a minor change within v1), only with start_from: takes the place of run_key in every draw a game is made of (battle seed, teams, scripted opponent's stream, sheet regime). Runs with the same games_key play the same seeds and teams, game by game, while each keeps its own run_key as its name. Absent: run_key, with today's bytes and hash.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
         "init_preview": {
           "description": "Seed of the Preview network's random initialisation.",
           "type": "integer",

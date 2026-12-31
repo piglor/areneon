@@ -135,6 +135,7 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("picks-exceed-team.json", "max_picks cannot exceed max_team"),
         ("duplicate-baseline.json", "may be listed once"),
         ("warm-start-same-id.json", "one checkpoint for both roles"),
+        ("same-games-no-start.json", r"seeds\.games_key needs start_from"),
         ("start-from-same-id.json", "start_from: names one checkpoint for both roles"),
         ("start-from-warm-start.json", "start_from: cannot be combined with warm_start"),
         ("start-from-population.json", "start_from: cannot be combined with a population"),
@@ -195,7 +196,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 61
+    assert len(READER_INVALID) == 62
 
 
 @pytest.mark.parametrize("name", INVALID)

@@ -1613,8 +1613,9 @@ def provenance_inputs(
     return records, sources_registry(run_dir, allow_pruned=allow_pruned)
 
 
-def provenance_graph(run_dir: Path) -> ProvenanceGraph:
-    """The C1/C6 provenance graph of every committed generation of a run."""
+def provenance_graph(run_dir: Path, *, allow_pruned: bool = False) -> ProvenanceGraph:
+    """The C1/C6 provenance graph of every committed generation of a run. ``allow_pruned``: as in
+    ``sources_registry``."""
     newest = layout.latest_complete(run_dir)
     if newest is None:
         raise LoopError("the run directory holds no committed generation")
@@ -1629,7 +1630,7 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
     ]
     return ProvenanceGraph(
         [record for record, _ in held],
-        sources_registry(run_dir),
+        sources_registry(run_dir, allow_pruned=allow_pruned),
         _tainted_checkpoints(run_dir, held),
     )
 

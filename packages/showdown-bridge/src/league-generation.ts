@@ -63,7 +63,7 @@ import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import type { SheetClock } from "./sheet-clock.ts";
 import { readSheetBlocks, writePlaySheets } from "./sheet-recompute.ts";
 import type { AnyCandidateFeatures } from "./feature-build.ts";
-import type { TrainingRunConfig } from "./training-run-config.ts";
+import { gamesKey, type TrainingRunConfig } from "./training-run-config.ts";
 import type { Episode } from "./episode.ts";
 import { loadSearchConfig, type SearchConfig, searchConfigHash } from "./search-config.ts";
 import type { SearchSetup } from "./search-actor.ts";
@@ -431,7 +431,7 @@ export function planGeneration(config: TrainingRunConfig, generation: number, po
   for (const baseline of baseline_games) {
     for (let i = 0; i < baseline.games; i++) opponents.push({ actor: baseline.actor, policy_id: baseline.policy_id });
   }
-  const plan = planGames(config.seeds.run_key, generation, poolSize, opponents);
+  const plan = planGames(gamesKey(config), generation, poolSize, opponents);
   const sheet = config.sheet_regimes;
   if (sheet === undefined) return plan;
   const formats = planFormats(config, sheet, generation);

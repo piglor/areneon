@@ -134,13 +134,27 @@ def refuse_private(data_class: str) -> None:
         )
 
 
+def check_tier(record: CheckpointRecord, config: RunConfig) -> None:
+    """Games of a native simulator below the full tier are for experiment arms, and so is every run
+    that starts from a pair that learnt from them. The records say so for good, so no pair of
+    such a run is adopted."""
+    below = any(simulator.get("tier") != "full" for simulator in record.simulators or ())
+    if below and config.raw.get("experiment_arm") is not True:
+        raise StartPointError(
+            "the earlier run learnt from a native simulator below the full tier: only a run "
+            "declared experiment_arm may start from it"
+        )
+
+
 def check_settings(earlier: RunConfig, config: RunConfig) -> None:
     """Refuse a new run whose settings differ from the earlier run's in more than ``FREE``."""
     refuse_private(earlier.data_class)
     if config.run_key == earlier.run_key:
+        raise StartPointError("seeds.run_key is the earlier run's: the new run needs its own")
+    if config.games_key == earlier.games_key:
         raise StartPointError(
-            "seeds.run_key is the earlier run's: the new run needs its own, or it plays that "
-            "run's first games again"
+            "seeds.games_key is what the earlier run's games were drawn from: the new run would "
+            "play that run's first games again"
         )
     changed = list(_differences(_without_free(earlier.raw), _without_free(config.raw)))
     network = [path for path in changed if path.split(".")[0] in _NETWORK]
@@ -243,6 +257,7 @@ def load_start_point(config: RunConfig, run_dir: Path, encoder_version: str) -> 
     parsed = {key: read_record(json.loads(data)) for key, data in files.items()}
     for record in parsed.values():
         refuse_private(record.data_class)
+        check_tier(record, config)
     records = {}
     for role in ROLES:
         found = parsed.get(start[role])

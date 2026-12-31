@@ -51,7 +51,9 @@ def _audited(run_dir: Path, generation: int) -> bool:
         return False
 
 
-def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, Any]:
+def adoption_answer(
+    run_dir: Path, generation: int | None = None, *, allow_pruned: bool = False
+) -> dict[str, Any]:
     """The answer for a pair of a run (default: the newest), with every reason against it and what
     it was read from."""
     newest = layout.latest_complete(run_dir)
@@ -64,7 +66,7 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
         raise LoopError(f"generation {asked} is not committed")
     manifest = layout.read_json(layout.generation_dir(run_dir, asked) / layout.MANIFEST)
     pair = sorted(manifest["checkpoints"].values())
-    graph = provenance_graph(run_dir)
+    graph = provenance_graph(run_dir, allow_pruned=allow_pruned)
     played = native_generations(run_dir, asked)
     unnamed = [str(number) for number, said in played.items() if not said]
     unaudited = [str(number) for number in played if not _audited(run_dir, number)]

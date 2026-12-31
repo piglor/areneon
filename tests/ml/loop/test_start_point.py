@@ -53,6 +53,14 @@ from tests.ml.loop.test_sheet_regimes import mixed_config
 from tests.ml.loop.test_warm_start import clone_ids, clone_output, warm_config
 from tests.ml.model.support import game
 
+PROVISIONAL = {
+    "kind": "battle-native",
+    "backend_format": 1,
+    "backend_commit": "a" * 40,
+    "admission_hash": "b" * 64,
+    "routing_format": 2,
+    "tier": "provisional",
+}
 Edit = Callable[[dict[str, Any]], None]
 ROUND = 2
 
@@ -417,6 +425,7 @@ def _edit_records(run_dir: Path, edit: Edit) -> None:
     ("edit", "message"),
     [
         (lambda raw: raw.update(data_class="private"), "trained on real teams"),
+        (lambda raw: raw.update(simulators=[PROVISIONAL]), "only a run declared experiment_arm"),
         (lambda raw: raw.update(learner_state_hash="0" * 64), "not one of the stated generation"),
         (lambda raw: raw.update(encoder_version="enc1:" + "0" * 64), "another encoder version"),
         (lambda raw: raw.update(team_set_manifest_hash="0" * 64), "not the one the records name"),
@@ -490,6 +499,41 @@ def test_the_import_is_repeatable_and_replaces_nothing(earlier: Path, tmp_path: 
         import_start_point(earlier, tmp_path, read_run_config(raw))
     with pytest.raises(StartPointError, match="has no start_from"):
         import_start_point(earlier, tmp_path, tiny_config())
+
+
+def test_a_copy_without_the_older_rounds_games_is_enough(
+    earlier: Path, finished: Path, tmp_path: Path
+) -> None:
+    slim = tmp_path / "slim"
+    shutil.copytree(earlier, slim)
+    for generation in range(ROUND + 1):
+        for path in layout.generation_dir(slim, generation).rglob("*"):
+            name = path.relative_to(layout.generation_dir(slim, generation)).as_posix()
+            if path.is_file() and layout.prunable(name) and f"learner-{ROUND}." not in name:
+                path.unlink()
+    assert describe(slim, ROUND, "carried") == describe(earlier, ROUND, "carried")
+    with pytest.raises(StartPointError, match="no longer has the generation's learner state"):
+        describe(slim, 1, "carried")
+
+
+def test_two_branches_draw_the_same_games_under_their_own_names(earlier: Path) -> None:
+    def shared(raw: dict[str, Any]) -> None:
+        raw["seeds"]["games_key"] = "both"
+
+    a, b = (branch(earlier, shared, key=key) for key in ("branch-a", "branch-b"))
+    assert (a.games_key, a.run_key, b.games_key, b.run_key) == (
+        "both",
+        "branch-a",
+        "both",
+        "branch-b",
+    )
+    assert branch(earlier).games_key == "branch-a"
+
+    def again(raw: dict[str, Any]) -> None:
+        raw["seeds"]["games_key"] = tiny_config().run_key
+
+    with pytest.raises(StartPointError, match="first games again"):
+        check_settings(tiny_config(), branch(earlier, again))
 
 
 @pytest.mark.parametrize("generation", [0, 4])
@@ -636,15 +680,35 @@ def test_a_start_that_may_not_be_adopted_says_so_in_every_later_pair(tmp_path: P
     assert "no tensor audit" in reason
 
 
-def test_no_lineage_starts_from_a_provisional_engine_or_a_tainted_round(
+def test_no_run_starts_from_a_tainted_round_or_a_copy_that_cannot_say(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(StartPointError, match="below the full tier"):
-        describe(_native(tmp_path / "provisional", tier="provisional"), ROUND, "carried")
     earlier = _native(tmp_path / "tainted")
     monkeypatch.setattr("areneon_ml.loop.driver.uncleared_taints", lambda _events: [1])
     with pytest.raises(StartPointError, match="uncleared taint"):
         describe(earlier, ROUND, "carried")
+    lost = SimpleNamespace(lost=1)
+    monkeypatch.setattr("areneon_ml.loop.start_point_import.known_events", lambda _dir: lost)
+    with pytest.raises(StartPointError, match="lacks lines of its backend event log"):
+        describe(earlier, ROUND, "carried")
+
+
+def _arm(raw: dict[str, Any]) -> None:
+    raw["experiment_arm"] = True
+
+
+def test_only_an_experiment_arm_starts_from_a_provisional_engines_run(tmp_path: Path) -> None:
+    def provisional(raw: dict[str, Any]) -> None:
+        natively(raw, tier="provisional")
+        _arm(raw)
+
+    earlier, before = tmp_path / "earlier", edited_config(provisional)
+    make_loop(earlier, before, NativePlayer([2, 2], config=before)).run(ROUND)
+    config = branch(earlier)  # not an arm: refused by its reader, as the backends are the same
+    import_start_point(earlier, tmp_path / "arm", config)
+    make_loop(tmp_path / "arm", config, NativePlayer([0], config=config)).run(1)
+    reasons = adoption_answer(tmp_path / "arm")["reasons"]
+    assert any("provisional-tier" in reason for reason in reasons)
 
 
 # -- the commands --------------------------------------------------------------------------------

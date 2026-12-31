@@ -52,7 +52,7 @@ def plan_formats(config: RunConfig, generation: int) -> list[str]:
     if sheet is None:
         raise SheetRegimeError("the run has no sheet_regimes")
     gen = config.generation
-    self_play = self_play_regimes(sheet, config.run_key, generation, gen.games)
+    self_play = self_play_regimes(sheet, config.games_key, generation, gen.games)
     formats = [sheet.open_format if r == "open" else config.format_id for r in self_play]
     return formats + [config.format_id] * sum(b.games for b in gen.baselines)
 

@@ -1095,6 +1095,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/public-teams-weights": withPublicTeams((p) => (p.source_weights = [{ source_id: "league-a", weight: 4 }, { source_id: "league-b", weight: 1 }])),
     "training-run-config/warm-start": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("b") })),
     "training-run-config/start-from": startingFrom(),
+    "training-run-config/start-from-same-games": startingFrom((_start, c) => (runSection(c, "seeds").games_key = "both-branches")),
     "training-run-config/start-from-fresh-optimiser": startingFrom((start) => (start.optimiser = "fresh")),
     "training-run-config/search-distill": distilling(),
     "training-run-config/value-warmup": runConfigWith((c) => {
@@ -1479,6 +1480,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/game-manifests-unsorted": recordWith((r) => (r.game_manifests = [...gameManifests].reverse())),
     "checkpoint-record/game-manifests-lack-manifest": recordWith((r) => (r.game_manifests = [openManifest])),
     "training-run-config/warm-start-same-id": runConfigWith((c) => (c.warm_start = { preview: hexOf("a"), battle: hexOf("a") })),
+    "training-run-config/same-games-no-start": runConfigWith((c) => (runSection(c, "seeds").games_key = "both-branches")),
     "training-run-config/start-from-same-id": startingFrom((start) => (start.preview = start.battle)),
     "training-run-config/start-from-warm-start": startingFrom((_start, c) => (c.warm_start = { battle: hexOf("b") })),
     "training-run-config/start-from-population": startingFrom((_start, c) => (c.population = populationBlock())),

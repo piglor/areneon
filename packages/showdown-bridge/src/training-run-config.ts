@@ -91,10 +91,16 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
   return config;
 }
 
+/** What a run's games are drawn from: `seeds.games_key`, or without it the run key. */
+export const gamesKey = (config: TrainingRunConfig): string => config.seeds.games_key ?? config.seeds.run_key;
+
 /** The rules of `start_from` the profile cannot say. That the other settings are the earlier run's is checked by the loop, which holds both configs. */
 function checkStartFrom(config: TrainingRunConfig): void {
   const start = config.start_from;
-  if (start === undefined) return;
+  if (start === undefined) {
+    if (config.seeds.games_key !== undefined) throw new TrainingRunConfigError("seeds.games_key needs start_from: it is for runs that start from one stored pair and are compared");
+    return;
+  }
   const fail = (message: string): never => {
     throw new TrainingRunConfigError(`start_from: ${message}`);
   };

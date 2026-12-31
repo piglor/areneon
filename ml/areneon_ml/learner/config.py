@@ -309,6 +309,11 @@ class RunConfig:
     start_from: Mapping[str, Any] | None = None
 
     @property
+    def games_key(self) -> str:
+        """What the games are drawn from: ``seeds.games_key``, or without it the run key."""
+        return str(self.raw["seeds"].get("games_key", self.run_key))
+
+    @property
     def data_class(self) -> str:
         """The class of what the run makes: ``private`` as a whole once it trains on public or
         own teams, because its networks learned from them; else ``synthetic``."""
@@ -723,6 +728,8 @@ def _check_start_from(raw: dict[str, Any]) -> None:
     the other settings are the earlier run's is checked by the loop, which holds both configs."""
     start = raw.get("start_from")
     if start is None:
+        if "games_key" in raw["seeds"]:
+            raise RunConfigError("training-run-config: seeds.games_key needs start_from")
         return
     for refused, why in (
         (start["preview"] == start["battle"], "names one checkpoint for both roles"),

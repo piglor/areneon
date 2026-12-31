@@ -29,6 +29,12 @@ class Seeds(BaseModel):
     """
     Names the run in the battle seeds, the team draws and each Episode's collection record.
     """
+    games_key: Annotated[
+        StrictStr | MISSING, Field(pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    ] = MISSING
+    """
+    Optional (a minor change within v1), only with start_from: takes the place of run_key in every draw a game is made of (battle seed, teams, scripted opponent's stream, sheet regime). Runs with the same games_key play the same seeds and teams, game by game, while each keeps its own run_key as its name. Absent: run_key, with today's bytes and hash.
+    """
     init_preview: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
     """
     Seed of the Preview network's random initialisation.

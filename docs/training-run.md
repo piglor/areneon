@@ -941,8 +941,11 @@ with its own directory, `seeds.run_key` and config hash. The earlier run is only
    the hash of the stored learner state and the hash of the run's records up to that round.
    `optimiser` is `carried` (Adam's moments and step counts go on). With `--fresh-optimiser` it is
    `fresh`: they start at zero, and the first updates are larger than the earlier run's were.
-2. Copy the earlier run's config, give it another `seeds.run_key`, add the block, take out
-   `warm_start` if there is one, and change the one setting.
+2. Copy the earlier run's config for each branch, give each its own `seeds.run_key`, add the block,
+   take out `warm_start` if there is one, and change the one setting in one of them. Give both
+   branches the same `seeds.games_key` and the same `seeds.learner`: then both draw the same battle
+   seeds, teams and opponents, game by game, and keep their own names. The key is new, not the
+   earlier run's. Without it the games are drawn from `run_key`, and two branches play different ones.
 3. Copy the start into the new run directory, then run it as usual:
 
    ```bash
@@ -950,7 +953,14 @@ with its own directory, `seeds.run_key` and config hash. The earlier run is only
    ```
 
    This writes `BRANCH-A/start-point/`. Running it again changes nothing, and another start is
-   never overwritten. From here on the earlier run is not needed.
+   never overwritten. From here on the earlier run is not needed. A copy of the earlier run without
+   the games of its older rounds is enough, if it still has the learner state of the stored round.
+
+**On another machine.** Do steps 1 to 3 where the earlier run is stored, then copy the new run
+directory, which holds only `start-point/`, and the config to the machine that trains. The folder has
+both networks and the optimiser state in one file, the earlier config, the team list and the records:
+about 220 MB for networks of 6 layers of width 256. Nothing has to be trusted on the way: the config
+names the hash of every part, and the run refuses to start when one differs.
 
 Generation 0 is the stored pair with no learner step, so generation 1 is played by exactly those
 networks. It keeps the earlier run's checkpoint records, and `loop provenance` lists the whole
@@ -970,13 +980,14 @@ run had reached. Set that value without a schedule, or give a new schedule. A fi
 **Which runs are equal.** Two branches with equal configs are byte-equal where a run is
 reproducible at all (batched inference is not). An unchanged branch is *not* equal to the earlier
 run's own next rounds, though it starts from the same networks and optimiser state: battles and
-teams are drawn from the new `run_key`, rounds are counted from 1 again (they seed the games and the
+teams are drawn from another key, rounds are counted from 1 again (they seed the games and the
 order of the minibatches), and the learner's generator starts from its seed. So compare a changed
 branch with an unchanged branch, not with the earlier run.
 
 **Refused as a start:** a run with real teams in it or in its ancestry, a population, a round with an
-uncleared taint in its ancestry, and native play below the full tier. A pair that may not be adopted
-for another reason may be a start for an experiment; no pair of the new run may be adopted then
+uncleared taint in its ancestry, and a copy that lacks lines of its backend event log. A run that
+learnt from a native engine below the full tier may only be the start of an `experiment_arm`. A pair
+that may not be adopted may be a start for an experiment; no pair of the new run may be adopted then
 either. A branch that plays natively still needs its own model check unless it is an
 `experiment_arm`.
 

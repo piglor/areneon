@@ -2,14 +2,16 @@
 
 ``describe`` prints the ``start_from`` block for the new run's config; ``import_start_point`` copies
 the files that block names (``start_point.py`` says which). The earlier run is only read: every
-manifest up to the generation is verified, as ``loop provenance`` does. Refused is a run with real
-teams, a population, a tainted generation in the ancestry and a native engine below the full tier.
+manifest up to the generation is verified, as ``loop provenance`` does, but older games may be gone.
+Refused is a run with real teams, a population, a tainted generation in the ancestry and, unless the
+new run is an experiment arm, a native engine below the full tier.
 A pair that may not be adopted for another reason may still be a start, for an experiment; the
 reasons go with it and hold for every pair of the new run.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -22,9 +24,11 @@ from areneon_ml.checkpoint.binding import (
     BINDING_NAME,
     binding_bytes,
 )
+from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.loop.adoption import adoption_answer
+from areneon_ml.loop.backend_events import known_events
 from areneon_ml.loop.driver import lineage_paths, provenance_graph, sources_registry
 from areneon_ml.loop.start_point import (
     SOURCES,
@@ -33,6 +37,7 @@ from areneon_ml.loop.start_point import (
     TEAM_SET,
     StartPointError,
     check_settings,
+    check_tier,
     folder,
     refuse_private,
 )
@@ -41,15 +46,14 @@ from areneon_ml.model.network import ROLES
 
 def _adoption(earlier: Path, generation: int, pair: list[str]) -> bytes | None:
     """The stored answer for a pair with natively played games in its ancestry; None for others."""
-    graph = provenance_graph(earlier)
-    if graph.tainted_ancestry(pair):
-        raise StartPointError("the lineage up to this generation holds an uncleared taint")
-    if graph.provisional_ancestry(pair):
+    if known_events(earlier).lost:
         raise StartPointError(
-            "the lineage up to this generation names a native simulator below the full tier: "
-            "no lineage starts from it"
+            "this copy of the run lacks lines of its backend event log, so nobody can say whether "
+            "a generation of it was tainted"
         )
-    answer = adoption_answer(earlier, generation)
+    if provenance_graph(earlier, allow_pruned=True).tainted_ancestry(pair):
+        raise StartPointError("the lineage up to this generation holds an uncleared taint")
+    answer = adoption_answer(earlier, generation, allow_pruned=True)
     if not answer["native"]:
         return None
     # Only what stays the same while the earlier run goes on: the block is written before the copy.
@@ -65,6 +69,12 @@ def _adoption(earlier: Path, generation: int, pair: list[str]) -> bytes | None:
     )
 
 
+def _tensors(path: Path) -> bytes:
+    if not path.is_file():
+        raise StartPointError("this copy of the run no longer has the generation's learner state")
+    return path.read_bytes()
+
+
 def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str, Any], RunConfig]:
     """The files by name, the ``start_from`` block without ``optimiser``, the earlier config."""
     if "private-data" in Path(os.path.realpath(earlier)).parts:
@@ -76,7 +86,8 @@ def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str
     newest = layout.latest_complete(earlier)
     if newest is None or not 1 <= generation <= newest.generation:
         raise StartPointError(f"generation {generation} is not a trained, committed one of the run")
-    registry = jcs(sources_registry(earlier, last=generation))  # verifies every manifest up to it
+    # Verifies every manifest up to it. The games are not needed: they may have been deleted.
+    registry = jcs(sources_registry(earlier, last=generation, allow_pruned=True))
     source = layout.generation_dir(earlier, generation)
     manifest = layout.read_json(source / layout.MANIFEST)
     pair = {role: manifest["checkpoints"][role] for role in ROLES}
@@ -87,7 +98,7 @@ def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str
     binding = binding_bytes(records, registry, adoption)
     files = {
         layout.CONFIG: (earlier / layout.CONFIG).read_bytes(),
-        STATE_TENSORS: (source / f"learner-{generation}.safetensors").read_bytes(),
+        STATE_TENSORS: _tensors(source / f"learner-{generation}.safetensors"),
         STATE_SIDECAR: (source / f"learner-{generation}.json").read_bytes(),
         TEAM_SET: (source / TEAM_SET).read_bytes(),
         SOURCES: registry,
@@ -124,6 +135,9 @@ def import_start_point(earlier: Path, run_dir: Path, config: RunConfig) -> dict[
             "(`python -m areneon_ml.loop start-point` prints the block)"
         )
     check_settings(before, config)
+    for name, data in files.items():
+        if name.startswith("records/"):
+            check_tier(read_record(json.loads(data)), config)
     base = folder(run_dir)
     with layout.run_lock(run_dir):
         layout.ensure_run_dirs(run_dir)

@@ -12,7 +12,7 @@ import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import { checkSheetVariants } from "./sheet-variants.ts";
 import { sheetRegimeIn } from "./team-sheet-binding.ts";
-import type { TrainingRunConfig } from "./training-run-config.ts";
+import { gamesKey, type TrainingRunConfig } from "./training-run-config.ts";
 
 /** Names the derivation of the regime assignment; a new byte layout gets a new number. */
 export const SHEET_REGIME_PURPOSE = "sheet-regime/1";
@@ -50,7 +50,7 @@ export function selfPlayRegimes(sheet: SheetRegimes, run_key: string, generation
 /** The `format_id` of each plan entry of a mixed-format generation: the self-play games by regime, every baseline game closed. */
 export function planFormats(config: TrainingRunConfig, sheet: SheetRegimes, generation: number): string[] {
   const { games, baseline_games } = config.generation;
-  const self = selfPlayRegimes(sheet, config.seeds.run_key, generation, games);
+  const self = selfPlayRegimes(sheet, gamesKey(config), generation, games);
   const baselines = baseline_games.reduce((sum, baseline) => sum + baseline.games, 0);
   return [...self.map((regime) => (regime === "open" ? sheet.open_format : config.format_id)), ...Array.from({ length: baselines }, () => config.format_id)];
 }

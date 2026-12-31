@@ -51,6 +51,10 @@ export interface TrainingRunConfig {
      */
     run_key: string;
     /**
+     * Optional (a minor change within v1), only with start_from: takes the place of run_key in every draw a game is made of (battle seed, teams, scripted opponent's stream, sheet regime). Runs with the same games_key play the same seeds and teams, game by game, while each keeps its own run_key as its name. Absent: run_key, with today's bytes and hash.
+     */
+    games_key?: string;
+    /**
      * Seed of the Preview network's random initialisation.
      */
     init_preview: number;
