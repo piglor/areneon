@@ -451,7 +451,8 @@ def _warm_started(run_dir: Path) -> bool:
         raise HealthError(f"{layout.CONFIG} cannot be read") from exc
     if not isinstance(raw, dict):
         raise HealthError(f"{layout.CONFIG} is not a run configuration")
-    return raw.get("warm_start") is not None
+    # A run from a stored generation of an earlier one starts from trained networks as well.
+    return raw.get("warm_start") is not None or raw.get("start_from") is not None
 
 
 def _swapped(

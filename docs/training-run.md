@@ -925,6 +925,61 @@ plain PPO update, and `train-report.json` carries `value_warmup`, `anchor_kl` an
 roles descend from it through the games it played. A both-role or absent `warm_start` is read and
 hashed exactly as before.
 
+### Starting a run from a stored round of an earlier run (`start_from`)
+
+Use this to compare two settings fairly: make two runs that start from the same stored round,
+change one setting in one of them, and play the same number of games in both. Each is a new run,
+with its own directory, `seeds.run_key` and config hash. The earlier run is only read.
+
+1. Print the block that names the start. The round must be a finished one, from 1 on:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop start-point --earlier-run-dir .tmp/runs/RUN-1 --generation 100
+   ```
+
+   It prints `start_from` with the earlier run's key, config hash and round, both checkpoint ids,
+   the hash of the stored learner state and the hash of the run's records up to that round.
+   `optimiser` is `carried` (Adam's moments and step counts go on). With `--fresh-optimiser` it is
+   `fresh`: they start at zero, and the first updates are larger than the earlier run's were.
+2. Copy the earlier run's config, give it another `seeds.run_key`, add the block, take out
+   `warm_start` if there is one, and change the one setting.
+3. Copy the start into the new run directory, then run it as usual:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop import-start-point --earlier-run-dir .tmp/runs/RUN-1 --run-dir .tmp/runs/BRANCH-A --config branch-a.json
+   ```
+
+   This writes `BRANCH-A/start-point/`. Running it again changes nothing, and another start is
+   never overwritten. From here on the earlier run is not needed.
+
+Generation 0 is the stored pair with no learner step, so generation 1 is played by exactly those
+networks. It keeps the earlier run's checkpoint records, and `loop provenance` lists the whole
+ancestry: two branches of one run are reported as related, never as independent.
+
+**What a branch may change:** `ppo.epochs`, `ppo.minibatch_size`, `generation.games`,
+`ppo.learning_rate_micro` and its schedule, `ppo.entropy_coef_micro` and its schedule,
+`generation.baseline_games`, and what names the run (`seeds`, `lineage_id`, `experiment_arm`, the path
+of the same team dataset). Every other difference is refused, with the settings named. A change under
+`model` or of `format_id` is refused because the stored networks would not fit it.
+
+**Schedules count from the branch's first update.** An unchanged linear learning rate or entropy
+schedule would go back to its first value, so it is refused; the message says what value the earlier
+run had reached. Set that value without a schedule, or give a new schedule. A finished
+`ppo.value_warmup` is left out; `sheet_regimes.open_only_generations` must be what was left.
+
+**Which runs are equal.** Two branches with equal configs are byte-equal where a run is
+reproducible at all (batched inference is not). An unchanged branch is *not* equal to the earlier
+run's own next rounds, though it starts from the same networks and optimiser state: battles and
+teams are drawn from the new `run_key`, rounds are counted from 1 again (they seed the games and the
+order of the minibatches), and the learner's generator starts from its seed. So compare a changed
+branch with an unchanged branch, not with the earlier run.
+
+**Refused as a start:** a run with real teams in it or in its ancestry, a population, a round with an
+uncleared taint in its ancestry, and native play below the full tier. A pair that may not be adopted
+for another reason may be a start for an experiment; no pair of the new run may be adopted then
+either. A branch that plays natively still needs its own model check unless it is an
+`experiment_arm`.
+
 ### Warming up the value head first (`ppo.value_warmup`)
 
 A cloned pair has a trained policy and an untrained value head, so the first advantage estimates

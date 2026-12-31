@@ -744,6 +744,63 @@
         }
       }
     },
+    "start_from": {
+      "description": "Optional (a minor change within v1): generation 0 is the frozen pair of a stored generation of an earlier run, with its optimiser state or without it, instead of the seeded random pair. The files are copied into the run directory by an explicit import command, never fetched, and every hash below is checked at the start of the run. The run is a new one: its own run_key, its own config hash, generations counted from 0, schedules counted from its first update and a learner generator seeded from seeds.learner. Generation 0 freezes the pair with no learner step and keeps the earlier run's checkpoint records. The other settings must be the earlier run's but for a fixed list (a rule of the loop, which holds both configs). Reader rules: not together with warm_start or population, and preview and battle differ. Absent keeps today's bytes and run_config_hash. An older reader refuses a config that has it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_key",
+        "run_config_hash",
+        "generation",
+        "preview",
+        "battle",
+        "learner_state_hash",
+        "ancestry_hash",
+        "optimiser"
+      ],
+      "properties": {
+        "run_key": {
+          "description": "seeds.run_key of the earlier run, for its reader: the hash beside it is what identifies the run.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "run_config_hash": {
+          "description": "SHA-256 of the JCS bytes of the earlier run's TrainingRunConfig.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "generation": {
+          "description": "The generation of the earlier run whose pair this run starts from.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "preview": {
+          "description": "Checkpoint id (SHA-256 of the safetensors file) of that generation's Team Preview network.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "battle": {
+          "description": "Checkpoint id (SHA-256 of the safetensors file) of that generation's Battle network.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "learner_state_hash": {
+          "description": "learner_state_hash of that generation: both networks, the optimiser state and the generator.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "ancestry_hash": {
+          "description": "SHA-256 of the binding file (provenance.json) of the earlier run's records and sources registry up to that generation.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "optimiser": {
+          "description": "carried: Adam's moments and step counts go on from the stored state. fresh: they start at zero.",
+          "enum": ["carried", "fresh"]
+        }
+      }
+    },
     "sheet_regimes": {
       "description": "Optional (a minor change within v1; ADR-027 section 5, ADR-010 erratum A8, #1153): the run trains on games of two sheet regimes. `format_id` stays the closed (target) format; `open_format` is the engine's open-sheet format of the same regulation (its rules record says `team_sheets: open` and the sheet-variant check passes: the engine-side checks are made where an engine is loaded, the readers check the shape). Each generation's self-play games are assigned a regime by the purpose `sheet-regime/1` over the run key, generation and game: generations 1 to `open_only_generations` are open only, then exactly round(games * closed_share_ppm / 10^6) closed games, chosen by hash order. Baseline games are always played in the closed format. `closed_sheet_source` names the block source of the closed games (`belief` is accepted by the contract and refused by the readers until it is built). Absent keeps today's plan, records and bytes. An older reader refuses a config that has it.",
       "type": "object",

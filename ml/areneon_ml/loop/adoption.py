@@ -34,6 +34,7 @@ from areneon_ml.loop.own_model_check import (
     recorded_pass,
     unaccounted,
 )
+from areneon_ml.loop.start_point import ancestry
 
 #: The modes of a tensor audit that compared something (ADR-032 section 5.4).
 AUDITED = ("full", "sampled")
@@ -67,8 +68,10 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
     played = native_generations(run_dir, asked)
     unnamed = [str(number) for number, said in played.items() if not said]
     unaudited = [str(number) for number in played if not _audited(run_dir, number)]
-    # A warm start's own records may name an engine as well.
-    native = bool(played or graph.simulated_ancestry(pair))
+    before = ancestry(run_dir)
+    inherited = [] if before is None else list(before.not_adoptable)
+    # A warm start's own records, or an earlier run's, may name an engine as well.
+    native = bool(played or inherited or graph.simulated_ancestry(pair))
     known = known_events(run_dir)
     if known.warning is not None:
         sys.stderr.write(f"areneon loop: WARNING: {known.warning}\n")
@@ -101,6 +104,7 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
                 "drop-check with the reason)",
                 open_ranges if native else [],
             ),
+            ("the generation this run started from may not be adopted", inherited),
             ("a native generation names no simulator", unnamed),
             ("a native generation has no tensor audit", unaudited),
             ("the lineage holds an uncleared taint", graph.tainted_ancestry(pair)[:1]),

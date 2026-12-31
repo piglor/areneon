@@ -42,6 +42,7 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
   if (config.warm_start?.preview !== undefined && config.model.options?.shared_trunk !== undefined) {
     throw new TrainingRunConfigError("model.options.shared_trunk cannot be combined with a warm_start that names the preview role: two cloned trunks conflict (use a Battle-only warm start)");
   }
+  checkStartFrom(config);
   if (config.ppo.value_warmup !== undefined && config.warm_start === undefined) {
     throw new TrainingRunConfigError("ppo.value_warmup needs warm_start: only a cloned start has an untrained value head to warm up");
   }
@@ -88,6 +89,18 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
   }
   if (config.population !== undefined) checkPopulation(config);
   return config;
+}
+
+/** The rules of `start_from` the profile cannot say. That the other settings are the earlier run's is checked by the loop, which holds both configs. */
+function checkStartFrom(config: TrainingRunConfig): void {
+  const start = config.start_from;
+  if (start === undefined) return;
+  const fail = (message: string): never => {
+    throw new TrainingRunConfigError(`start_from: ${message}`);
+  };
+  if (start.preview === start.battle) fail("names one checkpoint for both roles: a checkpoint holds one role's network");
+  if (config.warm_start !== undefined) fail("cannot be combined with warm_start: a run has one start");
+  if (config.population !== undefined) fail("cannot be combined with a population: the start is the pair of a single lineage");
 }
 
 /**

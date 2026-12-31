@@ -1,0 +1,135 @@
+"""Copy a stored generation of an earlier run into a new run directory as its start.
+
+``describe`` prints the ``start_from`` block for the new run's config; ``import_start_point`` copies
+the files that block names (``start_point.py`` says which). The earlier run is only read: every
+manifest up to the generation is verified, as ``loop provenance`` does. Refused is a run with real
+teams, a population, a tainted generation in the ancestry and a native engine below the full tier.
+A pair that may not be adopted for another reason may still be a start, for an experiment; the
+reasons go with it and hold for every pair of the new run.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+from areneon_contracts.contracts import jcs, sha256_hex
+
+from areneon_ml.checkpoint.binding import (
+    ADOPTION_FORMAT,
+    ADOPTION_NAME,
+    BINDING_NAME,
+    binding_bytes,
+)
+from areneon_ml.learner.config import RunConfig, read_run_config
+from areneon_ml.loop import layout
+from areneon_ml.loop.adoption import adoption_answer
+from areneon_ml.loop.driver import lineage_paths, provenance_graph, sources_registry
+from areneon_ml.loop.start_point import (
+    SOURCES,
+    STATE_SIDECAR,
+    STATE_TENSORS,
+    TEAM_SET,
+    StartPointError,
+    check_settings,
+    folder,
+    refuse_private,
+)
+from areneon_ml.model.network import ROLES
+
+
+def _adoption(earlier: Path, generation: int, pair: list[str]) -> bytes | None:
+    """The stored answer for a pair with natively played games in its ancestry; None for others."""
+    graph = provenance_graph(earlier)
+    if graph.tainted_ancestry(pair):
+        raise StartPointError("the lineage up to this generation holds an uncleared taint")
+    if graph.provisional_ancestry(pair):
+        raise StartPointError(
+            "the lineage up to this generation names a native simulator below the full tier: "
+            "no lineage starts from it"
+        )
+    answer = adoption_answer(earlier, generation)
+    if not answer["native"]:
+        return None
+    # Only what stays the same while the earlier run goes on: the block is written before the copy.
+    return bytes(
+        jcs(
+            {
+                "format": ADOPTION_FORMAT,
+                "adoptable": answer["adoptable"],
+                "not_for_adoption": not answer["adoptable"],
+                "reasons": answer["reasons"],
+            }
+        )
+    )
+
+
+def _collect(earlier: Path, generation: int) -> tuple[dict[str, bytes], dict[str, Any], RunConfig]:
+    """The files by name, the ``start_from`` block without ``optimiser``, the earlier config."""
+    if "private-data" in Path(os.path.realpath(earlier)).parts:
+        refuse_private("private")  # before anything there is opened
+    config = read_run_config(layout.read_json(earlier / layout.CONFIG))
+    refuse_private(config.data_class)
+    if config.population:
+        raise StartPointError("the earlier run is a population: it has no single pair")
+    newest = layout.latest_complete(earlier)
+    if newest is None or not 1 <= generation <= newest.generation:
+        raise StartPointError(f"generation {generation} is not a trained, committed one of the run")
+    registry = jcs(sources_registry(earlier, last=generation))  # verifies every manifest up to it
+    source = layout.generation_dir(earlier, generation)
+    manifest = layout.read_json(source / layout.MANIFEST)
+    pair = {role: manifest["checkpoints"][role] for role in ROLES}
+    records = {}
+    for path in lineage_paths(earlier, generation):
+        records[layout.read_json(path)["checkpoint_id"]] = path.read_bytes()
+    adoption = _adoption(earlier, generation, list(pair.values()))
+    binding = binding_bytes(records, registry, adoption)
+    files = {
+        layout.CONFIG: (earlier / layout.CONFIG).read_bytes(),
+        STATE_TENSORS: (source / f"learner-{generation}.safetensors").read_bytes(),
+        STATE_SIDECAR: (source / f"learner-{generation}.json").read_bytes(),
+        TEAM_SET: (source / TEAM_SET).read_bytes(),
+        SOURCES: registry,
+        **{f"records/{key}.json": data for key, data in records.items()},
+        **({} if adoption is None else {ADOPTION_NAME: adoption}),
+        BINDING_NAME: binding,  # last: a copy that was cut off has none
+    }
+    block = {
+        "run_key": config.run_key,
+        "run_config_hash": config.hash,
+        "generation": generation,
+        **pair,
+        "learner_state_hash": manifest["learner_state_hash"],
+        "ancestry_hash": sha256_hex(binding),
+    }
+    return files, block, config
+
+
+def describe(earlier: Path, generation: int, optimiser: str) -> dict[str, Any]:
+    """The ``start_from`` block of a run that starts from this generation."""
+    return {**_collect(earlier, generation)[1], "optimiser": optimiser}
+
+
+def import_start_point(earlier: Path, run_dir: Path, config: RunConfig) -> dict[str, Any]:
+    """Copy the start that ``config`` names into ``run_dir``; a rerun changes nothing."""
+    start = config.start_from
+    if start is None:
+        raise StartPointError("the run config has no start_from")
+    files, block, before = _collect(earlier, start["generation"])
+    other = sorted(key for key, value in block.items() if start[key] != value)
+    if other:
+        raise StartPointError(
+            f"start_from.{', '.join(other)}: not what the earlier run holds at this generation "
+            "(`python -m areneon_ml.loop start-point` prints the block)"
+        )
+    check_settings(before, config)
+    base = folder(run_dir)
+    with layout.run_lock(run_dir):
+        layout.ensure_run_dirs(run_dir)
+        for name, data in files.items():
+            target = base / name
+            if target.exists() and target.read_bytes() != data:
+                raise StartPointError(f"the run directory already holds another start ({name})")
+            layout.write_atomic(target, data)
+    return dict(start)

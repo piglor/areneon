@@ -132,6 +132,21 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     }
   });
 
+  it("reads a start from an earlier run's generation, hashes its two forms apart and refuses a second start", async () => {
+    const carried = readTrainingRunConfig(sample("start-from"));
+    expect(carried.start_from).toMatchObject({ run_key: "earlier-run", generation: 100, optimiser: "carried" });
+    expect(readTrainingRunConfig(sample("tiny"))).not.toHaveProperty("start_from");
+    const fresh = readTrainingRunConfig(sample("start-from-fresh-optimiser"));
+    expect(new Set(await Promise.all([carried, fresh, readTrainingRunConfig(sample("tiny"))].map(runConfigHash))).size).toBe(3);
+    const read = (kind: string, name: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/${kind}/start-from-${name}.json`), "utf8"));
+    expect(() => readTrainingRunConfig(read("reader-invalid", "same-id"))).toThrow("start_from: names one checkpoint for both roles");
+    expect(() => readTrainingRunConfig(read("reader-invalid", "warm-start"))).toThrow("start_from: cannot be combined with warm_start");
+    expect(() => readTrainingRunConfig(read("reader-invalid", "population"))).toThrow("start_from: cannot be combined with a population");
+    for (const name of ["generation-zero", "unknown-optimiser", "no-ancestry", "extra-field"]) {
+      expect(() => readTrainingRunConfig(read("invalid", name)), name).toThrow("invalid TrainingRunConfig");
+    }
+  });
+
   it("reads a Battle-only warm start with its warm-up and anchor, and keeps the both-role record as it was (#1165)", async () => {
     const only = readTrainingRunConfig(sample("warm-start-battle-only"));
     expect(only.warm_start).toEqual({ battle: "b".repeat(64) });

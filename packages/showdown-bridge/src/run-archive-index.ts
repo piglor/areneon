@@ -44,6 +44,8 @@ const EVENT_LOG = "backend-events.jsonl";
 const RUN_RECORD = /^native\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$/;
 const OF_A_GENERATION = /^(?:metrics|native)\/g[0-9]{6}\.json$/;
 const WARM_START = /^warm-start\/records\/(?:battle|preview)\.json$/;
+/** What `import-start-point` copies into a run (`areneon_ml.loop.start_point`): the start it needs again to go on, and its ancestry. */
+const START_POINT = /^start-point\/(?:(?:adoption|learner|provenance|run-config|sources|team-set|records\/[0-9a-f]{64})\.json|learner\.safetensors)$/;
 
 /** The files of a run that change as it goes on: what an archive holds of them is what they were when it was made. */
 export const isGrowingRunFile = (path: string): boolean => path === EVENT_LOG || (RUN_RECORD.test(path) && !OF_A_GENERATION.test(path));
@@ -51,7 +53,7 @@ export const isGrowingRunFile = (path: string): boolean => path === EVENT_LOG ||
 /** Whether an archive of a generation may hold this file, beside the generation's directory and its checkpoints. */
 export function isArchivedRunFile(path: string, generation: number): boolean {
   const name = generationName(generation);
-  return path === ARCHIVED_RUN_CONFIG || path === `metrics/${name}.json` || path === `native/${name}.json` || WARM_START.test(path) || isGrowingRunFile(path);
+  return path === ARCHIVED_RUN_CONFIG || path === `metrics/${name}.json` || path === `native/${name}.json` || WARM_START.test(path) || START_POINT.test(path) || isGrowingRunFile(path);
 }
 
 /**
