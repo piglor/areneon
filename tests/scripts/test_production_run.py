@@ -689,7 +689,8 @@ def test_both_forms_of_the_next_run_wait_for_the_same_decisions() -> None:
     for file, rounds in ((STARTS, before["generations"] - 248), (FRESH, before["generations"])):
         declared = pr.read(file)
         assert declared["generations"] == rounds
-        assert {"minibatch_size", "start_settings"} <= set(start_run.still_open(declared))
+        assert "start_settings" in start_run.still_open(declared)
+        assert declared["minibatch_size"] == 256
         free = {
             *("run_key", "seed", "generations", "open", "start", "minibatch", "gae_lambda_micro"),
             *("minibatch_size", "start_settings", "seconds_per_generation"),

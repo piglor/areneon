@@ -9,7 +9,7 @@
   },
   "template": "config/training/colab-speed-test-inputs.json",
   "learning_rate": "steady",
-  "minibatch_size": null,
+  "minibatch_size": 256,
   "minibatch": "declared",
   "feature_sets": {
     "sheet": "probe-damage-sheet/1",
@@ -41,11 +41,6 @@
     "real_permille": 300
   },
   "open": [
-    {
-      "name": "minibatch_size",
-      "waits_for": "minibatch test",
-      "question": "256 or 1024: what the test of two branches from one stored round decides."
-    },
     {
       "name": "start_settings",
       "waits_for": "machine",

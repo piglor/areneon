@@ -4,7 +4,7 @@
   "run_key": "md-production-3",
   "template": "config/training/colab-speed-test-inputs.json",
   "learning_rate": "steady",
-  "minibatch_size": null,
+  "minibatch_size": 256,
   "minibatch": "declared",
   "gae_lambda_micro": 800000,
   "feature_sets": {
@@ -37,11 +37,6 @@
     "real_permille": 300
   },
   "open": [
-    {
-      "name": "minibatch_size",
-      "waits_for": "minibatch test",
-      "question": "256 or 1024: what the test of two branches from one stored round decides."
-    },
     {
       "name": "start_settings",
       "waits_for": "machine",
