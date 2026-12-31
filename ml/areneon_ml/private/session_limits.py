@@ -176,8 +176,8 @@ def count(root: Path, permit: Mapping[str, Any], want: Asked, *, now: float) -> 
         record = _read(path, run_key)
         if want.new_yes and any(yes["limits"] == limits for yes in record["yes"]):
             raise LimitsError(
-                "--new-yes is for new limits, and these are recorded already: a new yes has at"
-                " least another latest end"
+                "these limits are recorded already: only after a new yes of the owner give"
+                " --new-yes, with the limits of that yes"
             )
         if want.new_yes or not record["yes"]:
             record["yes"].append({"given_unix": int(now), "limits": limits, "sessions": []})
