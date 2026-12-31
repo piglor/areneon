@@ -79,6 +79,12 @@ def test_the_settings_that_leave_trapping_scenarios_out_add_only_that() -> None:
     assert "--needed-trap-scenarios" not in ss.on_record(ROOT, ss.L4), "a run says that it uses it"
 
 
+def test_the_settings_with_the_writers_on_threads_add_only_that() -> None:
+    files = [f"config/experiments/start-settings-l4-v{version}.json" for version in (8, 9)]
+    before, found = (ss.on_record(ROOT, file) for file in files)
+    assert found == before | {"--writer-threads": True}
+
+
 def test_the_settings_for_a_g4_train_as_an_l4s_and_fit_its_main_memory() -> None:
     found, l4 = (ss.on_record(ROOT, file) for file in (ss.G4, ss.L4))
     sizes = ("--native-play", "--learner-profile", "--check-processes")
@@ -279,5 +285,6 @@ def test_every_file_on_record_holds_settings_the_run_command_takes(file: str) ->
     assert args.check_processes == int(settings.get("--check-processes", 1))
     rows = settings.get("--rows-check-threads")
     assert args.rows_check_threads == (None if rows is None else int(rows))
+    assert args.writer_threads is settings.get("--writer-threads", False)
     assert args.early_start_check is settings.get("--early-start-check", False)
     assert args.load_beside_checks is settings.get("--load-beside-checks", False)

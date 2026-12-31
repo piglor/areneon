@@ -1697,6 +1697,12 @@ a resume included, is the full one.
   measured L4 run with 12 CPUs, not measured: with N = 4, about 20 s a generation of 2,304 games. To measure it, compare the
   phase `checks` in the file `ARENEON_PHASE_LOG` names. Memory: 0.5 GB for each of the N threads instead of each of the
   `--check-processes` ones; the memory guard counts it.
+- **Finished games written on threads (`--writer-threads`).** Without it the writers of finished native games take turns on one
+  thread of the play process. With it each writer (their number is in the native profile) has a thread with its own copy of the engine
+  and its own audit process, so games are written at the same time. The files, checks and failures are the same: each
+  Episode is still read back and verified, and an audit difference or a thread that dies fails the attempt. It is off by default, is
+  refused for a run that reads opponent sheets or has `--native-units` above 1, and is not measured on an L4 yet. To measure it,
+  compare the phase `writing` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.2 GB for each thread on a PC; the memory guard counts 0.5 GB.
 - **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
   generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
   none among them. With this flag at least 32 decisions of each graph the generation used are scored again (all of them when

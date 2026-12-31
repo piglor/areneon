@@ -73,6 +73,8 @@ a GPU with 24 GB or more.
   starts when the last game is finished. Do not use it in a run before it is measured on an L4.
   `config/experiments/start-settings-l4-v8.json` has the settings of v7, and inference graphs of 128 rows. Rounding differs, so take it
   for a new run only, and not before whole rounds are measured on an L4.
+  `config/experiments/start-settings-l4-v9.json` adds `--writer-threads` to those: each writer of finished games has a thread of its own
+  ([training run](training-run.md)). It changes no byte. Do not use it in a run before whole rounds are compared on an L4.
 
 - [ ] First see whether the learner has room on the card beside the inference service. This plays and trains one generation of a run
   that is thrown away, with `scripts/learner_memory_check.py`:
