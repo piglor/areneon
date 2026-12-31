@@ -14,8 +14,8 @@ import { exportEngineData } from "../src/engine-data.ts";
 import { loadSampleEngine } from "../src/sample-engine.ts";
 
 // The Ajv classification below compiles every contract and checks every sample: CPU-bound work that
-// grows with each contract. About 1 s locally, 18.6 s on main's CI and over 30 s on a loaded runner
-// (PR #219), so the budget is explicit.
+// grows with each contract. When every sample compiled its schema again it took 66 to 112 s on CI
+// runners and once ran into this limit.
 const CORPUS_TEST_TIMEOUT_MS = 120_000;
 
 const SCHEMAS = new URL("../../schema/contracts/v1/", import.meta.url);
@@ -66,16 +66,21 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     }
   });
 
-  it("is classified by Ajv as its directory says: only invalid fails; reader-invalid is schema-valid", () => {
-    // One parsed schema object per contract: Ajv compiles per object, so parsing it again for every sample recompiled it each time.
-    const schemas = new Map<string, { $id: string }>();
-    for (const [file, content] of Object.entries(fresh)) {
-      if (file === SAMPLE_HASHES) continue;
-      const [, contract, kind] = file.split("/") as [string, string, string];
-      if (!schemas.has(contract)) schemas.set(contract, JSON.parse(readFileSync(new URL(`${contract}.schema.json`, SCHEMAS), "utf8")) as { $id: string });
-      const schema = schemas.get(contract) as { $id: string };
-      const profile = schema.$id.includes(":engine:") ? "engine-mirror" : "contract";
-      expect(ajvFor(profile).validate(schema, content), file).toBe(kind !== "invalid");
+  const CONTRACTS = readdirSync(SCHEMAS).map((f) => f.replace(".schema.json", ""));
+
+  it("has no sample outside the contracts that are classified below", () => {
+    const sampled = Object.keys(fresh).filter((file) => file !== SAMPLE_HASHES).map((file) => file.split("/")[1]);
+    expect([...new Set(sampled)].sort()).toEqual([...CONTRACTS].sort());
+  });
+
+  it.each(CONTRACTS)("%s is classified by Ajv as its directory says: only invalid fails; reader-invalid is schema-valid", (contract) => {
+    // One schema object and one Ajv for all samples: a new one of either compiles the schema again.
+    const schema = JSON.parse(readFileSync(new URL(`${contract}.schema.json`, SCHEMAS), "utf8")) as { $id: string };
+    const ajv = ajvFor(schema.$id.includes(":engine:") ? "engine-mirror" : "contract");
+    const samples = Object.entries(fresh).filter(([file]) => file.startsWith(`v1/${contract}/`));
+    expect(samples).not.toEqual([]);
+    for (const [file, content] of samples) {
+      expect(ajv.validate(schema, content), file).toBe(file.split("/")[2] !== "invalid");
     }
   }, CORPUS_TEST_TIMEOUT_MS);
 
