@@ -226,7 +226,8 @@ It writes `private-data/agent-permission.json`, which counts for this checkout o
 is already playing goes on.
 
 - **What an agent reads becomes part of the chat.** So it goes to the company that runs the AI model.
-- Agents still cannot write this permission or a start permit, let a run go on after a safety stop, start the team inventory, or use a command
+- Agents still cannot write this permission or a start permit, or let a run go on after a safety stop: while the watchdog's stop is open, an agent
+  can neither start that run nor make its reports. They also cannot start the team inventory, or use a command
   that holds a key.
 - Your test teams stay kept back from training, and everything a run makes stays private, whoever starts it.
 - The file prevents accidents and records your yes. It does not stop a program that writes the file itself.

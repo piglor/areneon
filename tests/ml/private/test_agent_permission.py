@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.loop.watchdog import STOP as watchdog_stop
+from areneon_ml.loop.watchdog import watch_dir
 from areneon_ml.private import agent_permission, allow_agents, start_permit
-from areneon_ml.private.agent_permission import NAME, OWN_TEAMS, PLACE, permits
+from areneon_ml.private.agent_permission import IGNORE, NAME, OWN_TEAMS, PLACE, permits
 from areneon_ml.private.own_paths import OwnPathError, assert_own_path
 from areneon_ml.private.owner_session import (
     OwnerSession,
@@ -106,6 +108,9 @@ def test_the_permission_is_for_agents_and_replaces_nobody_elses_terminal() -> No
 def test_a_child_asks_the_same(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     directory = place(tmp_path, SHARED["cases"][0])
     monkeypatch.setattr(agent_permission, "PLACE", directory)
+    # Under the tests the checkout's own file counts for nothing.
+    assert not permits(OWN_TEAMS)
+    monkeypatch.delenv(IGNORE)
     assert_guarded_child(AGENT, accepts=OWN_TEAMS)
     with pytest.raises(OwnerSessionError):
         assert_guarded_child(AGENT)
@@ -136,6 +141,25 @@ def test_a_safety_stop_and_a_start_permit_stay_the_owners(
     assert "agent session" in capsys.readouterr().err
 
 
+def test_an_agent_starts_nothing_while_the_watchdogs_stop_is_open(tmp_path: Path) -> None:
+    raw = {"private_pool": {}, "seeds": {"run_key": "r"}}
+    run_dir = root(tmp_path, name="run")
+    link = run_dir.with_name("link")
+    link.symlink_to(run_dir)
+    assert (start_permit.STOP, watch_dir(run_dir).name) == (watchdog_stop, "run.watch")
+    watch_dir(run_dir).mkdir()
+    stop = watch_dir(run_dir) / start_permit.STOP
+    stop.write_text("{}")
+    for place in (run_dir, link):
+        with pytest.raises(OwnerSessionError) as caught:
+            guarded_run(raw, place, lambda: 1, session=allowed(OWN_TEAMS))
+        assert caught.value.code == "agent_session"
+    # The owner's own terminal is asked as before, and once they have accepted it the run is free.
+    assert guarded_run(raw, run_dir, lambda: 1, session=session()) == 1
+    stop.rename(stop.with_name("accepted-stop-1.json"))
+    assert guarded_run(raw, run_dir, lambda: 1, session=allowed(OWN_TEAMS)) == 1
+
+
 def test_the_command_that_shows_a_networks_own_answers_stays_refused(tmp_path: Path) -> None:
     """``own_paths`` guards read-only commands of public runs; it takes no permission."""
     with pytest.raises(OwnPathError):
@@ -151,6 +175,7 @@ def test_the_owner_writes_it_once_and_deletes_it_to_take_it_back(
     directory = tmp_path / "private-data"
     directory.mkdir(mode=0o700)
     monkeypatch.setattr(agent_permission, "PLACE", directory)
+    monkeypatch.delenv(IGNORE)
     assert allow_agents.main([], session=session()) == 0
     said = capsys.readouterr().out
     assert "part of the chat" in said

@@ -232,7 +232,7 @@ export interface OpenPolicyStepOptions {
   session_key: string;
   /**
    * Also take a run that learned on real teams, whose networks are private. The value is the only folder such a run may lie below. The
-   * run's own folder must be open to its owner alone, and an agent's session is refused. Absent: a private run is refused.
+   * run's own folder must be open to its owner alone, and an agent's session needs the owner's permission. Absent: a private run is refused.
    */
   private_root?: string;
 }

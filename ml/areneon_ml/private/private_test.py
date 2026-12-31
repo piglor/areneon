@@ -3,13 +3,13 @@
 ``python -m areneon_ml.loop private-test`` measures one frozen pair (checkpoint ids and play mode)
 on the owner's teams, from both seats, and writes ONE record of counts and scores under a private
 output root. It is the top-level command: the owner-session guard runs before anything is read
-(``assert_owner_session``: refused in an agent session and on non-terminal stdio, no override), the
-output root must pass the private root rule, and only then are the run directory, the pair and the
-team source touched. The teams are read by the Node child (``scripts/private-test.ts`` of the
-package that owns the snapshot reader), which prints one JSON line of counts; Python never holds a
-team. Nothing but the record, the 0600 salt file and the private look log is written, and only
-under the private root:
-no game record, omniscient log, Episode, replay or dashboard page.
+(``assert_owner_session``: refused on non-terminal stdio, and in an agent session that the owner
+has not allowed), the output root must pass the private root rule, and only then are the run
+directory, the pair and the team source touched. The teams are read by the Node child
+(``scripts/private-test.ts`` of the package that owns the snapshot reader), which prints one JSON
+line of counts; Python never holds a team. Nothing but the record, the 0600 salt file and the
+private look log is written, and only under the private root: no game record, omniscient log,
+Episode, replay or dashboard page.
 
 Every failure is a fixed code (and, for a team, a 1-based position in the source's order). The
 child's stderr is forwarded only when it is exactly such a line; anything else shows as ``failed``.
@@ -36,7 +36,7 @@ from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.node_flags import NODE_FLAGS
-from areneon_ml.private.agent_permission import OWN_TEAMS
+from areneon_ml.private.agent_permission import IGNORE, OWN_TEAMS
 from areneon_ml.private.owner_session import OwnerSession, OwnerSessionError, assert_owner_session
 from areneon_ml.private.private_root import (
     PrivateRootError,
@@ -226,7 +226,16 @@ class NodePrivateTestPlayer:
 
 
 #: The only variables the Node child sees: no token of the owner's shell reaches it.
-CHILD_ENV: Final = ("PATH", "HOME", "LANG", "TMPDIR", "SHOWDOWN_DIR", "CLAUDECODE", "AI_AGENT")
+CHILD_ENV: Final = (
+    "PATH",
+    "HOME",
+    "LANG",
+    "TMPDIR",
+    "SHOWDOWN_DIR",
+    "CLAUDECODE",
+    "AI_AGENT",
+    IGNORE,
+)
 
 
 def _child_env() -> dict[str, str]:

@@ -21,7 +21,8 @@
   directory, ready for ``python -m areneon_ml.checkpoint classify|independent``.
 * ``report``: write the run dashboard (training curves and, with a progress root, the progress
   evaluation) as one offline HTML page.
-* ``private-test``: OWNER ONLY (refused in an agent session and on non-terminal stdio): one frozen
+* ``private-test``: for the owner, or an agent they have allowed it (else refused in an agent
+  session, and on non-terminal stdio): one frozen
   pair on the owner's own teams, from both seats, counts and scores only, written under a private
   output root (ADR-015 erratum E1).
 * ``progress``: the progress evaluation of a committed generation (ADR-017): its frozen pair

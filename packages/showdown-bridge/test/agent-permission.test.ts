@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { AGENT_PERMISSION_DIR, AGENT_PERMISSION_FILE, agentPermits, OWN_TEAMS } from "../src/agent-permission.ts";
+import { AGENT_PERMISSION_DIR, AGENT_PERMISSION_FILE, agentPermits, IGNORE_AGENT_PERMISSION, OWN_TEAMS } from "../src/agent-permission.ts";
 import { assertGuardedChild, assertOwnerSession, type OwnerSession, OwnerSessionError } from "../src/owner-session.ts";
 
 interface Case {
@@ -62,7 +62,9 @@ describe("the owner's permission file", () => {
     expect(agentPermits(OWN_TEAMS, place(cases[0] as Case), -1)).toBe(false);
   });
 
-  it("counts for the checkout it lies in", () => {
+  it("counts for the checkout it lies in, which no test looks at", () => {
+    expect(process.env[IGNORE_AGENT_PERMISSION]).toBe("1");
+    expect(agentPermits(OWN_TEAMS)).toBe(false);
     expect(AGENT_PERMISSION_DIR).toBe(join(REPO, "private-data"));
   });
 });

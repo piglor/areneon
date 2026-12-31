@@ -16,15 +16,19 @@ export const OWN_TEAMS = "own_teams";
 
 const FORM = /^\{"allows":\[("[a-z_]+"(?:,"[a-z_]+")*)\],"format":"agent-permission\/1"\}\n$/;
 const MOST = 1024;
+/** Set by the tests, for every process they start: the checkout's own file then counts for nothing. It can only take a permission away. */
+export const IGNORE_AGENT_PERMISSION = "ARENEON_IGNORE_AGENT_PERMISSION";
 
 /** Whether the owner's permission is there and names `word`. `directory` and `uid` are seams for tests. */
-export function agentPermits(word: string, directory = AGENT_PERMISSION_DIR, uid = process.getuid?.()): boolean {
+export function agentPermits(word: string, directory?: string, uid = process.getuid?.()): boolean {
+  if (directory === undefined && process.env[IGNORE_AGENT_PERMISSION]) return false;
+  const place = directory ?? AGENT_PERMISSION_DIR;
   const isPrivate = (info: Stats): boolean => info.uid === uid && (info.mode & 0o077) === 0;
   let fd: number | undefined;
   try {
-    const about = lstatSync(directory);
+    const about = lstatSync(place);
     if (!about.isDirectory() || !isPrivate(about)) return false;
-    fd = openSync(join(directory, AGENT_PERMISSION_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(join(place, AGENT_PERMISSION_FILE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = fstatSync(fd);
     if (!info.isFile() || !isPrivate(info) || info.size > MOST) return false;
     return FORM.exec(readFileSync(fd, "utf8"))?.[1]?.split(",").includes(`"${word}"`) ?? false;

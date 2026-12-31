@@ -48,6 +48,8 @@ from areneon_ml.private.private_root import (
 FORMAT: Final = "start-permit/1"
 NAME: Final = "start-permit.json"
 MAX_HOURS: Final = 14
+#: The watchdog's record of a stop, in ``<run>.watch`` (``areneon_ml.loop.watchdog``).
+STOP: Final = "stop.json"
 REPO: Final = Path(__file__).resolve().parents[3]
 #: The declarations of production runs (``scripts/production_run.py``).
 PRODUCTION: Final = REPO / "config" / "production"
@@ -214,6 +216,12 @@ def check(
         raise PermitError("stop_not_named")
 
 
+def stopped(run_dir: Path) -> bool:
+    """Whether the watchdog has stopped the run and the owner has not accepted that stop yet."""
+    places = {run_dir, Path(os.path.realpath(run_dir))}
+    return any(os.path.lexists(p.with_name(f"{p.name}.watch") / STOP) for p in places)
+
+
 def assert_owner_start(
     raw: Mapping[str, Any],
     run_dir: Path,
@@ -222,9 +230,10 @@ def assert_owner_start(
     stop: int | None = None,
 ) -> None:
     """The owner's own terminal, their permit, or an agent they have allowed it. To go on after a
-    safety stop is never an agent's decision."""
+    safety stop is never an agent's decision: while one is open, an agent starts nothing there."""
+    owner_only = stop is not None or stopped(run_dir)
     try:
-        assert_owner_session(session, accepts=OWN_TEAMS if stop is None else None)
+        assert_owner_session(session, accepts=None if owner_only else OWN_TEAMS)
     except OwnerSessionError as error:
         if error.code == "agent_session":
             raise
