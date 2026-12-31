@@ -155,6 +155,21 @@ def test_the_profiles_slots_are_added_once_and_never_contradicted() -> None:
     assert json.loads(found[SERVICE_COMMAND]) == GOOD
 
 
+def test_only_the_profile_names_the_rows_of_a_graph() -> None:
+    env = {SERVICE_COMMAND: json.dumps(GOOD[:3])}
+    with_rows = [*GOOD, "--rows", "128"]
+    assert service_command(env, 512, 128) == with_rows
+    assert profiled_flags(with_rows, 128)["--rows"] == "128"
+    for rows in (None, 64):
+        with pytest.raises(ServiceCommandError, match="gives --rows"):
+            profiled_flags(with_rows, rows)
+    for given in (["--rows", "128"], ["--rows=64"]):
+        with pytest.raises(ServiceCommandError, match="gives --rows"):
+            service_command({SERVICE_COMMAND: json.dumps([*GOOD, *given])}, 512, 128)
+    found = native_environment(native(workers=3, slots=512, rows=128), FILES, env) or {}
+    assert json.loads(found[SERVICE_COMMAND]) == with_rows
+
+
 COMMANDS = json.loads((FIXTURE.parent / "profiled-command-cases.json").read_text())["cases"]
 
 

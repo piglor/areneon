@@ -30,6 +30,10 @@ describe("the native play profile", () => {
       "the audit mode is full, not the profile's steady state sampled:13",
       "the seat shadow is 1 ppm with seed 1, not the profile's 100000 ppm with seed 1",
     ]);
+    // the launcher gives the service no rows, so it cannot measure a profile that names them
+    const rows = parseNativeProfile(read("config/native-play/colab-l4-6-writers-6-threads-v4.json"));
+    expect(rows.service_rows).toBe(128);
+    expect(profileDifferences(rows, { ...asked, native_threads: 6 })).toEqual(["service_rows is the service's own, not the profile's 128"]);
   });
 
   it("lets a service command give files only, as the training loop does", () => {

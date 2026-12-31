@@ -117,9 +117,12 @@ def features_file(
     return FeaturesFile(exports.parent, {"--features-config": str(out)})
 
 
-def service_command(env: Mapping[str, str], slots: int | None = None) -> list[str]:
+def service_command(
+    env: Mapping[str, str], slots: int | None = None, rows: int | None = None
+) -> list[str]:
     """The run's inference service command, checked before anything starts. ``slots``: the
-    profile's game slots of each worker, added unless the command already names them."""
+    profile's game slots of each worker, added unless the command already names them. ``rows``:
+    the profile's rows of an inference graph, which the command must not name."""
     text = env.get(SERVICE_COMMAND, "")
     if text == "":
         raise ServiceCommandError(
@@ -140,6 +143,13 @@ def service_command(env: Mapping[str, str], slots: int | None = None) -> list[st
                 f"{SERVICE_COMMAND} gives {flag}: every generation is played with its own "
                 "checkpoints, which the play adds"
             )
+    if rows is not None:
+        if any(item == "--rows" or item.startswith("--rows=") for item in command):
+            raise ServiceCommandError(
+                f"{SERVICE_COMMAND} gives --rows and the native profile {rows}: leave it out of "
+                "the command"
+            )
+        return [*service_command(env, slots), "--rows", str(rows)]
     if slots is None:
         return command
     named = [b for a, b in itertools.pairwise([*command, ""]) if a == "--slots"]
@@ -169,11 +179,12 @@ PROFILED_FLAGS = frozenset(
 )
 
 
-def profiled_flags(command: Sequence[str]) -> dict[str, str]:
+def profiled_flags(command: Sequence[str], rows: int | None = None) -> dict[str, str]:
     """The flags of a service command that is started with a native profile, or a
     ``ServiceCommandError``. Everything that is not a file can change the speed without a word, so
     only the known flags are let through, whole and once, after ``[env PYTHONPATH=...]
-    INTERPRETER -m`` and the module (``fixtures/native-loop/profiled-command-cases.json``)."""
+    INTERPRETER -m`` and the module (``fixtures/native-loop/profiled-command-cases.json``).
+    ``rows``: the profile's, for a command that has them from it; ``--rows`` is refused else."""
 
     def refuse(what: str) -> ServiceCommandError:
         return ServiceCommandError(
@@ -197,9 +208,11 @@ def profiled_flags(command: Sequence[str]) -> dict[str, str]:
     rest = list(command[at + 1 :])
     while rest:
         name, joined, value = rest.pop(0).partition("=")
-        if name not in PROFILED_FLAGS or name in found or (not joined and not rest):
+        if name not in PROFILED_FLAGS | {"--rows"} or name in found or (not joined and not rest):
             raise refuse(name)
         found[name] = value if joined else rest.pop(0)
+        if name == "--rows" and found[name] != str(rows):
+            raise refuse(name)
     return found
 
 
@@ -238,7 +251,7 @@ def native_environment(
     if native.workers is not None:
         # The one place that builds the run's service command.
         added = [part for flag in {**files.sheet, **files.features}.items() for part in flag]
-        found[SERVICE_COMMAND] = _json([*service_command(env, native.slots), *added])
+        found[SERVICE_COMMAND] = _json([*service_command(env, native.slots, native.rows), *added])
     return found
 
 

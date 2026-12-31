@@ -31,7 +31,10 @@ from areneon_ml.loop.native_service import profiled_flags
 
 #: ``/2`` adds ``writers``: how many finished games are written at once, each with a thread that
 #: rebuilds its opponent sheet blocks. A file of ``/1`` leaves it to the play script (2).
-PROFILE_FORMATS = ("native-play-profile/1", "native-play-profile/2")
+#: ``/3`` adds ``service_rows``: the rows of every inference graph. An older file leaves them to the
+#: service (512, and 128 for the widest graph).
+PROFILE_FORMATS = ("native-play-profile/1", "native-play-profile/2", "native-play-profile/3")
+_ADDED: tuple[set[str], ...] = (set(), {"writers"}, {"writers", "service_rows"})
 #: The one audit rule there is (``loop.audit_schedule``): a profile states it and cannot weaken it.
 AUDIT = "full:5,sampled:13"
 STATUSES = ("provisional", "measured")
@@ -89,10 +92,14 @@ class NativeProfile:
     shadow_seed: int
     #: The writers of finished games, or None: the file is older than the setting.
     writers: int | None = None
+    #: The rows of every inference graph, or None: the service's own.
+    service_rows: int | None = None
 
 
 #: At most as many as the play script takes.
 _WRITERS = 64
+#: Two rows are the fewest that hold two workers, and no graph is larger than the service's own.
+_ROWS = (2, 512)
 
 
 def _count(value: object, most: int) -> bool:
@@ -114,13 +121,12 @@ def parse_profile(raw: object) -> NativeProfile:
         if not held:
             raise ProfileError(f"a native play profile's {name} {text}")
 
-    first, second = PROFILE_FORMATS
-    fields = _FIELDS | (
-        {"writers"} if isinstance(raw, dict) and raw.get("format") == second else set()
-    )
+    named_format = raw.get("format") if isinstance(raw, dict) else None
+    known = named_format in PROFILE_FORMATS
+    fields = _FIELDS | (_ADDED[PROFILE_FORMATS.index(named_format)] if known else set())
     if not isinstance(raw, dict) or set(raw) != fields:
         raise ProfileError(f"a native play profile's fields are exactly {sorted(fields)}")
-    rule(raw["format"] in PROFILE_FORMATS, "format", f"is {first} or {second}")
+    rule(known, "format", f"is one of {', '.join(PROFILE_FORMATS)}")
     named = isinstance(raw["name"], str) and _NAME.fullmatch(raw["name"]) is not None
     rule(named, "name", "is lowercase letters, digits, dots and dashes")
     rule(raw["status"] in STATUSES, "status", f"is one of {list(STATUSES)}")
@@ -130,6 +136,10 @@ def parse_profile(raw: object) -> NativeProfile:
         rule(_count(raw[name], most), name, f"is a whole number from 1 to {most}")
     if "writers" in raw:
         rule(_count(raw["writers"], _WRITERS), "writers", f"is a whole number from 1 to {_WRITERS}")
+    if "service_rows" in raw:
+        rows, (least, most) = raw["service_rows"], _ROWS
+        held = _count(rows, most) and rows >= least
+        rule(held, "service_rows", f"is a whole number from {least} to {most}")
     rule(raw["audit"] == AUDIT, "audit", f"is {AUDIT}: a profile cannot weaken the audit")
     machine: dict[str, Any] = raw["machine"] if isinstance(raw["machine"], dict) else {}
     rule(
@@ -158,6 +168,7 @@ def parse_profile(raw: object) -> NativeProfile:
         shadow_rate_ppm=shadow["rate_ppm"],
         shadow_seed=shadow["seed"],
         writers=raw.get("writers"),
+        service_rows=raw.get("service_rows"),
     )
 
 
@@ -261,7 +272,7 @@ def speed_environment(env: Mapping[str, str], root: Path) -> dict[str, str]:
 
 #: What the service command names beside files it reads as they are: a directory, a cache that
 #: grows, a number.
-_NO_CONTENTS = ("--root", "--rinv-cache", "--slots")
+_NO_CONTENTS = ("--root", "--rinv-cache", "--slots", "--rows")
 
 
 @dataclass(frozen=True)
@@ -273,10 +284,11 @@ class ServiceRecord:
     files: dict[str, str | None]
 
 
-def service_record(command: Sequence[str], root: Path) -> ServiceRecord:
-    """``command``: one that ``profiled_flags`` accepts; its relative paths are from ``root``."""
+def service_record(command: Sequence[str], root: Path, rows: int | None = None) -> ServiceRecord:
+    """``command``: one that ``profiled_flags`` accepts for a profile with these ``rows``; its
+    relative paths are from ``root``."""
     named = {"interpreter": command[command.index("-m") - 1]}
-    flags = profiled_flags(command).items()
+    flags = profiled_flags(command, rows).items()
     named.update({flag: path for flag, path in flags if flag not in _NO_CONTENTS})
     return ServiceRecord(
         tuple(kept_text(item, root) for item in command),

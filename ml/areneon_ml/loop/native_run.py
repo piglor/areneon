@@ -127,6 +127,8 @@ class NativeRequest:
     threads: int | None = None
     #: The game slots of each worker, from the run's profile (None: the service command's).
     slots: int | None = None
+    #: The rows of an inference graph, from the run's profile (None: the service's own).
+    rows: int | None = None
     #: How many finished games are written at once, and whether the pair reads the opponent sheet:
     #: only for the memory they take, the play reads both from its own inputs.
     writers: int = DEFAULT_WRITERS

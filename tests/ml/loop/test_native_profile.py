@@ -178,6 +178,8 @@ def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) ->
     assert kept.command[1] == "PYTHONPATH=ml"
     assert kept.command[-4:] == ("dex.json", "--root", ".", "--slots=512")
     assert kept.files == {"interpreter": None, "--dex": hashlib.sha256(b"{}").hexdigest()}
+    rows = service_record([*command, "--rows", "128"], tmp_path, 128)
+    assert (rows.command[-2:], rows.files) == (("--rows", "128"), kept.files)
     relative = [*head, "areneon_ml.native_play.service", "--dex", "dex.json"]
     assert service_record(relative, tmp_path).files == kept.files
 
@@ -269,10 +271,26 @@ def test_the_driver_holds_a_run_on_the_service_to_its_profile_and_hands_out_its_
     loop(ONE, first).run(1)
     assert first.requests[0].native is not None
     assert first.requests[0].native.slots == ONE.service_slots
+    assert first.requests[0].native.rows is None
     refused = NativePlayer()
     with pytest.raises(LoopError, match="--switch-native-profile"):
         loop(OTHER, refused).run(2)
     assert refused.requests == []
+
+
+def test_the_play_is_told_the_profiles_rows_and_the_older_files_name_none(tmp_path: Path) -> None:
+    old, new = (
+        read_profile(ROOT / f"config/native-play/colab-l4-6-writers-6-threads-{version}.json")
+        for version in ("v3", "v4")
+    )
+    assert (old.service_rows, new.service_rows) == (None, 128)
+    assert replace(new, name=old.name, sha256=old.sha256, service_rows=None) == old
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun({}, {}, wave=True, workers=3, profile=new)
+    made.run(1)
+    assert player.requests[0].native is not None
+    assert player.requests[0].native.rows == 128
 
 
 def test_every_start_on_something_else_is_kept(tmp_path: Path) -> None:

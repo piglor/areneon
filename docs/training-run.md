@@ -1657,6 +1657,11 @@ a resume included, is the full one.
 - **On an L4 with 12 CPUs** start a new run with `config/native-play/colab-l4-v4.json`, which has 3 writers. A warm generation of
   768 games took 169.9 s with 3 and 189.1 s with 2; 4 and 6 were no faster. With 1,536 games the 3 writers were the limit
   again (38 s of waiting), so measure more writers before a run with generations of that size. A run that has begun keeps its file.
+- **The rows of a graph.** `service_rows` gives every inference graph that many rows; the files without it leave 512, and 128 for
+  the widest graph. A graph always computes all its rows, and a call holds about 40 decisions on average, so fewer rows take less
+  time. The answers then differ by rounding: use another number only for a new run. The throughput launcher refuses such a file.
+  To see how many decisions the calls hold, name a file in `ARENEON_CALL_LOG`: for each generation it gets a line with the calls and
+  the workers' parts of them, counted by role, width and number of decisions.
 - **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
   files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
   configuration with another shadow rate or seed than the profile's, other values typed beside it, and
