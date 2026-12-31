@@ -704,19 +704,20 @@ def test_both_forms_of_the_next_run_are_the_earlier_one_but_for_what_they_name()
     assert "start" not in pr.read(FRESH)
 
 
-def test_the_run_from_the_stored_round_is_decided_for_the_machine_of_the_earlier_one() -> None:
-    """Its limits hold round 2 to the declared time. With these settings that round took 343 s; the
-    241 s of the earlier run's late rounds would stop a sound run there."""
+def test_the_run_from_the_stored_round_has_the_newest_settings_measured_on_its_machine() -> None:
+    """Its limits hold round 2 to the declared time. With these settings that round took 285 s."""
     declared = pr.read(STARTS)
     assert start_run.still_open(declared) == []
-    assert declared["start_settings"] == committed()["start_settings"]
+    file = ROOT / "config/experiments/start-settings-l4-v8.json"
+    settings = json.loads(file.read_text())["start_settings"]
+    for name in ("--regimes-together", "--needed-trap-scenarios"):
+        del settings[name]
+    assert declared["start_settings"] == settings
     limits = se.limits(
         declared["run_key"], declared["seconds_per_generation"], declared["generations"], 2
     )
-    assert limits["calibration_generation"] == 2
-    allowed = limits["calibration_seconds"] * limits["calibration_permille"]
-    assert 241 * limits["calibration_permille"] < 343_000 < allowed
-    assert limits["max_hours"] == 23
+    assert (limits["calibration_generation"], limits["calibration_seconds"]) == (2, 285)
+    assert limits["max_hours"] == 19
 
 
 @pytest.mark.parametrize("size", [256, 1024])
