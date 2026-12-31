@@ -25,7 +25,7 @@ from areneon_ml.private.owner_session import (
     assert_owner_session,
 )
 from areneon_ml.private.private_root import PrivateRootError, assert_private_root, place_refusal
-from areneon_ml.private.start_permit import assert_owner_start
+from areneon_ml.private.start_permit import assert_owner_start, stopped
 
 #: The loop script of such a run, which alone reads the owner's teams: one file, in the package that
 #: no other code names.
@@ -100,9 +100,9 @@ def guarded_start[T](
     """``body()``, which reads the owner's run ``earlier`` as the start of another one.
 
     Only in the owner's own terminal or by an agent they have allowed it: a start permit does not
-    count, for the earlier run is at home.
+    count, for the earlier run is at home. While the watchdog's stop of that run is open, no agent.
     That run is only read, so the words of an error go to ``private-data/tmp``."""
-    assert_owner_session(session, accepts=OWN_TEAMS)
+    assert_owner_session(session, accepts=None if stopped(earlier.absolute()) else OWN_TEAMS)
     scratch = _scratch(assert_private_root(earlier.absolute()))
     return _kept_back(scratch, body, "the start was not made", "private-data/tmp")
 

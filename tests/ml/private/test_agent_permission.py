@@ -154,9 +154,15 @@ def test_an_agent_starts_nothing_while_the_watchdogs_stop_is_open(tmp_path: Path
         with pytest.raises(OwnerSessionError) as caught:
             guarded_run(raw, place, lambda: 1, session=allowed(OWN_TEAMS))
         assert caught.value.code == "agent_session"
+        # Nor does the run go on under another name, from one of its rounds.
+        with pytest.raises(OwnerSessionError) as caught:
+            guarded_start(place, lambda: 2, session=allowed(OWN_TEAMS))
+        assert caught.value.code == "agent_session"
     # The owner's own terminal is asked as before, and once they have accepted it the run is free.
     assert guarded_run(raw, run_dir, lambda: 1, session=session()) == 1
+    assert guarded_start(run_dir, lambda: 2, session=session()) == 2
     stop.rename(stop.with_name("accepted-stop-1.json"))
+    assert guarded_start(run_dir, lambda: 2, session=allowed(OWN_TEAMS)) == 2
     assert guarded_run(raw, run_dir, lambda: 1, session=allowed(OWN_TEAMS)) == 1
 
 
