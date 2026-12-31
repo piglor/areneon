@@ -705,6 +705,31 @@ def test_a_worker_serves_until_it_is_asked_and_then_hands_over(
     assert "an early load worker ended: " in capsys.readouterr().err
 
 
+def test_the_comparing_process_answers_with_the_digest_of_every_episode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(early, "set_pdeathsig", lambda: None)
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
+    text, manifest = stream_of(examples_of())
+    path, manifest = write(tmp_path, text, manifest)
+    ours, theirs = multiprocessing.Pipe()
+    ask = {"path": str(path), "manifest": manifest, "private_pool": False}
+    ours.send_bytes(json.dumps(ask).encode())
+    early._serve_digests(theirs, os.getppid())
+    answer = json.loads(ours.recv_bytes())
+    assert {span["episode"]: digest for span, digest in answer} == {
+        episode: sha256_hex(body.encode()) for episode, body in bodies(text).items()
+    }
+    early._serve_digests(theirs, -1)  # its parent is gone: it ends
+    path.write_text(text[:-1])  # not the TrainingSet's bytes: no answer
+    ours.send_bytes(json.dumps(ask).encode())
+    with pytest.raises(SystemExit):
+        early._serve_digests(theirs, os.getppid())
+    assert not ours.poll()
+    said = capsys.readouterr().err
+    assert said == "the comparison with the stream ended: TrainingStreamError\n"
+
+
 def test_a_worker_lost_while_it_hands_over_loses_only_what_it_had_left(
     tmp_path: Path, started: list[EarlyLoad], monkeypatch: pytest.MonkeyPatch
 ) -> None:
