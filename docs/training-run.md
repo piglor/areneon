@@ -74,6 +74,13 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 .venv/bin/python -m scripts.production_run write config/production/gen9championsvgc2026regmd.v1.json
 ```
 
+*A run that goes on from a stored round.* A declaration with `"start": {"run_key": "RUN-1", "generation": 100, "optimiser": "carried"}` is
+[a new run from that round](#starting-a-run-from-a-stored-round-of-an-earlier-run-start_from). Give `write` what `start-point` printed for it with
+`--start-point FILE`. With `"minibatch": "declared"` its `minibatch_size` counts in place of the template's. Rounds count from 1 again: the
+strength check, and the check of the native engine with the run's own model, are due at the same rounds as in any new run. Two such files wait for decisions:
+`gen9championsvgc2026regmd.from-248.v1.json` goes on from round 248 of the first production run, and `gen9championsvgc2026regmd.from-zero.v1.json`
+starts from fresh networks. `open` prints what they wait for.
+
 *A pair for the native engine's campaign.* `config/production/gen9championsvgc2026regmd.check-pair.v1.json` is a run of the same kind that
 only makes a learned pair for `docs/native-pair-campaign.md`: the sheet arm from fresh networks, 80 generations, generated teams. Its last generation is
 the one to test. No later run may build on it, because its battle ledger is provisional. Keep its generation 0 whole.
@@ -984,7 +991,24 @@ teams are drawn from another key, rounds are counted from 1 again (they seed the
 order of the minibatches), and the learner's generator starts from its seed. So compare a changed
 branch with an unchanged branch, not with the earlier run.
 
-**Refused as a start:** a run with real teams in it or in its ancestry, a population, a round with an
+**A run with your own teams** (`private_pool`) may be the start of another such run, and of no other
+run. The new run is as private as the earlier one and names the same teams with the same shares, so
+the same teams stay kept back for testing. Do steps 1 to 3 in your own terminal, on the computer
+where the earlier run lies: both commands refuse an AI agent's session, and a start permit does not
+count for them. Both run directories lie inside `private-data/`, open to you only:
+
+```bash
+mkdir -m 700 private-data/runs/RUN-2
+umask 077
+.venv/bin/python -m areneon_ml.loop start-point --earlier-run-dir private-data/runs/RUN-1 --generation 100 > private-data/start-point-RUN-2.json
+.venv/bin/python -m areneon_ml.loop import-start-point --earlier-run-dir private-data/runs/RUN-1 --run-dir private-data/runs/RUN-2 --config CONFIG.json
+```
+
+The printed block holds hashes and numbers only. When a command stops with an error, the reason is
+in `private-data/tmp/last-error.txt` or in the new run directory's `last-error.txt`: it can quote a
+team, so do not paste it anywhere. The earlier run is only read, so it can still go on by itself.
+
+**Refused as a start:** any other run with real teams in it or in its ancestry, a population, a round with an
 uncleared taint in its ancestry, and a copy that lacks lines of its backend event log. A run that
 learnt from a native engine below the full tier may only be the start of an `experiment_arm`. A pair
 that may not be adopted may be a start for an experiment; no pair of the new run may be adopted then

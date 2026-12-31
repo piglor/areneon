@@ -17,7 +17,11 @@ from pathlib import Path
 from typing import Any, Final
 
 from areneon_ml.learner.config import RunConfig
-from areneon_ml.private.owner_session import OwnerSession
+from areneon_ml.private.owner_session import (
+    OwnerSession,
+    OwnerSessionError,
+    assert_owner_session,
+)
 from areneon_ml.private.private_root import PrivateRootError, assert_private_root, place_refusal
 from areneon_ml.private.start_permit import assert_owner_start
 
@@ -88,6 +92,18 @@ def guarded_run[T](
             os.environ["TMPDIR"] = before[2]
 
 
+def guarded_start[T](
+    earlier: Path, body: Callable[[], T], *, session: OwnerSession | None = None
+) -> T:
+    """``body()``, which reads the owner's run ``earlier`` as the start of another one.
+
+    Only in the owner's own terminal: a start permit does not count, for the earlier run is at home.
+    That run is only read, so the words of an error go to ``private-data/tmp``."""
+    assert_owner_session(session)
+    scratch = _scratch(assert_private_root(earlier.absolute()))
+    return _kept_back(scratch, body, "the start was not made", "private-data/tmp")
+
+
 def guarded_report[T](
     config: RunConfig,
     run_dir: Path,
@@ -126,16 +142,19 @@ def guarded_report[T](
         os.umask(before)
 
 
-def _kept_back[T](root: Path, body: Callable[[], T]) -> T:
+def _kept_back[T](
+    root: Path,
+    body: Callable[[], T],
+    what: str = "the report of a run with real teams was not made",
+    where: str = "the directory of the reports",
+) -> T:
     try:
         return body()
+    except (OwnerSessionError, PrivateRootError, PrivateRunError):
+        raise  # fixed words, or kept already
     except Exception as error:
         _keep(root / ERROR_FILE, "".join(traceback.format_exception(error)))
-        raise PrivateRunError(
-            error,
-            "the report of a run with real teams was not made",
-            "the directory of the reports",
-        ) from None
+        raise PrivateRunError(error, what, where) from None
 
 
 def _scratch(root: Path) -> Path:

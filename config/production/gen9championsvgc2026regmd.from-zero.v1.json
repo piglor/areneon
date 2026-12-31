@@ -1,0 +1,60 @@
+{
+  "format": "production-run/1",
+  "format_id": "gen9championsvgc2026regmd",
+  "run_key": "md-production-3",
+  "template": "config/training/colab-speed-test-inputs.json",
+  "learning_rate": "steady",
+  "minibatch_size": null,
+  "minibatch": "declared",
+  "feature_sets": {
+    "sheet": "probe-damage-sheet/1",
+    "control": "probe-damage/4"
+  },
+  "closed_share_ppm": 1000000,
+  "excluded_abilities": [
+    "Illusion"
+  ],
+  "encoder_format": 5,
+  "engine_data": 2,
+  "arm": "control",
+  "ledger": "d4a4fc6cf83a",
+  "experiment_arm": false,
+  "games": 2304,
+  "generations": 435,
+  "open_only_generations": 0,
+  "seed": 7303,
+  "seconds_per_generation": null,
+  "start_settings": null,
+  "strength_check": {
+    "every": 50,
+    "games": 1000,
+    "stop_below_ppm": 510000,
+    "in_a_row": 2,
+    "teams": "config/evaluation/rate-pilot-teams.json"
+  },
+  "teams": {
+    "real_permille": 300
+  },
+  "open": [
+    {
+      "name": "minibatch_size",
+      "waits_for": "minibatch test",
+      "question": "256 or 1024: what the test of two branches from one stored round decides."
+    },
+    {
+      "name": "start_settings",
+      "waits_for": "machine",
+      "question": "For an L4 those of config/experiments/start-settings-l4-v8.json without --regimes-together and --needed-trap-scenarios, which only a run with opponent sheets uses; for a G4 those of a config/experiments/start-settings-g4 file that has been measured."
+    },
+    {
+      "name": "seconds_per_generation",
+      "waits_for": "trial on the machine",
+      "question": "Measured with these start settings and this minibatch. 523 is that of v1 on an L4."
+    },
+    {
+      "name": "whether this form is used",
+      "waits_for": "owner",
+      "question": "For new inputs or another network only: then feature_sets, encoder_format, engine_data and the template are set to the new ones here, and ledger to one that covers them."
+    }
+  ]
+}
