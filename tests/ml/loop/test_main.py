@@ -791,6 +791,24 @@ def test_training_before_the_stream_is_asked_for_and_only_with_training_beside_t
     assert asked == [(True, False), (True, True)]
 
 
+def test_hashing_beside_the_training_is_off_unless_it_is_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.hash_beside_training)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    wave = ("--backend-ledger", str(ledger), "--native-wave")
+    for name, more in (("no", ()), ("yes", ("--hash-beside-training",))):
+        assert main(run(config, tmp_path / name, 1, *wave, *more)) != 0
+    assert asked == [False, True]
+
+
 def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
