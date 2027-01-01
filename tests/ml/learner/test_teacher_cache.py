@@ -182,7 +182,7 @@ def damage_other_key(path: Path) -> None:
 
 
 def damage_other_format(path: Path) -> None:
-    _resealed(path, lambda f: f.update(format="teacher-encoded/2"))
+    _resealed(path, lambda f: f.update(format="teacher-encoded/1"))
 
 
 def damage_places(path: Path) -> None:
