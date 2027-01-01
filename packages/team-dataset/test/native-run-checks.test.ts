@@ -29,7 +29,8 @@ const compared = vi.hoisted((): unknown[][] => []);
 vi.mock("../src/rows-check.ts", async (original) => ({ ...(await original<object>()), compareRowsOnThreads: (...given: unknown[]) => (compared.push(given), Promise.resolve()) }));
 /** What the writers' threads were started with. */
 const started = vi.hoisted((): unknown[][] => []);
-vi.mock("../src/writer-pool.ts", async (original) => ({ ...(await original<object>()), writerThreads: (...given: unknown[]) => void started.push(given) }));
+const kept = vi.hoisted((): unknown[][] => []);
+vi.mock("../src/writer-pool.ts", async (original) => ({ ...(await original<object>()), writerThreads: (...given: unknown[]) => void started.push(given), keptWriterThreads: (...given: unknown[]) => void kept.push(given) }));
 const scratch = mkdtempSync(join(tmpdir(), "areneon-run-checks-"));
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -90,6 +91,13 @@ it("runs the two checks after the play at once when the standing file says so, a
   }
   expect(started).toEqual([configuredSetHash(engine, features), null].map((feature_set_hash) => [5, { config, showdown_commit: engine.commit, feature_set_hash, known_synthetic: [...pool.known_synthetic] }]));
   await expect(run({ ...base, sheet: {} } as never)).rejects.toThrow("opponent sheet blocks");
+  // The threads stay for the run only when the standing file says that too, and only if there are threads.
+  expect(kept).toEqual([]);
+  await expect(run({ ...base, features, state: { ...base.state, keep_writer_threads: true } } as never)).rejects.toThrow("only the input is wanted");
+  asked.at(-1)?.writer_threads?.();
+  expect(kept).toEqual(started.slice(0, 1));
+  expect(started).toHaveLength(2);
+  await expect(run({ ...base, state: { ...base.state, writer_threads: false, keep_writer_threads: true } } as never)).rejects.toThrow("threads of their own");
   const episodes = [{ hash: "e".repeat(64), path: "/nowhere/e.json" }];
   for (const each of compare) await each?.(episodes, "/nowhere/rows");
   expect(compared.map(([threads]) => threads)).toEqual([3, 1, 4]);

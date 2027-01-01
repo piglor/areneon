@@ -14,6 +14,7 @@ from areneon_ml.loop.machine_sizes import (
     RECORD,
     Found,
     Needs,
+    Settled,
     SizesError,
     _memory_mb,
     allowed_memory_mb,
@@ -41,9 +42,9 @@ def sizes(processors: int, memory_mb: int | None = PLENTY, needs: Needs = NEEDS)
         (4, (1, 2, 2, 2, 1, 1)),
         (8, (2, 4, 4, 4, 2, 2)),
         (12, (3, 6, 6, 6, 3, 4)),
-        (24, (6, 12, 12, 12, 6, 8)),
-        (48, (6, 12, 12, 24, 6, 8)),
-        (128, (6, 12, 12, 24, 6, 8)),
+        (24, (6, 12, 12, 12, 6, 4)),
+        (48, (6, 24, 12, 24, 6, 4)),
+        (128, (6, 24, 12, 24, 6, 4)),
     ],
 )
 def test_the_rule_for_some_machines(processors: int, expected: tuple[int, ...]) -> None:
@@ -65,7 +66,7 @@ def test_little_memory_takes_the_loaders_first_and_leaves_one_of_each() -> None:
     first = next(found for found in shrunk if found != full)
     assert {name for name in NAMES if first[name] != full[name]} == {"early_load_workers"}
     # The engine's threads take no memory of their own.
-    assert shrunk[-1] == {**dict.fromkeys(NAMES, 1), "native_threads": 12}
+    assert shrunk[-1] == {**dict.fromkeys(NAMES, 1), "native_threads": 24}
     assert sizes(48, None) == full  # unknown memory limits nothing
 
 
@@ -82,6 +83,25 @@ def test_what_is_worked_out_fits_the_memory(memory_mb: int) -> None:
         writer_threads=found["writers"],
     )
     assert sum(play.parts.values()) >> 20 < memory_mb
+
+
+def test_more_games_and_calls_at_once_count_when_the_memory_is_short() -> None:
+    def loaders(needs: Needs) -> int:
+        return work_out(Found(48, 48_000, None), NAMES, needs)["early_load_workers"]
+
+    more = replace(NEEDS, all_games=True, calls_ahead=True)
+    assert loaders(more) < loaders(NEEDS)
+    assert work_out(Found(48, None, None), NAMES, more) == sizes(48)
+
+
+def test_a_run_keeps_the_threads_an_older_rule_wrote_down(tmp_path: Path) -> None:
+    found = Found(48, PLENTY, None)
+    older = Settled({"native_threads": 12}, {"native_threads": 12}, found, None)
+    bind_sizes(tmp_path, older, 0)
+    on = settle(tmp_path, ("native_threads",), NEEDS, found, again=False)
+    assert (on.sizes, on.fresh) == ({"native_threads": 12}, {})
+    again = settle(tmp_path, ("native_threads",), NEEDS, found, again=True)
+    assert again.sizes == {"native_threads": 24}
 
 
 def test_a_number_that_was_given_is_kept_and_counted() -> None:

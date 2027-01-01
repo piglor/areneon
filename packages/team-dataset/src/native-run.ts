@@ -24,7 +24,7 @@ import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./nati
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { type FinishedGames, type NativeGenerationInput, type PlayedStream, playNativeGeneration } from "./native-generation.ts";
 import { compareRowsOnThreads } from "./rows-check.ts";
-import { writerThreads } from "./writer-pool.ts";
+import { keptWriterThreads, writerThreads } from "./writer-pool.ts";
 import { priorsDir } from "./native-rescore-priors.ts";
 import { playUnitTask, unitTaskOf } from "./native-unit.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
@@ -315,10 +315,10 @@ const rowsOnThreads = (threads: number, engine: Engine, config: TrainingRunConfi
   return (episodes, dir) => compareRowsOnThreads(threads, spec, episodes, dir);
 };
 
-/** Starts a thread for each writer, which have the engine, the feature set and the teams of this process. */
-const writersOnThreads = (writers: number, engine: Engine, config: TrainingRunConfig, features: FeatureConfigs | undefined, known_synthetic: SyntheticTeamHashes): NonNullable<NativeGenerationInput["writer_threads"]> => {
+/** A thread for each writer, which have the engine, the feature set and the teams of this process; with `keep` the process keeps them from generation to generation. */
+const writersOnThreads = (writers: number, engine: Engine, config: TrainingRunConfig, features: FeatureConfigs | undefined, known_synthetic: SyntheticTeamHashes, keep: boolean): NonNullable<NativeGenerationInput["writer_threads"]> => {
   const spec = { config, showdown_commit: engine.commit, feature_set_hash: features === undefined ? null : configuredSetHash(engine, features), known_synthetic: [...known_synthetic] };
-  return () => writerThreads(writers, spec);
+  return () => (keep ? keptWriterThreads(writers, spec) : writerThreads(writers, spec));
 };
 
 /** The commit of this repository that plays. */
@@ -362,7 +362,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; rows_check_threads?: number; writer_threads?: boolean; early_checks?: boolean; rescore_every_graph?: boolean; played?: string; finished?: string };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string; parallel_checks?: boolean; check_processes?: number; rows_check_threads?: number; writer_threads?: boolean; keep_writer_threads?: boolean; early_checks?: boolean; rescore_every_graph?: boolean; played?: string; finished?: string };
   /** The files of the records that are kept of refused games. */
   const refused = new Set<string>();
   // A play unit is asked for one share; the ledger in force comes with the task, revisions included.
@@ -381,6 +381,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
   const command = (format: string = config.format_id): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format, threads: state.threads });
   const writers = state.writers ?? 2;
+  if (state.keep_writer_threads === true && state.writer_threads !== true) throw new NativeRunError("only a run that writes its games in threads of their own can keep those threads");
   if (state.writer_threads === true && context.sheet !== undefined) throw new NativeRunError("a run that reads opponent sheet blocks cannot write its games in threads of their own");
   const checkProcesses = state.check_processes ?? 1;
   const wave = context.native_wave;
@@ -482,7 +483,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       ...((checkProcesses === 1 && state.parallel_checks !== true) || context.features === undefined ? {} : { compare_rows: rowsOnThreads(state.rows_check_threads ?? checkProcesses, engine, config, context.features, context.pool.known_synthetic) }),
       // A number of its own for the row check: its threads then start when the last native game is written.
       ...(state.rows_check_threads === undefined || context.features === undefined ? {} : { early_rows: true }),
-      ...(state.writer_threads === true ? { writer_threads: writersOnThreads(writers, engine, config, context.features, context.pool.known_synthetic) } : {}),
+      ...(state.writer_threads === true ? { writer_threads: writersOnThreads(writers, engine, config, context.features, context.pool.known_synthetic, state.keep_writer_threads === true) } : {}),
       ...(shares === undefined ? {} : { shares }),
     });
     shares?.finish();

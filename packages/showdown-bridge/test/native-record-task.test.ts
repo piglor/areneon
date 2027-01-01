@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
 import { firstLegal } from "../src/golden.ts";
-import { type AuditDigest, type Engine, loadEngine, NativeAuditError, type NativeAttemptResult, type NativeGameRecord, NativeRecordError, type RecordTask, type RecordWriter, writeRecordTask } from "../src/index.ts";
+import { type AuditDigest, type Engine, isHeld, loadEngine, NativeAuditError, type NativeAttemptResult, type NativeGameRecord, NativeRecordError, type RecordTask, type RecordWriter, writeRecordTask } from "../src/index.ts";
 import { type GamePlan, type GenerationOptions, type NativePlay, planGeneration, playGeneration, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
 import { runBattle } from "../src/runner.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
@@ -66,8 +66,9 @@ async function play(name: string, elsewhere: boolean, change: Partial<Generation
   let written: NativeAttemptResult | undefined;
   const used = change.pool ?? pool;
   const record_writer: RecordWriter = async (task) => {
-    tasks.push(task);
-    return structuredClone(await writeRecordTask(structuredClone(task), { engine, known_synthetic: used.known_synthetic, digest }));
+    const whole = { ...task, record: isHeld(task.record) ? task.record.whole() : task.record };
+    tasks.push(whole);
+    return structuredClone(await writeRecordTask(structuredClone(whole), { engine, known_synthetic: used.known_synthetic, digest }));
   };
   const seam: NativePlay = { route: (plan) => new Set(plan.map(({ game }) => game)), play: backend(), writers: 3, spool: join(at, "spool"), audit: { digest, seat: (side) => side === POLICY }, on_written: (result) => void (written = result), ...(elsewhere ? { record_writer } : {}), ...native };
   const result = await playGeneration({ engine, config, generation: 1, policy_id: POLICY, routed_policy_id: ROUTED, client: { beginGame: () => Promise.resolve(), ask: () => Promise.reject(new Error("no game is played here")) } as never, pool, episodes_dir: join(at, "episodes"), stream_path: join(at, "stream.jsonl"), native: seam, ...change });
@@ -106,7 +107,7 @@ describe("a record written elsewhere", () => {
       return written;
     };
     const tools = { engine, known_synthetic: pool.known_synthetic, digest };
-    const none = await play("none-kept", true, {}, { spool_memory_chars: 0, record_writer: count((task) => writeRecordTask(task, tools)) });
+    const none = await play("none-kept", true, {}, { spool_memory_chars: 0, record_writer: count((task) => writeRecordTask(task as RecordTask, tools)) });
     expect(kept.every((n) => n === 0)).toBe(true);
     expect(none.files["stream.jsonl"]).toBe((await play("all-kept", false)).files["stream.jsonl"]);
   }, 300_000);

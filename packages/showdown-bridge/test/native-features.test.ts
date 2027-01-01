@@ -10,7 +10,7 @@ import { type FeatureConfigs } from "../src/candidate-features.ts";
 import { batchRunnerOf } from "../src/candidate-features.ts";
 import { type Json, jcs } from "../src/canonical-json.ts";
 import { decisionObservations } from "../src/episode-io.ts";
-import { type Engine, loadEngine, type NativeGameRecord, type PokemonSet, type PolicyClient } from "../src/index.ts";
+import { type Engine, type HeldRecord, loadEngine, type NativeGameRecord, type PokemonSet, type PolicyClient } from "../src/index.ts";
 import { configuredSetHash } from "../src/feature-build.ts";
 import { compareSidecarRows, readFeatureRows } from "../src/feature-recompute.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
@@ -78,12 +78,12 @@ interface Played {
 }
 
 /** Play every game of the plan on the stand-in native engine (the pair's seats are `tools.actors`'), with the generation options `change`. */
-async function play(name: string, base: ReturnType<typeof featured>, pool: TrainingPool, change: Partial<GenerationOptions> = {}, lose: (game: number, rows: NativeKept) => void = () => undefined, on_written: () => void = () => undefined): Promise<Played> {
+async function play(name: string, base: ReturnType<typeof featured>, pool: TrainingPool, change: Partial<GenerationOptions> = {}, lose: (game: number, rows: NativeKept) => void = () => undefined, on_written: () => void = () => undefined, held = false): Promise<Played> {
   const out = join(dir, name);
   mkdirSync(join(out, "episodes"), { recursive: true });
   const kept = new Map<number, NativeKept>();
   const records = new Map<number, NativeGameRecord>();
-  async function* standIn(entries: readonly GamePlan[], tools: NativeTools): AsyncGenerator<NativeGameRecord> {
+  async function* standIn(entries: readonly GamePlan[], tools: NativeTools): AsyncGenerator<NativeGameRecord | HeldRecord> {
     // The generation asks `finish` for the rows of each game; this keeps a copy for the assertions.
     const finish = tools.finish;
     tools.finish = (game) => {
@@ -111,7 +111,7 @@ async function play(name: string, base: ReturnType<typeof featured>, pool: Train
       };
       expect(record.forfeit).toBeUndefined(); // a forfeit has no Episode: nothing here plays one
       records.set(entry.game, made);
-      yield made;
+      yield held ? { plan_index: made.plan_index, seed: made.seed, attempt: 1, ledger_hash: made.ledger_hash, team_indices: made.team_indices, winner: made.winner, turns: made.turns, decided: 0, whole: () => made } : made;
     }
   }
   const entries = await playEntries({
@@ -228,6 +228,15 @@ describe("a native game with candidate features", () => {
     const played = await play("norows", base, pool, { features_dir: undefined });
     expect(readdirSync(join(played.out)).includes("rows")).toBe(false);
     for (const rows of played.kept.values()) for (const seat of Object.values(rows)) expect(seat.size).toBe(0);
+  }, 600_000);
+
+  it("refuses a record that another thread holds when its rows were made here, and writes the same Episodes from one without rows", async () => {
+    const change = { features_dir: undefined };
+    const held = await play("held", base, pool, change, undefined, undefined, true);
+    const own = await play("own", base, pool, change);
+    expect(held.entries).toEqual(own.entries);
+    for (const name of readdirSync(join(own.out, "episodes"))) expect(readFileSync(join(held.out, "episodes", name), "utf8")).toBe(readFileSync(join(own.out, "episodes", name), "utf8"));
+    await expect(play("held-rows", base, pool, {}, undefined, undefined, true)).rejects.toThrow("is held by the thread that writes it");
   }, 600_000);
 
   it("still refuses search labels with the seam", async () => {

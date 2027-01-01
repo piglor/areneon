@@ -22,10 +22,12 @@ import statistics
 import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import torch
+from torch.utils import deterministic as _deterministic
 
 from areneon_ml.learner import graphs
 from areneon_ml.learner.aux_moves import aux_terms, targets_tensors
@@ -89,6 +91,25 @@ def configure_learner(config: Placement) -> torch.device:
     torch.set_float32_matmul_precision("highest")
     torch.set_num_threads(config.threads)
     return torch.device(config.device)
+
+
+#: Its one setting is made at run time, which a type checker does not see.
+deterministic: Any = _deterministic
+
+
+@contextmanager
+def _new_memory_unfilled() -> Iterator[None]:
+    """New tensors keep what was in their memory before, and the setting of before comes back after.
+
+    With deterministic algorithms PyTorch writes a known value (NaN in a float) into every new
+    tensor. An update writes all its tensors before it reads them, so that only takes time. The
+    setting is the whole process's: other threads make unfilled tensors too while an update runs."""
+    before = deterministic.fill_uninitialized_memory
+    deterministic.fill_uninitialized_memory = False
+    try:
+        yield
+    finally:
+        deterministic.fill_uninitialized_memory = before
 
 
 def to_device(batch: Batch, device: torch.device, non_blocking: bool = False) -> Batch:
@@ -769,6 +790,7 @@ class Learner:
 
     # -- one generation ------------------------------------------------------
 
+    @_new_memory_unfilled()
     def train(
         self,
         trajectories: Sequence[Trajectory],

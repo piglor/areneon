@@ -30,7 +30,7 @@ The service is the parent of every worker. A worker (a) calls `prctl(PR_SET_PDEA
 `python -m areneon_ml.native_play.service ... --run-dir <run> --control --parent-pid <pid>` starts a service that lives for a whole run and takes weights by checkpoint id, instead of exiting with its workers.
 
 - **Parent binding.** First thing, the service calls `prctl(PR_SET_PDEATHSIG, SIGKILL)` and then checks that `getppid()` equals `--parent-pid`; if not (the parent died before the call) it prints the rule and exits 1. `--control`, `--parent-pid` and `--run-dir` are given together.
-- **Channel `service-control/1`.** Requests are JSON lines on stdin, replies JSON lines on stdout, one reply per request. The service waits on the workers' request eventfds and on stdin together, so a request is handled between two half-waves and never delays an answer.
+- **Channel `service-control/1`.** Requests are JSON lines on stdin, replies JSON lines on stdout, one reply per request. The service waits on the workers' request eventfds and on stdin together, so a request is handled between two half-waves and never delays an answer. With `--calls-ahead 2` a request that arrives ends the taking of new sections; it is handled when every call on its way is answered.
 
 | Request | Reply |
 | --- | --- |
