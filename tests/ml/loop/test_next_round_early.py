@@ -18,7 +18,7 @@ from areneon_ml.learner.config import RunConfig
 from areneon_ml.learner.early import EarlyLoad
 from areneon_ml.loop import driver, layout, own_model_check
 from areneon_ml.loop.audit_schedule import FULL, SAMPLED, Programs
-from areneon_ml.loop.backend_events import read_run_log
+from areneon_ml.loop.backend_events import append_aborted, read_run_log
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 from areneon_ml.loop.play import PlayError, PlayRequest
@@ -285,32 +285,86 @@ def test_a_difference_that_a_change_of_the_ledger_removes_need_not_show_again(
     assert kept(tmp_path / "run") == in_order(tmp_path, 5, finds)
 
 
-@pytest.mark.parametrize("early", [False, True])
-def test_a_round_that_fails_in_its_turn_logs_what_it_took_out_of_the_ledger(
-    tmp_path: Path, early: bool
-) -> None:
-    class Fails(Player):
-        def play(self, request: PlayRequest) -> None:
-            super().play(request)
-            if request.generation == 2:
-                assert request.native is not None
-                summary = layout.read_json(request.native.summary_path)
-                more = {"aborted": True, "ledger_delta": {"revoked": 2}}
-                layout.write_json(request.native.summary_path, summary | more)
-                if not self.waiting:
-                    raise PlayError("generation 2 failed")
+class Fails(Player):
+    """Its round ``bad`` fails the first time, after it has written what it found."""
 
-        def receive(self, request: PlayRequest) -> None:
-            super().receive(request)
-            if request.generation == 2:
-                raise PlayError("generation 2 failed")
+    def __init__(self, bad: int, *found: dict[str, Any]) -> None:
+        super().__init__(once(bad, *found))
+        self.bad = bad
+        self.delta = {"revoked": bad} if LEDGER in found else None
 
-    with pytest.raises(PlayError, match="generation 2 failed"):
-        made(tmp_path, Fails(once(2, LEDGER)), early=early).run(3)
+    def play(self, request: PlayRequest) -> None:
+        super().play(request)
+        if request.generation == self.bad:
+            assert request.native is not None
+            summary = layout.read_json(request.native.summary_path)
+            more = {"aborted": True, "ledger_delta": self.delta}
+            layout.write_json(request.native.summary_path, summary | more)
+            if not self.waiting:
+                raise PlayError("its play failed")
+
+    def receive(self, request: PlayRequest) -> None:
+        super().receive(request)
+        if request.generation == self.bad:
+            raise PlayError("its play failed")
+
+
+def test_a_round_that_fails_in_order_logs_what_it_took_out_of_the_ledger(tmp_path: Path) -> None:
+    with pytest.raises(PlayError, match="its play failed"):
+        made(tmp_path, Fails(2, LEDGER), early=False).run(3)
     assert log(tmp_path) == [("shadow_difference", None)]
     player = Player()
-    made(tmp_path, player, early=early).run(3)
+    made(tmp_path, player, early=False).run(3)
     assert player.states[0]["ledger_delta"] == {"revoked": 2}
+
+
+def test_a_difference_of_an_early_round_that_fails_has_to_show_again(tmp_path: Path) -> None:
+    """Round 3 did not know of round 2, so it cannot say whether its difference taints that one."""
+    with pytest.raises(PlayError, match="its play failed"):
+        made(tmp_path, Fails(3, LEDGER, TAINT)).run(5)
+    assert layout.generation_dir(tmp_path, 2).is_dir()
+    assert log(tmp_path) == []
+    with pytest.raises(LoopError, match="generation 3 found a difference"):
+        made(tmp_path, Player()).run(5)
+    knowing = TAINT | {"generations": [1, 2]}
+    player = Player(once(3, LEDGER, knowing))
+    made(tmp_path, player).run(5)
+    assert [e["generation"] for e in player.states[0]["committed"]] == [1, 2]
+    assert log(tmp_path) == [("shadow_difference", None), ("shadow_difference", [1, 2])]
+
+
+def test_a_canary_of_an_early_round_that_fails_taints_the_round_it_did_not_know_of(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(PlayError, match="its play failed"):
+        made(tmp_path, Fails(3, TAINT, CANARY)).run(5)
+    halted = [("shadow_difference", [1, 2]), ("canary_failure", None)]
+    assert log(tmp_path) == halted
+    made(tmp_path, Player()).run(5)
+    assert log(tmp_path) == halted
+
+
+def test_a_stop_while_an_early_halt_is_logged_keeps_what_left_the_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether the machine stops before or after the events are in the log."""
+    for after in (False, True):
+
+        def stops(run_dir: Path, events: Any, after: bool = after) -> int:
+            if after:
+                append_aborted(run_dir, events)
+            raise Killed
+
+        run_dir = tmp_path / str(after)
+        with monkeypatch.context() as patch:
+            patch.setattr("areneon_ml.loop.round_ahead.append_aborted", stops)
+            with pytest.raises((Killed, PlayError)):
+                made(run_dir, Fails(3, LEDGER, CANARY)).run(5)
+        player = Player()
+        made(run_dir, player).run(5)
+        assert player.states[0]["ledger_delta"] == {"revoked": 3}
+        causes = [cause for cause, _ in log(run_dir)]
+        assert causes == ["shadow_difference", "shadow_difference", "canary_failure"]
 
 
 def test_a_round_that_cannot_be_sent_does_not_hide_why_the_one_before_failed(

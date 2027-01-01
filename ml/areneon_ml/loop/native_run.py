@@ -216,10 +216,9 @@ def recover_aborted(run_dir: Path) -> int:
             ) from error
         marker = path.with_name(path.name.replace(".summary-", ".ahead-", 1))
         generation = int(path.stem.rpartition("-g")[2])
-        aborted = isinstance(summary, dict) and summary.get("aborted") is True
-        # A round that was sent ahead and failed in its own turn, on the standing of that turn.
-        own_turn = aborted and generation == newest + 1 and round_ahead.fits(run_dir, summary)
-        if isinstance(summary, dict) and marker.exists() and not own_turn:
+        if isinstance(summary, dict) and marker.exists():
+            # Also of one whose play failed: what it found does not name the rounds that it did not
+            # know of, so a difference counts only once it is played again knowing them.
             round_ahead.settle(
                 run_dir,
                 directory,
@@ -228,7 +227,7 @@ def recover_aborted(run_dir: Path) -> int:
                 knew=layout.read_json(marker)["knew"],
                 committed=newest,
             )
-        elif aborted:
+        elif isinstance(summary, dict) and summary.get("aborted") is True:
             events = summary.get("events", [])
             added += append_aborted(run_dir, events)
             if events and summary.get("ledger_delta") is not None:
