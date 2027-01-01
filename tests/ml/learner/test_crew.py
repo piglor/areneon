@@ -275,6 +275,8 @@ def test_a_comparing_process_whose_answer_was_not_read_is_ended(
 ) -> None:
     load = begin(crew, tmp_path, encoders())
     load._reader = process, _ = load._start_reader()
+    assert process.pid is not None
+    os.kill(process.pid, signal.SIGSTOP)  # it does not end by itself
 
     def no_memory(*_: Any) -> None:
         raise MemoryError
