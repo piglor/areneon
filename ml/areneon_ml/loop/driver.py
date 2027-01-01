@@ -105,6 +105,7 @@ from areneon_ml.loop.native_run import (
     native_diagnostics,
     recover_aborted,
     rows_threads,
+    standing_mark,
     standing_state,
     summary_dir,
 )
@@ -117,6 +118,7 @@ from areneon_ml.loop.own_model_check import (
     unrevoked_difference,
 )
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
+from areneon_ml.loop.play_round import PlayRound
 from areneon_ml.loop.population_provenance import (
     PopulationProvenanceError,
     learner_steps,
@@ -414,7 +416,6 @@ class Loop:
         #: ``--hash-beside-training`` (operational): while the learner trains, another process
         #: flushes and hashes the generation's files for the commit.
         self.hash_beside_training = False
-        self._hashing: TreeHash | None = None
         #: ``--hand-over-early`` (operational): with ``train_before_stream``, take the early load
         #: workers' results over while games are still played.
         self.hand_over_early = False
@@ -430,8 +431,9 @@ class Loop:
         #: The generation this call of ``run`` ends with.
         self._last = 0
         self._standing_encoder = StandingEncoder()
-        #: The audit setting of the generation in play (``loop.audit_schedule``), and whether this
-        #: process has played a native generation yet.
+        #: What the newest round was asked with (``loop.audit_schedule``; the round keeps its own
+        #: copy): the audit setting, the programs, and whether the checkout changed while it was
+        #: played. And whether this process has played a native generation yet.
         self._audit: str | None = None
         self._programs: Programs | None = None
         self._changed_during_play = False
@@ -810,15 +812,16 @@ class Loop:
                 ],
             )
         early = None
+        played: PlayRound | None = None
         ahead = TrainAhead(learner, self.config.threads) if self.train_beside_checks else None
         try:
             with phase_log.phase("loop", "start_loaders"):
                 early = self._early_load(previous.generation + 1, ahead)
-            return self._play_and_train(previous, plays, result, pending, early, ahead)
+            played = self._begin_round(plays, previous.generation)
+            return self._play_and_train(previous, played, result, pending, early, ahead)
         finally:
-            if self._hashing is not None:
-                self._hashing.close()
-                self._hashing = None
+            if played is not None:
+                played.close()
             with phase_log.phase("loop", "end_loaders"):
                 if early is not None:
                     early.close()
@@ -912,7 +915,7 @@ class Loop:
     def _play_and_train(  # noqa: PLR0913, PLR0915, PLR0917
         self,
         previous: Frozen,
-        plays: Frozen,
+        played: PlayRound,
         result: RunResult,
         pending: PendingFetch | None,
         early: EarlyLoad | None = None,
@@ -920,12 +923,11 @@ class Loop:
     ) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
-        generation = previous.generation + 1
-        work = layout.begin_generation(self.run_dir, generation)
-        pair = plays.policy_id
-        timing = Timing(self.clock)
+        generation, work, pair, timing = played.generation, played.work, played.pair, played.timing
         with timing.phase("play"):
-            native_summary = self._play_with_teams(plays, pair, work)
+            self._play_round(played)
+            self._take_over(played, previous.generation)
+        native_summary = played.summary
         timing.play_rss = dict(getattr(self.player, "resource_usage", None) or {})
         timing.divergence = dict(getattr(self.player, "last_divergence", None) or {}) or None
         timing.inference_device = (
@@ -982,7 +984,7 @@ class Loop:
                 stopwatch.disable()
         if self.hash_beside_training:
             # The play has returned and the games are loaded: nobody writes those files again.
-            self._hashing = TreeHash(work)
+            played.hashing = TreeHash(work)
         with timing.phase("train"):
             report = self._update(generation, ahead, found, labels, teacher)
         if self.device.type == "cuda":
@@ -1020,7 +1022,7 @@ class Loop:
             simulators=self._simulators(league),
         )
         return self._finish_native(
-            generation, native_summary, self._seal(generation, work, sealing, timing)
+            played, self._seal(generation, work, sealing, timing, played.hashing)
         )
 
     def _simulators(self, league: LeagueRunRecord) -> tuple[dict[str, Any], ...] | None:
@@ -1079,42 +1081,30 @@ class Loop:
         except torch.cuda.OutOfMemoryError as error:
             raise LearnerMemoryError(self._memory_words()) from error
 
-    def _play_with_teams(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
-        """Play the generation, and record the training teams file it was played with, if any."""
-        teams = self._training_teams(previous.generation)
-        summary = self._play_generation(previous, pair, work)
-        if self._training_teams(previous.generation) != teams:
-            raise LoopError("the training teams file changed while a generation was played")
-        training_teams.record(work, teams)
-        return summary
+    def _begin_round(self, plays: Frozen, last_committed: int) -> PlayRound:
+        """The round after ``last_committed``, with an empty directory of its own."""
+        generation = last_committed + 1
+        work = layout.begin_generation(self.run_dir, generation)
+        return PlayRound(generation, plays, work, Timing(self.clock), last_committed)
 
-    def _training_teams(self, last: int) -> str | None:
-        try:
-            directory = layout.generation_dir(self.run_dir, last)
-            return training_teams.same_file(self.config, self.run_dir, directory)
-        except training_teams.TrainingTeamsError as exc:
-            raise LoopError(str(exc)) from exc
-
-    def _play_generation(self, previous: Frozen, pair: str, work: Path) -> dict[str, Any] | None:
-        """Play the generation into ``work``; a native run's summary, staged, else None."""
-        generation = previous.generation + 1
+    def _play_round(self, played: PlayRound) -> None:
+        """Let the play side play the round on the standing that holds now."""
+        played.teams = self._training_teams(played.last_committed)
         with phase_log.phase("loop", "play_standing"):
-            request = self._native_request(generation, pair, previous.generation)
+            native = self._native_request(played.generation, played.pair, played.last_committed)
+            if self.native is not None:
+                played.standing = standing_mark(self.native, self.run_dir, played.last_committed)
+                played.audit, played.programs = self._audit, self._programs
+        names = played.plays.checkpoints
+        request = played.request = PlayRequest(
+            played.generation, played.pair, names["preview"], names["battle"], played.work, native
+        )
         try:
             with phase_log.phase("loop", "play_session"):
-                self.player.play(
-                    PlayRequest(
-                        generation,
-                        pair,
-                        previous.checkpoints["preview"],
-                        previous.checkpoints["battle"],
-                        work,
-                        request,
-                    )
-                )
+                self.player.play(request)
         except Exception as play_error:
             # A generation that did not commit still leaves its events: a canary halt must survive.
-            if request is not None:
+            if native is not None:
                 try:
                     assert_run_lock_held(self.run_dir)
                     recover_aborted(self.run_dir)
@@ -1122,8 +1112,32 @@ class Loop:
                     # The play's own failure is what the operator must see.
                     raise play_error from recovery
             raise
+
+    def _take_over(self, played: PlayRound, last_committed: int) -> None:
+        """Make the played round the one that follows ``last_committed``: what it was played on
+        still holds, and its events are staged. A training teams file is recorded with it."""
+        native = self.native
+        if (
+            native is not None
+            and standing_mark(native, self.run_dir, last_committed) != played.standing
+        ):
+            raise LoopError(
+                f"generation {played.generation} was played on a standing that no longer holds: "
+                "the run log or the ledger has changed since. Nothing of it is committed; a "
+                "resume plays it again."
+            )
         with phase_log.phase("loop", "play_stage"):
-            return self._stage_native(generation, work, request)
+            self._stage_native(played)
+        if self._training_teams(last_committed) != played.teams:
+            raise LoopError("the training teams file changed while a generation was played")
+        training_teams.record(played.work, played.teams)
+
+    def _training_teams(self, last: int) -> str | None:
+        try:
+            directory = layout.generation_dir(self.run_dir, last)
+            return training_teams.same_file(self.config, self.run_dir, directory)
+        except training_teams.TrainingTeamsError as exc:
+            raise LoopError(str(exc)) from exc
 
     def _revoke_difference(self, native: NativeRun, last_committed: int) -> None:
         """After a difference in the check with the run's own model: revoke what was active in it
@@ -1273,22 +1287,22 @@ class Loop:
         sys.stderr.write(f"areneon loop: WARNING: {found.text()}{words}\n")
         sys.stderr.flush()
 
-    def _stage_native(
-        self, generation: int, work: Path, request: NativeRequest | None
-    ) -> dict[str, Any] | None:
+    def _stage_native(self, played: PlayRound) -> None:
         """Read what the play script says it did, and stage the generation's part of it: the
         whole event chain so far (the contract's reader needs a chain from seq 0) and the native
         entities a later revocation taints. Both are part of the generation, so hashed with it."""
+        generation, work = played.generation, played.work
+        request = None if played.request is None else played.request.native
         if request is None:
-            return None
+            return
         self._played_native = True
-        self._changed_during_play = (
-            self._programs is not None
+        played.changed_during_play = self._changed_during_play = (
+            played.programs is not None
             and self.native is not None
             and self.native.programs is not None
-            and self.native.programs.code_digest() != self._programs.audited_code_sha256
+            and self.native.programs.code_digest() != played.programs.audited_code_sha256
         )
-        if self._changed_during_play:
+        if played.changed_during_play:
             self._say_checkout_changed("while a generation played")
         self._note_environment(generation, work, request)
         summary = layout.read_json(request.summary_path)
@@ -1301,24 +1315,23 @@ class Loop:
             )
         if summary.get("history") is not None:
             layout.write_json(work / HISTORY, summary["history"])
-        return summary  # type: ignore[no-any-return]
+        played.summary = summary
 
-    def _finish_native(
-        self, generation: int, summary: dict[str, Any] | None, frozen: Frozen
-    ) -> Frozen:
+    def _finish_native(self, played: PlayRound, frozen: Frozen) -> Frozen:
         """After the commit: append the staged events to the run log, then record the summary
         (audit cost and attempts: outside every hash) and drop the scratch files."""
+        generation, summary = played.generation, played.summary
         if summary is None:
             return frozen
         with phase_log.phase("loop", "record_native"):
             append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
         self._say_on_showdown(summary)
         directory = summary_dir(self.run_dir)
-        if self._programs is not None:
-            audit: dict[str, Any] = {"setting": self._audit, **asdict(self._programs)}
-            if self._programs.played_code_sha256 != self._programs.audited_code_sha256:
+        if played.programs is not None:
+            audit: dict[str, Any] = {"setting": played.audit, **asdict(played.programs)}
+            if played.programs.played_code_sha256 != played.programs.audited_code_sha256:
                 audit["checkout_changed"] = True
-            if self._changed_during_play:
+            if played.changed_during_play:
                 audit["checkout_changed_during_play"] = True
             summary = {**summary, "audit": audit}
         layout.write_atomic(directory / f"g{generation:06d}.json", jcs(summary) + b"\n")
@@ -1478,7 +1491,14 @@ class Loop:
 
     # -- freezing a generation -----------------------------------------------
 
-    def _seal(self, generation: int, work: Path, sealing: Sealing, timing: Timing) -> Frozen:
+    def _seal(
+        self,
+        generation: int,
+        work: Path,
+        sealing: Sealing,
+        timing: Timing,
+        hashing: TreeHash | None = None,
+    ) -> Frozen:
         """Store the pair, write the learner state, records and team set, and commit.
 
         The run-metrics record is written last, after the commit and outside every hash
@@ -1549,7 +1569,7 @@ class Loop:
                         else {}
                     ),
                 },
-                None if self._hashing is None else self._hashing.take(),
+                None if hashing is None else hashing.take(),
             )
         self._on_stage(generation, "committed")
         with phase_log.phase("loop", "metrics"):
