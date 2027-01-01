@@ -292,7 +292,9 @@ class NodePlayer:
             up,
             native.check_processes,
             native.rows_threads,
-            native.writers if native.writer_threads else 0,
+            native.writers
+            if native.writer_threads and not (up and native.keep_writer_threads)
+            else 0,
             all_games=native.overlap.all_games,
             calls_ahead=native.overlap.calls_ahead > 1,
             rounds=2 if self.next_round_early else 1,

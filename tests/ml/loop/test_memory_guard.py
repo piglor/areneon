@@ -469,6 +469,12 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player._guard(1, replace(native, units=2))  # and so do the units' policy workers
     # Rounds that overlap are looked at before the first one only.
     early._guard(1, native)
+    # Writer threads are new ones in every generation unless the session keeps them.
+    written = replace(native, sheet=False, writer_threads=True)
+    player._guard(1, written)
+    player._guard(1, replace(written, keep_writer_threads=True))
+    player.slot.session = None
+    player._guard(1, replace(written, keep_writer_threads=True))
     assert seen == [
         guard.NativePlay(3, 4, 4),
         guard.NativePlay(3, 0, 4),
@@ -483,6 +489,9 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         guard.NativePlay(3, 4, 4, unit_policy_workers=3, rounds=2),
         guard.NativePlay(None, 0, 4, units_up=True),
         guard.NativePlay(None, 0, 4, units=2, unit_policy_workers=1, units_up=True),
+        guard.NativePlay(None, 0, 4, writer_threads=4, units_up=True),
+        guard.NativePlay(None, 0, 4, units_up=True),
+        guard.NativePlay(3, 0, 4, writer_threads=4),
     ]
 
 

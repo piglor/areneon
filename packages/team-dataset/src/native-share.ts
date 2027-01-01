@@ -254,7 +254,7 @@ async function play(input: NativeShareInput, asked: NativeOrder, own: Awaited<Re
   if (input.priors_dir !== undefined) takePriors(input.priors_dir, join(dir, PRIORS));
   writeShardFile(
     join(dir, DIGESTS),
-    [...seam.recorded].sort(([a], [b]) => a - b).map(([game, decisions]) => ({ game, decisions: decisions.map(({ player, request_seq, tensor_sha256 }) => ({ player, request_seq, tensor_sha256 })) })),
+    [...seam.recorded].sort(([a], [b]) => a - b).map(([game, decisions]) => ({ game, decisions: decisions().map(({ player, request_seq, tensor_sha256 }) => ({ player, request_seq, tensor_sha256 })) })),
   );
   const counts = audited(seam.seen.written, seat, sampled, everything);
   const entities = nativeRouting(input).entities;

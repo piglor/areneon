@@ -50,6 +50,19 @@ export interface NativeGameRecord {
   feature_state?: StateRowCounts;
 }
 
+/**
+ * A finished game whose record the thread that will write it has read and checked, and holds: here is what the play process decides from. The record
+ * itself stays with that thread; `whole` reads it here too, for the few games a check looks at again.
+ */
+export interface HeldRecord extends Pick<NativeGameRecord, "plan_index" | "seed" | "attempt" | "ledger_hash" | "team_indices" | "winner" | "turns" | "feature_state"> {
+  /** How many decisions it has. */
+  decided: number;
+  whole(): NativeGameRecord;
+}
+
+/** Whether the record is held elsewhere. */
+export const isHeld = (record: NativeGameRecord | HeldRecord): record is HeldRecord => "whole" in record;
+
 /** A native game whose seat forfeited (evaluation protocol D2): no record and no Episode, a scored loss with its cause, as `playOne` records it. */
 export interface NativeForfeit {
   plan_index: number;
