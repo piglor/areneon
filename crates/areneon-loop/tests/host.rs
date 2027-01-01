@@ -550,3 +550,93 @@ fn each_skip_cause_has_its_own_word_and_counter() {
         ]
     );
 }
+
+// ---- half-waves that go on by themselves ----
+
+/// The records of a play, as bytes, and the host after it.
+fn played(mut h: Host<FakeEngine>, policy: &mut dyn Policy) -> (Vec<String>, Host<FakeEngine>) {
+    let records = run_with_policy(&mut h, policy).unwrap();
+    (bytes(&records), h)
+}
+
+#[test]
+fn any_number_of_games_in_flight_and_of_threads_plays_the_same_records_going_on_or_not() {
+    let plan = plan(23);
+    for mode in [
+        SamplingMode::Argmax,
+        SamplingMode::Sample {
+            truncation_min_ppm: Some(20_000),
+        },
+    ] {
+        let cfg = config(mode);
+        let (reference, _) = played(host(&plan, 1, &cfg), &mut FakePolicy);
+        assert_eq!(reference.len(), plan.len());
+        // the control: another policy's games are not these, so the comparison can fail
+        assert_ne!(
+            played(host(&plan, 23, &cfg).going_on(), &mut NullPolicy).0,
+            reference
+        );
+        for threads in [1, 2, 4] {
+            for slots in [1, 2, 7, 12, 23, 64] {
+                let new = || {
+                    Host::new(pool(threads), &cfg, plan.clone(), slots, FakeEngine::new).unwrap()
+                };
+                let (turns, by_turns) = played(new(), &mut FakePolicy);
+                let (on, went_on) = played(new().going_on(), &mut FakePolicy);
+                let what = format!("threads {threads} slots {slots} {mode:?}");
+                assert_eq!(turns, reference, "{what}");
+                assert_eq!(on, reference, "{what}");
+                let counted = |h: &Host<FakeEngine>| {
+                    let s = h.stats();
+                    (s.advances, s.live_slots, s.total_slots, s.policy_decisions)
+                };
+                assert_eq!(counted(&went_on), counted(&by_turns), "{what}");
+            }
+        }
+    }
+}
+
+/// Play `h` until half-wave 0 has been answered once; what the next `wait` on it finds.
+fn rows_after_the_first_answer(mut h: Host<FakeEngine>) -> usize {
+    assert!(h.advance(0).unwrap());
+    assert!(h.wait(0).unwrap().rows > 0);
+    for row in h.rows(0).unwrap() {
+        #[allow(clippy::cast_precision_loss)]
+        let each = 1.0 / row.candidates as f32;
+        h.answers(0).unwrap()[row.offset..row.offset + row.candidates].fill(each);
+    }
+    h.apply(0).unwrap();
+    h.wait(0).unwrap().rows
+}
+
+#[test]
+fn a_half_wave_goes_on_only_when_asked_and_when_no_game_is_left_to_start() {
+    let cfg = config(SamplingMode::Argmax);
+    let plan = plan(4);
+    let alone = || Host::new(pool(1), &cfg, plan[..1].to_vec(), 2, FakeEngine::new).unwrap();
+    assert_eq!(rows_after_the_first_answer(alone()), 0);
+    assert!(rows_after_the_first_answer(alone().going_on()) > 0);
+    // three games still wait for a slot, and the caller's turn decides who has the next one
+    let waiting = Host::new(pool(1), &cfg, plan, 1, FakeEngine::new).unwrap();
+    assert_eq!(rows_after_the_first_answer(waiting.going_on()), 0);
+}
+
+#[test]
+fn a_refused_choice_in_a_half_wave_that_goes_on_ends_its_game_alone_or_voids_the_attempt() {
+    let plan = plan(9);
+    for target in [0, 1, 3, 8] {
+        let mut turns = refusing_host(&plan, 9, &[target]).skipping();
+        let wanted = run_with_policy(&mut turns, &mut FakePolicy).unwrap();
+        let mut on = refusing_host(&plan, 9, &[target]).skipping().going_on();
+        let records = run_with_policy(&mut on, &mut FakePolicy).unwrap();
+        assert_eq!(bytes(&records), bytes(&wanted), "game {target}");
+        assert_eq!(on.skipped(), turns.skipped(), "game {target}");
+        // without the opt-in the error of the job comes out of the next wait, and nothing goes on after it
+        let mut void = refusing_host(&plan, 9, &[target]).going_on();
+        let error = run_with_policy(&mut void, &mut FakePolicy).unwrap_err();
+        assert!(
+            matches!(error, HostError::Attempt(AttemptError::Engine(_))),
+            "{error:?}"
+        );
+    }
+}

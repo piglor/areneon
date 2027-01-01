@@ -31,7 +31,9 @@ use `fake::FakeEngine` and `fake::FakePolicy`, and `crates/areneon-loop-ninjask`
   games in flight in two half-waves A and B; each half owns its engine and its games. `PlanEntry` is a `league-seed/1`
   entry (`plan::league_game_streams` equals `leagueGameStreams`, four pinned vectors); a finished game's slot takes the
   next entry in plan order, assigned by the driver thread when it submits the half's next step (`RunResult::assigned` is
-  the plan's own order).
+  the plan's own order). The Rust worker asks for half of a request's games as slots, or with `--in-flight all` for all of them, up to
+  `--slots` either way. With `--halves go-on` (`Host::going_on`) `apply` also advances the half in the same job, but only once every
+  entry has started, so that the order in which slots get entries stays the driver's. The records are the same with any of these.
 - **Policy-row buffer**: each waiting policy seat is one row. Rows are grouped by role (Preview, Battle) and by candidate
   bucket (`DEFAULT_BUCKETS` 16, 32, 64, 128, 384 with 512 rows per replay and 1024 with 128), chunked per replay, padding counted in `Stats`.
   A request wider than the widest bucket (1024) fails the attempt (`AttemptError::NoBucket`); see "Findings".

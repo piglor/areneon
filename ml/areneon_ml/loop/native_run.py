@@ -24,6 +24,7 @@ from areneon_contracts.contracts import jcs
 
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
+from areneon_ml.loop.games_overlap import NO_OVERLAP, GamesOverlap
 
 if TYPE_CHECKING:  # audit_schedule reads this module
     from areneon_ml.loop.audit_schedule import ProgramFiles
@@ -104,6 +105,7 @@ class NativeRun:
     #: The re-score's workers and the shadow's replays start when the last native game is written
     #: (``--early-checks``). The same samples and comparisons, so it enters no hash.
     early_checks: bool = False
+    overlap: GamesOverlap = NO_OVERLAP
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1
@@ -150,6 +152,7 @@ class NativeRequest:
     check_processes: int = 1
     rows_threads: int = 0
     writer_threads: bool = False
+    overlap: GamesOverlap = NO_OVERLAP
     keep_writer_threads: bool = False
 
 

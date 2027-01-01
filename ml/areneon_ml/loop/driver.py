@@ -1210,6 +1210,7 @@ class Loop:
             self.native.check_processes,
             rows_threads(self.native, features_hash(self.config) is not None),
             self.native.writer_threads,
+            self.native.overlap,
             self.native.keep_writer_threads,
         )
 
