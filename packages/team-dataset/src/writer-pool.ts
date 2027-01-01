@@ -75,24 +75,28 @@ function lend(pool: Pool, keep: boolean): WriterThreads {
 /** `writers` threads for one attempt. `module`: test seam, the module whose `createWriterService` they run. */
 export const writerThreads = (writers: number, spec: WriterServiceSpec, module: string = SERVICE): WriterThreads => lend(poolOf(writers, spec, module), false);
 
-let kept: { key: string; pool: Pool; lent: boolean } | undefined;
+let kept: { key: string; pool: Pool } | undefined;
+/** Ends when whoever asked last has given the threads back. */
+let given: Promise<void> = Promise.resolve();
 
 /**
  * The process's threads that write native games, for one attempt: those of the attempt before, or new ones when they failed or another number, config, engine, feature
- * set or set of known teams is asked for. One attempt has them at a time.
+ * set or set of known teams is asked for. One attempt has them at a time, in the order of asking: a round that plays beside
+ * the checks of the one before it waits until that one has given them back.
  */
 export async function keptWriterThreads(writers: number, spec: WriterServiceSpec, module: string = SERVICE): Promise<WriterThreads> {
   const key = jcs([writers, module, spec as unknown as Json]);
-  if (kept?.lent === true) throw new WriterPoolError("the threads that write native games are at another attempt");
+  const mine = Promise.withResolvers<undefined>();
+  const earlier = given;
+  given = mine.promise;
+  await earlier;
   const before = kept;
   const same = before !== undefined && before.key === key && !before.pool.failed;
-  const mine = same ? before : { key, pool: poolOf(writers, spec, module), lent: true };
-  mine.lent = true; // before anything is waited for: nobody else gets them meanwhile
-  kept = mine;
   if (!same) await before?.pool.close(); // the old threads' memory is free before the new ones start
-  const threads = lend(mine.pool, true);
+  kept = same ? before : { key, pool: poolOf(writers, spec, module) };
+  const threads = lend(kept.pool, true);
   let back: Promise<void> | undefined;
-  return { ...threads, close: () => (back ??= threads.close().finally(() => void (mine.lent = false))) };
+  return { ...threads, close: () => (back ??= threads.close().finally(() => mine.resolve(undefined))) };
 }
 
 /** Ends the kept threads; the next attempt gets new ones. */
