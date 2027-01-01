@@ -1853,7 +1853,7 @@ a resume included, is the full one.
   generation halts native play, or finds a difference that does not show again, the run stops and says what to look at. It
   needs `--native-workers` and is refused with `--per-generation-process` or `--native-units` above 1. It is off by default,
   and its speed and memory are not measured yet: two generations are in memory at once, and the memory guard counts only
-  one. It also looks only when no generation is in play: at the start, and before one that is played again.
+  one. It also looks only before the first generation of a start.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run

@@ -298,6 +298,10 @@ class NodePlayer:
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
         if not self.memory_guard:
             return
+        if self.next_round_early and self.slot.session is not None:
+            # Generations overlap, so what one of them took cannot be measured, and the session has
+            # already held two: the guard looks before the first.
+            return
         starts = None if native is None else self._native_starts(native)
         # A session's rounds are alike but for what the first one starts.
         shape = (members, None if native is None else self._starts_with(native, up=False))
@@ -395,11 +399,8 @@ class NodePlayer:
             )
 
     def send(self, request: PlayRequest) -> None:
-        """Ask the run's session for a generation, perhaps while it plays the one before. The
-        memory guard looks when nothing else is in play."""
-        session = self.slot.session
-        if session is None or not session.busy:
-            self._guard(1, request.native)
+        """Ask the run's session for a generation, perhaps while it plays the one before."""
+        self._guard(1, request.native)
         self._session_for(request).send(_session_request(request))
 
     def receive(self, request: PlayRequest) -> None:
