@@ -121,6 +121,9 @@ class NativePlay:
     #: ``--all-games-at-once`` and ``--calls-ahead`` above 1, for the service that is started.
     all_games: bool = False
     calls_ahead: bool = False
+    #: 2 with ``--next-round-early``: the games of a round are played beside the checks of the one
+    #: before. Then ``unit_policy_workers`` is set also for one play unit.
+    rounds: int = 1
 
     @property
     def parts(self) -> dict[str, int]:
@@ -150,6 +153,15 @@ class NativePlay:
             found[f"{self.writer_threads} threads that write native games"] = (
                 WRITER_THREAD_BYTES * self.writer_threads
             )
+        if self.rounds > 1:
+            # All of a round's own parts, though they are not all busy at the same time. An
+            # estimate, high on purpose: two rounds at once have not been measured.
+            shared = found.get(self._service_name, 0)
+            found["the round that is played at the same time"] = (
+                sum(found.values())
+                - shared
+                + DEFAULT_POLICY_WORKER_BYTES * self.unit_policy_workers
+            )
         if self.early_load_workers > 0:
             found[f"{self.early_load_workers} early load workers and what they hold"] = (
                 EARLY_WORKER_BYTES * self.early_load_workers + (self.early_load_mb << 20)
@@ -157,10 +169,14 @@ class NativePlay:
         return found
 
     @property
+    def _service_name(self) -> str:
+        return f"the inference service and its {self.service_workers} game workers"
+
+    @property
     def _of_a_unit(self) -> dict[str, int]:
         found = {}
         if self.service_workers is not None:
-            found[f"the inference service and its {self.service_workers} game workers"] = (
+            found[self._service_name] = (
                 SERVICE_BYTES
                 + CALLS_AHEAD_BYTES * self.calls_ahead
                 + (SERVICE_WORKER_BYTES + ALL_GAMES_BYTES * self.all_games) * self.service_workers

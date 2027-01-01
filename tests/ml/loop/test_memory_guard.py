@@ -418,6 +418,21 @@ def test_what_a_native_play_starts_is_counted_as_an_estimate(tmp_path: Path) -> 
     assert "largest --game-processes that fits is 1" in said
 
 
+def test_a_second_round_at_once_counts_what_is_not_the_runs() -> None:
+    one = guard.NativePlay(
+        3, 4, 4, 2, 64, check_processes=3, rows_threads=3, writer_threads=4, unit_policy_workers=2
+    )
+    two = replace(one, rounds=2)
+    more = {name: size for name, size in two.parts.items() if name not in one.parts}
+    assert list(more) == ["the round that is played at the same time"]
+    # The service, its game workers and the early load workers are the run's: they count once.
+    shared = [size for name, size in one.parts.items() if "service" in name or "early" in name]
+    assert len(shared) == 2
+    own = sum(one.parts.values()) - sum(shared)
+    assert sum(more.values()) == own + 2 * guard.DEFAULT_POLICY_WORKER_BYTES
+    assert {name: size for name, size in two.parts.items() if name not in more} == one.parts
+
+
 def test_the_play_counts_what_its_session_does_not_hold_yet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -448,6 +463,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player.slot.session = cast("Any", object())
     player._guard(1, native)  # the audit's processes start anew in every generation
     player._guard(1, replace(native, units=2))  # and so do the units' policy workers
+    replace(player, next_round_early=True, policy_workers=3)._guard(1, native)
     assert seen == [
         guard.NativePlay(3, 4, 4),
         guard.NativePlay(3, 0, 4),
@@ -461,6 +477,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         None,
         guard.NativePlay(None, 0, 4, units_up=True),
         guard.NativePlay(None, 0, 4, units=2, unit_policy_workers=1, units_up=True),
+        guard.NativePlay(None, 0, 4, units_up=True, unit_policy_workers=3, rounds=2),
     ]
 
 

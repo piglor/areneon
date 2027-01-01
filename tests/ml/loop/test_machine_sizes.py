@@ -94,6 +94,27 @@ def test_more_games_and_calls_at_once_count_when_the_memory_is_short() -> None:
     assert work_out(Found(48, None, None), NAMES, more) == sizes(48)
 
 
+def test_two_rounds_at_once_share_the_processors_and_both_take_memory() -> None:
+    both = replace(NEEDS, rounds=2)
+    found = work_out(Found(48, None, None), NAMES, both)
+    assert found == {
+        "native_workers": 6,
+        "native_threads": 12,
+        "writers": 12,
+        "early_load_workers": 12,
+        "check_processes": 6,
+        "rows_check_threads": 4,
+    }
+    assert work_out(Found(1, None, None), NAMES, both) == dict.fromkeys(NAMES, 1)
+    wanted = ("early_load_workers",)
+    given = {name: size for name, size in found.items() if name not in wanted}
+    one, two = (
+        work_out(Found(24, 45_000, None), wanted, replace(NEEDS, rounds=rounds, given=given))
+        for rounds in (1, 2)
+    )
+    assert two["early_load_workers"] < one["early_load_workers"]
+
+
 def test_a_run_keeps_the_threads_an_older_rule_wrote_down(tmp_path: Path) -> None:
     found = Found(48, PLENTY, None)
     older = Settled({"native_threads": 12}, {"native_threads": 12}, found, None)

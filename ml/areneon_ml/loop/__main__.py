@@ -1444,6 +1444,7 @@ def _automatic_sizes(args: argparse.Namespace, config: RunConfig) -> Settled | N
         early_load_mb=args.early_load_mb,
         all_games=args.all_games_at_once,
         calls_ahead=args.calls_ahead > 1,
+        rounds=2 if args.next_round_early else 1,
         given=given,
     )
     found = Found(allowed_processors(), allowed_memory_mb(), read_machine().gpu_name)

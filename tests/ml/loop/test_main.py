@@ -1165,6 +1165,17 @@ def test_a_run_works_its_sizes_out_once_and_keeps_them_on_another_machine(
     assert play["early_load_workers"] == 24
 
 
+def test_two_rounds_at_once_get_the_sizes_of_half_the_processors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, ledger = backend_config(tmp_path)
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(ANY_MACHINE))
+    args = run(config, tmp_path / "r", 1, *flags, "--next-round-early")
+    native, _ = started_on(monkeypatch, 24, args)
+    assert native.profile is not None
+    assert (native.workers, native.threads, native.profile.writers) == (3, 6, 6)
+
+
 def test_a_typed_number_wins_over_a_size_left_to_the_machine(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

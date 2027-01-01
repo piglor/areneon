@@ -88,6 +88,8 @@ class Needs:
     early_load_mb: int = DEFAULT_LIMIT_MB
     all_games: bool = False
     calls_ahead: bool = False
+    #: How many rounds run at once: 2 with ``--next-round-early``.
+    rounds: int = 1
     #: The sizes that are numbers already.
     given: Mapping[str, int] = field(default_factory=dict)
 
@@ -194,6 +196,8 @@ def _memory_mb(sizes: Mapping[str, int], needs: Needs) -> int:
         writer_threads=writers if needs.writer_threads else 0,
         all_games=needs.all_games,
         calls_ahead=needs.calls_ahead,
+        rounds=needs.rounds,
+        unit_policy_workers=needs.policy_workers,
     )
     process = memory_guard.DEFAULT_GAME_PROCESS_BYTES
     process += needs.policy_workers * (
@@ -206,10 +210,11 @@ def _memory_mb(sizes: Mapping[str, int], needs: Needs) -> int:
 
 
 def work_out(found: Found, names: Sequence[str], needs: Needs) -> dict[str, int]:
-    """The sizes ``names`` for this machine, beside those that are numbers already. What
-    does not fit the memory even with one of each is for the memory guard to refuse."""
+    """The sizes ``names`` for this machine, beside those that are numbers already. Rounds that run
+    at once share the processors: each size is that of a machine with as many as one of them has.
+    What does not fit the memory even with one of each is for the memory guard to refuse."""
     sizes = {
-        name: max(1, min(found.processors // rule.processors, rule.most))
+        name: max(1, min(found.processors // needs.rounds // rule.processors, rule.most))
         for name, rule in RULES.items()
     }
     sizes |= needs.given

@@ -288,13 +288,14 @@ class NodePlayer:
             self.early_load_workers,
             self.early_load_mb,
             native.units,
-            0 if native.units == 1 else self.policy_workers,
+            self.policy_workers if native.units > 1 or self.next_round_early else 0,
             up,
             native.check_processes,
             native.rows_threads,
             native.writers if native.writer_threads else 0,
             all_games=native.overlap.all_games,
             calls_ahead=native.overlap.calls_ahead > 1,
+            rounds=2 if self.next_round_early else 1,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
