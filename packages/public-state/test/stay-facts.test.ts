@@ -39,6 +39,13 @@ describe("the items a Pokemon was given and lost", () => {
     expect(run(["|-enditem|p1a: Alpha|Leek"], "p2").item_changes).toEqual({ own: {}, opponent: { Alpha: [{ turn: 1, item: "" }] } });
   });
 
+  it("name the one an item was taken from, and both sides of a passed item", () => {
+    const moved = (line: string) => { const { own, opponent } = run([line]).item_changes; return [own.Alpha?.at(-1)?.item, own.Beta?.at(-1)?.item, opponent.Gamma?.at(-1)?.item]; };
+    for (const from of ["move: Covet", "ability: Magician", "move: Bestow"]) expect(moved(`|-item|p2a: Gamma|Light Clay|[from] ${from}|[of] p1a: Alpha`), from).toEqual(["", undefined, "lightclay"]);
+    expect(moved("|-item|p2a: Gamma|Light Clay|[from] ability: Frisk|[of] p1a: Alpha")).toEqual([undefined, undefined, undefined]);
+    expect(moved("|-activate|p1a: Alpha|ability: Symbiosis|Heat Rock|[of] p1b: Beta")).toEqual(["", "heatrock", undefined]);
+  });
+
   it("go with whether an effect has kept items from working at any moment of the battle", () => {
     expect(run([]).items_were_off).toBe(false);
     expect(run(["|-fieldstart|move: Magic Room|[of] p1a: Alpha", "|-fieldend|move: Magic Room"]).items_were_off).toBe(true);

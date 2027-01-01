@@ -106,6 +106,12 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
     const id = toId(ability ?? "");
     if (mon !== null) mon.ability = { id: id === "" ? null : id };
   };
+  const itemTo = (ref: Ref | null, item: string): void => {
+    const mon = inPlay(ref);
+    if (ref === null || mon === null) return;
+    mon.item_move = null;
+    (itemChanges[ref.side][ref.name] ??= []).push({ turn, item });
+  };
   const sourceOf = (tags: ReadonlyMap<string, string>): StartFacts["source"] => {
     const ref = refOf(tags.get("of")) ?? mover;
     if (ref === null) return null;
@@ -209,9 +215,10 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
       case "-item":
       case "-enditem":
         // `-item` without `[from]`, or from Frisk, only shows the item the Pokemon holds.
-        if (ref === null || mon === null || (kind === "-item" && (from === undefined || toId(from) === "abilityfrisk"))) break;
-        mon.item_move = null;
-        (itemChanges[ref.side][ref.name] ??= []).push({ turn, item: kind === "-item" ? toId(args[1] ?? "") : "" });
+        if (kind === "-item" && (from === undefined || toId(from) === "abilityfrisk")) break;
+        // An item that came from another Pokemon left that one: its own line is not always printed (Covet, Magician).
+        if (kind === "-item") itemTo(refOf(tags.get("of")), "");
+        itemTo(ref, kind === "-item" ? toId(args[1] ?? "") : "");
         break;
       case "-activate": {
         const effect = args[1] ?? "";
@@ -219,6 +226,9 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
           // The first Pokemon takes the first ability named, the `[of]` Pokemon the second; between allies the log names none.
           give(ref, args[2]);
           give(refOf(tags.get("of")), args[3]);
+        } else if (effectId(effect) === "symbiosis") {
+          itemTo(ref, "");
+          itemTo(refOf(tags.get("of")), toId(args[2] ?? ""));
         } else if (effect.startsWith(ABILITY) && tags.has("ability")) give(refOf(args[2]), effectId(effect)); // `[ability]` names the one the attacker lost
         else if (tags.has("damage")) {
           const struck = mon?.starts[effectId(effect)];

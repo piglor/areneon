@@ -631,6 +631,10 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
           written.add("item_replaced");
         }
         if (mon.fainted) continue;
+        // The reader of the state does not follow every way an item changes hands; the item lines do.
+        const moved = input.stay.item_changes[sideName][mon.name]?.at(-1)?.item;
+        const item = monPlan.item ?? (monPlan.remove_item ? "" : toId(mon.item));
+        if (moved !== undefined && moved !== item) refuseItem(plan, "item_replaced", `${sideName} Pokemon ${monPlan.index} holds another item than the log shows it was left with`);
         writeWorking(battle, mon, monPlan, state.turn, sideName, `${sideName} Pokemon ${monPlan.index}`, written, remainders);
         if (monPlan.facts !== null) rolled.push({ mon, turns: monPlan.facts.active_turns, actions: monPlan.facts.move_actions });
       }

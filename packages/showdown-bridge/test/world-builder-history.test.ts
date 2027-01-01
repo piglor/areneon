@@ -119,6 +119,31 @@ describe("the length of a condition", () => {
     }
   }, 60_000);
 
+  /** The copy holds the live length, or is refused because its items are not the ones the log shows moved. */
+  const sameLength = (world: (player: Player) => WorldResult, owner: Player, left: (battle: any) => number, live: any, where: string): void => {
+    for (const player of ["p1", "p2"] as const) {
+      const result = world(player);
+      if (result.kind === "world") expect(left(result.world.battle), `${where} ${player}`).toBe(left(live));
+      else expect([player === owner, result.refusal.item], `${where} ${player}`).toEqual([false, "item_replaced"]);
+    }
+  };
+
+  it("follows an item another Pokemon took, which only the taker's line names (Covet, Magician)", async () => {
+    for (const [taker, first] of [[mon("Snorlax", "Thick Fat", "", ["Curse", "Covet"]), "move 2 1, move 1"], [mon("Klefki", "Magician", "", ["Protect", "Dazzling Gleam"]), "move 2, move 2"]] as const) {
+      const { live, world } = await play({ p1: [mon("Raichu", "Static", "Light Clay", ["Facade", "Reflect"]), mon("Gardevoir", "Synchronize", "", ["Protect", "Calm Mind"]), GARCHOMP, WHIMSICOTT], p2: [taker, mon("Mimikyu", "Disguise", "", ["Swords Dance", "Protect"]), MILOTIC, INCINEROAR] }, [["move 1 2, move 2", first], ["move 2, move 2", "move 1, move 1"]]);
+      expect(live.sides[1].active[0].item, taker.species).toBe("lightclay");
+      sameLength(world, "p1", reflect, live, taker.species);
+    }
+  }, 60_000);
+
+  it("follows an item an ally passed on (Symbiosis), for the one that gave it and the one that got it", async () => {
+    for (const second of ["move 2, move 3", "move 1, move 2"]) {
+      const { live, world } = await play({ p1: [mon("Oranguru", "Symbiosis", "Heat Rock", ["Calm Mind", "Sunny Day"]), mon("Lucario", "Inner Focus", "White Herb", ["Close Combat", "Sunny Day", "Protect"]), mon("Gardevoir", "Synchronize", "", ["Protect", "Calm Mind"]), WHIMSICOTT], p2: [mon("Incineroar", "Blaze", "", ["Swords Dance", "Protect"]), mon("Mimikyu", "Disguise", "", ["Swords Dance", "Protect"]), MILOTIC, SNORLAX] }, [["move 1, move 1 1", "move 1, move 1"], [second, "move 1, move 1"]]);
+      expect(live.sides[0].active[1].item).toBe("heatrock");
+      sameLength(world, "p1", (battle) => battle.field.weatherState.duration, live, second);
+    }
+  }, 60_000);
+
   it("is refused when the item came or went in the turn it began and the item matters", async () => {
     const { world } = await play(trick("p2"), [["move 1, move 2", "move 1 1, move 1"]]);
     for (const player of ["p1", "p2"] as const) expect(refusedFor(world(player)), player).toBe("condition_duration");

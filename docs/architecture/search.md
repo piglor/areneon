@@ -17,7 +17,7 @@ Part of the architecture documentation split out of `CLAUDE.md` (index: [README]
 | State | What the builder writes | Still refused |
 | --- | --- | --- |
 | Given ability (Trace, Skill Swap, Mummy, ...) | the ability with a new state; on the bench its own is back | a suppressed ability, one the log does not name (Skill Swap between two foes, Transform), or one that keeps a state of its own (Unnerve, which only works once it has begun) |
-| Given item | the item with a new state | an item the log does not name, or one that keeps a count of its own (the Metronome item) |
+| Given item | the item with a new state | an item the log does not name, one that keeps a count of its own (the Metronome item), or an item that is not the one the item lines leave the Pokemon with (the state reader misses some ways an item changes hands, such as Covet and Symbiosis) |
 | Substitute | the engine's own, whole | one that was hit: the log does not tell what is left |
 | Changed types (`typechange`) | the types as printed; an ability that changes them once per stay is marked as used | no types printed, or the ability behind it is gone |
 | Disable, Leech Seed, Charge | the engine's condition with its move, its source and the turns left | |
