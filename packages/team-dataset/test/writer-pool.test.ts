@@ -217,18 +217,21 @@ describe("rounds whose games are read and written on kept threads", () => {
     await next.close();
   }, 600_000);
 
-  it("are at one attempt at a time, and are not those of another config", async () => {
-    const asked = keptWriterThreads(1, specOf());
-    await expect(keptWriterThreads(1, specOf())).rejects.toThrow("are at another attempt");
-    const first = await asked;
-    await expect(keptWriterThreads(1, specOf())).rejects.toThrow("are at another attempt");
+  it("are at one attempt at a time, the next one waits for them, and are not those of another config", async () => {
+    const got: string[] = [];
+    const ask = (name: string, spec = specOf()) => keptWriterThreads(1, spec).then((threads) => (got.push(name), threads));
+    const asked = [ask("first"), ask("second"), ask("other", specOf({ known_synthetic: [] }))] as const;
+    const first = await asked[0];
+    await first.read?.(Buffer.from("{")).catch(() => undefined); // time enough for the next one, if it did not wait
+    expect(got).toEqual(["first"]);
     await first.close();
     await first.close();
-    const second = await keptWriterThreads(1, specOf());
+    const second = await asked[1];
     await first.close(); // who gave them back does not take them from the next one
-    await expect(keptWriterThreads(1, specOf())).rejects.toThrow("are at another attempt");
+    await second.read?.(Buffer.from("{")).catch(() => undefined);
+    expect(got).toEqual(["first", "second"]);
     await second.close();
-    const other = await keptWriterThreads(1, specOf({ known_synthetic: [] }));
+    const other = await asked[2];
     await expect(second.read?.(Buffer.from("{"))).rejects.toThrow(WriterPoolError);
     await other.close();
   }, 120_000);

@@ -3,6 +3,7 @@
 // its own round. A round whose checks fail may play once more: it waits for the other round's wave, loads its own pair again, and the other round does the same
 // when it is its turn. A reload brings back the same weights, so a round plays the same games whoever had the service before it.
 import type { NativeRunHost } from "@areneon/showdown-bridge";
+import type { RecordReader } from "./held-record.ts";
 import type { WaveEvent, WaveHost } from "./native-wave-host.ts";
 import type { WaveRequest } from "./native-wave-request.ts";
 import { RunHostError, type RunRingHost } from "./native-wave-run-ring.ts";
@@ -47,7 +48,7 @@ export function roundTurns(host: RunRingHost): NativeRunHost["begin"] {
     }
     const handle: WaveHost = {
       ...host.wave,
-      async *play(request: WaveRequest): AsyncGenerator<WaveEvent> {
+      async *play(request: WaveRequest, read?: RecordReader): AsyncGenerator<WaveEvent> {
         const done = await turn();
         try {
           // A host that has ended says so itself when it is asked for the wave.
@@ -55,7 +56,7 @@ export function roundTurns(host: RunRingHost): NativeRunHost["begin"] {
             const again = await load(round);
             if (again.preview !== served?.preview || again.battle !== served.battle) throw new RunHostError("protocol", "the inference service serves other weights for a round than before");
           }
-          yield* host.wave.play(request);
+          yield* host.wave.play(request, read);
         } finally {
           done();
         }
