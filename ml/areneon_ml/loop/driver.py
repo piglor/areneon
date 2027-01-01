@@ -43,7 +43,13 @@ from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig, oldest_labels
 from areneon_ml.learner.data import LearnerDataError, Trajectory, trajectories
-from areneon_ml.learner.early import DEFAULT_LIMIT_MB, EarlyLoad, Follow, SpoolDirectory
+from areneon_ml.learner.early import (
+    DEFAULT_LIMIT_MB,
+    Crew,
+    EarlyLoad,
+    Follow,
+    SpoolDirectory,
+)
 from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
 from areneon_ml.learner.parallel import load_workers
@@ -383,6 +389,10 @@ class Loop:
         #: memory their results may take in all. 0 reads everything in the load phase.
         self.early_load_workers = 0
         self.early_load_mb = DEFAULT_LIMIT_MB
+        #: ``--keep-loaders`` (operational): with early load workers, fork them once for a call of
+        #: ``run`` and give them one generation after another.
+        self.keep_loaders = False
+        self._crew: Crew | None = None
         #: ``--load-beside-checks`` (operational): with early load workers, read the stream while
         #: the checks after the games still run. Used only once they have passed.
         self.load_beside_checks = False
@@ -492,8 +502,13 @@ class Loop:
                 # The run's play session ends with the run: on success, on an error and on a
                 # signal (the lock is still held, so no second driver plays beside it).
                 close = getattr(self.player, "close", None)
-                if close is not None:
-                    close()
+                try:
+                    if close is not None:
+                        close()
+                finally:
+                    if self._crew is not None:
+                        self._crew.end()
+                        self._crew = None
 
     def _refuse_training_ahead(self) -> None:
         """``train_beside_checks`` where the update cannot be made from the games alone."""
@@ -810,11 +825,14 @@ class Loop:
         """The workers that encode this generation's Episodes while it plays, when asked for."""
         if not self.early_load_workers:
             return None
+        if self.keep_loaders and self._crew is None:
+            self._crew = Crew()
         found = EarlyLoad.start(
             SpoolDirectory(layout.partial_dir(self.run_dir, generation)),
             self._encoders,
             workers=self.early_load_workers,
             limit_mb=self.early_load_mb,
+            crew=self._crew,
             **self._label_options(),
         )
         if found is None:

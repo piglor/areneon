@@ -809,6 +809,28 @@ def test_hashing_beside_the_training_is_off_unless_it_is_asked_for(
     assert asked == [False, True]
 
 
+def test_keeping_the_loaders_is_asked_for_and_only_with_early_load_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    wave = ("--backend-ledger", str(ledger), "--native-wave")
+    assert main(run(config, tmp_path / "no", 1, *wave, "--keep-loaders")) != 0
+    assert "--keep-loaders needs --early-load-workers" in capsys.readouterr().err
+    assert built == []
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.keep_loaders)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    early = ("--early-load-workers", "2")
+    for number, more in enumerate([(), ("--keep-loaders",)]):
+        assert main(run(config, tmp_path / f"r{number}", 1, *wave, *early, *more)) != 0
+    assert asked == [False, True]
+
+
 def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
