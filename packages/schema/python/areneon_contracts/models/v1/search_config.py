@@ -72,6 +72,10 @@ class Leaf(BaseModel):
         extra="forbid",
     )
     kind: Literal["value-head", "hp-ko-differential"]
+    batch: Annotated[StrictInt | MISSING, Field(ge=2, le=1024)] = MISSING
+    """
+    Only with the value-head leaf: the leaves of a decision are collected in a fixed order and scored this many to a forward pass (the last pass takes the rest). Absent: one pass for each leaf. It is part of the identity because a value can differ by rounding.
+    """
 
 
 class SearchConfig(BaseModel):

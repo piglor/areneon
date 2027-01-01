@@ -65,6 +65,10 @@ export interface SearchConfig {
   };
   leaf: {
     kind: "value-head" | "hp-ko-differential";
+    /**
+     * Only with the value-head leaf: the leaves of a decision are collected in a fixed order and scored this many to a forward pass (the last pass takes the rest). Absent: one pass for each leaf. It is part of the identity because a value can differ by rounding.
+     */
+    batch?: number;
   };
   /**
    * The per-decision guard in milliseconds that an overrun is a latency forfeit against (the existing 30 s battle budget); not a cut-off inside the search, whose work is fixed by k, N, M and R.

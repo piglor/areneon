@@ -309,6 +309,42 @@ describe("value queries (ADR-026 erratum E2 decision 7)", () => {
   });
 });
 
+describe("a stated batch of value queries", () => {
+  const batch = (n: number): ValueQueryInput[] => Array.from({ length: n }, () => ({ ...VALUE, sampling: { kind: "value", batch: n } }) as ValueQueryInput);
+
+  it("returns one value per query in order, whatever n_parallel is, and holds the battle until all are answered", async () => {
+    const worker = await started("ok", { env: VALUE_ENV, n_parallel: 1 });
+    const asked = worker.values("g1", batch(3));
+    await expect(worker.value("g1", VALUE)).rejects.toThrow(/already has a query outstanding/);
+    const others = [worker.value("g2", VALUE), worker.value("g3", VALUE)];
+    expect(await asked).toEqual(Array.from({ length: 3 }, () => ({ identity: INPUT.identity, value_ppm: 500000 })));
+    expect(await Promise.all(others)).toHaveLength(2);
+    expect((await worker.value("g1", VALUE)).value_ppm).toBe(500000);
+  });
+
+  it("refuses a list that is not the stated batch, and a worker without value_query", async () => {
+    const worker = await started("ok", { env: VALUE_ENV });
+    for (const bad of [[], [VALUE], batch(3).slice(1), [...batch(2).slice(1), VALUE], [EVALUATE, EVALUATE] as unknown as ValueQueryInput[]]) {
+      await expect(worker.values("g1", bad)).rejects.toThrow(/states the number of queries/);
+    }
+    await expect(worker.value("g1", batch(2)[0] as ValueQueryInput)).rejects.toThrow(/sent with values\(\)/);
+    await expect((await started("ok")).values("g1", batch(2))).rejects.toThrow(/stated no value_query/);
+  });
+
+  it("sends nothing when one query is refused here", async () => {
+    const worker = await started("ok", { env: VALUE_ENV });
+    const [first, second] = batch(2) as [ValueQueryInput, ValueQueryInput];
+    await expect(worker.values("g1", [first, { ...second, candidates: INPUT.candidates } as unknown as ValueQueryInput])).rejects.toThrow(/carries no candidates/);
+    expect(await worker.values("g1", batch(2))).toHaveLength(2);
+  });
+
+  it("re-checks every reply, and leaves the session usable after a bad one", async () => {
+    const worker = await started("value-wrong-identity", { env: VALUE_ENV });
+    await expect(worker.values("g1", batch(2))).rejects.toThrow(/another request/);
+    await expect(worker.values("g1", batch(2))).rejects.toThrow(PolicyReplyError);
+  });
+});
+
 describe("a worker's stderr", () => {
   it("never reaches a forfeit detail beyond the class of its last line", async () => {
     const worker = await started("leaky");
