@@ -43,7 +43,7 @@ import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_D
 import { goldenWorldFactsData } from "./world-facts-data.ts";
 import type { AttemptTask, RecordTask, RecordWriter } from "./native-record-task.ts";
 import { type NativeAttemptResult, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
-import { type NativeForfeit, type NativeGameRecord, NativeRecordError, type NativeSkip, SKIP_REFUSED_CHOICE, SKIP_READER_CAPACITY, type SkipCause, skipCap } from "./native-episode.ts";
+import { type HeldRecord, isHeld, type NativeForfeit, type NativeGameRecord, NativeRecordError, type NativeSkip, SKIP_REFUSED_CHOICE, SKIP_READER_CAPACITY, type SkipCause, skipCap } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
@@ -1265,7 +1265,7 @@ const labelsActive = (options: Pick<GenerationOptions, "labels" | "generation">)
 export interface NativePlay {
   route: (plan: readonly GamePlan[]) => ReadonlySet<number>;
   /** Yields the records of the games it is given; `tools` builds the guarded actors of a game, as a Showdown game's are built. */
-  play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord | NativeForfeit | NativeSkip>;
+  play: (plan: readonly GamePlan[], tools: NativeTools) => AsyncIterable<NativeGameRecord | HeldRecord | NativeForfeit | NativeSkip>;
   writers: number;
   /** The counts of a game's native damage-aware seat, readable once `play` has ended (a wave host reports them in its done line). Absent for a host that seats none: a damage-aware game it plays then has no baseline report. */
   seat_counts?: (plan_index: number) => Readonly<Record<string, number>> | undefined;
@@ -1392,8 +1392,11 @@ function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: G
   return { baseline: { policy_id: fresh.policy_id, identity_hash: fresh.identity_hash, counts } };
 }
 
+/** What names a record's game. */
+type OfGame = Pick<NativeGameRecord, "plan_index">;
+
 /** The writer's `elsewhere` over a `RecordWriter`: each record with what the plan and the pool say of its game and what the attempt is written with. */
-function recordsElsewhere(options: GenerationOptions, native: NativePlay, write: RecordWriter, manifestOf: (record: NativeGameRecord) => VersionManifest, sidesOf: (record: NativeGameRecord) => Record<Player, string>): NonNullable<NativeWriterOptions["elsewhere"]> {
+function recordsElsewhere(options: GenerationOptions, native: NativePlay, write: RecordWriter, manifestOf: (record: OfGame) => VersionManifest, sidesOf: (record: OfGame) => Record<Player, string>): NonNullable<NativeWriterOptions["elsewhere"]> {
   const { config, policy_id, routed_policy_id, pool, episodes_dir, features_dir } = options;
   if (options.sheet !== undefined) throw new GenerationError("a run that reads opponent sheet blocks writes its native games in the play process's own thread");
   const attempt: AttemptTask = {
@@ -1422,8 +1425,8 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   const { config, policy_id, pool, episodes_dir } = options;
   checkNativeEpisodesDir(episodes_dir);
   const byGame = new Map(plan.map((entry) => [entry.game, entry]));
-  const finished = new Map<number, NativeGameRecord>();
-  const sidesOf = (record: NativeGameRecord): Record<Player, string> => {
+  const finished = new Map<number, Pick<NativeGameRecord, "winner" | "turns" | "feature_state">>();
+  const sidesOf = (record: OfGame): Record<Player, string> => {
     const entry = byGame.get(record.plan_index) as GamePlan;
     return {
       p1: entry.opponent !== "self" && entry.policy_seat !== "p1" ? entry.opponent.policy_id : policy_id,
@@ -1433,11 +1436,11 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   // A run with `sheet_regimes` writes each game's Episodes under its own format's manifest (the open format's channels carry the sheets).
   const regimes = config.sheet_regimes === undefined ? undefined : resolveRegimes(options.engine, config);
   const closedManifest = regimes?.closed ?? resolveFormat(options.engine, config.format_id).manifest;
-  const manifestOf = (record: NativeGameRecord): VersionManifest =>
+  const manifestOf = (record: OfGame): VersionManifest =>
     regimes !== undefined && (byGame.get(record.plan_index) as GamePlan).format_id === config.sheet_regimes?.open_format ? regimes.open : closedManifest;
   const forfeited = new Map<number, NativeForfeit>();
   const skipped = new Map<number, SkipCause>();
-  async function* seen(): AsyncGenerator<NativeGameRecord> {
+  async function* seen(): AsyncGenerator<NativeGameRecord | HeldRecord> {
     const tools = nativeTools(options);
     for await (const record of native.play(plan, tools)) {
       // The attempt failed elsewhere (a routed game) or was stopped: the writer discards what it wrote.
@@ -1455,6 +1458,11 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
         continue;
       }
       finished.set(record.plan_index, record);
+      if (isHeld(record)) {
+        if (Object.values(rows).some((seat) => seat.size > 0)) throw new GenerationError(`the rows of game ${record.plan_index} were made in this process, and its record is held by the thread that writes it`);
+        yield record;
+        continue;
+      }
       yield Object.keys(rows).length === 0 ? record : { ...record, decisions: [...record.decisions, ...decisionsWithRows(record, rows)] };
     }
     // Inside the attempt, so the writer discards the Episodes already written when the backend ended early without throwing.
@@ -1474,7 +1482,7 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
     // The same counts a Showdown game's seats give: the validity rule on refused blocks reads every game of the pair.
     const counts = (seats ?? []).flatMap((seat) => (seat.sheet === undefined ? [] : [seat.sheet]));
     if (counts.length > 0) options.on_sheet_counts?.(plan_index, counts);
-    const record = finished.get(plan_index) as NativeGameRecord;
+    const record = finished.get(plan_index) as NonNullable<ReturnType<typeof finished.get>>;
     return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const, ...(record.feature_state === undefined ? {} : { feature_state: record.feature_state }), ...(counts.length === 0 ? {} : { sheet: sumSheetCounts(counts) }) }, episodes: [], stored, ...nativeBaseline(withRecords, native, entry) };
   });
   const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns, feature_state }) => {

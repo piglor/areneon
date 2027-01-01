@@ -16,8 +16,9 @@ import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/diff
 import { compareBattles } from "@areneon/differential/battle";
 import type { ForcedOutcome } from "@areneon/native-engine-bridge";
 import { nativeBattleBackend, PLAY_JUDGE, playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Actor, declareReadsLegal, type Engine, type GamePlan, loadEngine, type NativeForfeit, type NativeGameRecord, type NativeProbeCommand, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, SKIP_REFUSED_CHOICE, type SkipCause, skipCap } from "@areneon/showdown-bridge";
+import { type Actor, declareReadsLegal, type Engine, type GamePlan, isHeld, loadEngine, type NativeForfeit, type NativeGameRecord, type NativeProbeCommand, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, SKIP_REFUSED_CHOICE, type SkipCause, skipCap } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
+import type { ReadRecord, RecordReader } from "./held-record.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
 import { forcedListsOk, type RecordWithLists, type RefusedGame, refusedGameOk } from "./offered-lists.ts";
 import { compareLists, OfferedListError, refusedChoice, RefusedGameError, RerouteError, type SeenGame } from "./refused-games.ts";
@@ -44,6 +45,8 @@ export type { WaveRequest } from "./native-wave-request.ts";
  */
 export type WaveEvent =
   | { kind: "record"; record: RecordWithLists; steps?: BattleStepOutput[] }
+  /** A record that was read, checked and is held by the thread that will write it; only a host that was given a reader hands it over. */
+  | { kind: "read"; record: ReadRecord }
   | { kind: "forfeit"; forfeit: NativeForfeit }
   /** `refused` is what is left of a `refused_choice` game, from a host that hands it over. */
   | { kind: "skipped"; skipped: { plan_index: number; cause: SkipCause; refused?: RefusedGame } }
@@ -77,7 +80,8 @@ const MAX_STATS = 64;
 export interface WaveHost {
   /** Starts the host's start-up work early, so the first `play` finds it done or under way; optional, and `close` ends it if no `play` takes it. */
   warm?(): void;
-  play(request: WaveRequest): AsyncIterable<WaveEvent>;
+  /** `read`: reads the record lines elsewhere. A host may leave it unused and hand over the records it read itself. */
+  play(request: WaveRequest, read?: RecordReader): AsyncIterable<WaveEvent>;
   /** What the host runs on, as `inference-env.json` says it, also when it has played nothing; only a host that lives for the run knows it. */
   environment?(): unknown;
   /** Whether the host has shown before that it can play; only a host that lives for the run knows it. */
@@ -116,11 +120,11 @@ export const isHostFailure = (error: unknown): error is WaveHostError => error i
  * A host's answer. A host has started when it said something, or wrote what it runs on: the hosts and the game workers write `inference-env.json` after the checks of
  * their start and before the first game. A host that lives for the run also knows it from what it played before.
  */
-async function* answerOf(host: WaveHost, request: WaveRequest): AsyncGenerator<WaveEvent> {
+async function* answerOf(host: WaveHost, request: WaveRequest, read: RecordReader | undefined): AsyncGenerator<WaveEvent> {
   let spoke = false;
   const started = (): boolean => spoke || host.started?.() === true || existsSync(request.inference_env_path);
   try {
-    for await (const event of host.play(request)) {
+    for await (const event of host.play(request, read)) {
       spoke = true;
       yield event;
     }
@@ -214,7 +218,7 @@ export interface WaveBackendOptions {
 
 interface Kept {
   entry: GamePlan;
-  record: NativeGameRecord;
+  record: () => NativeGameRecord;
   /** The carried steps, or those of the native replay once the shadow asked for the game. */
   steps?: BattleStepOutput[];
   trace?: BattleTrace;
@@ -369,7 +373,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     return game;
   };
   const teamsOf = (entry: GamePlan): { p1: PokemonSet[]; p2: PokemonSet[] } => ({ p1: options.teams[entry.teams.p1] as PokemonSet[], p2: options.teams[entry.teams.p2] as PokemonSet[] });
-  const taskOf = (name: string, { entry, record, steps }: Kept): ReplayTask => ({ battle_id: name, format_id: formatOf(entry), seed: entry.seed, teams: teamsOf(entry), record, max_turns: options.max_turns, stepped: steps !== undefined });
+  const taskOf = (name: string, { entry, record, steps }: Kept): ReplayTask => ({ battle_id: name, format_id: formatOf(entry), seed: entry.seed, teams: teamsOf(entry), record: record(), max_turns: options.max_turns, stepped: steps !== undefined });
   const yielding = (actor: Actor): Actor => (options.yields === true ? declareReadsLegal(async (request) => (await new Promise<void>((resolve) => setImmediate(resolve)), actor(request)), false) : actor);
   const traceOf = async (name: string): Promise<BattleTrace> => {
     const game = known(name);
@@ -396,7 +400,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         if (wanted.has(entry.game)) throw new WaveHostError("the plan names a game twice");
         wanted.set(entry.game, entry);
       }
-      const ready = new Map<number, { record: NativeGameRecord; steps?: BattleStepOutput[] } | { forfeit: NativeForfeit } | { skip: NativeSkip }>();
+      const ready = new Map<number, { record: NativeGameRecord | ReadRecord; steps?: BattleStepOutput[] } | { forfeit: NativeForfeit } | { skip: NativeSkip }>();
       const skipCauses: SkipCause[] = [];
       const rerouted = new Set<number>();
       const unfeatured = new Map<number, string>();
@@ -413,8 +417,8 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       };
       const request: WaveRequest = buildWaveRequest({ engine: options.engine, teams: options.teams, team_hashes: options.team_hashes, plan: entries, ctx, policy_id: options.policy_id, threads: options.threads, sampling: options.sampling, inference_env_path: options.inference_env_path, max_turns: options.max_turns, ...(options.open_format === undefined ? {} : { open_format: options.open_format }) });
       options.counters?.expectSeats(request.entries.reduce((n, e) => n + (e.seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (e.seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0), 0));
-      for await (const raw of answerOf(options.host, request)) {
-        const event = parseWaveEvent(raw);
+      for await (const raw of answerOf(options.host, request, ctx.read)) {
+        const event = raw.kind === "read" ? raw : parseWaveEvent(raw);
         if (done) throw new WaveHostError("the wave host sent a line after its done line");
         if (event.kind === "sample") {
           options.counters?.sample(event);
@@ -451,8 +455,9 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           const entry = take(record.plan_index, "record");
           if (record.attempt !== ctx.attempt || record.ledger_hash !== ctx.ledger_hash) throw new WaveHostError("the wave host sent a record of another attempt or ledger");
           if (record.seed !== entry.seed || record.team_indices.p1 !== entry.teams.p1 || record.team_indices.p2 !== entry.teams.p2) throw new WaveHostError("the wave host sent a record that is not its plan entry's game");
-          const found = compareLists(record);
+          const found = event.kind === "read" ? event.record.lists : compareLists(event.record);
           if (found !== null) {
+            if (event.kind === "read") event.record.drop();
             if (options.keep === undefined) throw new RefusedGameError("the native engine offered a wrong list, and there is no place to keep the game");
             await options.keep({ game: entry.game, ...found }, entry, ctx.attempt);
             // The attempt ends when the host has named every such game: one replay is enough for all of them.
@@ -460,7 +465,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
             else rerouted.add(entry.game);
             continue;
           }
-          ready.set(record.plan_index, { record, ...(event.steps === undefined ? {} : { steps: event.steps }) });
+          ready.set(record.plan_index, { record, ...(event.kind === "read" || event.steps === undefined ? {} : { steps: event.steps }) });
         }
         // Handed on as it comes, not in plan order: a long game would hold back the writing of every game after it.
         for (const [game, item] of ready) {
@@ -474,9 +479,10 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
             yield item.skip;
             options.counters?.writer(clock() - started, 0);
           } else {
-            kept.set(id({ game }), { entry: wanted.get(game) as GamePlan, record: item.record, ...(item.steps === undefined ? {} : { steps: item.steps }) });
-            yield item.record;
-            options.counters?.writer(clock() - started, item.record.decisions.length);
+            const { record } = item;
+            kept.set(id({ game }), { entry: wanted.get(game) as GamePlan, record: isHeld(record) ? record.whole : () => record, ...(item.steps === undefined ? {} : { steps: item.steps }) });
+            yield record;
+            options.counters?.writer(clock() - started, isHeld(record) ? record.decided : record.decisions.length);
           }
         }
       }

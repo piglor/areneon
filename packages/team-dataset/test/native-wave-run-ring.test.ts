@@ -6,13 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
 import { startWhole } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type WaveEvent, WaveHostError, type WaveRequest } from "../src/native-wave-host.ts";
 import { ringWaveHost } from "../src/native-wave-ring.ts";
-import { RunHostError, runRingHost } from "../src/native-wave-run-ring.ts";
+import type { ReadRecord, RecordReader } from "../src/held-record.ts";
+import { asBytes, RunHostError, runRingHost } from "../src/native-wave-run-ring.ts";
 import { requestOf, selfEntry } from "./support/wave-pool.ts";
 
 const SIGNALLED = fileURLToPath(new URL("./support/run-ring-signal-script.ts", import.meta.url));
@@ -196,6 +198,79 @@ describe("runRingHost", () => {
     const got = await events(m.host, request(6, 2));
     expect(got.map((event) => (event.kind === "record" ? event.record.plan_index : event.kind)).sort()).toEqual([0, 1, 2, 3, 4, 5, "done"]);
     expect(JSON.stringify(got)).not.toContain('"fake_generation":1');
+  });
+
+  /** A reader that holds a line's record as a writer thread does; the fake workers' records are not those of a real game, so nothing is checked. */
+  const reading: RecordReader = (line) => {
+    const { record } = JSON.parse(Buffer.from(line).toString("utf8")) as { record: ReadRecord };
+    return Promise.resolve({ ...record, decided: 0, lists: null, drop: () => undefined, whole: () => record as never });
+  };
+  const readBy = async (m: Made, wave: WaveRequest, read: RecordReader): Promise<WaveEvent[]> => {
+    const got: WaveEvent[] = [];
+    for await (const event of m.host.wave.play(wave, read)) got.push(event);
+    return got;
+  };
+
+  it("hands each record's line to a reader, in memory a thread can share, and says done when the last one is read", async () => {
+    const m = made("ok");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    const here = inPlanOrder(await events(m.host, request(7)));
+    let shared = 0;
+    const got = await readBy(m, request(7), async (line) => {
+      if (line.buffer instanceof SharedArrayBuffer) shared++;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return reading(line);
+    });
+    expect(shared).toBe(7);
+    expect(got.map(({ kind }) => kind)).toEqual([...Array.from({ length: 7 }, () => "read"), "done"]);
+    expect(inPlanOrder(got.map((event) => (event.kind === "read" ? { kind: "record", record: event.record.whole() } : event)))).toEqual(here);
+  });
+
+  it("ends the run with the rule a line breaks when its reader refuses it, as for a line it reads itself", async () => {
+    const m = made("ok");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    const error = await codeOf(readBy(m, request(6), () => Promise.reject(new WaveHostError("a wave host record is malformed"))));
+    expect([error.code, error.message.startsWith("a wave host record is malformed")]).toEqual(["protocol", true]);
+    expect(() => m.host.check()).toThrow(RunHostError);
+  });
+
+  it("fails the wave and not the run when the reader is lost: the service plays the next wave", async () => {
+    const m = made("ok");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    const lost = new Error("the readers ended");
+    let asked = 0;
+    await expect(readBy(m, request(6), () => (asked++, Promise.reject(lost)))).rejects.toBe(lost);
+    expect(asked).toBeGreaterThan(0);
+    m.host.check();
+    expect(m.host.lost_in_play).toBe(false);
+    await m.host.begin({ generation: 2, ...pair(2) });
+    expect(await readBy(m, request(6, 2), reading)).toHaveLength(7);
+  });
+
+  it("does not wait for a reader when the caller has stopped reading", async () => {
+    const m = made("ok");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    let first = true;
+    for await (const event of m.host.wave.play(request(6), (line) => (first ? ((first = false), reading(line)) : new Promise(() => undefined)))) {
+      expect(event.kind).toBe("read");
+      break;
+    }
+    await m.host.begin({ generation: 2, ...pair(2) });
+    expect(await readBy(m, request(6, 2), reading)).toHaveLength(7);
+  });
+
+  it("cuts lines at any byte, and hands over a last one that was cut off", async () => {
+    const text = '{"a":"\u00e9\u2028"}\n\nthird\ncut off';
+    const bytes = Buffer.from(text);
+    for (const size of [1, 2, 5, bytes.length]) {
+      const input = new PassThrough();
+      const got: (string | null)[] = [];
+      asBytes(input, (line) => void got.push(line === null ? null : Buffer.from(line).toString("utf8")));
+      for (let at = 0; at < bytes.length; at += size) input.write(bytes.subarray(at, at + size));
+      input.end();
+      await new Promise((resolve) => input.once("close", resolve));
+      expect(got).toEqual([...text.split("\n"), null]);
+    }
   });
 
   it("plays generations 2 and 3 on the one service as a service started for each generation plays them: the same records, byte for byte", async () => {
