@@ -19,6 +19,7 @@ from pathlib import Path
 HIDDEN = {
     "battle": "a copy of the whole battle",
     "projection": "the whole battle as data",
+    "candidates": "verdicts on choices, with hidden traps",
     "joint_choices": "true legality, with hidden traps",
     "sample_joint_choice": "true legality, with hidden traps",
     "random_choice": "true legality, with hidden traps",

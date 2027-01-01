@@ -16,6 +16,7 @@ from scripts import check_one_player_reads as check
         "legal = b.joint_choices(0)",
         "a = b.sample_joint_choice(0, rng)",
         "a = b.random_choice(0)",
+        "c = batch.candidates(0, 'p1')",
         "lines = batch.channel(0, 'omniscient')",
         "batch.take_draws(0)",
         "from ninjask.choices import joint_choices",
