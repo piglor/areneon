@@ -8,12 +8,33 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import torch
 
 from areneon_ml.model.encoder import EncodedQuery
+
+
+@dataclass(frozen=True)
+class SlotActions:
+    """The different actions of one slot in a batch, each decision's in ascending order, one
+    decision after the other, and where each real candidate finds its own."""
+
+    who: torch.Tensor  # int64 [U]: the decision of an action
+    cat: torch.Tensor  # int64 [U, A]
+    tok: torch.Tensor  # int64 [U, 2 or 3]
+    num: torch.Tensor | None  # float32 [U, W]
+    back: torch.Tensor  # int64 [R]: the action of each real candidate
+
+
+@dataclass(frozen=True)
+class RealCandidates:
+    """A Battle batch's real candidates [R] and their slot actions (``slot_actions``)."""
+
+    flat: torch.Tensor  # int64 [R]: the place in the padded [B * N]
+    own: torch.Tensor  # int64 [R]: the decision
+    slots: tuple[SlotActions, ...]
 
 
 @dataclass(frozen=True)
@@ -41,10 +62,51 @@ class Batch:
     foe_idx: torch.Tensor | None = None  # int64 [B, P, 1]
     foe_cat: torch.Tensor | None = None  # int64 [B, P, Z]
     foe_num: torch.Tensor | None = None  # float32 [B, P, V]
+    # what ``real_candidates`` finds, when a store had it ready (``ResidentQueries.share``)
+    real: RealCandidates | None = None
 
     @property
     def size(self) -> int:
         return int(self.token_mask.shape[0])
+
+
+def slot_actions(
+    own: torch.Tensor, cat: torch.Tensor, tok: torch.Tensor, num: torch.Tensor | None
+) -> SlotActions:
+    """The different actions of one slot among candidates [R, .] of the decisions ``own`` [R]."""
+    keys = [own[:, None], cat, tok]
+    if num is not None:  # equal numbers by their bits
+        keys.append(num.contiguous().view(torch.int32).long())
+    rows, back = torch.unique(torch.cat(keys, 1), dim=0, return_inverse=True)
+    who, cat, tok, bits = rows.split(
+        [1, cat.shape[1], tok.shape[1], 0 if num is None else num.shape[1]], 1
+    )
+    return SlotActions(
+        who[:, 0], cat, tok, None if num is None else bits.int().view(torch.float32), back
+    )
+
+
+def real_candidates(batch: Batch) -> RealCandidates:
+    """The real candidates of a Battle batch and their different slot actions. On a CUDA device the
+    host waits here for the device: how many there are is not known before."""
+    if batch.real is not None:
+        return batch.real
+    flat = batch.cand_mask.flatten().nonzero()[:, 0]
+    own = flat // batch.cand_mask.shape[1]
+    numbers = batch.cand_num
+    return RealCandidates(
+        flat,
+        own,
+        tuple(
+            slot_actions(
+                own,
+                batch.cand_cat[:, :, s].flatten(0, 1)[flat],
+                batch.cand_tok[:, :, s].flatten(0, 1)[flat],
+                None if numbers is None else numbers[:, :, s].flatten(0, 1)[flat],
+            )
+            for s in range(batch.cand_cat.shape[2])
+        ),
+    )
 
 
 def check_layout(queries: Sequence[EncodedQuery]) -> None:
@@ -242,6 +304,7 @@ class ResidentQueries:
             group: (rows.cumsum(0) - rows).to(device) for group, rows in self._widths.items()
         }
         self._own = torch.tensor([q.n_own for q in queries]).to(device)
+        self._shared: list[_Shared] = []
         # Chunk by chunk into a tensor allocated on the device, so the host never holds the set
         # twice and a copy is one chunk's size.
         self._fields: dict[str, torch.Tensor] = {}
@@ -287,8 +350,84 @@ class ResidentQueries:
             *self._counts.values(),
             *self._starts.values(),
             self._own,
+            *(t for slot in self._shared for t in slot.held()),
         ]
         return sum(t.numel() * t.element_size() for t in held)
+
+    def share(self, max_bytes: int | None = None) -> bool:
+        """Find the different slot actions of every decision now, so that ``gather`` hands them
+        over with a batch (``Batch.real``) and nothing has to wait for the device in a step. They
+        are the ones ``real_candidates`` finds, in its order: a decision's do not depend on the
+        others of its batch. False, with nothing held, when the store would then take more than
+        ``max_bytes``."""
+        widths = self._widths["candidates"]
+        count = len(self)
+        found: list[_Shared] = []
+        for s in range(self._fields["cand_cat"].shape[1]):
+            parts: list[SlotActions] = []
+            sizes: list[torch.Tensor] = []
+            for first in range(0, count, BUILD_CHUNK):
+                lengths = widths[first : first + BUILD_CHUNK]
+                total = int(lengths.sum())
+                begin = int(widths[:first].sum())
+                own = _repeat(lengths.to(self.device), total)
+                fields = (self._fields.get(name) for name in ("cand_cat", "cand_tok", "cand_num"))
+                cat, tok, num = (None if f is None else f[begin : begin + total, s] for f in fields)
+                assert cat is not None  # every store holds the first two
+                assert tok is not None
+                part = slot_actions(own, cat, tok, num)
+                each = torch.bincount(part.who.cpu(), minlength=len(lengths))
+                before = (each.cumsum(0) - each).to(self.device)
+                # An action's place among its own decision's.
+                parts.append(replace(part, back=part.back - before[own]))
+                sizes.append(each)
+            lengths = torch.cat(sizes)
+            found.append(
+                _Shared(
+                    lengths,
+                    lengths.to(self.device),
+                    (lengths.cumsum(0) - lengths).to(self.device),
+                    torch.cat([p.cat for p in parts]),
+                    torch.cat([p.tok for p in parts]),
+                    None
+                    if parts[0].num is None
+                    else torch.cat([p.num for p in parts if p.num is not None]),
+                    torch.cat([p.back for p in parts]),
+                )
+            )
+        more = sum(t.numel() * t.element_size() for slot in found for t in slot.held())
+        if max_bytes is not None and self.nbytes + more > max_bytes:
+            return False
+        self._shared = found
+        return True
+
+    def _real(self, rows: torch.Tensor, pick: torch.Tensor, width: int) -> RealCandidates | None:
+        """``real_candidates`` of the batch of ``rows`` (on the device ``pick``), ``width`` wide."""
+        if not self._shared:
+            return None
+        lengths = self._widths["candidates"][rows]
+        total = int(lengths.sum())
+        own = _repeat(self._counts["candidates"][pick], total)
+        place = torch.arange(total, device=self.device)
+        inner = place - (lengths.cumsum(0) - lengths).to(self.device)[own]
+        source = self._starts["candidates"][pick][own] + inner
+        slots = []
+        for held in self._shared:
+            sizes = held.sizes[rows]
+            number = int(sizes.sum())
+            who = _repeat(held.counts[pick], number)
+            first = (sizes.cumsum(0) - sizes).to(self.device)
+            at = torch.arange(number, device=self.device) - first[who] + held.starts[pick][who]
+            slots.append(
+                SlotActions(
+                    who,
+                    held.cat.index_select(0, at),
+                    held.tok.index_select(0, at),
+                    None if held.num is None else held.num.index_select(0, at),
+                    held.back.index_select(0, source) + first[own],
+                )
+            )
+        return RealCandidates(own * width + inner, own, tuple(slots))
 
     def gather(self, index: Sequence[int]) -> Batch:
         if not index:
@@ -322,8 +461,33 @@ class ResidentQueries:
             token_mask=masks["rows"],
             own_mask=own,
             cand_mask=masks["candidates"],
+            real=self._real(rows, pick, masks["candidates"].shape[1]),
             **out,
         )
+
+
+@dataclass(frozen=True)
+class _Shared:
+    """One slot's different actions of every decision of a store, one decision after the other."""
+
+    sizes: torch.Tensor  # on the host: how many each decision has
+    counts: torch.Tensor  # the same on the device
+    starts: torch.Tensor
+    cat: torch.Tensor
+    tok: torch.Tensor
+    num: torch.Tensor | None
+    back: torch.Tensor  # by candidate: the place among its decision's actions
+
+    def held(self) -> list[torch.Tensor]:
+        """What is on the device."""
+        found = [self.counts, self.starts, self.cat, self.tok, self.back]
+        return found if self.num is None else [*found, self.num]
+
+
+def _repeat(counts: torch.Tensor, total: int) -> torch.Tensor:
+    """``i`` repeated ``counts[i]`` times; the ``total`` is known, so the host does not wait."""
+    places = torch.arange(counts.shape[0], device=counts.device)
+    return torch.repeat_interleave(places, counts, output_size=total)
 
 
 def _row_counts(queries: Sequence[EncodedQuery]) -> dict[str, list[int]]:

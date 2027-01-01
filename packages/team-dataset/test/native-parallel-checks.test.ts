@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { type FinishedGames, NativeGenerationAborted, type PlayedStream, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
-import type { RescoreInput, RescoreWorker } from "../src/native-rescore.ts";
+import { readyWorkers, type RescoreInput, type RescoreWorker } from "../src/native-rescore.ts";
 import { ReplayPool } from "../src/native-wave-pool.ts";
 
 const engine = loadEngine();
@@ -67,6 +67,7 @@ const standIn = (corrupt: (attempt: number) => boolean = () => false): NativeBac
 interface Change {
   parallel?: boolean;
   processes?: number;
+  early?: boolean;
   backend?: NativeBackend;
   corrupt?: (attempt: number) => boolean;
   far?: boolean;
@@ -96,6 +97,7 @@ const play = (name: string, change: Change = {}) => {
     ...(change.max_attempts === undefined ? {} : { max_attempts: change.max_attempts }),
     ...(change.parallel === undefined ? {} : { parallel_checks: change.parallel }),
     ...(change.processes === undefined ? {} : { check_processes: change.processes }),
+    ...(change.early === undefined ? {} : { early_checks: change.early }),
     ...(change.on_played === undefined ? {} : { on_played: change.on_played }),
     ...(change.on_finished === undefined ? {} : { on_finished: change.on_finished }),
   });
@@ -309,5 +311,82 @@ describe("the two checks in several parts", () => {
   it("is a whole number of at least 1, and one for a generation played in shares", async () => {
     for (const processes of [0, 1.5]) await expect(play(`parts-${processes}`, { processes })).rejects.toThrow("a whole number of at least 1");
     await expect(playNativeGeneration({ check_processes: 2, shares: {}, audit: { mode: "full", digest: () => Promise.resolve("") }, options: { generation: 1, config, pool } } as never)).rejects.toThrow(/shares/);
+  });
+});
+
+describe("the checks started when the last native game is written", () => {
+  /** A backend that says which games it is told ahead. */
+  const telling = (happened: Happened, corrupt?: (attempt: number) => boolean): NativeBackend => ({ ...standIn(corrupt), ahead: (ids) => void happened.push(`ahead ${[...ids].sort().join(" ")}`) });
+
+  it("commits the same files, events and summary, and has begun before word of the stream", async () => {
+    const late: Happened = [];
+    const serial = await play("early-off", { parallel: true, processes: 2, backend: telling(late), worker: worker(late), on_played: () => void late.push("stream told") });
+    const happened: Happened = [];
+    const run = await play("early-on", { parallel: true, processes: 2, early: true, backend: telling(happened), worker: worker(happened), on_played: () => void happened.push("stream told") });
+    expect(late[0]).toBe("stream told");
+    const sample = late.find((what) => what.startsWith("ahead"));
+    expect(sample).toMatch(/^ahead ./);
+    // The sample named early is the one the shadow draws.
+    expect(happened.slice(0, 4)).toEqual(["rescore starts", "rescore starts", sample, "stream told"]);
+    expect(happened.filter((what) => what.startsWith("ahead"))).toEqual([sample, sample]);
+    expect(happened.filter((what) => what === "rescore ends")).toHaveLength(2);
+    expect(untimed(run.summary)).toEqual(untimed(serial.summary));
+    expect(run.standing).toEqual(serial.standing);
+    expect(files("early-on")).toEqual(files("early-off"));
+  }, 600_000);
+
+  it("a difference found by either check has the outcome it has without it", async () => {
+    const corrupt = (attempt: number): boolean => attempt === 1;
+    const alone = await play("early-corrupt-off", { parallel: true, corrupt });
+    const run = await play("early-corrupt-on", { parallel: true, early: true, corrupt });
+    expect(run.summary.events).toEqual(alone.summary.events);
+    expect(run.summary.events.length).toBeGreaterThan(0);
+    expect(run.standing).toEqual(alone.standing);
+    expect(files("early-corrupt-on")).toEqual(files("early-corrupt-off"));
+    const failed = await failureOf(play("early-far", { parallel: true, early: true, far: true }));
+    expect(failed.message).toMatch(/more than the reviewed bound/);
+    expect(files("early-far")).toEqual({});
+  }, 600_000);
+
+  it("a worker that fails to start early is replaced, and only a second failure fails the re-score", async () => {
+    const run = (name: string, failures: number): { done: ReturnType<typeof play>; happened: Happened } => {
+      const happened: Happened = [];
+      let starts = 0;
+      return { happened, done: play(name, { parallel: true, early: true, worker: worker(happened, () => (++starts <= failures ? Promise.reject(new Error("no start")) : Promise.resolve())) }) };
+    };
+    const once = run("early-start-once", 1);
+    expect((await once.done).summary.committed_attempt).toBe(1);
+    expect(once.happened).toEqual(["rescore starts", "rescore ends", "rescore starts", "rescore ends"]);
+    const twice = run("early-start-twice", 2);
+    expect((await failureOf(twice.done)).message).toMatch(/could not score the sample/);
+  }, 600_000);
+
+  it("an attempt that fails before the checks ends the workers it started", async () => {
+    const happened: Happened = [];
+    const failed = await failureOf(play("early-dies", { parallel: true, processes: 2, early: true, worker: worker(happened), on_played: () => { throw new Error("the attempt fails here"); } }));
+    expect(failed.message).toBe("the attempt fails here");
+    expect(happened).toEqual(["rescore starts", "rescore starts", "rescore ends", "rescore ends"]);
+    expect(files("early-dies")).toEqual({});
+  }, 600_000);
+
+  it("is refused without the checks beside each other", async () => {
+    await expect(play("early-alone", { early: true })).rejects.toThrow("early_checks needs parallel_checks and rescore");
+  }, 60_000);
+});
+
+describe("readyWorkers", () => {
+  it("hands out the started ones first, then new ones, and closes what is left", async () => {
+    const happened: Happened = [];
+    const ready = readyWorkers(worker(happened), 1);
+    expect(happened).toEqual(["rescore starts"]);
+    const [first, second] = [ready.worker(), ready.worker()];
+    await first.start();
+    expect(happened).toHaveLength(1);
+    await expect(first.ask("b", {} as never)).rejects.toThrow("no second forward");
+    await second.start();
+    expect(happened).toEqual(["rescore starts", "rescore starts"]);
+    await ready.close();
+    expect(happened).toHaveLength(2); // both are the caller's now
+    await readyWorkers(() => ({ ...worker(happened)(), close: () => Promise.reject(new Error("no close")) }), 1).close();
   });
 });
