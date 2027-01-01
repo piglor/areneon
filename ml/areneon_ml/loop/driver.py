@@ -70,6 +70,7 @@ from areneon_ml.loop.league import (
     check_generation_plan,
     read_league_run_record,
 )
+from areneon_ml.loop.machine_sizes import SizesError, bind_sizes
 from areneon_ml.loop.metrics import (
     Counts,
     Peaks,
@@ -531,7 +532,9 @@ class Loop:
                         switch=self.native.switch_profile,
                         start=self.native.start,
                     )
-            except (NativeStandingError, ProfileError) as error:
+                if self.native.sizes is not None:
+                    bind_sizes(summary_dir(self.run_dir), self.native.sizes, last)
+            except (NativeStandingError, ProfileError, SizesError) as error:
                 raise LoopError(str(error)) from error
             # Events an aborted generation wrote (a canary halt, revocations) that a crash kept out
             # the run log; this also drops the scratch files of a killed play.

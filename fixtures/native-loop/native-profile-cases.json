@@ -53,7 +53,7 @@
    "case": "another format",
    "rule": "format",
    "profile": {
-    "format": "native-play-profile/4",
+    "format": "native-play-profile/5",
     "name": "case",
     "status": "provisional",
     "basis": "a test",
@@ -929,6 +929,254 @@
     },
     "writers": 4,
     "service_rows": 64.5
+   }
+  },
+  {
+   "case": "numbers in the fourth format",
+   "rule": "",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "the writers and the threads left to the machine",
+   "rule": "",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": "auto",
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": "auto",
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "made for any machine",
+   "rule": "",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": "any",
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "workers in another word",
+   "rule": "native_workers",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": "all",
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "slots left to the machine",
+   "rule": "service_slots",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": "auto",
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "rows left to the machine",
+   "rule": "service_rows",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": "auto"
+   }
+  },
+  {
+   "case": "policy workers left to the machine",
+   "rule": "policy_workers",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": "auto",
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "another word for the machine",
+   "rule": "machine",
+   "profile": {
+    "format": "native-play-profile/4",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": "every",
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "writers left to the machine in the third format",
+   "rule": "writers",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": "auto",
+    "service_rows": 128
+   }
+  },
+  {
+   "case": "any machine in the third format",
+   "rule": "machine",
+   "profile": {
+    "format": "native-play-profile/3",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": "any",
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    },
+    "writers": 4,
+    "service_rows": 128
    }
   }
  ]

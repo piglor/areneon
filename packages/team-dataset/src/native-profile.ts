@@ -12,9 +12,12 @@ export class NativeProfileError extends Error {
 }
 
 /** `/2` adds `writers`: how many finished games are written at once, each with a thread that rebuilds its opponent sheet blocks. A file of `/1` leaves it to the play script (2).
- * `/3` adds `service_rows`: the rows of every inference graph. An older file leaves them to the service (512, and 128 for the widest graph). */
-export const PROFILE_FORMATS = ["native-play-profile/1", "native-play-profile/2", "native-play-profile/3"] as const;
-const ADDED: Readonly<Record<string, readonly string[]>> = { "native-play-profile/2": ["writers"], "native-play-profile/3": ["service_rows", "writers"] };
+ * `/3` adds `service_rows`: the rows of every inference graph. An older file leaves them to the service (512, and 128 for the widest graph).
+ * `/4` has the fields of `/3`. The workers, the threads and the writers may be `auto` in it: the training loop works them out from the machine a run starts on. Its `machine` may be `any`. */
+export const PROFILE_FORMATS = ["native-play-profile/1", "native-play-profile/2", "native-play-profile/3", "native-play-profile/4"] as const;
+const GENERAL = PROFILE_FORMATS[3];
+const MACHINE_SIZES: readonly string[] = ["native_workers", "native_threads", "writers"];
+const ADDED: Readonly<Record<string, readonly string[]>> = { "native-play-profile/2": ["writers"], "native-play-profile/3": ["service_rows", "writers"], "native-play-profile/4": ["service_rows", "writers"] };
 /** The one audit rule there is: a profile states it and cannot weaken it. The part after the comma is the steady state a window measures. */
 export const PROFILE_AUDIT = "full:5,sampled:13";
 
@@ -22,17 +25,18 @@ export interface NativeProfile {
   name: string;
   sha256: string;
   status: "provisional" | "measured";
-  native_workers: number;
-  native_threads: number;
+  native_workers: number | "auto";
+  native_threads: number | "auto";
   service_slots: number;
   policy_workers: number;
   /** The writers of finished games; absent: the file is older than the setting. */
-  writers?: number;
+  writers?: number | "auto";
   /** The rows of every inference graph; absent: the service's own. */
   service_rows?: number;
   /** How often the damage-aware seat replays its own decisions, and with which seed. */
   seat_shadow: { rate_ppm: number; seed: number };
-  machine: { logical_cpus: number; gpu_name: string; gpu_memory_mib: number };
+  /** What it was made for. */
+  machine: { logical_cpus: number; gpu_name: string; gpu_memory_mib: number } | "any";
 }
 
 const COUNTS = { native_workers: 999, native_threads: 1024, service_slots: 1024, policy_workers: 6 } as const;
@@ -57,12 +61,15 @@ export function parseNativeProfile(raw: unknown): NativeProfile {
   rule(typeof raw.name === "string" && /^[a-z0-9][a-z0-9.-]{0,63}$/.test(raw.name), "name", "is lowercase letters, digits, dots and dashes");
   rule(raw.status === "provisional" || raw.status === "measured", "status", "is provisional or measured");
   rule(isText(raw.basis), "basis", "says where its settings come from");
-  for (const [name, most] of Object.entries(COUNTS)) rule(isCount(raw[name], most), name, `is a whole number from 1 to ${most}`);
-  if ("writers" in raw) rule(isCount(raw.writers, MOST_WRITERS), "writers", `is a whole number from 1 to ${MOST_WRITERS}`);
+  const general = raw.format === GENERAL;
+  for (const [name, most] of Object.entries({ ...COUNTS, writers: MOST_WRITERS })) {
+    const auto = general && MACHINE_SIZES.includes(name);
+    rule(!(name in raw) || isCount(raw[name], most) || (auto && raw[name] === "auto"), name, `is a whole number from 1 to ${most}${auto ? " or auto" : ""}`);
+  }
   if ("service_rows" in raw) rule(isCount(raw.service_rows, ROWS.most) && (raw.service_rows as number) >= ROWS.least, "service_rows", `is a whole number from ${ROWS.least} to ${ROWS.most}`);
   rule(raw.audit === PROFILE_AUDIT, "audit", `is ${PROFILE_AUDIT}: a profile cannot weaken the audit`);
   const machine = isObject(raw.machine) ? raw.machine : {};
-  rule(Object.keys(machine).sort().join() === "gpu_memory_mib,gpu_name,logical_cpus" && isCount(machine.logical_cpus, 4096) && isCount(machine.gpu_memory_mib, 2 ** 24) && isText(machine.gpu_name), "machine", "names its logical_cpus, gpu_name and gpu_memory_mib");
+  rule((general && raw.machine === "any") || (Object.keys(machine).sort().join() === "gpu_memory_mib,gpu_name,logical_cpus" && isCount(machine.logical_cpus, 4096) && isCount(machine.gpu_memory_mib, 2 ** 24) && isText(machine.gpu_name)), "machine", `names its logical_cpus, gpu_name and gpu_memory_mib${general ? " or is any" : ""}`);
   const shadow = isObject(raw.seat_shadow) ? raw.seat_shadow : {};
   rule(Object.keys(shadow).sort().join() === "rate_ppm,seed" && isCount(shadow.rate_ppm, 1_000_000) && isCount(shadow.seed, 2 ** 31), "seat_shadow", "names its rate_ppm and seed");
   const { name, status, native_workers, native_threads, service_slots, policy_workers, writers, service_rows, seat_shadow, machine: made } = raw as unknown as NativeProfile;
@@ -79,9 +86,9 @@ export interface AskedSettings {
   seat_shadow: { rate_ppm: number; seed: number };
 }
 
-/** Every setting of a launch that is not the profile's, as rule sentences: empty when the launch measures the profile. */
+/** Every setting of a launch that is not the profile's, as rule sentences: empty when the launch measures the profile. Any number is one that `auto` may stand for. */
 export function profileDifferences(profile: NativeProfile, asked: AskedSettings): string[] {
-  const counts = (["native_workers", "native_threads", "service_slots", "policy_workers"] as const).filter((name) => asked[name] !== profile[name]).map((name) => `${name} is ${asked[name]}, not the profile's ${profile[name]}`);
+  const counts = (["native_workers", "native_threads", "service_slots", "policy_workers"] as const).filter((name) => profile[name] !== "auto" && asked[name] !== profile[name]).map((name) => `${name} is ${asked[name]}, not the profile's ${profile[name]}`);
   const steady = PROFILE_AUDIT.split(",")[1] as string;
   const shadow = ({ rate_ppm, seed }: AskedSettings["seat_shadow"]): string => `${rate_ppm} ppm with seed ${seed}`;
   return [
@@ -148,6 +155,7 @@ export function readMachine(run: (command: string, args: readonly string[]) => s
 /** How the machine differs from the one the profile was made for: recorded, never a refusal. The sentences are the training loop's (`machine_differences`). */
 export function machineDifferences(profile: NativeProfile, machine: ReadMachine): string[] {
   const made = profile.machine;
+  if (made === "any") return [];
   const cpus = machine.logical_cpus === made.logical_cpus ? [] : [`${machine.logical_cpus} logical CPUs, not ${made.logical_cpus}`];
   if (machine.gpu_name === null || machine.gpu_memory_mib === null) return [...cpus, `no visible GPU, not a ${made.gpu_name}`];
   return [
