@@ -378,9 +378,9 @@ describe("the checks started when the last native game is written", () => {
     const failed = await failureOf(play("early-dies-in", { ...common, worker: worker(thrown), on_finished: () => { throw new Error("the attempt fails here"); } }));
     expect(failed.message).toBe("the attempt fails here");
     expect(thrown).toEqual(all);
-    // The audit's floor asks for more digests when every game is written. One that differs voids the attempt.
+    // The audit's floor asks for more digests when every game is written. One that differs voids the attempt. Before that nothing is audited here.
     const differs: Happened = [];
-    const audit = { mode: "sampled", stride: 1_000, floor: (eligible: number) => eligible, digest: () => Promise.resolve("0".repeat(64)) } as const;
+    const audit = { mode: "sampled", stride: 1_000, floor: (eligible: number) => eligible, seat: () => differs.length > 0, digest: () => Promise.resolve("0".repeat(64)) } as const;
     const voided = await failureOf(play("early-floor", { ...common, worker: worker(differs), audit, max_attempts: 1 }));
     expect(voided.message).toBe("the generation was not committed within 1 attempts");
     expect(differs).toEqual(all);
