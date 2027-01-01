@@ -16,6 +16,8 @@ import { randomLegalActor } from "./random-legal.ts";
 import { type Actor, type BattleRecord, type Player, runBattle } from "./runner.ts";
 
 export const FIDELITY_DIR = join(GOLDEN_DIR, "search-fidelity");
+/** The battles for the effects admitted later, with their own `targets.json`: kept apart because other fixtures are computed from the battles of `FIDELITY_DIR`. */
+export const SEARCH_STATES_DIR = join(GOLDEN_DIR, "search-states");
 export const FIDELITY_TARGETS = "targets.json";
 export const FIDELITY_SUMMARY = "summary.json";
 

@@ -25,29 +25,41 @@ describe("the closed lists", () => {
   });
 });
 
-describe("the committed record (config/search/world-writers.v1.a2eddd7d.json)", () => {
+describe("the committed record (config/search/world-writers.v2.a2eddd7d.json)", () => {
   it("reads against the pinned engine, with every item classified once and the ids the fidelity oracle admits (slice F)", () => {
     const record = loadWorldWriters(engine, GOLDEN_FORMAT);
     expect(record.items.map((item) => item.id)).toEqual([...STATE_ITEM_IDS]);
     // Every generic id the oracle report does not support is R: only these have N_ex exercising turns, all equal
     // (fidelity.test.ts holds the list equal to the committed report).
     expect(record.admitted).toEqual([
+      { kind: "start_trigger", id: "adrenalineorb", class: "W" },
+      { kind: "start_trigger", id: "electricseed", class: "W" },
+      { kind: "start_trigger", id: "grassyseed", class: "W" },
+      { kind: "start_trigger", id: "metronome", class: "W" },
+      { kind: "start_trigger", id: "psychicseed", class: "W" },
+      { kind: "start_trigger", id: "trace", class: "W" },
       { kind: "start_trigger", id: "whiteherb", class: "W" },
+      { kind: "volatile", id: "charge", class: "E" },
+      { kind: "volatile", id: "disable", class: "W" },
+      { kind: "volatile", id: "dragoncheer", class: "E" },
       { kind: "volatile", id: "encore", class: "W" },
       { kind: "volatile", id: "flashfire", class: "E" },
       { kind: "volatile", id: "focusenergy", class: "E" },
+      { kind: "volatile", id: "leechseed", class: "W" },
+      { kind: "volatile", id: "mustrecharge", class: "W" },
       { kind: "volatile", id: "taunt", class: "W" },
       { kind: "volatile", id: "throatchop", class: "W" },
       { kind: "volatile", id: "torment", class: "E" },
+      { kind: "volatile", id: "typechange", class: "W" },
       { kind: "volatile", id: "yawn", class: "W" },
     ]);
     // toxic_stage is W: with the extended corpus the oracle found at least 24 equal exercising turns in F1 and in F2 (fidelity-report.md).
     const classes = Object.fromEntries(record.items.map((item) => [item.id, item.class]));
-    expect(classes).toMatchObject({ toxic_stage: "W", bench_status: "W", sleep_counter: "X", confusion_duration: "X", per_turn_fields: "T", substitute: "R", unadmitted_id: "R" });
+    expect(classes).toMatchObject({ toxic_stage: "W", bench_status: "W", sleep_counter: "X", confusion_duration: "X", per_turn_fields: "T", substitute: "W", ability_changed: "W", item_replaced: "W", unadmitted_id: "R" });
   });
 
   it("has a hash pinned from outside the code (Python's hashlib over the sorted-key bytes)", () => {
-    expect(worldWritersHash(loadWorldWriters(engine, GOLDEN_FORMAT))).toBe("46315432f104016cf6e76d6ef75e1083b4c473d5634e2e88a316766d78823a66");
+    expect(worldWritersHash(loadWorldWriters(engine, GOLDEN_FORMAT))).toBe("38247a355961bd68d5a39780177cdeb41ef13d34d0c29194a4f30791acbb2a6e");
   });
 
   it("is refused for another format", () => {

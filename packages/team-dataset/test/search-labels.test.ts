@@ -444,6 +444,16 @@ describe("every reason a selected decision has no label", () => {
       expect(readEpisodeLabels(dir, hash, identity)?.decisions.length).toBeGreaterThan(0);
       expect(readEpisodeLabels(dir, hash, "f".repeat(64))).toBeUndefined();
       expect(await writeLabelFiles(context, [{ hash, path, game: 0 }], dir)).toBe(0); // kept, not made again
+      // refusals of a label file are counted by reason, beside its labels, in the totals and in the manifest
+      const made = readEpisodeLabels(dir, hash, identity) as EpisodeLabels;
+      const real = made.decisions.filter((d) => "label" in d);
+      expect(real.length).toBeGreaterThan(0);
+      const refused = (["world_dropped", "below_min_valid", "world_dropped"] as const).map((reason, i) => ({ request_seq: 9000 + i, class: "rest", refused: reason }));
+      writeEpisodeLabels(dir, { ...made, decisions: [...real, ...refused] });
+      const counted = await writeLabelStream({ context, episodes: [{ hash, path, game: 0 }], dir, path: join(root, "counted.jsonl") });
+      expect(counted.totals).toMatchObject({ selected: real.length + 3, labelled: real.length, refused: { world_dropped: 2, below_min_valid: 1 } });
+      expect(counted.totals.classes["refused.rest"]).toBe(3);
+      expect(counted.set?.search_labels?.refused).toEqual([{ reason: "below_min_valid", count: 1 }, { reason: "world_dropped", count: 2 }]);
       // a label for a decision the Episode does not have is refused by the stream writer
       writeEpisodeLabels(dir, { format: 1, episode_hash: hash, search_identity_hash: identity, decisions: [{ request_seq: 9999, class: "rest", label: { prior_ppm: [1, 1], entries: [{ candidate: 0, q_ppm: 1 }, { candidate: 1, q_ppm: 2 }] } }] });
       await expect(writeLabelStream({ context, episodes: [{ hash, path, game: 0 }], dir, path: join(root, "bad.jsonl") })).rejects.toThrow("names a decision the Episode does not have");

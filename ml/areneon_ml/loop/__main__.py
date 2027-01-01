@@ -337,6 +337,13 @@ def _add_beside_checks(run: argparse.ArgumentParser) -> None:
         "hash is the same; workers that did not hand over whole are replaced)",
     )
     run.add_argument(
+        "--share-loader-memory",
+        action="store_true",
+        help="with --early-load-workers: read these workers' results in memory they share with the "
+        "learner's process, instead of through a pipe (default: off; operational: every hash is "
+        "the same)",
+    )
+    run.add_argument(
         "--hash-beside-training",
         action="store_true",
         help="flush and hash the generation's files in another process while the learner trains, "
@@ -1743,6 +1750,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
         ("--profile", args.profile),
         ("--early-load-workers", args.early_load_workers),
         ("--keep-loaders", args.keep_loaders),
+        ("--share-loader-memory", args.share_loader_memory),
         ("--load-beside-checks", args.load_beside_checks),
         ("--train-beside-checks", args.train_beside_checks),
         ("--train-before-stream", args.train_before_stream),
@@ -1766,6 +1774,7 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.switch_learner_path = args.switch_learner_path
     loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
     loop.keep_loaders = args.keep_loaders
+    loop.share_loader_memory = args.share_loader_memory
     loop.load_beside_checks = args.load_beside_checks
     loop.train_beside_checks = args.train_beside_checks
     loop.train_before_stream = args.train_before_stream
@@ -1809,6 +1818,8 @@ def _learner_settings(
         )
     if args.keep_loaders and not args.early_load_workers:
         raise ConfigRefusedError("--keep-loaders needs --early-load-workers")
+    if args.share_loader_memory and not args.early_load_workers:
+        raise ConfigRefusedError("--share-loader-memory needs --early-load-workers")
     if args.load_beside_checks and not args.early_load_workers:
         raise ConfigRefusedError("--load-beside-checks needs --early-load-workers")
     if args.train_beside_checks and not args.load_beside_checks:

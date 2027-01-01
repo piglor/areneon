@@ -81,7 +81,7 @@ anything else is a regression to investigate, not to recapture.
 | `engine-data*.json`, `team-vocabulary*.json`, `role-sets*.json`, `move-classes*.json`, `volatile-copy`, `stall-moves`, `history-facts`, `mechanics-inventory*` | derived from the pinned data files | read the added, removed and changed ids against the engine diff; counts in the `.summary.json` files must match |
 | encoder digests, `encoder_version` | the engine-data hash is in the version | the version string moves, tensor digests move with it; recapture only with the engine-data change explained |
 | mechanics fixtures, calc divergences, parity report | the hand-worked values are fixed by paper; only the engine may move them | a changed hand-worked value is wrong until worked again on paper; triage a new calc divergence by the fixture, never the calc |
-| `reduced/`, `random/`, `unavailable/`, `search-fidelity/` and its report | seeded battles replay differently if the engine's RNG use changed | recapture the corpora, then the fidelity report (about 5 minutes), then edit `admitted` in `config/search/world-writers.v1.json` to the report |
+| `reduced/`, `random/`, `unavailable/`, `search-fidelity/` and its report | seeded battles replay differently if the engine's RNG use changed | recapture the corpora, then the fidelity report (about 5 minutes), then edit `admitted` in `config/search/world-writers.v<N>.json (the newest)` to the report |
 | `scripted/` | the choices are written by hand, so a pin bump can refuse one, ask for another, or print other lines than `shows` | read the engine diff first: a changed interaction is a finding, not a recapture; then rewrite the choices or `shows` by hand so that the battle still reaches what its `what` says |
 | `projection/points.json` | the engine state at each kept step is recorded, so a pin bump or a recorder change moves it | rerun `capture-projection-points.ts` (wired to `--recapture`) only after the corpus gate (`battle-state-projection-corpus-{0..3}.python.test.ts`) is green; the state may change, the decisions must not |
 | (nothing: `battle-differential` keeps no golden) | traces are recorded fresh on each run, so a pin bump changes nothing it holds; a difference there is a recorder or backend defect, never a recapture | read the difference's kind, step and seat; the corpora it replays are recaptured by the rows above |
@@ -107,7 +107,7 @@ should not hide): (1) `capture-search-fidelity-corpus.ts` (`--extend`, `--datase
 corpus README names the keys), (2) `test/fidelity/report-cli.ts --json
 fixtures/showdown/<format>/search-fidelity/fidelity-report.json` redirected to
 `fidelity-report.md` (about 5 minutes), then edit `admitted` in
-`config/search/world-writers.v1.json` to the report, (3) `export-generator-prior.ts --commit <hex>`
+`config/search/world-writers.v<N>.json (the newest)` to the report, (3) `export-generator-prior.ts --commit <hex>`
 and `export-role-sets-prior.ts` when the generator or role-set table moved, (4) the usage prior
 derivations from the recorded Smogon inputs, (5) `capture-samples.ts` again if a step above
 changed a contract input, (6) `make migrate-check` green.

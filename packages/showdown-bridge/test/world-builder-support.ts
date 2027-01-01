@@ -1,4 +1,4 @@
-import { interpretChannel, ownChannel, type PublicFlag, type PublicSide, setFactsSide, shownSpecies, worldFactsAtRequests } from "@areneon/public-state";
+import { interpretChannel, ownChannel, type PublicFlag, type PublicSide, setFactsSide, shownSpecies, stayFacts, worldFactsAtRequests } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,7 +70,7 @@ export function casesOf(battles: readonly BattleLike[]): Case[] {
         });
         out.push({
           id: `${battle.id}/${player}/${frame.index}`,
-          input: { request, team: battle.teams[player] as PokemonSet[], state: frame.state, believed: setFactsSide(player, battle.channels[player].lines.slice(0, frame.index + 1), frame.state.opponent), flags: run.flags.filter((flag: PublicFlag) => flag.index <= frame.index), facts: facts.get(frame.index) ?? null, opponent: { members } },
+          input: { request, team: battle.teams[player] as PokemonSet[], state: frame.state, believed: setFactsSide(player, battle.channels[player].lines.slice(0, frame.index + 1), frame.state.opponent), flags: run.flags.filter((flag: PublicFlag) => flag.index <= frame.index), facts: facts.get(frame.index) ?? null, stay: stayFacts({ channel: ownChannel(player, battle.channels[player].lines.slice(0, frame.index)), data: factsData }), opponent: { members } },
         });
       }
     }
@@ -95,5 +95,5 @@ export function inputAtLastRequest(player: "p1" | "p2", lines: readonly string[]
     roster_index: rosterIndex(frame.state.opponent.roster, set),
     set,
   }));
-  return { request, team, state: frame.state, flags: run.flags.filter((flag: PublicFlag) => flag.index <= frame.index), facts, opponent: { members } };
+  return { request, team, state: frame.state, flags: run.flags.filter((flag: PublicFlag) => flag.index <= frame.index), facts, stay: stayFacts({ channel: ownChannel(player, lines.slice(0, frame.index)), data: factsData }), opponent: { members } };
 }

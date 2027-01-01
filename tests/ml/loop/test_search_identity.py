@@ -22,8 +22,9 @@ CONFIG_HASH = "e66597ae12fc3798f00b9b1c3150a15ad88214fc768f488a82b480514b2bb9d7"
 # Moved by #248's format bumps (WORLD_BUILDER_FORMAT 2, world-facts/3), by #1282 (world-facts/4;
 # sha256 of the sorted-key compact JSON of these inputs with hashlib; /3 gave 3508d46a...), and by
 # belief/5 to belief/8 through the belief identity hash named in the config, and by #1287
-# (LEAF_FORMAT 2: value-only leaf queries; leaf_format 1 gave 17e58d7c...).
-SEARCH_HASH = "171e9fecdb60f57e74ae82818b46031f974e312e8e62cfddb994f865767db55d"
+# (LEAF_FORMAT 2: value-only leaf queries; leaf_format 1 gave 17e58d7c...), and by
+# WORLD_BUILDER_FORMAT 4 (the writers of the stay facts; 3 gave 171e9fec...).
+SEARCH_HASH = "0a8fc4358524699b1673a27eb596a90f8b7c8d66921b71392f563df9dcf710ba"
 # The policy-id vectors take a search hash as an opaque string and keep the one
 # they were computed with.
 ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9"
@@ -38,7 +39,7 @@ def identity() -> dict[str, Any]:
         "damage_aware_config_hash": "2" * 64,
         "damage_value_format": 1,
         "world_writers_hash": "3" * 64,
-        "world_builder_format": 3,
+        "world_builder_format": 4,
         "world_facts_format": "world-facts/5",
         "reply_model_format": 1,
         "leaf_format": 2,
