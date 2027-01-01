@@ -858,8 +858,11 @@ class Crew:
         ):
             self._workers = []
             return workers, rooms
-        _end(workers)
-        self._workers = []
+        if rooms:
+            self.end()  # the comparing process too: it was forked with these rooms and holds them
+        else:
+            _end(workers)
+            self._workers = []
         return None
 
     def take_reader(self) -> _Worker | None:

@@ -365,3 +365,20 @@ def test_a_result_without_room_goes_through_the_pipe(
     play(load, tmp_path, ONE)
     assert load.report is not None
     assert load.report.shared == 0
+
+
+@pytest.mark.parametrize("share", [True, False])
+def test_the_comparing_process_goes_with_the_rooms_it_was_forked_with(
+    tmp_path: Path, crew: Crew, share: bool
+) -> None:
+    coded = encoders()
+    first = begin(crew, tmp_path / "1", coded, share=share)
+    first._reader = reader, _ = first._start_reader()
+    workers = list(first.processes)
+    play(first, tmp_path / "1", ONE)
+    workers[0].kill()
+    workers[0].join()
+    second = begin(crew, tmp_path / "2", coded, share=share)
+    assert not any(process.is_alive() for process in workers)
+    assert reader.is_alive() is not share
+    play(second, tmp_path / "2", TWO)
