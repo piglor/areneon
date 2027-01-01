@@ -1087,27 +1087,20 @@ class Loop:
         """Let the play side play the round on the standing that holds now."""
         played.teams = self._training_teams(played.last_committed)
         with phase_log.phase("loop", "play_standing"):
-            played.request = self._native_request(
-                played.generation, played.pair, played.last_committed
-            )
+            native = self._native_request(played.generation, played.pair, played.last_committed)
             if self.native is not None:
                 played.standing = standing_mark(self.native, self.run_dir, played.last_committed)
                 played.audit, played.programs = self._audit, self._programs
+        names = played.plays.checkpoints
+        request = played.request = PlayRequest(
+            played.generation, played.pair, names["preview"], names["battle"], played.work, native
+        )
         try:
             with phase_log.phase("loop", "play_session"):
-                self.player.play(
-                    PlayRequest(
-                        played.generation,
-                        played.pair,
-                        played.plays.checkpoints["preview"],
-                        played.plays.checkpoints["battle"],
-                        played.work,
-                        played.request,
-                    )
-                )
+                self.player.play(request)
         except Exception as play_error:
             # A generation that did not commit still leaves its events: a canary halt must survive.
-            if played.request is not None:
+            if native is not None:
                 try:
                     assert_run_lock_held(self.run_dir)
                     recover_aborted(self.run_dir)
@@ -1294,7 +1287,8 @@ class Loop:
         """Read what the play script says it did, and stage the generation's part of it: the
         whole event chain so far (the contract's reader needs a chain from seq 0) and the native
         entities a later revocation taints. Both are part of the generation, so hashed with it."""
-        generation, work, request = played.generation, played.work, played.request
+        generation, work = played.generation, played.work
+        request = None if played.request is None else played.request.native
         if request is None:
             return
         self._played_native = True

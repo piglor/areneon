@@ -2,10 +2,10 @@
 
 What the play side and the commit need to know of one round is here: what the games are played by
 and on, a copy of what its audit was asked for, and what watches its files. The early load and the
-training beside the checks are handed on beside it. ``standing`` is the mark
-(``native_run.standing_mark``) of what decided how its games are played. A round is taken over
-only while that still holds: the games of a round that was played on a ledger, a routing or a mode
-that an event has changed since are not this run's games.
+training beside the checks are handed on beside it. ``standing`` is the driver's mark of
+what decided how its games are played. A round is taken over only while that still holds: the games
+of a round that was played on a ledger, a routing or a mode that an event has changed since are not
+this run's games.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # the driver reads this module
     from areneon_ml.loop.audit_schedule import Programs
     from areneon_ml.loop.driver import Frozen, Timing
-    from areneon_ml.loop.native_run import NativeRequest
+    from areneon_ml.loop.play import PlayRequest
     from areneon_ml.loop.tree_hash import TreeHash
 
 
@@ -35,9 +35,9 @@ class PlayRound:
     last_committed: int
     #: The training teams file the games are played with (None: generated teams).
     teams: str | None = None
-    #: What the play side was asked for, and the mark of the standing it was given; None for a run
-    #: with no native backend.
-    request: NativeRequest | None = None
+    #: What the play side was asked for, and the mark of the standing it was given (None for a run
+    #: with no native backend).
+    request: PlayRequest | None = None
     standing: str | None = None
     #: The audit setting and the programs of this round (``loop.audit_schedule``), and whether the
     #: checkout changed while it was played.
