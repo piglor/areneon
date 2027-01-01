@@ -38,12 +38,24 @@ interface Waiting<Task, Answer> {
   task: Task;
   resolve: (answer: Answer) => void;
   reject: (error: Error) => void;
+  /** The thread stays with the caller after this task. */
+  sit?: (held: Held<Task, Answer>) => void;
 }
 
 /** One thread and the task it is at. */
 interface Held<Task, Answer> {
   worker: Worker;
   at?: Waiting<Task, Answer> | undefined;
+  /** It is kept for whoever has its seat: the queue passes it by. */
+  seated: boolean;
+}
+
+/** One thread of a pool, kept for a caller whose later tasks need what the thread holds of the first one. */
+export interface Seat<Task, Answer> {
+  /** The thread's answer to a further task; one at a time. */
+  ask(task: Task): Promise<Answer>;
+  /** Gives the thread back to the pool; safe to call twice. */
+  leave(): void;
 }
 
 /** How long a thread may take to end what it started before it is ended itself. */
@@ -58,6 +70,8 @@ export class ThreadPool<Spec, Task, Answer> {
   #queue: Waiting<Task, Answer>[] = [];
   #failure: Error | undefined;
   #closing = false;
+  /** How often the pool rested: a seat taken before is none any more. */
+  #rests = 0;
 
   constructor(size: number, spec: Spec, kind: ThreadPoolKind, grace_ms = CLOSE_GRACE_MS) {
     if (!Number.isInteger(size) || size < 1) throw new kind.error(`the number of ${kind.all} is a whole number of at least 1`);
@@ -71,7 +85,7 @@ export class ThreadPool<Spec, Task, Answer> {
   warm(): void {
     if (this.#failure !== undefined || this.#threads.length > 0) return;
     this.#threads = Array.from({ length: this.size }, () => {
-      const held: Held<Task, Answer> = { worker: new Worker(workerSource(this.#kind), { workerData: this.#spec }) };
+      const held: Held<Task, Answer> = { worker: new Worker(workerSource(this.#kind), { workerData: this.#spec }), seated: false };
       held.worker.on("message", (answer: Answer) => this.#settle(held, answer));
       held.worker.on("error", () => this.#fail(`${this.#kind.one} failed`));
       held.worker.on("exit", () => this.#fail(`${this.#kind.one} ended`));
@@ -90,13 +104,96 @@ export class ThreadPool<Spec, Task, Answer> {
     });
   }
 
+  /**
+   * The answer to a task, from the first thread that is free, and that thread: it takes no task of the queue until its seat is left or the pool rests. Every thread
+   * can be seated, and then `ask` waits for a seat to be left.
+   */
+  sit(task: Task): Promise<{ answer: Answer; seat: Seat<Task, Answer> }> {
+    this.warm();
+    if (this.#failure !== undefined) return Promise.reject(this.#failure);
+    return new Promise((resolve, reject) => {
+      let held: Held<Task, Answer>;
+      this.#queue.push({ task, resolve: (answer) => resolve({ answer, seat: this.#seatOf(held) }), reject, sit: (one) => void (held = one) });
+      this.#deal();
+    });
+  }
+
+  #seatOf(held: Held<Task, Answer>): Seat<Task, Answer> {
+    let left = false;
+    const rests = this.#rests;
+    const over = (): boolean => left || rests !== this.#rests;
+    return {
+      ask: (task) => {
+        if (this.#failure !== undefined) return Promise.reject(this.#failure);
+        if (over() || held.at !== undefined) return Promise.reject(new this.#kind.error(`${this.#kind.one} was asked by a caller without its seat, or twice at once`));
+        return new Promise((resolve, reject) => this.#give(held, { task, resolve, reject }));
+      },
+      leave: () => {
+        if (over()) return;
+        left = true;
+        held.seated = false;
+        this.#deal();
+      },
+    };
+  }
+
+  /**
+   * Between two uses of the pool: what no thread has started is refused, what one is at is waited for, every seat is taken back, and each thread is given `task` (to let
+   * go of what it holds). A thread that does not answer it in time fails the pool.
+   */
+  async rest(task: Task): Promise<void> {
+    if (this.#failure !== undefined) return;
+    this.#rests++;
+    const waiting = this.#queue;
+    this.#queue = [];
+    for (const { reject } of waiting) reject(new this.#kind.error(`the ${this.#kind.all} rest`));
+    const late = setTimeout(() => this.#fail(`${this.#kind.one} did not come to rest`), this.#graceMs);
+    try {
+      await Promise.all(
+        this.#threads.map(async (held) => {
+          held.seated = true;
+          const { at } = held;
+          if (at !== undefined) {
+            await new Promise<void>((resolve) => {
+              const { resolve: answered, reject: failed } = at;
+              at.resolve = (answer) => (answered(answer), resolve());
+              at.reject = (error) => (failed(error), resolve());
+            });
+          }
+          if (this.#failure !== undefined) throw this.#failure;
+          await new Promise<Answer>((resolve, reject) => this.#give(held, { task, resolve, reject }));
+          held.seated = false;
+        }),
+      );
+    } catch {
+      return; // the pool has failed: `failed` says so, and so does every later task
+    } finally {
+      clearTimeout(late);
+    }
+    this.#deal();
+  }
+
+  /** Whether the pool has ended, by a failure or a close. */
+  get failed(): boolean {
+    return this.#failure !== undefined;
+  }
+
+  #give(held: Held<Task, Answer>, waiting: Waiting<Task, Answer>): void {
+    held.at = waiting;
+    held.worker.ref();
+    held.worker.postMessage(waiting.task);
+  }
+
   #deal(): void {
     for (const held of this.#threads) {
-      if (held.at !== undefined) continue;
-      held.at = this.#queue.shift();
-      if (held.at === undefined) return;
-      held.worker.ref();
-      held.worker.postMessage(held.at.task);
+      if (held.at !== undefined || held.seated) continue;
+      const next = this.#queue.shift();
+      if (next === undefined) return;
+      if (next.sit !== undefined) {
+        held.seated = true;
+        next.sit(held);
+      }
+      this.#give(held, next);
     }
   }
 

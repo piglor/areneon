@@ -1184,6 +1184,7 @@ class Loop:
             "parallel_checks": self.native.parallel_checks,
             "rescore_every_graph": self.native.rescore_every_graph,
             "writer_threads": self.native.writer_threads,
+            "keep_writer_threads": self.native.keep_writer_threads,
             "early_checks": self.native.early_checks,
         }
         standing |= {name: True for name, given in asked.items() if given}
@@ -1223,6 +1224,8 @@ class Loop:
             self.native.check_processes,
             rows_threads(self.native, features_hash(self.config) is not None),
             self.native.writer_threads,
+            self.native.overlap,
+            self.native.keep_writer_threads,
         )
 
     def _say_checkout_changed(self, when: str) -> None:

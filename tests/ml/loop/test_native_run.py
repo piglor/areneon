@@ -20,6 +20,7 @@ from areneon_ml import phase_log
 from areneon_ml.loop import driver, layout, native_run
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
 from areneon_ml.loop.driver import LearnerMemoryError
+from areneon_ml.loop.games_overlap import GamesOverlap
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.native_run import (
     HISTORY,
@@ -146,6 +147,19 @@ def test_the_phase_log_divides_each_generation_and_says_what_no_phase_covers(
     ]
 
 
+@pytest.mark.parametrize("overlap", [GamesOverlap(), GamesOverlap(True, True, 2)])
+def test_what_runs_at_the_same_time_reaches_the_play_request(
+    tmp_path: Path, overlap: GamesOverlap
+) -> None:
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun({}, {}, wave=True, overlap=overlap)
+    made.run(1)
+    asked = player.requests[0].native
+    assert asked is not None
+    assert asked.overlap == overlap
+
+
 def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     tmp_path: Path,
 ) -> None:
@@ -200,6 +214,18 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     assert asked is not None
     assert asked.check_processes == 3
     assert asked.rows_threads == 0
+
+
+def test_the_writers_threads_stay_only_when_the_run_says_so(tmp_path: Path) -> None:
+    for keep in (False, True):
+        player = NativePlayer()
+        made = make_loop(tmp_path / str(keep), player=player)
+        made.native = NativeRun({}, {}, wave=True, writer_threads=True, keep_writer_threads=keep)
+        made.run(1)
+        assert player.states[0].get("keep_writer_threads", False) is keep
+        native = player.requests[0].native
+        assert native is not None
+        assert native.keep_writer_threads is keep
 
 
 @pytest.mark.parametrize(

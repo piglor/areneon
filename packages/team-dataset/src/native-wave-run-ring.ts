@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { startPhase } from "@areneon/showdown-bridge";
+import type { RecordReader } from "./held-record.ts";
 import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, type WaveRequest } from "./native-wave-host.ts";
 import { mergedDone, RUN_ID, SERVICE_STDIO_BASE, STDERR_TAIL } from "./native-wave-ring.ts";
 import { splitWaveRequest } from "./native-wave-request.ts";
@@ -76,19 +77,59 @@ export interface RunRingHost {
 const DIGEST = /^[0-9a-f]{64}$/;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Feeds the lines of a stream to `push` as text, and `null` at its end. */
+const asText = (input: Readable, push: (line: string | null) => void): void => {
+  const reader = createInterface({ input });
+  reader.on("line", push);
+  reader.on("close", () => push(null));
+};
+
+/** Feeds the lines of a stream to `push` as bytes, and `null` at its end. Each line lies in shared memory of its own, so a thread can be handed it without a copy. */
+export const asBytes = (input: Readable, push: (line: Uint8Array | null) => void): void => {
+  let parts: Buffer[] = [];
+  let ended = false;
+  const line = (): Uint8Array => {
+    const whole = new Uint8Array(new SharedArrayBuffer(parts.reduce((sum, part) => sum + part.length, 0)));
+    let at = 0;
+    for (const part of parts) {
+      whole.set(part, at);
+      at += part.length;
+    }
+    parts = [];
+    return whole;
+  };
+  input.on("data", (chunk: Buffer) => {
+    let from = 0;
+    for (let to = chunk.indexOf(NEWLINE); to >= 0; to = chunk.indexOf(NEWLINE, from)) {
+      parts.push(chunk.subarray(from, to));
+      push(line());
+      from = to + 1;
+    }
+    if (from < chunk.length) parts.push(chunk.subarray(from));
+  });
+  const end = (): void => {
+    if (ended) return;
+    ended = true;
+    if (parts.length > 0) push(line()); // a last line that was cut off: whoever reads it says what is wrong with it
+    push(null);
+  };
+  input.on("end", end);
+  input.on("close", end);
+  input.on("error", end);
+};
+const NEWLINE = 0x0a;
+
 /** The lines of a stream, one at a time; the end of the stream is `null`, for ever after. */
-class Lines {
-  #queue: string[] = [];
-  #waiting: ((line: string | null) => void) | undefined;
+class Lines<Line> {
+  #queue: Line[] = [];
+  #waiting: ((line: Line | null) => void) | undefined;
   #ended = false;
   /** Called with a line nobody is waiting for, and with the end of the stream when nobody is waiting. */
-  onUnasked: ((line: string | null) => void) | undefined;
-  constructor(input: Readable) {
-    const reader = createInterface({ input });
-    reader.on("line", (line) => this.#push(line));
-    reader.on("close", () => this.#push(null));
+  onUnasked: ((line: Line | null) => void) | undefined;
+  constructor(input: Readable, cut: (input: Readable, push: (line: Line | null) => void) => void) {
+    cut(input, (line) => this.#push(line));
   }
-  #push(line: string | null): void {
+  #push(line: Line | null): void {
     if (line === null) this.#ended = true;
     if (this.#waiting !== undefined) {
       const waiting = this.#waiting;
@@ -105,7 +146,7 @@ class Lines {
   get buffered(): number {
     return this.#queue.length;
   }
-  next(): Promise<string | null> {
+  next(): Promise<Line | null> {
     const line = this.#queue.shift();
     if (line !== undefined) return Promise.resolve(line);
     if (this.#ended) return Promise.resolve(null);
@@ -121,8 +162,8 @@ interface Live {
   child: ChildProcess;
   ended: Promise<void>;
   isEnded: () => boolean;
-  control: Lines;
-  workers: Lines[];
+  control: Lines<string>;
+  workers: Lines<Uint8Array>[];
   tail: () => string;
   settled: () => Promise<void>;
 }
@@ -237,8 +278,8 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
       options.onStderr?.(line);
     });
     (child.stdin as Writable).on("error", () => undefined);
-    const control = new Lines(child.stdout as Readable);
-    const workers = Array.from({ length: count }, (_, index) => new Lines(child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable));
+    const control = new Lines(child.stdout as Readable, asText);
+    const workers = Array.from({ length: count }, (_, index) => new Lines(child.stdio[SERVICE_STDIO_BASE + 2 * index + 1] as Readable, asBytes));
     for (let index = 0; index < count; index++) (child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable).on("error", () => undefined);
     // A worker that speaks or ends while nothing was asked of it ends the run now. While a wave plays, its lines and its end are read by that wave.
     for (const lines of workers) {
@@ -305,7 +346,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   };
 
   const wave: WaveHost = {
-    async *play(request: WaveRequest): AsyncGenerator<WaveEvent> {
+    async *play(request: WaveRequest, read?: RecordReader): AsyncGenerator<WaveEvent> {
       try {
         usable();
       } catch (error) {
@@ -317,12 +358,33 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
       const arrived: WaveEvent[] = [];
       let settled = false;
       let leaving = false;
+      let leave: () => void = () => undefined;
+      const left = new Promise<void>((resolve) => {
+        leave = resolve;
+      });
+      // The reader of the lines is lost, which is no fault of the service or its workers: the wave is heard to its end, and then fails with this.
+      let lost: { error: unknown } | undefined;
       let wake: () => void = () => undefined;
       const take = (event: WaveEvent): void => {
         if (leaving) return;
         arrived.push(event);
         wake();
       };
+      const reader: ShareReader | undefined =
+        read === undefined
+          ? undefined
+          : {
+              left,
+              async read(line) {
+                if (leaving || lost !== undefined) return;
+                try {
+                  take({ kind: "read", record: await read(line) });
+                } catch (error) {
+                  if (error instanceof WaveHostError) throw error;
+                  lost ??= { error };
+                }
+              },
+            };
       const dones = (async () => {
         playing = true;
         try {
@@ -341,7 +403,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
           const firstEnded = startPhase("play", "wave_first_worker");
           const readers = shares.map(async (share, index) => {
             (running.child.stdio[SERVICE_STDIO_BASE + 2 * index] as Writable).write(`${JSON.stringify(share)}\n`);
-            const answer = await readShare(running.workers[index] as Lines, share, take);
+            const answer = await readShare(running.workers[index] as Lines<Uint8Array>, share, take, reader);
             firstEnded();
             return answer;
           });
@@ -377,10 +439,12 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
             });
           }
         }
+        if (lost !== undefined) throw lost.error;
         waves++;
         yield mergedDone(await dones);
       } finally {
         leaving = true;
+        leave();
         arrived.length = 0;
         await dones.catch(() => undefined);
       }
@@ -446,14 +510,43 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   };
 }
 
-/** Reads one worker's answer for its share: each line before `done` goes to `take` as it comes, the `done` line is returned. */
-async function readShare(lines: Lines, share: WaveRequest, take: (event: WaveEvent) => void): Promise<Extract<WaveEvent, { kind: "done" }>> {
+/** Reads the record lines of a share elsewhere. */
+interface ShareReader {
+  /** Hands the record on, or rejects with the rule the line breaks. */
+  read(line: Uint8Array): Promise<void>;
+  /** Settles when nobody takes the wave's events any more. */
+  left: Promise<void>;
+}
+
+/** How a record's line begins, as the workers write it (sorted keys). Another line is read here, whatever it is. */
+const RECORD_LINE = Buffer.from('{"kind":"record",');
+const isRecordLine = (line: Uint8Array): boolean => RECORD_LINE.equals(line.subarray(0, RECORD_LINE.length));
+
+/** Reads one worker's answer for its share: each line before `done` goes to `take` as it comes, the `done` line is returned once every line read elsewhere is heard of. */
+async function readShare(lines: Lines<Uint8Array>, share: WaveRequest, take: (event: WaveEvent) => void, reader?: ShareReader): Promise<Extract<WaveEvent, { kind: "done" }>> {
+  const reading: Promise<void>[] = [];
+  let refused: { error: unknown } | undefined;
+  const readElsewhere = ({ read }: ShareReader, line: Uint8Array): void => {
+    reading.push(
+      read(line).catch((error: unknown) => {
+        refused ??= { error };
+      }),
+    );
+  };
+  const noneRefused = (): void => {
+    if (refused !== undefined) throw new RunHostError("protocol", (refused.error as Error).message);
+  };
   for (;;) {
-    const text = await lines.next();
-    if (text === null) throw new RunHostError("worker_died", "a worker's answer ended without its done line");
+    const line = await lines.next();
+    noneRefused();
+    if (line === null) throw new RunHostError("worker_died", "a worker's answer ended without its done line");
+    if (reader !== undefined && isRecordLine(line)) {
+      readElsewhere(reader, line);
+      continue;
+    }
     let value: unknown;
     try {
-      value = JSON.parse(text);
+      value = JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString("utf8"));
     } catch {
       throw new RunHostError("protocol", "a wave host line is not JSON");
     }
@@ -464,9 +557,13 @@ async function readShare(lines: Lines, share: WaveRequest, take: (event: WaveEve
       throw new RunHostError("protocol", (error as Error).message);
     }
     if (event.kind === "done") {
+      // Who has left gives its threads back: a line that waits for one is then never read.
+      if (reader !== undefined) await Promise.race([Promise.all(reading), reader.left]);
+      noneRefused();
       if (event.games !== share.entries.length) throw new RunHostError("protocol", "a worker's game count is not its share of the plan");
       return event;
     }
-    take(event);
+    if (event.kind === "record" && reader !== undefined) readElsewhere(reader, line);
+    else take(event);
   }
 }

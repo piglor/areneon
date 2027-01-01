@@ -16,7 +16,7 @@ import { type Json, jcs } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
-import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
+import { type HeldRecord, isHeld, type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
 import { type AuditDigest, auditNativeTensors, differingSheets, writeNativeRows } from "./native-rows.ts";
 import { startPhase } from "./phase-log.ts";
 import { nodeSha256 } from "./player-channel.ts";
@@ -118,7 +118,7 @@ export interface NativeWriterOptions {
    * Writes a record in place of this thread's `writeRecord`, with the same options and so the same files and the same errors. `keep`: whether the text of the
    * training examples is still wanted. When it rejects, nothing of it writes into `dir` any more once every call has settled.
    */
-  elsewhere?: (record: NativeGameRecord, keep: boolean) => Promise<WrittenRecord>;
+  elsewhere?: (record: NativeGameRecord | HeldRecord, keep: boolean) => Promise<WrittenRecord>;
   /** Called after each record's files are in place. */
   onGameDone?: (plan_index: number) => void;
   /** With `rowsSeat`: leave the play-time rows of every seat it accepts, in `features.dir`. */
@@ -284,7 +284,7 @@ function discard(options: NativeWriterOptions): void {
   }
 }
 
-export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord> | Iterable<NativeGameRecord>, options: NativeWriterOptions): Promise<NativeAttemptResult> {
+export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord | HeldRecord> | Iterable<NativeGameRecord | HeldRecord>, options: NativeWriterOptions): Promise<NativeAttemptResult> {
   if (!Number.isInteger(options.concurrency) || options.concurrency < 1) throw new RangeError("the writer concurrency is a positive integer");
   const episodes = join(options.dir, "episodes");
   mkdirSync(episodes, { recursive: true });
@@ -297,7 +297,7 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   const held = { chars: 0 };
   const recomputed = { recomputed: 0, ms: 0 } as NonNullable<NativeAttemptResult["sheets"]>;
   const memory = options.train?.memory;
-  const write = options.elsewhere ?? ((record: NativeGameRecord) => writeRecord(record, options));
+  const write = options.elsewhere ?? ((record: NativeGameRecord | HeldRecord) => writeRecord(isHeld(record) ? record.whole() : record, options));
   /** Adds what a written record left to what the attempt holds. */
   const take = ({ checked, rows, sheets, spooled }: WrittenRecord): void => {
     audit.checked += checked;
