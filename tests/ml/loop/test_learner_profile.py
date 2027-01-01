@@ -123,6 +123,6 @@ def test_a_file_that_says_something_else_is_refused(change: dict[str, Any], rule
 
 def test_the_second_file_for_a_g4_only_has_more_workers_for_early_loading() -> None:
     before, now = (read_profile(ROOT / f"config/learner/g4-shared-v{n}.json") for n in (1, 2))
-    assert (before.early_load_workers, now.early_load_workers) == (8, 16)
+    assert (before.early_load_workers, now.early_load_workers) == (8, 24)
     same: dict[str, Any] = {"name": now.name, "early_load_workers": now.early_load_workers}
     assert dataclasses.replace(before, **same) == now
