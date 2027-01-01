@@ -5,13 +5,17 @@ a round as soon as it is asked for, which is earlier than the real one does."""
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from areneon_ml.learner.config import RunConfig
+from areneon_ml.learner.early import EarlyLoad
 from areneon_ml.loop import driver, layout, own_model_check
 from areneon_ml.loop.audit_schedule import FULL, SAMPLED, Programs
 from areneon_ml.loop.backend_events import read_run_log
@@ -19,8 +23,10 @@ from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 from areneon_ml.loop.play import PlayError, PlayRequest
 from areneon_ml.loop.round_ahead import UNSETTLED, VOID
+from areneon_ml.loop.train_ahead import TrainAhead
 
 from tests.ml.learner.support import tiny_config
+from tests.ml.learner.test_early import WAIT
 from tests.ml.loop.support import Killed, killer, make_loop
 from tests.ml.loop.test_early_load import CheckedPlayer
 from tests.ml.loop.test_native_run import H, NativePlayer, next_event
@@ -56,13 +62,13 @@ class Player(NativePlayer):
     def play(self, request: PlayRequest) -> None:
         super().play(request)
         assert request.native is not None
-        state = self.states[-1]
+        state = layout.read_json(request.native.state_path)
         # The play side's own rule: the log names no round after the first uncommitted one.
         assert all(e["generation"] <= state["last_committed"] + 1 for e in state["events"])
         nth = sum(r.generation == request.generation for r in self.requests)
-        chain = list(self.states[-1]["events"])
+        chain = list(state["events"])
         known = len(chain)
-        for found in self.finds(request.generation, nth, self.states[-1]):
+        for found in self.finds(request.generation, nth, state):
             chain.append(next_event(chain, request.generation, **found))
         summary = layout.read_json(request.native.summary_path)
         summary["events"] = chain[known:]
@@ -179,6 +185,7 @@ def test_a_canary_in_a_round_played_early_halts_native_play_and_stops_the_run(
     with pytest.raises(LoopError, match=r"generation 3.* has halted native play \(canary_failure"):
         made(tmp_path, Player(once(3, TAINT, CANARY))).run(5)
     # Round 2 was not committed when round 3 was asked for: it is tainted like those before it.
+    written = read_run_log(tmp_path)
     assert log(tmp_path) == [("shadow_difference", [1, 2]), ("canary_failure", None)]
     assert not layout.generation_dir(tmp_path, 3).exists()
     assert (tmp_path / "native" / VOID.format(3)).is_file()
@@ -186,6 +193,7 @@ def test_a_canary_in_a_round_played_early_halts_native_play_and_stops_the_run(
     made(tmp_path, player).run(5)
     modes = [[e for e in state["events"] if e["kind"] == "mode"] for state in player.states]
     assert all(found[0]["backend_mode"] == "showdown" for found in modes)
+    assert read_run_log(tmp_path) == written  # once
 
 
 def test_the_first_native_round_is_tainted_by_a_canary_that_did_not_know_of_it(
@@ -230,6 +238,103 @@ def test_a_halt_of_an_early_round_survives_a_change_by_the_round_before_it(tmp_p
         "shadow_difference",
         "canary_failure",
     ]
+
+
+@pytest.mark.parametrize("before", [(LEDGER,), (CANARY,)])
+def test_a_run_starts_again_when_both_rounds_found_something_and_the_log_had_neither(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: tuple[dict[str, Any], ...]
+) -> None:
+    """The machine stops between the commit of round 2 and the writing of its events to the log."""
+
+    def finds(generation: int, nth: int, _state: dict[str, Any]) -> list[dict[str, Any]]:
+        return {2: list(before), 3: [CANARY]}.get(generation, []) if nth == 1 else []
+
+    def stops(_run: Path, directory: Path) -> int:
+        if directory.name == "g000002":
+            raise Killed
+        return 0
+
+    with monkeypatch.context() as patch:
+        patch.setattr(driver, "append_committed", stops)
+        # Round 2 is not played early, or it would be played again for what it found.
+        loop = made(tmp_path, Player(finds))
+        loop.next_round_early = False
+        loop.run(1)
+        with pytest.raises(Killed):
+            made(tmp_path, Player(finds)).run(5)
+    assert log(tmp_path) == []
+    player = Player()
+    made(tmp_path, player).run(5)
+    causes = [cause for cause, _ in log(tmp_path)]
+    assert causes == [before[0]["cause"], "shadow_difference", "canary_failure"]
+    assert player.requests[0].generation == 3
+    assert any(e["kind"] == "mode" for e in player.states[0]["events"])
+
+
+def test_a_difference_that_a_change_of_the_ledger_removes_need_not_show_again(
+    tmp_path: Path,
+) -> None:
+    """Rounds 3 and 4 find the same difference, and neither does once the ledger is revised."""
+
+    def finds(generation: int, _nth: int, state: dict[str, Any]) -> list[dict[str, Any]]:
+        return [LEDGER] if generation in {3, 4} and not state["events"] else []
+
+    player = Player(finds)
+    made(tmp_path / "run", player).run(5)
+    assert [r.generation for r in player.requests].count(4) == 3
+    assert kept(tmp_path / "run") == in_order(tmp_path, 5, finds)
+
+
+@pytest.mark.parametrize("early", [False, True])
+def test_a_round_that_fails_in_its_turn_logs_what_it_took_out_of_the_ledger(
+    tmp_path: Path, early: bool
+) -> None:
+    class Fails(Player):
+        def play(self, request: PlayRequest) -> None:
+            super().play(request)
+            if request.generation == 2:
+                assert request.native is not None
+                summary = layout.read_json(request.native.summary_path)
+                more = {"aborted": True, "ledger_delta": {"revoked": 2}}
+                layout.write_json(request.native.summary_path, summary | more)
+                if not self.waiting:
+                    raise PlayError("generation 2 failed")
+
+        def receive(self, request: PlayRequest) -> None:
+            super().receive(request)
+            if request.generation == 2:
+                raise PlayError("generation 2 failed")
+
+    with pytest.raises(PlayError, match="generation 2 failed"):
+        made(tmp_path, Fails(once(2, LEDGER)), early=early).run(3)
+    assert log(tmp_path) == [("shadow_difference", None)]
+    player = Player()
+    made(tmp_path, player, early=early).run(3)
+    assert player.states[0]["ledger_delta"] == {"revoked": 2}
+
+
+def test_a_round_that_cannot_be_sent_does_not_hide_why_the_one_before_failed(
+    tmp_path: Path,
+) -> None:
+    class Gone(Player):
+        broken: tuple[int, ...] = (2,)
+
+        def send(self, request: PlayRequest) -> None:
+            if request.generation == 3:
+                raise PlayError("the play session is not running")
+            super().send(request)
+
+        def receive(self, request: PlayRequest) -> None:
+            super().receive(request)
+            if request.generation in self.broken:
+                raise PlayError("generation 2 failed")
+
+    with pytest.raises(PlayError, match="generation 2 failed"):
+        made(tmp_path / "a", Gone()).run(5)
+    fine = Gone()
+    fine.broken = ()
+    with pytest.raises(PlayError, match="is not running"):
+        made(tmp_path / "b", fine).run(5)
 
 
 @pytest.mark.parametrize("generation", [1, 2, 3, 4])
@@ -321,6 +426,11 @@ def test_it_needs_an_older_pair_to_play_and_a_service_that_lives_for_the_run(
         loop.native = replace(loop.native, **change)
         with pytest.raises(ConfigRefusedError, match="one play unit whose inference service"):
             loop.run(1)
+    loop = made(tmp_path, Player())
+    on_a_gpu = replace(CONFIG.generation, inference_device="cuda")
+    loop.config = replace(CONFIG, generation=on_a_gpu)
+    with pytest.raises(ConfigRefusedError, match="one play unit whose inference service"):
+        loop.run(1)
     loop.native = None
     with pytest.raises(ConfigRefusedError, match="one play unit whose inference service"):
         loop.run(1)
@@ -351,7 +461,11 @@ def test_a_halt_keeps_what_the_round_took_out_of_the_ledger_when_nothing_came_be
 
     with pytest.raises(LoopError, match="has halted native play"):
         made(tmp_path / "fits", Revokes(both)).run(5)
-    assert [cause for cause, _ in log(tmp_path / "fits")] == ["shadow_difference", "canary_failure"]
+    assert log(tmp_path / "fits") == [
+        ("shadow_difference", None),  # the ledger's
+        ("shadow_difference", [2]),  # the round before, which it did not know of
+        ("canary_failure", None),
+    ]
     player = Player()
     made(tmp_path / "fits", player).run(4)
     assert player.states[0]["ledger_delta"] == {"revoked": 3}
@@ -381,25 +495,68 @@ def test_a_difference_cannot_show_again_on_showdown_and_does_not_stop_the_run(
 
 
 class Checked(Player, CheckedPlayer):
-    """Also leaves word of its stream."""
+    """Also leaves word of its stream. Its checks end only after the update of their round; the
+    next round is played meanwhile, from the last game on."""
 
     def __init__(self, finds: Finds = nothing) -> None:
-        CheckedPlayer.__init__(self, lambda _out: None)
+        CheckedPlayer.__init__(self, self.check)
         self.know(finds)
+        self.updates: dict[str, TrainAhead] = {}
+        self.plays: dict[int, Future[None]] = {}
+        self.written: list[threading.Event] = []
+        self.pool = ThreadPoolExecutor(2)
+
+    def check(self, out: Path) -> None:
+        self.written[-1].set()
+        deadline = time.monotonic() + WAIT
+        while (
+            (ahead := self.updates.get(out.name)) is None
+            or (thread := ahead._thread) is None
+            or thread.is_alive()
+        ):
+            assert time.monotonic() < deadline, f"no update beside the checks of {out.name}"
+            time.sleep(0.01)
+
+    def send(self, request: PlayRequest) -> None:
+        before = self.written[-1] if self.written else None
+        mine = threading.Event()
+
+        def play() -> None:
+            if before is not None:
+                assert before.wait(WAIT)
+            self.written.append(mine)
+            self.play(request)
+
+        self.plays[request.generation] = self.pool.submit(play)
+
+    def receive(self, request: PlayRequest) -> None:
+        self.plays.pop(request.generation).result()
 
 
-@pytest.mark.parametrize("found_in", [0, 2])
 def test_rounds_trained_beside_their_checks_go_side_by_side_too(
-    tmp_path: Path, found_in: int
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def finds(generation: int, _nth: int, _state: dict[str, Any]) -> list[dict[str, Any]]:
-        return [LEDGER] if generation == found_in else []
-
-    player = Checked(finds)
+    """Rounds 2 to 4 leave word of their stream before anybody waits for it."""
+    player = Checked()
     loop = made(tmp_path / "run", player)
     assert loop.native is not None
     loop.native = replace(loop.native, parallel_checks=True)
     loop.early_load_workers, loop.early_load_mb = 2, 64
     loop.load_beside_checks = loop.train_beside_checks = True
+    real = loop._early_load
+
+    def early_load(
+        generation: int, ahead: TrainAhead | None = None, *, begun: bool = False
+    ) -> EarlyLoad | None:
+        assert ahead is not None
+        assert begun == (generation > 1)
+        player.updates[layout.partial_dir(tmp_path, generation).name] = ahead
+        return real(generation, ahead, begun=begun)
+
+    vars(loop)["_early_load"] = early_load
     loop.run(4)
-    assert kept(tmp_path / "run") == in_order(tmp_path, 4, finds)
+    player.pool.shutdown()
+    said = capsys.readouterr().err
+    assert [f"generation {g}: " in said for g in range(1, 5)] == [True] * 4
+    assert said.count("trained beside the checks") == 4
+    assert kept(tmp_path / "run") == in_order(tmp_path, 4)

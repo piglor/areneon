@@ -722,18 +722,20 @@ def test_two_generations_can_be_sent_and_are_received_in_the_order_of_sending(ri
     session.close()
 
 
-def test_the_memory_guard_looks_only_when_nothing_is_in_play(
+def test_the_memory_guard_looks_once_while_generations_overlap(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """In the driver's order: there is always one in play when the next is sent."""
     looked: list[int] = []
     monkeypatch.setattr(NodePlayer, "_guard", lambda *_: looked.append(1))
-    for generation in (1, 2):
-        rig.player.send(rig.request(generation))
-    assert looked == [1]
-    for generation in (1, 2):
+    rig.player.send(rig.request(1))
+    for generation in (1, 2, 3):
+        rig.player.send(rig.request(generation + 1))
         rig.player.receive(rig.request(generation))
-    rig.player.send(rig.request(3))
+    assert looked == [1]
+    rig.player.receive(rig.request(4))
+    rig.player.send(rig.request(5))  # one that is played again, when nothing is in play
     assert looked == [1, 1]
-    rig.player.receive(rig.request(3))
+    rig.player.receive(rig.request(5))
     assert rig.player.slot.session is not None
     rig.player.slot.session.close()

@@ -64,10 +64,12 @@ def ahead_loop(run_dir: Path, verdict: Callable[[Path], None] = wait_for_the_upd
     loop.train_beside_checks = True
     real = loop._early_load
 
-    def early_load(generation: int, ahead: TrainAhead | None = None) -> EarlyLoad | None:
+    def early_load(
+        generation: int, ahead: TrainAhead | None = None, *, begun: bool = False
+    ) -> EarlyLoad | None:
         assert ahead is not None
         UPDATES.append(ahead)
-        return real(generation, ahead)
+        return real(generation, ahead, begun=begun)
 
     vars(loop)["_early_load"] = early_load
     return loop

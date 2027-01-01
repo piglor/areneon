@@ -601,6 +601,7 @@ class _Ahead:
         then: Callable[[list[Trajectory]], None] | None,
         voided: Callable[[], None] | None,
         take_over: bool,
+        begun: bool,
     ) -> None:
         self._load = load
         self._take_over = take_over
@@ -610,7 +611,8 @@ class _Ahead:
         self._games = games
         self._stop = threading.Event()
         self._found: tuple[os.stat_result, dict[str, Any], _Read] | None = None
-        self._clear()
+        if not begun:
+            self._clear()
         self._keeper = threading.Thread(target=self._keep_stream, name="keep-stream", daemon=True)
         self._thread = threading.Thread(target=self._run, name="load-beside", daemon=True)
         self._keeper.start()
@@ -949,13 +951,14 @@ class EarlyLoad:
             raise
         return load
 
-    def follow(
+    def follow(  # noqa: PLR0913, PLR0917
         self,
         stream: Follow,
         then: Callable[[list[Trajectory]], None] | None = None,
         voided: Callable[[], None] | None = None,
         games: Follow | None = None,
         take_over: bool = False,
+        begun: bool = False,
     ) -> None:
         """Read the stream as soon as the play side names it in ``stream.marker``, beside the checks
         that follow the games. Call it once, after ``start``. ``then`` gets the trajectories if the
@@ -964,10 +967,11 @@ class EarlyLoad:
         finished, before the stream is written, if every Episode is encoded by then. ``voided`` is
         called after ``then`` if the stream turns out to hold other bytes, or if the play side
         deletes the attempt, as it does when a check has voided it, before it plays another. With
-        ``games`` and ``take_over``, the results leave the workers while games are still played."""
+        ``games`` and ``take_over``, the results leave the workers while games are still played.
+        ``begun``: the play began before this call, so a word that is there already is its own."""
         if games is not None and then is not None:
             self._reader = self._start_reader()  # before there is a thread
-        self._ahead = _Ahead(self, stream, games, then, voided, take_over)
+        self._ahead = _Ahead(self, stream, games, then, voided, take_over, begun)
 
     def _start_reader(self) -> _Worker:
         kept = None if self._crew is None else self._crew.take_reader()
