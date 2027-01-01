@@ -181,6 +181,13 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     assert written.states[0]["writer_threads"] is True
     given = [one.requests[0].native for one in (player, written)]
     assert [native is not None and native.writer_threads for native in given] == [False, True]
+    # The checks start after the stream unless the run asks for them earlier.
+    assert "early_checks" not in player.states[0]
+    sooner = NativePlayer()
+    made = make_loop(tmp_path / "sooner", player=sooner)
+    made.native = NativeRun({}, {}, wave=True, parallel_checks=True, early_checks=True)
+    made.run(1)
+    assert sooner.states[0]["early_checks"] is True
     # Each check has one part unless the run asks for more.
     assert "check_processes" not in player.states[0]
     assert "rows_check_threads" not in player.states[0]

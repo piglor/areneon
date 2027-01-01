@@ -286,5 +286,7 @@ def test_every_file_on_record_holds_settings_the_run_command_takes(file: str) ->
     rows = settings.get("--rows-check-threads")
     assert args.rows_check_threads == (None if rows is None else int(rows))
     assert args.writer_threads is settings.get("--writer-threads", False)
+    assert args.early_checks is settings.get("--early-checks", False)
+    assert args.learner_ready_actions is settings.get("--learner-ready-actions", False)
     assert args.early_start_check is settings.get("--early-start-check", False)
     assert args.load_beside_checks is settings.get("--load-beside-checks", False)

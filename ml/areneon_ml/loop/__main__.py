@@ -303,6 +303,14 @@ def _add_beside_checks(run: argparse.ArgumentParser) -> None:
         "are still played, so that the update starts sooner after the last one (default: off; "
         "operational: every hash is the same)",
     )
+    run.add_argument(
+        "--learner-ready-actions",
+        action="store_true",
+        help="with --learner-shared-parts and --learner-resident-mb: find the different slot "
+        "actions of every decision once, when the decisions are put on the device, not in each "
+        "pass (operational: the weights, checkpoints and reports are the same bytes; takes a part "
+        "of the resident memory, and is left out where that does not fit)",
+    )
 
 
 def _add_native_switches(run: argparse.ArgumentParser) -> None:
@@ -314,6 +322,14 @@ def _add_native_switches(run: argparse.ArgumentParser) -> None:
         "not in turns on the thread that plays (operational; the same files are written, the same "
         "things are checked and the same things fail; each thread takes memory; not for a pair "
         "that reads the opponent sheet, and only with one play unit)",
+    )
+    run.add_argument(
+        "--early-checks",
+        action="store_true",
+        help="with --parallel-checks: start the processes that score decisions again, and with "
+        "--check-processes above 1 the replays against Showdown, when the last native game is "
+        "written, not after the training stream (operational; the same games and decisions are "
+        "checked and the same things fail; only with one play unit)",
     )
     run.add_argument(
         "--rescore-every-graph",
@@ -1457,11 +1473,16 @@ def _check_switches(args: argparse.Namespace) -> None:
         ("--parallel-checks", args.parallel_checks),
         ("--rescore-every-graph", args.rescore_every_graph),
         ("--writer-threads", args.writer_threads),
+        ("--early-checks", args.early_checks),
     ):
         if given and not args.native_wave:
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
     if args.writer_threads and args.native_units > 1:
         raise ConfigRefusedError("--writer-threads is for a run with one play unit")
+    if args.early_checks and not args.parallel_checks:
+        raise ConfigRefusedError("--early-checks needs --parallel-checks")
+    if args.early_checks and args.native_units > 1:
+        raise ConfigRefusedError("--early-checks is for a run with one play unit")
     if args.rows_check_threads is not None:
         if not args.parallel_checks:
             raise ConfigRefusedError("--rows-check-threads needs --parallel-checks")
@@ -1565,6 +1586,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
         ("--hand-over-early", args.hand_over_early),
         ("--early-start-check", args.early_start_check),
         ("--learner-shared-parts", args.learner_shared_parts),
+        ("--learner-ready-actions", args.learner_ready_actions),
         ("--switch-learner-path", args.switch_learner_path),
         ("--keep-records", args.keep_records),
         ("--batch-seam", args.batch_seam),
@@ -1576,6 +1598,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
 def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     """How the learner reads and scores the decisions, as the options say."""
     loop.learner_shared_parts = args.learner_shared_parts
+    loop.learner_ready_actions = args.learner_ready_actions
     loop.switch_learner_path = args.switch_learner_path
     loop.early_load_workers, loop.early_load_mb = args.early_load_workers, args.early_load_mb
     loop.load_beside_checks = args.load_beside_checks
@@ -1693,6 +1716,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
             rows_check_threads=args.rows_check_threads,
             rescore_every_graph=args.rescore_every_graph,
             writer_threads=args.writer_threads,
+            early_checks=args.early_checks,
             units=args.native_units,
         )
     else:

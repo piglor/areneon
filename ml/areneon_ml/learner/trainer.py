@@ -18,6 +18,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import statistics
+import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -377,7 +378,8 @@ class _Rebuild:
         values = iter(flat)
 
         def batch(of: str, fields: tuple[str, ...]) -> Batch:
-            return Batch(kind=of, **{name: next(values) for name in fields})
+            held: dict[str, Any] = {name: next(values) for name in fields}
+            return Batch(kind=of, **held)
 
         main = batch(kind, names)
         chosen = next(values)
@@ -496,6 +498,7 @@ class Learner:
         cuda_graphs: bool = False,
         graph_scoring: bool = True,
         shared_parts: bool = False,
+        ready_actions: bool = False,
     ) -> None:
         _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
         _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
@@ -543,6 +546,11 @@ class Learner:
         self.shared_parts = shared_parts
         if shared_parts and cuda_graphs:
             raise LearnerError("cuda_graphs cannot capture shared parts: their shapes vary")
+        #: Operational (``--learner-ready-actions``, not a config field): with ``shared_parts`` and
+        #: a resident store, the different slot actions of every decision are found once, when the
+        #: store is made, and not in each pass, where the host waits for the device to count them.
+        #: The batches hold the same tensors either way, so every value is the same to the bit.
+        self.ready_actions = ready_actions
         self._graphs: graphs.StepGraphs | None = None
         self._coefficients: dict[float, torch.Tensor] = {}
         if cuda_graphs:
@@ -833,6 +841,18 @@ class Learner:
         if store is None:
             torch.cuda.empty_cache()
             return None
+        if self.ready_actions and self.shared_parts and store.kind == "battle":
+            try:
+                held = store.share(self.resident_bytes - self._resident_used)
+            except torch.cuda.OutOfMemoryError:
+                held = False
+            if not held:  # each pass then finds them itself
+                torch.cuda.empty_cache()
+                print(
+                    "ready slot actions do not fit the learner's memory: each pass finds its own",
+                    file=sys.stderr,
+                    flush=True,
+                )
         self._resident_used += store.nbytes
         return store
 
@@ -939,8 +959,8 @@ class Learner:
         )
 
         def replayable(*tensors: torch.Tensor) -> tuple[torch.Tensor, ...]:
-            rebuilt = Batch(kind=batch.kind, **dict(zip(names, tensors[: len(names)], strict=True)))
-            return body(rebuilt, *tensors[len(names) :])
+            held: dict[str, Any] = dict(zip(names, tensors[: len(names)], strict=True))
+            return body(Batch(kind=batch.kind, **held), *tensors[len(names) :])
 
         return self._graphs.score(signature, replayable, inputs)
 

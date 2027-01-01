@@ -473,6 +473,8 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
   that fails or ends fails every game that waits, so the attempt fails. The re-score's sample is dealt out to as many batch-1 workers, and the number of decisions they scored must be the sample's.
   With candidate features the damage row check runs in as many threads of its own (`rows-check.ts`), which take the sampled Episodes from a shared counter. With
   `early_rows` (the loop's `--rows-check-threads`) they start when the writers have ended, beside the stream; the answer is judged where it is without it.
+- With `early_checks` (the loop's `--early-checks`) the re-score's workers start (`readyWorkers` in `native-rescore.ts`) and the shadow's games are named ahead at that moment too. Both samples are
+  drawn as without it; a worker whose early start failed is replaced when it is used, and those not used are closed when the attempt's play ends.
 - With `writer_threads` (the loop's `--writer-threads`) each writer of finished games is a worker thread (`writer-pool.ts`, `writer-service.ts`) that calls the same `writeRecord` as the play process,
   from a task of plain data (`native-record-task.ts`), with its own engine, feature set and audit process. It is refused when its engine or feature set is not the play process's. The threads end with
   the last written game. One that fails or ends fails the attempt, and its directory is removed only when every thread has ended. A run that reads opponent sheet blocks is refused.
