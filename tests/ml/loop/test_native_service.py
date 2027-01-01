@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 from areneon_ml.loop import __main__ as main_module
-from areneon_ml.loop.native_run import CALLS_AHEAD, GamesOverlap, NativeRequest
+from areneon_ml.loop.games_overlap import CALLS_AHEAD, GamesOverlap
+from areneon_ml.loop.native_run import NativeRequest
 from areneon_ml.loop.native_service import (
     AUDIT_COMMAND,
     SERVICE_COMMAND,

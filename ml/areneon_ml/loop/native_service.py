@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from areneon_ml.loop.native_run import GamesOverlap, NativeRequest
+from areneon_ml.loop.games_overlap import NO_OVERLAP, GamesOverlap
+from areneon_ml.loop.native_run import NativeRequest
 
 SERVICE_COMMAND = "ARENEON_WAVE_SERVICE_COMMAND"
 WAVE_HOST_COMMAND = "ARENEON_WAVE_HOST_COMMAND"
@@ -32,7 +33,6 @@ MAX_THREADS = 1024
 MAX_UNITS = 16
 #: The service's arguments that only the run's own options give (``GamesOverlap.flags``).
 OVERLAP_FLAGS = ("--in-flight", "--halves", "--calls-ahead")
-NO_OVERLAP = GamesOverlap()
 #: What a generation decides, so a service command that fixes it is refused.
 _PER_GENERATION = ("--preview", "--battle", "--seeded-config")
 

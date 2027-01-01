@@ -27,8 +27,8 @@ from typing import Any, Literal, Protocol
 from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.loop import layout
-from areneon_ml.loop.native_run import GamesOverlap
-from areneon_ml.loop.native_service import NO_OVERLAP, OVERLAP_FLAGS, profiled_flags
+from areneon_ml.loop.games_overlap import NO_OVERLAP, GamesOverlap
+from areneon_ml.loop.native_service import OVERLAP_FLAGS, profiled_flags
 
 #: ``/2`` adds ``writers``: how many finished games are written at once, each with a thread that
 #: rebuilds its opponent sheet blocks. A file of ``/1`` leaves it to the play script (2).

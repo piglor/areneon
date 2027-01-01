@@ -22,9 +22,10 @@ from areneon_ml.loop import layout, state_rows
 from areneon_ml.loop.__main__ import EXIT_FAULT, EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError
+from areneon_ml.loop.games_overlap import GamesOverlap
 from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
-from areneon_ml.loop.native_run import GamesOverlap, NativeRun
+from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 

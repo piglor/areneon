@@ -20,10 +20,10 @@ from areneon_ml import phase_log
 from areneon_ml.loop import driver, layout, native_run
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
 from areneon_ml.loop.driver import LearnerMemoryError
+from areneon_ml.loop.games_overlap import GamesOverlap
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.native_run import (
     HISTORY,
-    GamesOverlap,
     NativeRun,
     NativeStandingError,
     StandingEncoder,

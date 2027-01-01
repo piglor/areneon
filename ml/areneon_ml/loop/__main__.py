@@ -77,6 +77,7 @@ from areneon_ml.loop.adoption import adoptable, export_run
 from areneon_ml.loop.audit_schedule import ProgramFiles, worker_program
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError, population_learner_steps
+from areneon_ml.loop.games_overlap import CALLS_AHEAD, GamesOverlap
 from areneon_ml.loop.learner_profile import LearnerProfileError, warn_of_another_machine
 from areneon_ml.loop.learner_profile import read_profile as read_learner_profile
 from areneon_ml.loop.machine_sizes import (
@@ -112,9 +113,7 @@ from areneon_ml.loop.native_profile import (
     speed_environment,
 )
 from areneon_ml.loop.native_run import (
-    CALLS_AHEAD,
     DEFAULT_WRITERS,
-    GamesOverlap,
     NativeRun,
     NativeStandingError,
     summary_dir,

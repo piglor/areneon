@@ -12,7 +12,8 @@ from typing import Any, cast
 
 import pytest
 from areneon_ml.loop import memory_guard as guard
-from areneon_ml.loop.native_run import DEFAULT_WRITERS, GamesOverlap, NativeRequest
+from areneon_ml.loop.games_overlap import GamesOverlap
+from areneon_ml.loop.native_run import DEFAULT_WRITERS, NativeRequest
 from areneon_ml.loop.play import (
     MemberPair,
     NodePlayer,

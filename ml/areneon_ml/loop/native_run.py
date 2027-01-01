@@ -24,6 +24,7 @@ from areneon_contracts.contracts import jcs
 
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
+from areneon_ml.loop.games_overlap import NO_OVERLAP, GamesOverlap
 
 if TYPE_CHECKING:  # audit_schedule reads this module
     from areneon_ml.loop.audit_schedule import ProgramFiles
@@ -38,36 +39,10 @@ LEDGER_DELTA = "native-ledger-delta.json"
 ABORTED_DELTA = "ledger-delta.json"
 SUMMARY_DIR = "native"
 HASH_LENGTH = 64
-CALLS_AHEAD = (1, 2)  # what ``--calls-ahead`` may say, as the inference service's own
 
 
 class NativeStandingError(ValueError):
     """The standing for a native generation cannot be built from what the run has."""
-
-
-@dataclass(frozen=True)
-class GamesOverlap:
-    """What a run's game workers and inference service do at the same time that they do one after
-    the other by default. The same questions get the same answers, and every game has the same
-    record, so nothing of it enters a hash."""
-
-    #: A worker has all its games in flight, up to its slots, and not half of them
-    #: (``--all-games-at-once``).
-    all_games: bool = False
-    #: Half of a worker's games goes on to its next questions without waiting for its turn
-    #: (``--halves-go-on``).
-    halves_go_on: bool = False
-    #: How many calls are on their way to the GPU at once (``--calls-ahead``).
-    calls_ahead: int = 1
-
-    @property
-    def flags(self) -> dict[str, str]:
-        """The inference service's arguments for what differs from its defaults."""
-        return {
-            **({"--in-flight": "all"} if self.all_games else {}),
-            **({"--halves": "go-on"} if self.halves_go_on else {}),
-            **({"--calls-ahead": str(self.calls_ahead)} if self.calls_ahead > 1 else {}),
-        }
 
 
 @dataclass(frozen=True)
@@ -127,7 +102,7 @@ class NativeRun:
     #: The re-score's workers and the shadow's replays start when the last native game is written
     #: (``--early-checks``). The same samples and comparisons, so it enters no hash.
     early_checks: bool = False
-    overlap: GamesOverlap = GamesOverlap()
+    overlap: GamesOverlap = NO_OVERLAP
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1
@@ -174,7 +149,7 @@ class NativeRequest:
     check_processes: int = 1
     rows_threads: int = 0
     writer_threads: bool = False
-    overlap: GamesOverlap = GamesOverlap()
+    overlap: GamesOverlap = NO_OVERLAP
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

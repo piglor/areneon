@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop.audit_schedule import FULL_GENERATIONS, SAMPLED
 from areneon_ml.loop.driver import LoopError
+from areneon_ml.loop.games_overlap import GamesOverlap
 from areneon_ml.loop.native_profile import (
     AUDIT,
     Machine,
@@ -33,7 +34,7 @@ from areneon_ml.loop.native_profile import (
     service_record,
     speed_environment,
 )
-from areneon_ml.loop.native_run import GamesOverlap, NativeRequest, NativeRun
+from areneon_ml.loop.native_run import NativeRequest, NativeRun
 from areneon_ml.loop.play import PlayRequest
 
 from tests.ml.loop.support import Killed, make_loop
