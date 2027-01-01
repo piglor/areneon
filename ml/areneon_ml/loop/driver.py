@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
@@ -408,7 +409,8 @@ class Loop:
         #: ``--keep-loaders`` (operational): with early load workers, fork them once for a call of
         #: ``run`` and give them one generation after another.
         self.keep_loaders = False
-        self._crew: Crew | None = None
+        #: One, or two with ``next_round_early``: two rounds are then loaded at once.
+        self._crews: dict[int, Crew] = {}
         #: ``--share-loader-memory`` (operational): with early load workers, read their results
         #: where they wrote them instead of through a pipe.
         self.share_loader_memory = False
@@ -528,7 +530,9 @@ class Loop:
             try:
                 return self._run_locked(generations)
             finally:
-                self._upcoming = None
+                upcoming, self._upcoming = self._upcoming, None
+                if upcoming is not None:
+                    upcoming.close()
                 # The run's play session ends with the run: on success, on an error and on a
                 # signal (the lock is still held, so no second driver plays beside it).
                 close = getattr(self.player, "close", None)
@@ -536,9 +540,9 @@ class Loop:
                     if close is not None:
                         close()
                 finally:
-                    if self._crew is not None:
-                        self._crew.end()
-                        self._crew = None
+                    for crew in self._crews.values():
+                        crew.end()
+                    self._crews = {}
 
     def _refuse_training_ahead(self) -> None:
         """``train_beside_checks`` where the update cannot be made from the games alone."""
@@ -842,7 +846,7 @@ class Loop:
         if self.keep_records:
             keep_records(self.run_dir, previous.generation)
         plays = self._plays(previous)
-        ready, self._upcoming = self._upcoming, None
+        ready = self._upcoming
         if ready is not None:
             self._still_holds(ready, plays, previous.generation)
         teacher = self._teacher_set() if self.prefetch_teacher else None
@@ -865,34 +869,30 @@ class Loop:
                     )
                 ],
             )
-        early = None
-        played: PlayRound | None = None
-        ahead = TrainAhead(learner, self.config.threads) if self.train_beside_checks else None
+        played = None
         try:
-            with phase_log.phase("loop", "start_loaders"):
-                early = self._early_load(previous.generation + 1, ahead, begun=ready is not None)
-            played = ready or self._begin_round(plays, previous.generation)
+            played, self._upcoming = ready or self._begin_round(plays, previous.generation), None
+            if ready is None:
+                self._start_loading(played)
             if self.next_round_early:
                 if ready is None:
                     self._send(played)
                 if played.generation < self._last:
                     # It is played by the newest pair there is: the round in between makes the next.
                     upcoming = self._begin_round(previous, previous.generation, ahead=1)
+                    self._upcoming = upcoming
+                    self._start_loading(upcoming)
                     try:
                         self._send(upcoming)
                     except PlayError:
                         self._play_round(played)  # if this one has failed, that is the cause
                         raise
-                    self._upcoming = upcoming
-            return self._play_and_train(previous, played, result, pending, early, ahead)
+            played.may_train.set()  # the learner has the networks and the older pair of this round
+            return self._play_and_train(previous, played, result, pending)
         finally:
-            if played is not None:
-                played.close()
             with phase_log.phase("loop", "end_loaders"):
-                if early is not None:
-                    early.close()
-                if ahead is not None:
-                    ahead.close()  # after the reader, which may still start it
+                if played is not None:
+                    played.close()
                 teacher_prefetch.finish(teacher, pending)
 
     def _plays(self, previous: Frozen) -> Frozen:
@@ -932,21 +932,36 @@ class Loop:
             "aux_opponent": ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
         }
 
+    def _start_loading(self, played: PlayRound) -> None:
+        """Start what loads the round while it is played, and trains on it once that is allowed.
+        Call it before the play side is asked for the round."""
+        learner = self._learner
+        assert learner is not None
+        if self.train_beside_checks:
+            played.update = TrainAhead(learner, self.config.threads)
+        with phase_log.phase("loop", "start_loaders"):
+            played.early = self._early_load(played.generation, played.update, played.may_train)
+
+    def _loaders(self, generation: int) -> Crew | None:
+        """The processes that are kept for this round's loading; None: it starts its own. Two rounds
+        that overlap have different ones, and they are kept in any case then: new ones would be
+        forked beside the threads of the round in front."""
+        if not self.keep_loaders and not self.next_round_early:
+            return None
+        return self._crews.setdefault(generation % 2 if self.next_round_early else 0, Crew())
+
     def _early_load(
-        self, generation: int, ahead: TrainAhead | None = None, *, begun: bool = False
+        self, generation: int, ahead: TrainAhead | None, may_train: threading.Event
     ) -> EarlyLoad | None:
-        """The workers that encode this generation's Episodes while it plays, when asked for.
-        ``begun``: its play was started before, and may have left word already."""
+        """The workers that encode this generation's Episodes while it plays, when asked for."""
         if not self.early_load_workers:
             return None
-        if self.keep_loaders and self._crew is None:
-            self._crew = Crew()
         found = EarlyLoad.start(
             SpoolDirectory(layout.partial_dir(self.run_dir, generation)),
             self._encoders,
             workers=self.early_load_workers,
             limit_mb=self.early_load_mb,
-            crew=self._crew,
+            crew=self._loaders(generation),
             share=self.share_loader_memory,
             **self._label_options(),
         )
@@ -956,12 +971,13 @@ class Loop:
             marker = self._played_marker(generation)
             stream = Follow(marker, marker.with_name(f".stream-g{generation:06d}.jsonl"))
             if ahead is None:
-                found.follow(stream, begun=begun)
+                found.follow(stream)
             else:
                 word = self._finished_marker(generation)
                 games = Follow(word, word.with_name(f".episode-g{generation:06d}.jsonl"))
                 asked = games if self.train_before_stream else None
-                found.follow(stream, ahead.begin, ahead.close, asked, self.hand_over_early, begun)
+                over = self.hand_over_early
+                found.follow(stream, ahead.begin, ahead.close, asked, over, may_train)
         return found
 
     def _played_marker(self, generation: int) -> Path:
@@ -981,17 +997,16 @@ class Loop:
         """Where the play side leaves word that the last game is finished: scratch of the run."""
         return summary_dir(self.run_dir.resolve()) / f".finished-g{generation:06d}.json"
 
-    def _play_and_train(  # noqa: PLR0913, PLR0915, PLR0917
+    def _play_and_train(  # noqa: PLR0915
         self,
         previous: Frozen,
         played: PlayRound,
         result: RunResult,
         pending: PendingFetch | None,
-        early: EarlyLoad | None = None,
-        ahead: TrainAhead | None = None,
     ) -> Frozen:
         learner = self._learner
         assert learner is not None  # set by _initial or _resume
+        early = played.early
         generation, work, pair, timing = played.generation, played.work, played.pair, played.timing
         with timing.phase("play"):
             self._play_round(played)
@@ -1055,7 +1070,7 @@ class Loop:
             # The play has returned and the games are loaded: nobody writes those files again.
             played.hashing = TreeHash(work)
         with timing.phase("train"):
-            report = self._update(generation, ahead, found, labels, teacher)
+            report = self._update(generation, played.update, found, labels, teacher)
         if self.device.type == "cuda":
             timing.peak_memory = int(torch.cuda.max_memory_allocated(self.device))
             timing.peak_reserved = int(torch.cuda.max_memory_reserved(self.device))
@@ -1217,13 +1232,13 @@ class Loop:
             if now == FULL:
                 gone = "after the round before it, its tensors have to be audited in full"
         if gone is not None:
-            self._upcoming = played  # it is still to be received
             raise StandingGoneError(gone)
 
     def _drop_upcoming(self, last_committed: int) -> None:
         """Wait for the round that was sent ahead, if there is one, and keep what it found."""
         dropped, self._upcoming = self._upcoming, None
         if dropped is not None:
+            dropped.close()
             self._play_round(dropped)
             self._settle(dropped, last_committed)
             self._drop_scratch(dropped.generation)

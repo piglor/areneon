@@ -164,8 +164,11 @@ class NativePlay:
                 + DEFAULT_POLICY_WORKER_BYTES * self.unit_policy_workers
             )
         if self.early_load_workers > 0:
-            found[f"{self.early_load_workers} early load workers and what they hold"] = (
-                EARLY_WORKER_BYTES * self.early_load_workers + (self.early_load_mb << 20)
+            # Each round has workers of its own, and its results stay until it is trained on.
+            size = EARLY_WORKER_BYTES * self.early_load_workers + (self.early_load_mb << 20)
+            times = "" if self.rounds == 1 else f"{self.rounds} times "
+            found[f"{times}{self.early_load_workers} early load workers and what they hold"] = (
+                self.rounds * size
             )
         return found
 

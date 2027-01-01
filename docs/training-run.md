@@ -1879,8 +1879,8 @@ a resume included, is the full one.
   generation halts native play, or finds a difference that does not show again, the run stops and says what to look at. It
   needs `--native-workers` and is refused with `--per-generation-process` or `--native-units` above 1. It is off by default,
   and its speed and memory are not measured yet. Two generations are in memory at once. The memory guard counts for the second
-  one what each generation starts for itself: the policy workers, the writers' threads and processes, and the checks' parts and
-  threads. It looks only before the first generation of a start. Sizes that
+  one what each generation starts for itself: the policy workers, the writers' threads and processes, the checks' parts and
+  threads, and the early load workers with what they hold (each generation has its own, as if `--keep-loaders` were given). It looks only before the first generation of a start. Sizes that
   are `auto` are worked out as for a machine with half the processors, because the games and the work of the generation before
   run at the same time. That halves the engine's threads too, which may cost more than it gains and is not measured;
   `--native-threads` sets them by hand.

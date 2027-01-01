@@ -5,9 +5,10 @@ a round as soon as it is asked for, which is earlier than the real one does."""
 
 from __future__ import annotations
 
+import multiprocessing
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -590,7 +591,7 @@ class Checked(Player, CheckedPlayer):
 def test_rounds_trained_beside_their_checks_go_side_by_side_too(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Rounds 2 to 4 leave word of their stream before anybody waits for it."""
+    """Each round is loaded while the one before it is checked, and trained on after its commit."""
     player = Checked()
     loop = made(tmp_path / "run", player)
     assert loop.native is not None
@@ -599,13 +600,30 @@ def test_rounds_trained_beside_their_checks_go_side_by_side_too(
     loop.load_beside_checks = loop.train_beside_checks = True
     real = loop._early_load
 
+    loaders: dict[int, set[int | None]] = {}
+    trained: list[int] = []
+
+    def committed(generation: int) -> bool:
+        return layout.generation_dir(tmp_path / "run", generation).is_dir()
+
     def early_load(
-        generation: int, ahead: TrainAhead | None = None, *, begun: bool = False
+        generation: int, ahead: TrainAhead | None, may_train: threading.Event
     ) -> EarlyLoad | None:
         assert ahead is not None
-        assert begun == (generation > 1)
+        assert generation < 3 or (committed(generation - 2) and not committed(generation - 1))
+        begin = ahead.begin
+
+        def begins(games: Sequence[Any]) -> None:
+            assert generation == 1 or committed(generation - 1)
+            trained.append(generation)
+            begin(games)
+
+        vars(ahead)["begin"] = begins
         player.updates[layout.partial_dir(tmp_path, generation).name] = ahead
-        return real(generation, ahead, begun=begun)
+        load = real(generation, ahead, may_train)
+        assert load is not None
+        loaders[generation] = {process.pid for process in load.processes}
+        return load
 
     vars(loop)["_early_load"] = early_load
     loop.run(4)
@@ -613,4 +631,40 @@ def test_rounds_trained_beside_their_checks_go_side_by_side_too(
     said = capsys.readouterr().err
     assert [f"generation {g}: " in said for g in range(1, 5)] == [True] * 4
     assert said.count("trained beside the checks") == 4
+    assert trained == [1, 2, 3, 4]
+    # Two sets of processes take turns, also without --keep-loaders.
+    assert loaders[1] == loaders[3]
+    assert loaders[2] == loaders[4]
+    assert not loaders[1] & loaders[2]
     assert kept(tmp_path / "run") == in_order(tmp_path, 4)
+
+
+def test_what_loads_a_round_that_is_played_again_or_never_trained_on_ends(tmp_path: Path) -> None:
+    started: list[EarlyLoad] = []
+
+    def loading(run_dir: Path, player: Player) -> Loop:
+        loop = made(run_dir, player)
+        loop.early_load_workers, loop.early_load_mb = 2, 64
+        real = loop._early_load
+
+        def early_load(*asked: Any) -> EarlyLoad | None:
+            load = real(*asked)
+            assert load is not None
+            started.append(load)
+            return load
+
+        vars(loop)["_early_load"] = early_load
+        return loop
+
+    def finds(generation: int, _nth: int, state: dict[str, Any]) -> list[dict[str, Any]]:
+        return [LEDGER] if generation == 2 and not state["events"] else []
+
+    loading(tmp_path / "run", Player(finds)).run(4)
+    assert len(started) > 4  # some of them for games that were thrown away
+    assert kept(tmp_path / "run") == in_order(tmp_path, 4, finds)
+    with pytest.raises(LoopError, match="has halted native play"):
+        loading(tmp_path / "halted", Player(once(2, CANARY))).run(3)
+    with pytest.raises(PlayError, match="its play failed"):
+        loading(tmp_path / "failed", Fails(2, LEDGER)).run(4)
+    assert all(load._closed for load in started)
+    assert not [child for child in multiprocessing.active_children() if child.is_alive()]

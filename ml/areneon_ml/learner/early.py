@@ -629,9 +629,10 @@ class _Ahead:
         then: Callable[[list[Trajectory]], None] | None,
         voided: Callable[[], None] | None,
         take_over: bool,
-        begun: bool,
+        may_begin: threading.Event | None,
     ) -> None:
         self._load = load
+        self._may_begin = may_begin
         self._take_over = take_over
         self._then = then
         self._voided = voided
@@ -639,8 +640,7 @@ class _Ahead:
         self._games = games
         self._stop = threading.Event()
         self._found: tuple[os.stat_result, dict[str, Any], _Read] | None = None
-        if not begun:
-            self._clear()
+        self._clear()
         self._keeper = threading.Thread(target=self._keep_stream, name="keep-stream", daemon=True)
         self._thread = threading.Thread(target=self._run, name="load-beside", daemon=True)
         self._keeper.start()
@@ -705,7 +705,7 @@ class _Ahead:
         if self._then is None or joined is None or self._stop.is_set():
             return
         if begun is None:
-            if _deleted(link):
+            if not self._waited() or _deleted(link):
                 return
             self._then(joined)
         while not _deleted(link):
@@ -735,8 +735,17 @@ class _Ahead:
         if found is None:
             return None
         assert self._then is not None  # or nobody waits for the last game
-        self._then(found.joined)
+        if self._waited():
+            self._then(found.joined)
         return found
+
+    def _waited(self) -> bool:
+        """Wait until ``then`` may be called; False if the load ends before that. An attempt that is
+        voided meanwhile is noticed afterwards, as one that is voided later."""
+        while self._may_begin is not None and not self._may_begin.wait(MARKER_SECONDS):
+            if self._stop.is_set():
+                return False
+        return True
 
     @contextmanager
     def _taking_over(self) -> Iterator[None]:
@@ -1016,7 +1025,7 @@ class EarlyLoad:
         voided: Callable[[], None] | None = None,
         games: Follow | None = None,
         take_over: bool = False,
-        begun: bool = False,
+        may_begin: threading.Event | None = None,
     ) -> None:
         """Read the stream as soon as the play side names it in ``stream.marker``, beside the checks
         that follow the games. Call it once, after ``start``. ``then`` gets the trajectories if the
@@ -1026,10 +1035,10 @@ class EarlyLoad:
         called after ``then`` if the stream turns out to hold other bytes, or if the play side
         deletes the attempt, as it does when a check has voided it, before it plays another. With
         ``games`` and ``take_over``, the results leave the workers while games are still played.
-        ``begun``: the play began before this call, so a word that is there already is its own."""
+        ``then`` is not called before ``may_begin`` is set: all the rest goes on meanwhile."""
         if games is not None and then is not None:
             self._reader = self._start_reader()  # before there is a thread
-        self._ahead = _Ahead(self, stream, games, then, voided, take_over, begun)
+        self._ahead = _Ahead(self, stream, games, then, voided, take_over, may_begin)
 
     def _start_reader(self) -> _Worker:
         kept = None if self._crew is None else self._crew.take_reader()
