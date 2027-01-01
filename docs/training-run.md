@@ -1762,8 +1762,9 @@ a resume included, is the full one.
   | `--check-processes` | 4 | 6 | 1 | 3 | 6 |
   | `--rows-check-threads` | 3 | 8 | 1 | 4 | 8 |
 
-  When the memory is short, there are fewer early load workers first, then fewer writers. The sizes change how fast a run is and
-  nothing it computes. They are in `native/sizes.json` of the run, with the machine they come from. **A run keeps them when it goes on, also
+  When the memory is short, there are fewer early load workers first, then fewer writers. The sizes are meant to change only how
+  fast a run is. That a round has the same bytes with other numbers is measured for the early load workers and the engine's threads, not yet
+  for the other four. They are in `native/sizes.json` of the run, with the machine they come from. **A run keeps them when it goes on, also
   on another machine**, and says so there; give `--work-out-sizes-again` once to have new ones. The service's rows and slots and the
   learner's part size are never `auto`: they belong to what a run computes. Not for more than one play unit. The rule gives the sizes that were
   chosen by hand for 12 and 48 processors (4 early load workers on 12); with `auto` no machine has been measured yet.

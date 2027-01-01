@@ -1393,6 +1393,9 @@ def _automatic_sizes(args: argparse.Namespace, config: RunConfig) -> Settled | N
         writer_threads=args.writer_threads,
         damage_rows=features_hash(config) is not None,
         policy_workers=int(args.policy_workers or in_files["policy_workers"] or 1),
+        gpu_policy_workers=(
+            config.generation.inference_device is not None and not args.inference_cpu
+        ),
         early_load_mb=args.early_load_mb,
         given=given,
     )

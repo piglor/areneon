@@ -80,6 +80,8 @@ class Needs:
     writer_threads: bool = False
     damage_rows: bool = False
     policy_workers: int = 1
+    #: They hold the network on a GPU, which takes more main memory each.
+    gpu_policy_workers: bool = False
     early_load_mb: int = DEFAULT_LIMIT_MB
     #: The sizes that are numbers already.
     given: Mapping[str, int] = field(default_factory=dict)
@@ -144,11 +146,21 @@ def allowed_memory_mb(
     neither can be read. Files the system may drop from memory count as free."""
     free = memory_guard.available_bytes(meminfo)
     for place in _groups(own, groups, "memory"):
-        limit, used = _words(place / "memory.max"), _words(place / "memory.current")
+        limit, used, dropped = (
+            _words(place / "memory.max"),
+            _words(place / "memory.current"),
+            "inactive_file",
+        )
+        if not limit:  # the older kind; its "no limit" is a number larger than any memory
+            limit, used, dropped = (
+                _words(place / "memory.limit_in_bytes"),
+                _words(place / "memory.usage_in_bytes"),
+                "total_inactive_file",
+            )
         if not (limit and used and limit[0].isdigit() and used[0].isdigit()):
             continue
         stat = _words(place / "memory.stat")
-        files = dict(zip(stat[::2], stat[1::2], strict=False)).get("inactive_file", "0")
+        files = dict(zip(stat[::2], stat[1::2], strict=False)).get(dropped, "0")
         left = max(0, int(limit[0]) - int(used[0]) + int(files))
         free = left if free is None else min(free, left)
     return None if free is None else free >> 20
@@ -157,6 +169,8 @@ def allowed_memory_mb(
 def _memory_mb(sizes: Mapping[str, int], needs: Needs) -> int:
     """What the memory guard will count for a first generation with these sizes."""
     writers = sizes["writers"]
+    # A run that names no number of these threads uses as many as the parts of each check.
+    rows = sizes["rows_check_threads"] or sizes["check_processes"]
     play = memory_guard.NativePlay(
         service_workers=sizes["native_workers"],
         sheet_threads=writers if needs.sheet else 0,
@@ -164,11 +178,15 @@ def _memory_mb(sizes: Mapping[str, int], needs: Needs) -> int:
         early_load_workers=sizes["early_load_workers"],
         early_load_mb=needs.early_load_mb,
         check_processes=sizes["check_processes"],
-        rows_threads=sizes["rows_check_threads"] if needs.damage_rows else 0,
+        rows_threads=rows if needs.damage_rows else 0,
         writer_threads=writers if needs.writer_threads else 0,
     )
     process = memory_guard.DEFAULT_GAME_PROCESS_BYTES
-    process += memory_guard.DEFAULT_POLICY_WORKER_BYTES * needs.policy_workers
+    process += needs.policy_workers * (
+        memory_guard.DEFAULT_GPU_POLICY_WORKER_BYTES
+        if needs.gpu_policy_workers
+        else memory_guard.DEFAULT_POLICY_WORKER_BYTES
+    )
     return (sum(play.parts.values()) + process + memory_guard.DRIVER_RESERVE_BYTES) >> 20
 
 

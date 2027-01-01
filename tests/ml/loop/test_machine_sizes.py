@@ -139,6 +139,34 @@ def test_a_container_may_use_less_memory_than_the_machine_has_free(tmp_path: Pat
     assert allowed_memory_mb(own, groups, meminfo) == 8192
 
 
+def test_the_older_kind_of_container_limit_counts_as_well(tmp_path: Path) -> None:
+    own, meminfo, groups = tmp_path / "self", tmp_path / "meminfo", tmp_path / "groups"
+    own.write_text("5:memory:/box\n0::/\n")
+    meminfo.write_text(f"MemTotal: 1 kB\nMemAvailable: {180 << 20} kB\n")
+    gib = 1 << 30
+    place = groups / "memory" / "box"
+    place.mkdir(parents=True)
+    (place / "memory.limit_in_bytes").write_text(f"{16 * gib}\n")
+    (place / "memory.usage_in_bytes").write_text(f"{2 * gib}\n")
+    (place / "memory.stat").write_text(f"inactive_file 5\ntotal_inactive_file {gib}\n")
+    assert allowed_memory_mb(own, groups, meminfo) == 15 * 1024
+    (place / "memory.limit_in_bytes").write_text("9223372036854771712\n")  # no limit
+    assert allowed_memory_mb(own, groups, meminfo) == 180 * 1024
+
+
+def test_play_workers_on_a_gpu_and_unnamed_row_threads_take_their_memory() -> None:
+    wanted = ("early_load_workers",)
+    given = {"check_processes": 6, "rows_check_threads": 6}
+
+    def loaders(needs: Needs) -> int:
+        return work_out(Found(48, 44_000, None), wanted, needs)["early_load_workers"]
+
+    named = replace(NEEDS, damage_rows=True, policy_workers=4, given=given)
+    unnamed = replace(named, given={**given, "rows_check_threads": 0})
+    assert loaders(unnamed) == loaders(named)
+    assert loaders(replace(named, gpu_policy_workers=True)) < loaders(named)
+
+
 def record(directory: Path) -> list[dict[str, Any]]:
     entries = json.loads((directory / RECORD).read_text())["worked_out"]
     assert isinstance(entries, list)
