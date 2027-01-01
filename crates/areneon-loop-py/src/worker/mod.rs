@@ -1009,9 +1009,8 @@ mod tests {
         assert_eq!(together("together"), Ok(true));
         assert_eq!(together("apart"), Ok(false));
         assert!(!a.all_in_flight && !a.halves_go_on);
-        let speed = |extra: &[&str]| {
-            parse_args(&argv(extra)).map(|a| (a.all_in_flight, a.halves_go_on))
-        };
+        let speed =
+            |extra: &[&str]| parse_args(&argv(extra)).map(|a| (a.all_in_flight, a.halves_go_on));
         assert_eq!(speed(&["--in-flight", "all"]), Ok((true, false)));
         assert_eq!(speed(&["--halves", "go-on"]), Ok((false, true)));
         assert_eq!(
