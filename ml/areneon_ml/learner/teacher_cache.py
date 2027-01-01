@@ -36,7 +36,7 @@ from areneon_ml.learner.data import Collected, Step
 from areneon_ml.learner.parallel import _Piece, pack_piece, unpack_piece
 
 #: The cache's format; another value is a file this code does not know.
-FORMAT = "teacher-encoded/1"
+FORMAT = "teacher-encoded/2"
 PREFIX = "encoded-"
 SUFFIX = ".bin"
 
