@@ -50,7 +50,7 @@ OTHER = replace(ONE, name="other", sha256="f" * 64)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["case"])
 def test_the_reader_accepts_and_refuses_what_the_launchers_does(case: dict[str, Any]) -> None:
     if case["rule"] == "":
-        assert parse_profile(case["profile"]).native_workers == 3
+        assert parse_profile(case["profile"]).native_workers == case["profile"]["native_workers"]
         return
     with pytest.raises(ProfileError, match=f"native play profile's {case['rule']} "):
         parse_profile(case["profile"])

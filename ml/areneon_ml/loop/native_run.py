@@ -27,6 +27,7 @@ from areneon_ml.loop.backend_events import append_aborted, read_run_log
 
 if TYPE_CHECKING:  # audit_schedule reads this module
     from areneon_ml.loop.audit_schedule import ProgramFiles
+    from areneon_ml.loop.machine_sizes import Settled
     from areneon_ml.loop.native_profile import NativeProfile, Start
 
 HISTORY = "native-history.json"
@@ -103,6 +104,8 @@ class NativeRun:
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1
+    #: The sizes this start worked out from the machine or found written down, for their record.
+    sizes: Settled | None = None
 
 
 def rows_threads(native: NativeRun, reads_damage_rows: bool) -> int:

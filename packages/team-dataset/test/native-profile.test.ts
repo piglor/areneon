@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { type AskedSettings, checkProfiledCommand, machineDifferences, NativeProfileError, parseNativeProfile, profileDifferences, keptText, type MachineUser, machineUser, readMachine, serviceRecord, SPEED_VARIABLES, speedEnvironment } from "../src/native-profile.ts";
+import { type AskedSettings, checkProfiledCommand, machineDifferences, NativeProfileError, parseNativeProfile, profileDifferences, keptText, type MachineUser, machineUser, type NativeProfile, readMachine, serviceRecord, SPEED_VARIABLES, speedEnvironment } from "../src/native-profile.ts";
 
 const read = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"));
 const { cases } = read("fixtures/native-loop/native-profile-cases.json") as { cases: { case: string; rule: string; profile: unknown }[] };
@@ -9,7 +9,7 @@ const { cases } = read("fixtures/native-loop/native-profile-cases.json") as { ca
 describe("the native play profile", () => {
   it("accepts and refuses what the training loop's reader does", () => {
     for (const { case: name, rule, profile } of cases) {
-      if (rule === "") expect(parseNativeProfile(profile).native_workers, name).toBe(3);
+      if (rule === "") expect(parseNativeProfile(profile).native_workers, name).toBe((profile as NativeProfile).native_workers);
       else {
         expect(() => parseNativeProfile(profile), name).toThrow(NativeProfileError);
         expect(() => parseNativeProfile(profile), name).toThrow(`native play profile's ${rule} `);
@@ -34,6 +34,13 @@ describe("the native play profile", () => {
     const rows = parseNativeProfile(read("config/native-play/colab-l4-6-writers-6-threads-v4.json"));
     expect(rows.service_rows).toBe(128);
     expect(profileDifferences(rows, { ...asked, native_threads: 6 })).toEqual(["service_rows is the service's own, not the profile's 128"]);
+  });
+
+  it("finds no difference in what a file for any machine leaves to the machine", () => {
+    const general = parseNativeProfile(read("config/native-play/any-machine-v1.json"));
+    const asked: AskedSettings = { native_workers: 5, native_threads: 9, service_slots: 512, policy_workers: 1, audit_mode: "sampled:13", seat_shadow: { rate_ppm: 100000, seed: 1 } };
+    expect(profileDifferences(general, asked)).toEqual(["service_rows is the service's own, not the profile's 128"]);
+    expect(machineDifferences(general, { logical_cpus: 7, gpu_name: null, gpu_memory_mib: null })).toEqual([]);
   });
 
   it("lets a service command give files only, as the training loop does", () => {
