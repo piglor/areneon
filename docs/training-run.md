@@ -77,9 +77,10 @@ plays the run needs the declaration (it is in the checkout) and `.tmp/production
 *A run that goes on from a stored round.* A declaration with `"start": {"run_key": "RUN-1", "generation": 100, "optimiser": "carried"}` is
 [a new run from that round](#starting-a-run-from-a-stored-round-of-an-earlier-run-start_from). Give `write` what `start-point` printed for it with
 `--start-point FILE`. With `"minibatch": "declared"` its `minibatch_size` counts in place of the template's. Rounds count from 1 again: the
-strength check, and the check of the native engine with the run's own model, are due at the same rounds as in any new run. Two such files wait for decisions:
-`gen9championsvgc2026regmd.from-248.v1.json` goes on from round 248 of the first production run, and `gen9championsvgc2026regmd.from-zero.v1.json`
-starts from fresh networks. `open` prints what they wait for.
+strength check, and the check of the native engine with the run's own model, are due at the same rounds as in any new run.
+`gen9championsvgc2026regmd.from-248.v1.json` goes on from round 248 of the first production run, on an L4. Its `seconds_per_generation` is the
+time of round 2, which the watchdog compares, not that of a later, shorter round. `gen9championsvgc2026regmd.from-zero.v1.json` starts from fresh networks
+and waits for decisions; `open` prints which.
 
 *Another weight of later decisions.* `"gae_lambda_micro": 800000` in a declaration counts in place of the template's `ppo.gae_lambda_micro`.
 
@@ -975,11 +976,17 @@ Generation 0 is the stored pair with no learner step, so generation 1 is played 
 networks. It keeps the earlier run's checkpoint records, and `loop provenance` lists the whole
 ancestry: two branches of one run are reported as related, never as independent.
 
-**What a branch may change:** `ppo.epochs`, `ppo.minibatch_size`, `generation.games`,
+**What a branch may change:** `ppo.epochs`, `ppo.minibatch_size`, `ppo.gae_lambda_micro`, `generation.games`,
 `ppo.learning_rate_micro` and its schedule, `ppo.entropy_coef_micro` and its schedule,
 `generation.baseline_games`, and what names the run (`seeds`, `lineage_id`, `experiment_arm`, the path
 of the same team dataset). Every other difference is refused, with the settings named. A change under
 `model` or of `format_id` is refused because the stored networks would not fit it.
+
+**A new `ppo.gae_lambda_micro` also changes what the win estimate learns towards.** Its target is
+the advantage plus the old estimate, so a smaller value leans more on the estimate itself and less on
+the result of the game. What it estimates stays the same. The explained variance in the train report is
+measured against that target, so do not compare it across the change; `calibration` is measured
+against the results and can be compared.
 
 **Schedules count from the branch's first update.** An unchanged linear learning rate or entropy
 schedule would go back to its first value, so it is refused; the message says what value the earlier

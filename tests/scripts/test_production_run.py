@@ -684,12 +684,12 @@ def started(root: Path, declared: object, printed: object = None) -> dict[str, A
     return config
 
 
-def test_both_forms_of_the_next_run_wait_for_the_same_decisions() -> None:
+def test_both_forms_of_the_next_run_are_the_earlier_one_but_for_what_they_name() -> None:
     before = committed()
+    assert "start_settings" in start_run.still_open(pr.read(FRESH))
     for file, rounds in ((STARTS, before["generations"] - 248), (FRESH, before["generations"])):
         declared = pr.read(file)
         assert declared["generations"] == rounds
-        assert "start_settings" in start_run.still_open(declared)
         assert declared["minibatch_size"] == 256
         free = {
             *("run_key", "seed", "generations", "open", "start", "minibatch", "gae_lambda_micro"),
@@ -702,6 +702,22 @@ def test_both_forms_of_the_next_run_wait_for_the_same_decisions() -> None:
     assert len(set(keys)) == len(keys)
     assert pr.read(STARTS)["start"] == START | {"run_key": before["run_key"]}
     assert "start" not in pr.read(FRESH)
+
+
+def test_the_run_from_the_stored_round_has_the_newest_settings_measured_on_its_machine() -> None:
+    """Its limits hold round 2 to the declared time. With these settings that round took 285 s."""
+    declared = pr.read(STARTS)
+    assert start_run.still_open(declared) == []
+    file = ROOT / "config/experiments/start-settings-l4-v8.json"
+    settings = json.loads(file.read_text())["start_settings"]
+    for name in ("--regimes-together", "--needed-trap-scenarios"):
+        del settings[name]
+    assert declared["start_settings"] == settings
+    limits = se.limits(
+        declared["run_key"], declared["seconds_per_generation"], declared["generations"], 2
+    )
+    assert (limits["calibration_generation"], limits["calibration_seconds"]) == (2, 285)
+    assert limits["max_hours"] == 19
 
 
 @pytest.mark.parametrize("size", [256, 1024])
@@ -717,6 +733,7 @@ def test_the_run_from_the_stored_round_is_the_earlier_one_but_for_what_a_branch_
     read_run_config(config)
     assert config["start_from"] == block
     assert config["ppo"]["minibatch_size"] == size
+    assert config["ppo"]["gae_lambda_micro"] == 800_000
     shutil.rmtree(root / pr.FILES)
     (root / "v1.json").write_text(json.dumps(committed()))
     before = json.loads(
@@ -770,11 +787,11 @@ def test_an_open_minibatch_is_only_for_a_declaration_that_sets_its_own(root: Pat
 # ---- the weight of later decisions ----
 
 
-def test_the_form_from_fresh_networks_has_its_own_gae_lambda(root: Path) -> None:
+def test_both_forms_of_the_next_run_have_their_own_gae_lambda(root: Path) -> None:
     fresh = pr.read(FRESH)
     assert fresh["gae_lambda_micro"] == 800_000
     assert "gae_lambda_micro" not in start_run.still_open(fresh)
-    assert "gae_lambda_micro" not in pr.read(STARTS)
+    assert pr.read(STARTS)["gae_lambda_micro"] == 800_000
     config, _ = written(root, closed(gae_lambda_micro=800_000))
     assert config["ppo"]["gae_lambda_micro"] == 800_000
     shutil.rmtree(root / pr.FILES)
