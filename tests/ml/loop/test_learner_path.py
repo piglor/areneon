@@ -66,3 +66,17 @@ def test_it_is_refused_together_with_cuda_graphs(tmp_path: Path) -> None:
     both.learner_cuda_graphs, both.learner_micro_batch = True, 4
     with pytest.raises(ConfigRefusedError, match="exclude each other"):
         both.run(1)
+
+
+def test_ready_slot_actions_leave_the_checkpoints_and_need_their_store(tmp_path: Path) -> None:
+    made = {}
+    for ready in (False, True):
+        one = loop(tmp_path / str(ready), True)
+        one.learner_resident_mb, one.learner_ready_actions = 256, ready
+        made[ready] = one.run(2).as_dict(one.frozen)
+    assert made[False]["checkpoints"] == made[True]["checkpoints"]
+    for shared, room in ((False, 256), (True, None)):
+        one = loop(tmp_path / "refused", shared)
+        one.learner_resident_mb, one.learner_ready_actions = room, True
+        with pytest.raises(ConfigRefusedError, match="--learner-ready-actions needs"):
+            one.run(1)

@@ -14,7 +14,8 @@ from typing import Any
 import pytest
 import torch
 from areneon_ml.learner.trainer import Learner, LearnerError
-from areneon_ml.model.network import ROLES
+from areneon_ml.model.batch import ResidentQueries
+from areneon_ml.model.network import ROLES, PolicyNetwork
 
 from tests.ml.learner.support import networks, tiny_config
 from tests.ml.learner.test_micro_batch import CASES, close, run
@@ -101,6 +102,44 @@ def test_the_same_update_twice_is_the_same_bits() -> None:
     one, _ = weights_after(1, shared_parts=True)
     again, _ = weights_after(1, shared_parts=True)
     assert torch.equal(one, again)
+
+
+READY = {"micro_batch": 5, "shared_parts": True, "resident_bytes": 1 << 28}
+
+
+def test_ready_slot_actions_change_no_bit_and_are_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    ready: list[bool] = []
+    real = PolicyNetwork._shared_logits
+
+    def spy(self: PolicyNetwork, batch: Any, trunk: Any) -> torch.Tensor:
+        ready.append(batch.real is not None)
+        return real(self, batch, trunk)
+
+    monkeypatch.setattr(PolicyNetwork, "_shared_logits", spy)
+    plain, steps = weights_after(3, **READY)
+    assert not any(ready)
+    passes = len(ready)
+    ready.clear()
+    found, steps_r = weights_after(3, **READY, ready_actions=True)
+    assert all(ready)
+    assert len(ready) == passes > steps // 2
+    assert steps == steps_r
+    assert torch.equal(plain, found)
+
+
+def test_without_room_for_the_slot_actions_each_pass_finds_them(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def full(*_: Any) -> bool:
+        raise torch.cuda.OutOfMemoryError
+
+    plain, _ = weights_after(1, **READY)
+    assert "do not fit" not in capsys.readouterr().err
+    for share in (full, lambda *_: False):
+        monkeypatch.setattr(ResidentQueries, "share", share)
+        found, _ = weights_after(1, **READY, ready_actions=True)
+        assert torch.equal(plain, found)
+        assert "ready slot actions do not fit" in capsys.readouterr().err
 
 
 def test_a_graph_of_it_cannot_be_captured() -> None:
