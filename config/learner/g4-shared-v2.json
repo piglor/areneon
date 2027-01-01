@@ -1,0 +1,15 @@
+{
+  "format": "learner-profile/1",
+  "name": "g4-shared-v2",
+  "status": "provisional",
+  "basis": "As g4-shared-v1, with 24 workers for early loading instead of 8. Measured on 2027-01-01 on such a machine with 8 workers and --writer-threads, generations of 2,304 games: all eight were busy from second 14 to 27 while the last game was written at second 19, and the update waited for them. They need about 113 s of processor time a generation. That 24 keep up is calculated, not measured. Training is the same to the byte. The memory guard counts about 6.3 GB more.",
+  "machine": {
+    "logical_cpus": 48,
+    "gpu_name": "RTX PRO 6000",
+    "gpu_memory_mib": 97887
+  },
+  "micro_batch": 256,
+  "resident_mb": 32768,
+  "shared_parts": true,
+  "early_load_workers": 24
+}

@@ -46,9 +46,10 @@ def until(done: Callable[[], object]) -> None:
 
 
 def wait_for_the_link(out: Path) -> None:
-    """The shortest checks: they end when the reader has only just got hold of the stream."""
+    """The shortest checks: they end when the update has only just begun and the reader has only
+    just got hold of the stream."""
     native = out.parents[1] / "native"
-    until(lambda: list(native.glob(".stream-*")))
+    until(lambda: beside.UPDATES[-1]._thread and list(native.glob(".stream-*")))
 
 
 def word(path: str, value: dict[str, Any]) -> None:

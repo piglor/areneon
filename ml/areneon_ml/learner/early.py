@@ -68,6 +68,8 @@ CONFIRM_SECONDS = 180.0
 MARKER_SECONDS = 0.1
 #: How often the driver takes over what the workers have finished while games are still played.
 TAKE_SECONDS = 2.0
+#: How long the driver waits before it asks again when no worker had a new result after the games.
+AGAIN_SECONDS = 0.05
 #: The workers give way to the games that are still played.
 NICENESS = 10
 MIB = 1 << 20
@@ -331,6 +333,13 @@ class _Keeper:
             self._sizes[key] = len(blob)
             self.bytes += len(blob)
 
+    def idle(self) -> bool:
+        """Whether every finished Episode it can see has a verdict."""
+        if not self._queue:
+            self._queue = list(self.look().items())
+            self._next_look = _now() + LOOK_SECONDS
+        return not self._queue
+
     def give(self) -> tuple[list[Key], list[bytes], list[Key]]:
         """The results the driver has not got yet, which are its own from now on, and those it is
         to drop. All of them stay known here, so ``answer`` still says which ones count."""
@@ -397,7 +406,9 @@ def _serve(keeper: _Keeper, connection: Connection, parent: int) -> None:
                 continue
             if "give" in ask:
                 keys, blobs, dropped = keeper.give()
-                connection.send_bytes(json.dumps({"keys": keys, "dropped": dropped}).encode())
+                idle = ask["give"] == "rest" and keeper.idle()
+                head = {"keys": keys, "dropped": dropped, "idle": idle}
+                connection.send_bytes(json.dumps(head).encode())
                 while blobs:
                     connection.send_bytes(blobs.pop(0))  # its memory goes as it is sent
                 continue
@@ -542,7 +553,9 @@ class _Ahead:
         self._stop = threading.Event()
         self._found: tuple[os.stat_result, dict[str, Any], _Read] | None = None
         self._clear()
+        self._keeper = threading.Thread(target=self._keep_stream, name="keep-stream", daemon=True)
         self._thread = threading.Thread(target=self._run, name="load-beside", daemon=True)
+        self._keeper.start()
         self._thread.start()
 
     def _clear(self) -> None:
@@ -556,21 +569,35 @@ class _Ahead:
         if self._written(begun):
             self._follow_stream(begun)
 
+    def _keep_stream(self) -> None:
+        """Link the stream as soon as there is word of it. The results of the games may still come
+        over then, and a play that ends meanwhile moves the stream away from where the word says."""
+        while not self._stream.marker.exists():
+            if self._stop.wait(MARKER_SECONDS):
+                return
+        # Whoever reads the stream links it itself if this did not, and says what is wrong.
+        with suppress(OSError, ValueError, KeyError, TypeError):
+            played = json.loads(self._stream.marker.read_bytes())
+            os.link(played["stream_path"], self._stream.link)
+
     def _written(self, begun: _Games | None) -> bool:
         """Wait for the stream; False if it is not to be read here."""
-        while not self._stream.marker.exists():
-            if begun is not None and self._games is not None and _deleted(self._games.link):
-                self._undo()
-                return False
-            if self._stop.wait(MARKER_SECONDS):
+        marker = self._stream.marker
+        while not marker.exists():
+            gone = begun is not None and self._games is not None and _deleted(self._games.link)
+            if (gone or self._stop.wait(MARKER_SECONDS)) and not marker.exists():
+                if gone:
+                    self._undo()
                 return False
         return True
 
     def _follow_stream(self, begun: _Games | None) -> None:
         link = self._stream.link
         with self._timed("load_beside" if begun is None else "confirm_stream"):
+            self._keeper.join()  # there is word already, so it does not wait
             played = json.loads(self._stream.marker.read_bytes())
-            os.link(played["stream_path"], link)
+            if not link.exists():
+                os.link(played["stream_path"], link)
             seen = link.stat()
             manifest = played["training_set"]
             if begun is not None:
@@ -603,7 +630,8 @@ class _Ahead:
         to be read as without this."""
         with self._taking_over():
             while not games.marker.exists():
-                if self._stream.marker.exists() or self._stop.wait(MARKER_SECONDS):
+                over = self._stream.marker.exists() or self._stop.wait(MARKER_SECONDS)
+                if over and not games.marker.exists():  # a short play leaves both between two looks
                     return None
         found = None
         with self._timed("load_games"):
@@ -613,6 +641,8 @@ class _Ahead:
             # game that was not played natively has none: its Episode is read from the stream.
             with suppress(FileNotFoundError):
                 os.link(Path(finished["spool"]) / f"{episodes[0]}.jsonl", games.link)
+                if self._take_over:
+                    self._load.take_the_rest()
                 found = self._load._read_games(episodes)
         if found is None:
             return None
@@ -667,6 +697,7 @@ class _Ahead:
     def take(self, path: Path, manifest: dict[str, Any]) -> _Read | None:
         """What was read, if it was this file and this TrainingSet; waits for a read under way."""
         self._stop.set()
+        self._keeper.join()
         self._thread.join()
         found, self._found = self._found, None
         if found is None:
@@ -681,6 +712,7 @@ class _Ahead:
 
     def close(self) -> None:
         self._stop.set()
+        self._keeper.join()
         self._thread.join()
         self._found = None
         self._clear()
@@ -890,35 +922,60 @@ class EarlyLoad:
         pairs = list(zip(self.processes, self._connections, strict=True))
         while not stop.wait(TAKE_SECONDS):
             for pair in pairs:
-                if stop.is_set() or not self._take(*pair):
+                if stop.is_set() or self._take(*pair) is None:
                     return
 
-    def _take(self, worker: BaseProcess, connection: Connection) -> bool:
-        """What one worker has that is not here yet; False if it has ended. One whose answer did not
+    def take_the_rest(self) -> None:
+        """After the last game: take over what each worker finishes while it goes on with the
+        others, until they all have a verdict for every Episode or none has had a new result for
+        ``FINISH_SECONDS``: a machine with few processors may need longer than that for all. So the
+        results are unpacked while the rest is encoded, not after it. What is not here then is asked
+        for as without this."""
+        end = _now() + FINISH_SECONDS
+        busy = list(zip(self.processes, self._connections, strict=True))
+        while busy and _now() < end:
+            before = len(self._taken)
+            for pair in list(busy):
+                idle = self._take(*pair, "rest")
+                if idle is None:
+                    return
+                if idle:
+                    busy.remove(pair)
+            if len(self._taken) == before:
+                time.sleep(AGAIN_SECONDS)
+            else:
+                end = _now() + FINISH_SECONDS
+
+    def _take(self, worker: BaseProcess, connection: Connection, which: str = "new") -> bool | None:
+        """What one worker has that is not here yet; None if it has ended, else whether it has
+        nothing left to encode (only told for the "rest"). One whose answer did not
         come over whole is ended here: it counts its results as given, and the rest of the answer
         would be read as the next one."""
         try:
-            whole = self._take_over_from(worker, connection)
+            idle = self._take_over_from(worker, connection, which)
         except BaseException:  # also when there is no memory for a result
             worker.kill()
             raise
-        if not whole:
+        if idle is None:
             worker.kill()
-        return whole
+        return idle
 
-    def _take_over_from(self, worker: BaseProcess, connection: Connection) -> bool:
-        answer = _receive(worker, connection) if _send(worker, connection, {"give": True}) else None
+    def _take_over_from(
+        self, worker: BaseProcess, connection: Connection, which: str
+    ) -> bool | None:
+        sent = _send(worker, connection, {"give": which})
+        answer = _receive(worker, connection) if sent else None
         if answer is None:
-            return False
+            return None
         head = json.loads(answer)
         for attempt, episode in head["dropped"]:
             self._taken.pop((attempt, episode), None)
         for attempt, episode in head["keys"]:
             blob = _receive(worker, connection)
             if blob is None:
-                return False
+                return None
             self._taken[(attempt, episode)] = parallel.unpack_piece(blob)
-        return True
+        return bool(head["idle"])
 
     def _read_games(self, episodes: list[str]) -> _Games | None:
         """The results of these Episodes in this order, before their stream is written. None, with

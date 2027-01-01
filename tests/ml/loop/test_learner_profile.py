@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -118,3 +119,10 @@ def test_a_file_that_is_not_there_is_refused(monkeypatch: pytest.MonkeyPatch) ->
 def test_a_file_that_says_something_else_is_refused(change: dict[str, Any], rule: str) -> None:
     with pytest.raises(LearnerProfileError, match=rule):
         parse_profile(json.loads(PROFILE.read_text()) | change)
+
+
+def test_the_second_file_for_a_g4_only_has_more_workers_for_early_loading() -> None:
+    before, now = (read_profile(ROOT / f"config/learner/g4-shared-v{n}.json") for n in (1, 2))
+    assert (before.early_load_workers, now.early_load_workers) == (8, 24)
+    same: dict[str, Any] = {"name": now.name, "early_load_workers": now.early_load_workers}
+    assert dataclasses.replace(before, **same) == now
