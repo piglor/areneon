@@ -20,7 +20,7 @@ from areneon_ml.model.options import (
 from areneon_ml.model.scorer import NetworkScorer
 from areneon_ml.worker.__main__ import build
 from areneon_ml.worker.protocol import QueryError, check
-from areneon_ml.worker.serve import EXIT_OK, FeatureSupport, Worker, read_query
+from areneon_ml.worker.serve import EXIT_FRAME, EXIT_OK, FeatureSupport, Worker, read_query
 from areneon_ml.worker.view import encoder_input
 
 from tests.ml.helpers import (
@@ -32,6 +32,7 @@ from tests.ml.helpers import (
     line,
     make_run_dir,
     make_worker,
+    preview_query,
     sample,
     session,
 )
@@ -301,3 +302,131 @@ def test_the_reader_rules_of_a_value_query() -> None:
     # every other kind needs a candidate
     with pytest.raises(QueryError, match="only a value query"):
         read_query({**battle_query(), "candidates": []})
+
+
+# -- a stated batch of value queries -----------------------------------------------------------
+
+
+def batch_of(*queries: dict[str, Any]) -> list[dict[str, Any]]:
+    """The queries as one stated batch, numbered in order."""
+    sampling = {"kind": "value", "batch": len(queries)}
+    return [{**q, "sampling": sampling, "query_id": i + 1} for i, q in enumerate(queries)]
+
+
+def states() -> list[dict[str, Any]]:
+    """Value queries of a battle: both forms of one decision, and one with a hurt opponent."""
+    first = valued(battle_query())
+    hurt = copy.deepcopy(first)
+    log = hurt["observation"]["log"]
+    foe = "p2a" if hurt["observation"]["player"] == "p1" else "p1a"
+    at = next(i for i, entry in enumerate(log) if entry.startswith(f"|switch|{foe}"))
+    log[at] = log[at].replace("100/100", "40/100")
+    return [first, valued(sample("policy-query/valid/battle-a2.json")), hurt]
+
+
+def test_a_stated_batch_is_answered_in_one_pass_and_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = serving(make_worker(tmp_path))
+    alone = answers(worker, *({**q, "query_id": i + 1} for i, q in enumerate(states())))
+    network = scorer_of(worker)._networks["battle"]
+    rows: list[int] = []
+    real = network.value_output
+
+    def counted(batch: Any) -> Any:
+        rows.append(batch.own_mask.shape[0])
+        return real(batch)
+
+    monkeypatch.setattr(network, "value_output", counted)
+    together = answers(worker, *batch_of(*states()))
+    assert rows == [3]
+    assert [reply["query_id"] for reply in together] == [1, 2, 3]
+    values = [reply["reply"]["value"]["value_ppm"] for reply in alone]
+    assert values[0] == values[1] != values[2]  # the states differ, so an order mistake shows
+    for one, other in zip(alone, together, strict=True):
+        assert other["reply"]["value"]["identity"] == one["reply"]["value"]["identity"]
+        gap = other["reply"]["value"]["value_ppm"] - one["reply"]["value"]["value_ppm"]
+        assert abs(gap) <= 2
+    # the same batch again, between other queries: the same bytes
+    mixed = answers(worker, valued(battle_query()), *batch_of(*states()), battle_query())
+    assert mixed[1:4] == together
+
+
+def test_the_states_of_each_phase_get_their_own_pass(tmp_path: Path) -> None:
+    worker = serving(make_worker(tmp_path))
+    preview = valued(preview_query())
+    alone = answers(worker, *({**q, "query_id": 1} for q in (preview, states()[2])))
+    mixed = answers(worker, *batch_of(states()[2], preview))
+    for one, other in zip(alone, reversed(mixed), strict=True):
+        assert one["reply"]["value"]["value_ppm"] == other["reply"]["value"]["value_ppm"]
+
+
+def test_a_refused_state_of_a_batch_is_refused_alone(tmp_path: Path) -> None:
+    worker = serving(make_worker(tmp_path))
+    first, second, third = states()
+    second = copy.deepcopy(second)
+    second["observation"]["log"] = [*second["observation"]["log"], "|nonsense|"]
+    third = {**third, "candidates": battle_query()["candidates"]}
+    replies = answers(worker, *batch_of(first, second, third))
+    assert [r["reply"]["kind"] for r in replies] == ["value", "error", "error"]
+    assert "no candidates" in replies[2]["reply"]["detail"]
+
+
+def test_a_batch_whose_every_state_is_refused_needs_no_pass(tmp_path: Path) -> None:
+    plain = make_worker(tmp_path)  # states no value_query
+    replies = answers(plain, *batch_of(*states()))
+    assert [r["reply"]["error"] for r in replies] == ["invalid_query"] * 3
+
+
+def test_the_scorer_returns_the_refusal_of_one_state_beside_the_values(tmp_path: Path) -> None:
+    scorer = scorer_of(make_worker(tmp_path))
+    good = encoder_input(valued(battle_query()))
+    found = scorer.values([good, encoder_input(battle_query()), good])
+    assert found[0] == found[2]
+    assert isinstance(found[0], float)
+    assert isinstance(found[1], EncodingError)
+
+
+def test_an_encoder_refusal_in_a_batch_is_an_error_reply(tmp_path: Path) -> None:
+    class Refusing:
+        def values(self, views: Any) -> list[Any]:
+            return [0.5, EncodingError("no place")]
+
+    plain = make_worker(tmp_path)
+    worker = serving(plain)
+    worker._value_scorer = cast(Any, Refusing())
+    replies = answers(worker, *batch_of(*states()[:2]))
+    assert replies[0]["reply"]["value"]["value_ppm"] == 500_000
+    assert replies[1]["reply"]["detail"] == "EncodingError: no place"
+
+
+@pytest.mark.parametrize("case", ["ends early", "another kind", "another size"])
+def test_a_broken_batch_ends_the_session(tmp_path: Path, case: str) -> None:
+    worker = serving(make_worker(tmp_path))
+    sent = batch_of(*states())
+    if case == "ends early":
+        sent = sent[:2]
+    elif case == "another kind":
+        sent[1] = battle_query()
+    else:
+        sent[1] = {**sent[1], "sampling": {"kind": "value", "batch": 2}}
+    code, frames = session(worker, line(hello()), *(line(q) for q in sent))
+    assert code == EXIT_FRAME
+    assert len(frames) == 1  # the ready message: no state of a broken batch is answered
+
+
+@pytest.mark.parametrize("batch", [0, 1, 1025, True])
+def test_a_batch_size_outside_the_contract_is_refused_as_one_query(
+    tmp_path: Path, batch: Any
+) -> None:
+    worker = serving(make_worker(tmp_path))
+    query = valued(battle_query(), sampling={"kind": "value", "batch": batch})
+    [reply] = answers(worker, query)
+    assert reply["reply"]["error"] == "invalid_query"
+
+
+def test_a_self_play_batching_worker_refuses_a_stated_batch(tmp_path: Path) -> None:
+    worker = serving(make_worker(tmp_path))
+    replies = worker.answer_batch(batch_of(*states()))
+    assert [r["reply"]["error"] for r in replies] == ["invalid_query"] * 3
+    assert "stated batch" in replies[0]["reply"]["detail"]

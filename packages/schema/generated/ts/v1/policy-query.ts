@@ -977,13 +977,17 @@ export interface EvaluatePick {
   truncation?: ThresholdTruncation;
 }
 /**
- * No candidate and no pick: the worker answers with an EvaluationReply whose reply is a value (the policy's value of the state, same rounding as evaluate) from one batch-1 trunk and value-head pass. A decision-time search asks it for the leaves of its hypothetical channels (ADR-026 erratum E2 decision 7). Reader rules: candidates is empty, and the query carries no candidate_features and no opponent_sheet. A worker answers it only if it stated value_query in its ready message.
+ * No candidate and no pick: the worker answers with an EvaluationReply whose reply is a value (the policy's value of the state, same rounding as evaluate) from one batch-1 trunk and value-head pass. A decision-time search asks it for the leaves of its hypothetical channels (ADR-026 erratum E2 decision 7). Reader rules: candidates is empty, and the query carries no candidate_features and no opponent_sheet. A worker answers it only if it stated value_query in its ready message. With batch the query is one of that many value queries sent in a row, which the worker answers in one pass.
  *
  * This interface was referenced by `PolicyQuery`'s JSON-Schema
  * via the `definition` "ValueSampling".
  */
 export interface ValueSampling {
   kind: "value";
+  /**
+   * How many consecutive value queries, this one included, the worker scores in one padded forward pass. Every query of the batch states the same number and they follow each other on the stream with nothing between them; each gets its own reply, in order. Absent: one pass for this query alone. The number is stated by the client and never follows from timing, so the same queries give the same values. A value can differ from the one-query value by rounding.
+   */
+  batch?: number;
 }
 /**
  * Which request a decision answers (ADR-008 §4). A consumer drops a recommendation unless request_seq and request_hash both match, and rqid too when both carry one.
