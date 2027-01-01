@@ -257,6 +257,9 @@ class PPOSettings:
     uniform_kl: UniformKlSettings | None = None
     # ``ppo.aux_opponent`` (ADR-010 erratum A14.2): None when absent (no opponent-head terms).
     aux_opponent: AuxOpponentSettings | None = None
+    # ``ppo.rounds_behind``: how many rounds older than the newest pair the one that plays is. 0
+    # when absent (the newest pair plays).
+    rounds_behind: int = 0
 
 
 @dataclass(frozen=True)
@@ -723,6 +726,26 @@ def _check_learner(raw: dict[str, Any]) -> None:
         )
 
 
+def _check_rounds_behind(raw: dict[str, Any]) -> None:
+    """``ppo.rounds_behind`` (TS ``checkRoundsBehind``): what has not been built for an older pair
+    that plays is refused."""
+    if "rounds_behind" not in raw["ppo"]:
+        return
+    for refused, what in (
+        ("population" in raw, "a population"),
+        ("warm_start" in raw, "warm_start"),
+        ("start_from" in raw, "start_from"),
+        (
+            "shared_trunk" in raw["model"].get("options", {}),
+            "model.options.shared_trunk",
+        ),
+    ):
+        if refused:
+            raise RunConfigError(
+                f"training-run-config: ppo.rounds_behind cannot be combined with {what}"
+            )
+
+
 def _check_start_from(raw: dict[str, Any]) -> None:
     """``start_from`` (TS ``checkStartFrom``): one start, of a single lineage, two checkpoints. That
     the other settings are the earlier run's is checked by the loop, which holds both configs."""
@@ -769,6 +792,7 @@ def read_run_config(raw: object) -> RunConfig:
             "that names the preview role (two cloned trunks conflict; use a Battle-only warm start)"
         )
     _check_start_from(raw)
+    _check_rounds_behind(raw)
     if "value_warmup" in raw["ppo"] and warm is None:
         raise RunConfigError(
             "training-run-config: ppo.value_warmup needs warm_start "
@@ -861,6 +885,7 @@ def read_run_config(raw: object) -> RunConfig:
             aux_moves=_aux_moves(ppo),
             uniform_kl=_uniform_kl(ppo),
             aux_opponent=_aux_opponent(ppo),
+            rounds_behind=ppo.get("rounds_behind", 0),
         ),
         device=raw["learner"]["device"],
         threads=raw["learner"]["threads"],

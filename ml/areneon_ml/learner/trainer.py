@@ -15,6 +15,7 @@ CUDA run is not bit-reproducible.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import os
 import statistics
@@ -223,6 +224,13 @@ class RoleReport:
     aux_ability_loss: float | None = None
     aux_ability_top1: float | None = None
     aux_ability_masked: int | None = None
+    # Set only under ``ppo.rounds_behind``: how many rounds older than the learning pair the one
+    # that played this update's games is (0 in the first round), the mean weight of the role's
+    # decisions (min(1, learns / played) of each choice) and the mean log(played / learns) of the
+    # choices, an estimate of KL(played || learns). Left out of the stored report otherwise.
+    rounds_behind: int | None = None
+    behind_weight: float | None = None
+    behind_kl: float | None = None
 
 
 @dataclass(frozen=True)
@@ -294,6 +302,10 @@ class _Table:
     imitation_ce_before: float | None = None
     #: Mean |gamma * Phi(o_{t+1}) - Phi(o_t)| in millionths (``ppo.shaping``, Battle only).
     shaping_mean_abs_micro: int | None = None
+    #: Per step, ``min(1, learns / played)`` of the choice, when an older pair played
+    #: (``ppo.rounds_behind``), and the mean log(played / learns); ``None`` and 0 otherwise.
+    weight: torch.Tensor | None = None
+    behind_kl: float = 0.0
     #: Per step, whether it has a ``ppo.uniform_kl`` term (two or more non-pending candidates), and
     #: the share (ppm) of support candidates below 1/(100 n) at the frozen weights; ``None``
     #: without the block or on a value warm-up update.
@@ -374,7 +386,7 @@ class _Rebuild:
     signature: tuple[Any, ...]
 
     def __call__(self, flat: Sequence[torch.Tensor]) -> _StepInputs:
-        kind, names, teacher_kind, teacher_names, anchored = self.signature
+        kind, names, teacher_kind, teacher_names, anchored, weighted = self.signature
         values = iter(flat)
 
         def batch(of: str, fields: tuple[str, ...]) -> Batch:
@@ -383,7 +395,9 @@ class _Rebuild:
 
         main = batch(kind, names)
         chosen = next(values)
-        targets = Targets(next(values), next(values), next(values))
+        targets = Targets(
+            next(values), next(values), next(values), next(values) if weighted else None
+        )
         dense = next(values) if anchored else None
         teacher = picked = None
         if teacher_kind is not None:
@@ -409,6 +423,8 @@ class _StepInputs:
         names, flat = _batch_tensors(self.batch)
         targets = self.targets
         flat += [self.chosen, targets.old_log_prob, targets.advantages, targets.returns]
+        if targets.weight is not None:
+            flat.append(targets.weight)
         if self.dense is not None:
             flat.append(self.dense)
         teacher_kind: str | None = None
@@ -418,7 +434,14 @@ class _StepInputs:
             teacher_kind = self.teacher.kind
             teacher_names, teacher_flat = _batch_tensors(self.teacher)
             flat += [*teacher_flat, self.picked]
-        signature = (self.batch.kind, names, teacher_kind, teacher_names, self.dense is not None)
+        signature = (
+            self.batch.kind,
+            names,
+            teacher_kind,
+            teacher_names,
+            self.dense is not None,
+            targets.weight is not None,
+        )
         return flat, _Rebuild(signature)
 
 
@@ -588,6 +611,11 @@ class Learner:
                 self.anchors[role] = anchor
         for network in (*self.networks.values(), *self.anchors.values()):
             network.shared_parts = shared_parts
+        #: The pair that played the next update's games (``play_with``); ``None`` when it is the
+        #: learner's own. Never trained and not part of the learner state: whoever runs the rounds
+        #: reads it from the run's checkpoints.
+        self.played: dict[str, PolicyNetwork] | None = None
+        self._older: dict[str, PolicyNetwork] = {}
         ppo = config.ppo
 
         def adam(parameters: Sequence[torch.nn.Parameter]) -> torch.optim.Adam:
@@ -815,6 +843,41 @@ class Learner:
         self.generation += 1
         return TrainReport(roles)
 
+    def play_with(self, networks: Mapping[str, PolicyNetwork] | None) -> None:
+        """Name the pair that plays the games of the next updates: ``None`` is the learner's own, as
+        it is when the games are played. Its weights are copied here, into the same tensors every
+        time (a captured graph reads them where they were)."""
+        if networks is None:
+            self.played = None
+            return
+        if not self.config.ppo.rounds_behind:
+            raise LearnerError("another pair plays only with ppo.rounds_behind")
+        for role in ROLES:
+            if role not in self._older:
+                held = copy.deepcopy(networks[role]).to(self.device).eval()
+                held.requires_grad_(False)
+                held.shared_parts = self.shared_parts
+                self._older[role] = held
+            else:
+                self._older[role].load_state_dict(networks[role].state_dict())
+        self.played = self._older
+
+    def _behind(
+        self,
+        role: str,
+        steps: Sequence[Step],
+        learns: torch.Tensor,
+        store: ResidentQueries | None,
+    ) -> tuple[torch.Tensor | None, float]:
+        """Each decision's weight under ``ppo.rounds_behind`` and the mean log(played / learns):
+        one more scoring pass, of the pair that played. ``(None, 0.0)`` when that is the learner's
+        own pair (``learns`` is its log-probabilities)."""
+        if self.played is None:
+            return None, 0.0
+        played, _ = self._score(role, steps, store, self.played[role])
+        apart = learns - played
+        return apart.exp().clamp(max=1.0), -float(apart.double().mean())
+
     def _pass_size(self) -> int:
         """Decisions per forward pass of the no-gradient passes: the minibatch, or the
         micro-batch when that is smaller, or ``score_batch`` when it is set."""
@@ -908,10 +971,16 @@ class Learner:
         return (self._batch(steps, store, index) for index in indexes)
 
     def _score(
-        self, role: str, steps: Sequence[Step], store: ResidentQueries | None = None
+        self,
+        role: str,
+        steps: Sequence[Step],
+        store: ResidentQueries | None = None,
+        older: PolicyNetwork | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Log-probability of the chosen candidate and the value of each step, no gradient."""
-        network = self.networks[role]
+        """Log-probability of the chosen candidate and the value of each step, no gradient, by the
+        learner's network or by ``older``."""
+        network = self.networks[role] if older is None else older
+        name = f"score:{role}" if older is None else f"played:{role}"
         size = self._pass_size()
         tau = self.config.generation.temperature_ppm
         log_probs, values = [], []
@@ -929,7 +998,7 @@ class Learner:
             for start, batch in zip(starts, batches, strict=True):
                 chunk = steps[start : start + size]
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
-                log_prob, value = self._scored(f"score:{role}", network, score, batch, chosen)
+                log_prob, value = self._scored(name, network, score, batch, chosen)
                 log_probs.append(log_prob)
                 values.append(value)
         return torch.cat(log_probs), torch.cat(values)
@@ -1072,6 +1141,8 @@ class Learner:
         else:
             old_log_prob, values = self._score(role, steps, resident)
         values = values.cpu()
+        weight_rows, behind_kl = self._behind(role, steps, old_log_prob, resident)
+        weights = None if weight_rows is None else weight_rows.cpu()
         # Preview return under ppo.preview_bootstrap_micro: the terminal reward is
         # (1 - w) * score + w * V_battle(first Battle decision of the Episode), the Battle value
         # frozen before any update. The calibration below still compares values to the score.
@@ -1098,7 +1169,13 @@ class Learner:
                 moved, magnitude = shaped(rewards.tolist(), phis, ppo.discount)
                 shaped_abs += magnitude
                 rewards = torch.tensor(moved)
-            a, r = gae(rewards, values[start:end], ppo.discount, ppo.gae_lambda)
+            a, r = gae(
+                rewards,
+                values[start:end],
+                ppo.discount,
+                ppo.gae_lambda,
+                None if weights is None else weights[start:end],
+            )
             advantages.append(a)
             returns.append(r)
             start = end
@@ -1131,6 +1208,8 @@ class Learner:
             stream,
             ce_before,
             int(shaped_abs / len(steps) * MICRO) if shaping and steps else (0 if shaping else None),
+            weight_rows,
+            behind_kl,
             *self._uniform_frozen(role, steps, warm, resident),
             resident=resident,
             chosen=torch.tensor([s.chosen for s in steps], device=self.device),
@@ -1326,7 +1405,12 @@ class Learner:
         inputs = _StepInputs(
             batch,
             table.chosen[rows],
-            Targets(table.old_log_prob[rows], table.advantages[rows], table.returns[rows]),
+            Targets(
+                table.old_log_prob[rows],
+                table.advantages[rows],
+                table.returns[rows],
+                None if table.weight is None else table.weight[rows],
+            ),
             None
             if table.anchor_log_probs is None
             else table.anchor_log_probs.rows(rows, batch.cand_mask.shape[1]),
@@ -1752,7 +1836,19 @@ class Learner:
             *self._aux_report(role, table),
             *self._uniform_report(role, table, warm),
             *self._opp_report(role, table),
+            **self._behind_report(table),
         )
+
+    def _behind_report(self, table: _Table) -> dict[str, Any]:
+        behind = self.config.ppo.rounds_behind
+        if not behind:
+            return {}
+        weight = table.weight
+        return {
+            "rounds_behind": 0 if weight is None else behind,
+            "behind_weight": 1.0 if weight is None else float(weight.double().mean()),
+            "behind_kl": table.behind_kl,
+        }
 
     def _imitation_report(self, role: str, table: _Table) -> tuple[Any, Any, Any, Any, Any]:
         if role != "battle" or self.config.ppo.imitation is None:

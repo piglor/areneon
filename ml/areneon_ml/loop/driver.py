@@ -27,7 +27,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +38,13 @@ from areneon_contracts.native_check_result import NativeCheckResultError
 
 from areneon_ml import phase_log, stopwatch
 from areneon_ml.checkpoint.binding import ADOPTION_NAME, BINDING_NAME, binding_bytes
-from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
+from areneon_ml.checkpoint.files import (
+    CheckpointFileError,
+    checkpoint_bytes,
+    checkpoint_id,
+    load_checkpoint,
+    write_checkpoint,
+)
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
 from areneon_ml.learner.config import RunConfig, oldest_labels
@@ -498,6 +504,11 @@ class Loop:
                 "--learner-ready-actions needs --learner-shared-parts and --learner-resident-mb"
             )
         self._refuse_training_ahead()
+        if self.config.ppo.rounds_behind and self.native is not None and self.native.units > 1:
+            raise ConfigRefusedError(
+                "ppo.rounds_behind is for a run with one play unit: the others are told that the "
+                "newest pair plays"
+            )
         with layout.run_lock(self.run_dir):
             try:
                 return self._run_locked(generations)
@@ -777,6 +788,7 @@ class Loop:
         assert learner is not None  # set by _initial or _resume
         if self.keep_records:
             keep_records(self.run_dir, previous.generation)
+        plays = self._plays(previous)
         teacher = self._teacher_set() if self.prefetch_teacher else None
         pending = None
         if teacher is not None:
@@ -802,7 +814,7 @@ class Loop:
         try:
             with phase_log.phase("loop", "start_loaders"):
                 early = self._early_load(previous.generation + 1, ahead)
-            return self._play_and_train(previous, result, pending, early, ahead)
+            return self._play_and_train(previous, plays, result, pending, early, ahead)
         finally:
             if self._hashing is not None:
                 self._hashing.close()
@@ -813,6 +825,33 @@ class Loop:
                 if ahead is not None:
                     ahead.close()  # after the reader, which may still start it
                 teacher_prefetch.finish(teacher, pending)
+
+    def _plays(self, previous: Frozen) -> Frozen:
+        """The pair that plays the round after ``previous``, and the learner told so: ``previous``
+        itself, or with ``ppo.rounds_behind`` the pair of so many rounds before it (the first one
+        when there are not that many). That pair's checkpoints are read from the run's store."""
+        learner = self._learner
+        assert learner is not None
+        behind = self.config.ppo.rounds_behind
+        older = max(0, previous.generation - behind)
+        if older == previous.generation:
+            learner.play_with(None)
+            return previous
+        facts = layout.read_json(layout.generation_dir(self.run_dir, older) / layout.MANIFEST)
+        networks = {}
+        for role, name in facts["checkpoints"].items():
+            try:
+                data = (self.run_dir / "checkpoints" / f"{name}.safetensors").read_bytes()
+                networks[role] = load_checkpoint(
+                    data, self.game, name, role, configured=self.config.model
+                )
+            except (OSError, CheckpointFileError) as exc:
+                raise LoopError(
+                    f"generation {older}: its {role} checkpoint, which plays generation "
+                    f"{previous.generation + 1}, cannot be read: {exc}"
+                ) from exc
+        learner.play_with(networks)
+        return replace(previous, checkpoints=dict(facts["checkpoints"]))
 
     def _label_options(self) -> dict[str, Any]:
         """The class of set the run trains on, and what its config asks the loader to read."""
@@ -870,9 +909,10 @@ class Loop:
         """Where the play side leaves word that the last game is finished: scratch of the run."""
         return summary_dir(self.run_dir.resolve()) / f".finished-g{generation:06d}.json"
 
-    def _play_and_train(  # noqa: PLR0915
+    def _play_and_train(  # noqa: PLR0913, PLR0915, PLR0917
         self,
         previous: Frozen,
+        plays: Frozen,
         result: RunResult,
         pending: PendingFetch | None,
         early: EarlyLoad | None = None,
@@ -882,10 +922,10 @@ class Loop:
         assert learner is not None  # set by _initial or _resume
         generation = previous.generation + 1
         work = layout.begin_generation(self.run_dir, generation)
-        pair = previous.policy_id
+        pair = plays.policy_id
         timing = Timing(self.clock)
         with timing.phase("play"):
-            native_summary = self._play_with_teams(previous, pair, work)
+            native_summary = self._play_with_teams(plays, pair, work)
         timing.play_rss = dict(getattr(self.player, "resource_usage", None) or {})
         timing.divergence = dict(getattr(self.player, "last_divergence", None) or {}) or None
         timing.inference_device = (
@@ -1457,7 +1497,10 @@ class Loop:
                 # Its answer is read by the next generation, after this one is committed.
                 reload = getattr(self.player, "reload", None)
                 if reload is not None:
-                    reload(generation + 1, checkpoints["preview"], checkpoints["battle"])
+                    # A round behind, the pair this generation was made from plays the next one.
+                    behind = self.config.ppo.rounds_behind and sealing.parents
+                    plays = behind or checkpoints
+                    reload(generation + 1, plays["preview"], plays["battle"])
             packed = pack_state(learner)
             tensors_name, sidecar_name = _learner_files(generation)
             layout.write_file(work / tensors_name, packed.tensors)
@@ -1571,7 +1614,8 @@ def sources_registry(
 ) -> dict[str, list[str]]:
     """Training-set hash to the checkpoints that generated it (the C1/C6 checker's registry).
 
-    Generation ``g``'s set was played by the pair frozen at ``g - 1``. ``allow_pruned`` (read-only
+    Generation ``g``'s set was played by the pair frozen at ``g - 1``, or with
+    ``ppo.rounds_behind`` by the one of so many generations before that. ``allow_pruned`` (read-only
     evaluation only) lets a generation older than the newest lack its bulk files. ``last`` ends the
     registry of a single lineage at an earlier generation. A run that started from a generation of
     an earlier one begins with that run's registry.
@@ -1585,7 +1629,9 @@ def sources_registry(
     before = _ancestry(run_dir)
     if before is not None:
         registry.update(before.sources)
-    previous: dict[str, str] | None = None
+    config = layout.read_json(run_dir / layout.CONFIG)
+    behind = config["ppo"].get("rounds_behind", 0)
+    frozen: list[dict[str, str]] = []
     for generation in range((newest.generation if last is None else last) + 1):
         path = layout.generation_dir(run_dir, generation)
         facts = layout.verify_without_games(
@@ -1600,15 +1646,16 @@ def sources_registry(
                 ).training_set_hashes:
                     registry[held] = []
         if facts["training_set_hash"] is not None:
-            assert previous is not None  # generation 0 has no training set
-            registry[facts["training_set_hash"]] = sorted(previous.values())
+            assert frozen  # generation 0 has no training set
+            played = frozen[max(0, generation - 1 - behind)]
+            registry[facts["training_set_hash"]] = sorted(played.values())
         # A label set (ADR-026 erratum E2) was played AND labelled by the same pair as the set.
         if (path / "label-set.json").is_file():
-            assert previous is not None
+            assert frozen
             registry[sha256_hex(jcs(layout.read_json(path / "label-set.json")))] = sorted(
-                previous.values()
+                frozen[-1].values()
             )
-        previous = dict(facts["checkpoints"])
+        frozen.append(dict(facts["checkpoints"]))
     # A teacher stream imported for ``ppo.imitation`` (ADR-010 erratum A11.3) is an outside
     # behaviour-cloning source, like a warm start's teacher set: it maps to no checkpoint.
     for manifest in sorted((run_dir / TEACHER_DIR).glob("*/training-set.json")):

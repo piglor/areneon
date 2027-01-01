@@ -128,6 +128,8 @@ AUX_OPPONENT_KEYS = tuple(
     for head in AUX_OPPONENT_HEADS
     for key in ("steps", "loss", "top1", "masked")
 )
+#: Only under ppo.rounds_behind: how much older the pair that played is, and how far apart.
+BEHIND_KEYS = ("rounds_behind", "behind_weight", "behind_kl")
 VALUE_KEYS = ("explained_variance", "value_calibration")  # value-head diagnostics (ADR-010 A4)
 CALIBRATION_BINS = 10
 CALIBRATION_KEYS = (frozenset({"count", "mean_value", "mean_score"}), frozenset[str]())
@@ -148,6 +150,7 @@ TRAIN_ROLE_KEYS = (
             *AUX_MOVES_KEYS,
             *UNIFORM_KL_KEYS,
             *AUX_OPPONENT_KEYS,
+            *BEHIND_KEYS,
             *VALUE_KEYS,
         }
     ),
@@ -483,6 +486,18 @@ def _check_threatened_keys(values: dict[str, Any], role: str) -> None:
         raise ReportError(f"{role} anchor_kl_threatened is a KL divergence and cannot be negative")
 
 
+def _check_behind_keys(values: dict[str, Any], role: str) -> None:
+    """The figures of ``ppo.rounds_behind``: all three or none, a mean weight of at most 1."""
+    if not set(BEHIND_KEYS) & set(values):
+        return
+    if set(BEHIND_KEYS) - set(values):
+        raise ReportError(f"{role} {', '.join(BEHIND_KEYS)} come together")
+    integer(values["rounds_behind"], f"{role} rounds_behind")
+    _number(values["behind_kl"], f"{role} behind_kl")
+    if not 0 <= _number(values["behind_weight"], f"{role} behind_weight") <= 1:
+        raise ReportError(f"{role} behind_weight is a mean of weights from 0 to 1")
+
+
 def read_train_report(raw: object) -> TrainFacts:
     """``train-report.json`` with closed key sets: both roles, each with exactly the known keys."""
     body = closed(raw, TRAIN_KEYS, "train-report.json")
@@ -512,6 +527,7 @@ def read_train_report(raw: object) -> TrainFacts:
         _check_aux_moves_keys(values, role)
         _check_uniform_kl_keys(values, role)
         _check_aux_opponent_keys(values, role)
+        _check_behind_keys(values, role)
         if set(VALUE_KEYS) & set(values):
             if set(VALUE_KEYS) - set(values):
                 raise ReportError(f"{role} explained_variance and value_calibration come together")
