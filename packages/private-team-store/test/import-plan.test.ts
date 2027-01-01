@@ -70,6 +70,39 @@ const idOf = (paste: string): string => (parent.find((r) => r.canonical_team_has
 const [idA, idB, idC] = [idOf(A), idOf(B), idOf(C)];
 const record = (id: string): PrivateTeamRecord => parent.find((r) => r.team_id === id) as PrivateTeamRecord;
 
+describe("the side of a new team", () => {
+  const staged = [file("a", A), file("b", B), file("c", C)];
+
+  it("is the one the caller's rule gives: an id of the other side is not taken", () => {
+    const seen: unknown[] = [];
+    const out = plan({
+      staged,
+      sides: (known, fresh) => {
+        seen.push(known.length, fresh.length);
+        return [true, false, true];
+      },
+    });
+    expect(seen).toEqual([0, 3]);
+    const side = (paste: string) => out.records.find((r) => r.canonical_team_hash === canonicalTeamHash(importPaste(engine, paste)));
+    // Only an id that ends in 7 is held out here: 7 is the first, then 8 trains, then 17.
+    expect([A, B, C].map((paste) => [side(paste)?.team_id, side(paste)?.holdout])).toEqual([[hex(7), true], [hex(8), false], [hex(0x17), true]]);
+  });
+
+  it("asks the rule about new teams only, with the records as they will be, and leaves the old ones on their side", () => {
+    const asked: [number, number][] = [];
+    const out = plan({ parent, staged: [file("a", A), file("d", D), file("d2", D)], newTeamId: idSource(100), sides: (known, fresh) => (asked.push([known.length, fresh.length]), fresh.map(() => true)) });
+    expect(asked).toEqual([[3, 1]]);
+    expect(out.summary).toMatchObject({ new: 1, duplicate: 2, unchanged: 3 });
+    for (const before of parent) expect(out.records).toContainEqual(before);
+  });
+
+  it("is refused when the rule gives another number of sides, fails, or no id fits", () => {
+    expect(code({ staged, sides: () => [true] })).toBe("hook_failed");
+    expect(code({ staged, sides: () => { throw new Error(A); } })).toBe("hook_failed");
+    expect(code({ staged, sides: () => [true, true, true], holdout: () => false })).toBe("id_source_invalid");
+  });
+});
+
 describe("a first import", () => {
   it("makes revision-1 active records with fresh ids, sorted by team_id, and counts them", () => {
     expect(first.summary).toEqual({ new: 3, duplicate: 0, revised: 0, unchanged: 0, retired: 0 });

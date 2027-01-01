@@ -124,6 +124,19 @@ const refusal = async (run: () => Promise<unknown>): Promise<string> => {
 const [A, B, C, D, E, F] = apart as [Team, Team, Team, Team, Team, Team];
 
 describe("the pool of a run on the owner's teams", () => {
+  it("leaves out a near copy whose shared Pokemon is written with another forme name than the one a battle starts with", async () => {
+    // The validator renames this Pokemon, so the held-out team has to be compared in its played form too.
+    const bond = at(importPaste(engine, "Greninja @ Focus Sash\nAbility: Battle Bond\nEVs: 2 HP / 32 SpA / 32 Spe\nTimid Nature\n- Protect\n- Ice Beam\n- Dark Pulse\n- Hydro Pump"), 0);
+    const free = at(apart.filter((team) => !team.some((set) => baseOf(set) === "Greninja" || set.item === bond.item)), 0);
+    const team = (last: PokemonSet): Team => [bond, ...free.slice(0, 4), last];
+    const mine = team(at(free, 4));
+    const copy = structuredClone(mine);
+    expect(validateTeam(engine, format, copy).valid).toBe(true);
+    expect(at(copy, 0).species).not.toBe(at(mine, 0).species);
+    const pool = await poolOf(await world([record(mine, 1), record(team(at(free, 5)), 2, { holdout: true }), record(at(apart.filter((other) => other !== free && shared(other, mine) < 4), 0), 3)], []));
+    expect(pool.private).toMatchObject([{ source: "owner", count: 1, left_out: 1 }]);
+  });
+
   it("joins the training teams of both snapshots, private, and its guard accepts it", async () => {
     const made = await world([record(A, 1), record(B, 2), record(C, 3, { holdout: true }), record(D, 4, { status: "retired" })], [{ team: E, holdout: false }, { team: F, holdout: true }]);
     const pool = await poolOf(made);

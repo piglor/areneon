@@ -7,10 +7,11 @@
 // The held-out teams have to be here to compare with, so this is for the machine that holds both whole snapshots.
 
 import { dirname } from "node:path";
-import { type Engine, importPaste, type PokemonSet, type PoolSource, type PrivateTeamRecord, type TrainingPool, type TrainingRunConfig, withoutTeams } from "@areneon/showdown-bridge";
+import { type Engine, type PokemonSet, type PoolSource, type PrivateTeamRecord, type TrainingPool, type TrainingRunConfig, withoutTeams } from "@areneon/showdown-bridge";
 import { type LineUp, lineUp, nearCopy, readPublicTeams } from "@areneon/team-dataset";
 import { type ActiveRecordsError, readSnapshotRecords } from "./active-records.ts";
 import { OWN_TEAM_RULES } from "./own-team-check.ts";
+import { playedLineUps } from "./played-line-up.ts";
 import { poolCommitment, readPoolSalt } from "./pool-commitment.ts";
 import { loadPrivatePool, PrivatePoolRefusal, withPrivatePool } from "./private-pool.ts";
 
@@ -43,7 +44,7 @@ export async function privateRunPool({ engine, config, snapshotsDir, base, today
   if (poolCommitment(readPoolSalt(dirname(snapshotsDir)), records) !== named.pool_commitment) throw new PrivatePoolRefusal("commitment_differs");
   const own = await loadPrivatePool({ ...read, excluded_abilities, holdout: "exclude" });
   // Retired ones too: a held-out team that was taken out may come back, and it is held out again then.
-  const lineUps: LineUp[] = records.filter((record) => record.holdout).map((record) => lineUp(engine, mod, importPaste(engine, record.paste)));
+  const lineUps: LineUp[] = records.filter((record) => record.holdout).map(playedLineUps(engine, config.format_id));
   if (config.public_teams !== undefined) {
     const snapshot = readPublicTeams({ engine, format_id: config.format_id, root: config.public_teams.path, snapshot_hash: config.public_teams.snapshot_hash, today });
     lineUps.push(...snapshot.teams.filter((team) => team.row.holdout).map((team) => lineUp(engine, mod, team.sets)));

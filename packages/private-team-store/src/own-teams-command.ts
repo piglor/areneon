@@ -4,7 +4,7 @@
 // fixed words and the snapshot's hash.
 //
 // A later snapshot goes on from the last one: a team keeps its id, and with it its side of the split
-// (training or test), also when it was taken out and comes back.
+// (training or test), also when it was taken out and comes back. New teams that are alike go to one side together (`holdout-sides.ts`).
 
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import {
   canonicalJson,
   canonicalTeamHash,
   type Engine,
+  HOLDOUT_PPM,
   holdoutFlag,
   importPaste,
   type OwnerSession,
@@ -28,11 +29,13 @@ import {
   teamVocabularyHash,
   validateTeam,
 } from "@areneon/showdown-bridge";
-import { type DuckdbPin, DuckdbWriter, labelTeam, lineUp, loadFixtureInputs, locateDuckdb, nearCopy, readPin } from "@areneon/team-dataset";
+import { type DuckdbPin, DuckdbWriter, labelTeam, loadFixtureInputs, locateDuckdb, nearCopy, readPin } from "@areneon/team-dataset";
+import { type Sides, sidesOf } from "./holdout-sides.ts";
 import { ImportPlanError } from "./import-error.ts";
 import { planImport } from "./import-plan.ts";
 import { ensurePrivateDirectory, writeLocalCopy } from "./local-copy.ts";
 import { checkOwnTeams, OWN_TEAM_RULES, reportLines } from "./own-team-check.ts";
+import { playedLineUps } from "./played-line-up.ts";
 import { ensurePoolSalt, poolCommitment } from "./pool-commitment.ts";
 import { PrivatePoolRefusal } from "./private-pool.ts";
 import { SnapshotIoError } from "./snapshot-io-error.ts";
@@ -152,6 +155,9 @@ async function makeSnapshot(engine: Engine, files: readonly StagedFile[], privat
   const { read: parent, count } = await latestSnapshot(engine, snapshotsDir, labelSet);
   const { staged, missing } = withEarlierIds(engine, files, parent?.records ?? []);
   const holdoutKey = parent?.manifest.holdout.key ?? randomBytes(32).toString("hex");
+  const lineUpOf = playedLineUps(engine, ACTIVE_FORMAT);
+  const newTeamId = (): string => randomBytes(16).toString("hex");
+  let split = {} as Sides; // the planner always asks for the sides
   const { records, summary } = planImport({
     engine,
     format,
@@ -160,7 +166,12 @@ async function makeSnapshot(engine: Engine, files: readonly StagedFile[], privat
     retire: retireMissing ? missing : [],
     labels: (sets) => labelTeam(labelSet, sets).map(({ label_id, value }) => ({ label_id, value })),
     holdout: (teamId) => holdoutFlag(holdoutKey, teamId),
-    newTeamId: () => randomBytes(16).toString("hex"),
+    newTeamId,
+    sides: (known, fresh) => {
+      const there = known.map((record) => ({ lineUp: lineUpOf(record), holdout: record.holdout }));
+      split = sidesOf({ known: there, fresh: fresh.map(lineUpOf), shared: OWN_TEAM_RULES.shared_species, ppm: HOLDOUT_PPM, draw: newTeamId });
+      return split.holdout;
+    },
   });
   const active = records.filter((record) => record.status === "active");
   if (active.some((record) => !validateTeam(engine, format, importPaste(engine, record.paste)).valid)) throw new OwnTeamsError("old_team_not_allowed");
@@ -192,12 +203,11 @@ async function makeSnapshot(engine: Engine, files: readonly StagedFile[], privat
     ports.print(`Snapshot made: ${summary.new} new, ${summary.revised} changed or back again, ${summary.retired} taken out.`);
   }
 
-  const mod = engine.sim.Dex.formats.get(ACTIVE_FORMAT).mod;
-  const lineUpOf = (record: PrivateTeamRecord): ReturnType<typeof lineUp> => lineUp(engine, mod, importPaste(engine, record.paste));
   const test = records.filter((record) => record.holdout).map(lineUpOf);
   const training = active.filter((record) => !record.holdout).map(lineUpOf);
   const near = training.filter((one) => test.some((other) => nearCopy(one, other, OWN_TEAM_RULES.shared_species))).length;
   ports.print(`Teams in it: ${active.length}. For training: ${training.length - near}. Kept back for testing: ${active.length - training.length}. Too much like a test team to train on: ${near}.`);
+  ports.print(`Groups of teams that are alike: ${split.groups}. The largest has ${split.largest} teams. Too large to be kept back: ${split.too_large}.`);
   if (!retireMissing && missing.length > 0) ports.print(`${missing.length} teams of the last snapshot have no file here any more; they stay in. To take them out, add --retire-missing.`);
   ports.print(`Snapshot hash: ${hash}`);
   ports.print(`Pool commitment: ${poolCommitment(ensurePoolSalt(privateDir), records)}`);
