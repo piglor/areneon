@@ -1,0 +1,20 @@
+# An experiment of its own branch, never merged: does the learner's normalisation depend on the width of the processor's vector instructions?
+name: vector width
+
+on:
+  push:
+    branches: [2024-normalise-vector-width]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m venv /tmp/env && /tmp/env/bin/pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch==2.14.1
+      - run: /tmp/env/bin/python spikes/vector_width.py
