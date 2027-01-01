@@ -1,6 +1,6 @@
 # Fork-oracle fidelity report (ADR-026 slice F)
 
-Corpora: random 40 battles / 1118 own move decisions; random-choice-lock 40 battles / 1142 own move decisions; unavailable 2 battles / 78 own move decisions; search-fidelity 191 battles / 5202 own move decisions; search-states 79 battles / 2048 own move decisions; search-states-held 237 battles / 6490 own move decisions. Decisions 16078; worlds built by the committed record 5603; refused 10475.
+Corpora: random 40 battles / 1118 own move decisions; random-choice-lock 40 battles / 1142 own move decisions; unavailable 2 battles / 78 own move decisions; search-fidelity 191 battles / 5202 own move decisions; search-states 79 battles / 2048 own move decisions; search-states-held 237 battles / 6490 own move decisions. Decisions 16078; worlds built by the committed record 5600; refused 10478.
 F2 samples 3 own candidates x 2 opponent replies per turn (a fixed stride sample of the canonical list). N_ex = 20.
 
 ## Refusals of the committed record (counted, not compared)
@@ -23,15 +23,16 @@ F2 samples 3 own candidates x 2 opponent replies per turn (a fixed stride sample
 | engine_refused:- | 12 |
 | state_unwritten:condition_duration | 6 |
 | v2_request:- | 4 |
+| state_unwritten:item_replaced | 3 |
 
 ## Fidelity, X-class turns apart
 
 | mode | compared (non-X) turns | equal | share | X-class turns | X equal | X share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| F1 | 3025 | 2458 | 81.25% | 2578 | 2137 | 82.89% |
-| F2 | 3025 | 1880 | 62.14% | 2578 | 1853 | 71.87% |
+| F1 | 3023 | 2456 | 81.24% | 2577 | 2137 | 82.92% |
+| F2 | 3023 | 1878 | 62.12% | 2577 | 1853 | 71.9% |
 
-F2 pairs (one pair is one own candidate against one opponent reply): non-X 14880 of 18118 equal (82.12%); X 13119 of 15451.
+F2 pairs (one pair is one own candidate against one opponent reply): non-X 14868 of 18106 equal (82.11%); X 13118 of 15445.
 
 ## Differences by kind and by cause (non-X turns)
 
@@ -76,19 +77,19 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 | item | class | F1 exercised | F1 equal | F1 blamed | F1 missed | F2 exercised | F2 equal | F2 blamed | F2 missed | passes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | ability_changed | W | 275 | 233 | 0 | 0 | 275 | 184 | 0 | 0 | yes |
-| active_turns | W | 3025 | 2458 | 0 | 0 | 3025 | 1880 | 0 | 0 | yes |
+| active_turns | W | 3023 | 2456 | 0 | 0 | 3023 | 1878 | 0 | 0 | yes |
 | bench_status | W | 275 | 213 | 0 | 0 | 275 | 138 | 0 | 0 | yes |
-| choice_lock | W | 265 | 215 | 0 | 0 | 265 | 165 | 0 | 0 | yes |
+| choice_lock | W | 264 | 214 | 0 | 0 | 264 | 164 | 0 | 0 | yes |
 | condition_duration | W | 1312 | 1050 | 0 | 0 | 1312 | 825 | 0 | 0 | yes |
-| fainted_last_turn | W | 1164 | 980 | 0 | 0 | 1164 | 767 | 0 | 0 | yes |
-| item_removed | W | 1127 | 915 | 0 | 0 | 1127 | 689 | 0 | 0 | yes |
+| fainted_last_turn | W | 1163 | 979 | 0 | 0 | 1163 | 766 | 0 | 0 | yes |
+| item_removed | W | 1125 | 913 | 0 | 0 | 1125 | 687 | 0 | 0 | yes |
 | item_replaced | W | 102 | 80 | 0 | 0 | 102 | 68 | 0 | 0 | yes |
-| last_move | W | 3017 | 2451 | 0 | 0 | 3017 | 1873 | 0 | 0 | yes |
+| last_move | W | 3015 | 2449 | 0 | 0 | 3015 | 1871 | 0 | 0 | yes |
 | protect_counter | W | 215 | 189 | 0 | 0 | 215 | 139 | 0 | 0 | yes |
 | substitute | W | 82 | 67 | 0 | 0 | 82 | 59 | 0 | 0 | yes |
-| total_fainted | W | 2350 | 1900 | 0 | 0 | 2350 | 1478 | 0 | 0 | yes |
+| total_fainted | W | 2349 | 1899 | 0 | 0 | 2349 | 1477 | 0 | 0 | yes |
 | toxic_stage | W | 194 | 152 | 0 | 0 | 194 | 113 | 0 | 0 | yes |
-| turn_number | W | 3025 | 2458 | 0 | 0 | 3025 | 1880 | 0 | 0 | yes |
+| turn_number | W | 3023 | 2456 | 0 | 0 | 3023 | 1878 | 0 | 0 | yes |
 | volatile_duration | W | 82 | 67 | 0 | 0 | 82 | 59 | 0 | 0 | yes |
 
 ## Candidate ids (admitted one at a time into a copy of the record)
@@ -110,7 +111,7 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 | volatile:curse | E | 14 | 12 | 0 | 0 | 15 | 9 | 0 | 0 | no |
 | volatile:disable | W | 48 | 39 | 0 | 0 | 63 | 31 | 0 | 0 | yes |
 | volatile:dragoncheer | E | 37 | 33 | 0 | 0 | 39 | 28 | 0 | 0 | yes |
-| volatile:encore | W | 46 | 40 | 0 | 0 | 60 | 47 | 0 | 0 | yes |
+| volatile:encore | W | 43 | 38 | 0 | 0 | 56 | 44 | 0 | 0 | yes |
 | volatile:flashfire | E | 59 | 49 | 0 | 0 | 77 | 56 | 0 | 0 | yes |
 | volatile:focusenergy | E | 80 | 60 | 0 | 0 | 97 | 60 | 0 | 0 | yes |
 | volatile:healblock | W | 16 | 0 | 16 | 0 | 18 | 1 | 17 | 0 | no |

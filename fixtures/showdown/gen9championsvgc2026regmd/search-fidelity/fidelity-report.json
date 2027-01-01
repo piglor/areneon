@@ -37,7 +37,7 @@
     }
   },
   "decisions": 16078,
-  "built": 5603,
+  "built": 5600,
   "refusals": {
     "state_unwritten:start_trigger_restore": 2961,
     "state_unwritten:unadmitted_id": 4672,
@@ -54,12 +54,13 @@
     "state_unwritten:condition_duration": 6,
     "v2_request:-": 4,
     "v2_request:choice_lock": 23,
-    "engine_refused:-": 12
+    "engine_refused:-": 12,
+    "state_unwritten:item_replaced": 3
   },
   "f1": {
     "compared": {
-      "turns": 3025,
-      "equal": 2458,
+      "turns": 3023,
+      "equal": 2456,
       "by_kind": {
         "outcome": 537,
         "request": 22,
@@ -73,26 +74,26 @@
       }
     },
     "x": {
-      "turns": 2578,
+      "turns": 2577,
       "equal": 2137,
       "by_kind": {
-        "outcome": 433,
+        "outcome": 432,
         "request": 7,
         "choice": 1
       },
       "by_cause": {
-        "information": 438,
+        "information": 437,
         "engine": 197,
-        "unmodelled": 70,
+        "unmodelled": 69,
         "unclassified": 3,
-        "writer": 9
+        "writer": 8
       }
     }
   },
   "f2": {
     "compared": {
-      "turns": 3025,
-      "equal": 1880,
+      "turns": 3023,
+      "equal": 1878,
       "by_kind": {
         "outcome": 1075,
         "request": 61,
@@ -106,27 +107,27 @@
       }
     },
     "x": {
-      "turns": 2578,
+      "turns": 2577,
       "equal": 1853,
       "by_kind": {
-        "outcome": 699,
+        "outcome": 698,
         "request": 24,
         "choice": 2
       },
       "by_cause": {
         "engine": 274,
-        "information": 721,
-        "unmodelled": 108,
-        "writer": 12,
+        "information": 720,
+        "unmodelled": 107,
+        "writer": 11,
         "unclassified": 4
       }
     }
   },
   "f2_pairs": {
-    "compared": 18118,
-    "equal": 14880,
-    "x": 15451,
-    "x_equal": 13119
+    "compared": 18106,
+    "equal": 14868,
+    "x": 15445,
+    "x_equal": 13118
   },
   "unmodelled": {
     "allyswitch": {
@@ -204,14 +205,14 @@
       "item": "active_turns",
       "class": "W",
       "f1": {
-        "exercised": 3025,
-        "equal": 2458,
+        "exercised": 3023,
+        "equal": 2456,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 3025,
-        "equal": 1880,
+        "exercised": 3023,
+        "equal": 1878,
         "blamed": 0,
         "missed": 0
       },
@@ -238,14 +239,14 @@
       "item": "choice_lock",
       "class": "W",
       "f1": {
-        "exercised": 265,
-        "equal": 215,
+        "exercised": 264,
+        "equal": 214,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 265,
-        "equal": 165,
+        "exercised": 264,
+        "equal": 164,
         "blamed": 0,
         "missed": 0
       },
@@ -272,14 +273,14 @@
       "item": "fainted_last_turn",
       "class": "W",
       "f1": {
-        "exercised": 1164,
-        "equal": 980,
+        "exercised": 1163,
+        "equal": 979,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 1164,
-        "equal": 767,
+        "exercised": 1163,
+        "equal": 766,
         "blamed": 0,
         "missed": 0
       },
@@ -289,14 +290,14 @@
       "item": "item_removed",
       "class": "W",
       "f1": {
-        "exercised": 1127,
-        "equal": 915,
+        "exercised": 1125,
+        "equal": 913,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 1127,
-        "equal": 689,
+        "exercised": 1125,
+        "equal": 687,
         "blamed": 0,
         "missed": 0
       },
@@ -323,14 +324,14 @@
       "item": "last_move",
       "class": "W",
       "f1": {
-        "exercised": 3017,
-        "equal": 2451,
+        "exercised": 3015,
+        "equal": 2449,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 3017,
-        "equal": 1873,
+        "exercised": 3015,
+        "equal": 1871,
         "blamed": 0,
         "missed": 0
       },
@@ -374,14 +375,14 @@
       "item": "total_fainted",
       "class": "W",
       "f1": {
-        "exercised": 2350,
-        "equal": 1900,
+        "exercised": 2349,
+        "equal": 1899,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 2350,
-        "equal": 1478,
+        "exercised": 2349,
+        "equal": 1477,
         "blamed": 0,
         "missed": 0
       },
@@ -408,14 +409,14 @@
       "item": "turn_number",
       "class": "W",
       "f1": {
-        "exercised": 3025,
-        "equal": 2458,
+        "exercised": 3023,
+        "equal": 2456,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 3025,
-        "equal": 1880,
+        "exercised": 3023,
+        "equal": 1878,
         "blamed": 0,
         "missed": 0
       },
@@ -665,14 +666,14 @@
       "item": "volatile:encore",
       "class": "W",
       "f1": {
-        "exercised": 46,
-        "equal": 40,
+        "exercised": 43,
+        "equal": 38,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 60,
-        "equal": 47,
+        "exercised": 56,
+        "equal": 44,
         "blamed": 0,
         "missed": 0
       },
