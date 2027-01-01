@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "fidelity_format": 3,
+    "fidelity_format": 4,
     "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
     "corpora_sha256": "3e69aa589b5fab5a7b2fc1b4433f8f9f826f2851d33d0e05ce5d220288d0f447",
     "base_record_sha256": "302655b7d06a71ea1c79461a55d0e044eb6ecd6db94bc869b3a7945464dcbe03"
@@ -37,7 +37,7 @@
     }
   },
   "decisions": 16078,
-  "built": 5617,
+  "built": 5603,
   "refusals": {
     "state_unwritten:start_trigger_restore": 2961,
     "state_unwritten:unadmitted_id": 4672,
@@ -45,20 +45,21 @@
     "state_unwritten:substitute": 110,
     "state_unwritten:illusion_transform": 242,
     "facts_unavailable:-": 217,
-    "state_unwritten:ability_changed": 32,
+    "state_unwritten:ability_changed": 42,
     "v1_revealed_fact:-": 251,
     "reader_flagged:-": 101,
-    "v2_request:choice_lock": 25,
     "state_unwritten:trapping": 301,
     "state_unwritten:truant_slow_start": 92,
     "state_unwritten:slot_conditions": 112,
+    "state_unwritten:condition_duration": 6,
     "v2_request:-": 4,
+    "v2_request:choice_lock": 23,
     "engine_refused:-": 12
   },
   "f1": {
     "compared": {
-      "turns": 3028,
-      "equal": 2461,
+      "turns": 3025,
+      "equal": 2458,
       "by_kind": {
         "outcome": 537,
         "request": 22,
@@ -72,17 +73,17 @@
       }
     },
     "x": {
-      "turns": 2589,
-      "equal": 2145,
+      "turns": 2578,
+      "equal": 2137,
       "by_kind": {
-        "outcome": 436,
+        "outcome": 433,
         "request": 7,
         "choice": 1
       },
       "by_cause": {
-        "information": 441,
+        "information": 438,
         "engine": 197,
-        "unmodelled": 71,
+        "unmodelled": 70,
         "unclassified": 3,
         "writer": 9
       }
@@ -90,42 +91,42 @@
   },
   "f2": {
     "compared": {
-      "turns": 3028,
-      "equal": 1881,
+      "turns": 3025,
+      "equal": 1880,
       "by_kind": {
-        "outcome": 1077,
+        "outcome": 1075,
         "request": 61,
         "draw_order": 2,
         "choice": 7
       },
       "by_cause": {
-        "information": 1147,
+        "information": 1145,
         "engine": 96,
         "unmodelled": 29
       }
     },
     "x": {
-      "turns": 2589,
-      "equal": 1856,
+      "turns": 2578,
+      "equal": 1853,
       "by_kind": {
-        "outcome": 706,
+        "outcome": 699,
         "request": 24,
-        "choice": 3
+        "choice": 2
       },
       "by_cause": {
         "engine": 274,
-        "information": 729,
-        "unmodelled": 111,
+        "information": 721,
+        "unmodelled": 108,
         "writer": 12,
         "unclassified": 4
       }
     }
   },
   "f2_pairs": {
-    "compared": 18136,
-    "equal": 14894,
-    "x": 15517,
-    "x_equal": 13164
+    "compared": 18118,
+    "equal": 14880,
+    "x": 15451,
+    "x_equal": 13119
   },
   "unmodelled": {
     "allyswitch": {
@@ -160,11 +161,11 @@
   "information": {
     "opponent_hp": {
       "f1": 475,
-      "f2": 2765
+      "f2": 2761
     },
     "opponent_pp": {
       "f1": 564,
-      "f2": 3235
+      "f2": 3231
     },
     "bench_pp": {
       "f1": 63,
@@ -186,13 +187,13 @@
       "item": "ability_changed",
       "class": "W",
       "f1": {
-        "exercised": 277,
-        "equal": 235,
+        "exercised": 275,
+        "equal": 233,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 277,
+        "exercised": 275,
         "equal": 184,
         "blamed": 0,
         "missed": 0
@@ -203,14 +204,14 @@
       "item": "active_turns",
       "class": "W",
       "f1": {
-        "exercised": 3028,
-        "equal": 2461,
+        "exercised": 3025,
+        "equal": 2458,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 3028,
-        "equal": 1881,
+        "exercised": 3025,
+        "equal": 1880,
         "blamed": 0,
         "missed": 0
       },
@@ -254,14 +255,14 @@
       "item": "condition_duration",
       "class": "W",
       "f1": {
-        "exercised": 1313,
-        "equal": 1051,
+        "exercised": 1312,
+        "equal": 1050,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 1313,
-        "equal": 826,
+        "exercised": 1312,
+        "equal": 825,
         "blamed": 0,
         "missed": 0
       },
@@ -322,14 +323,14 @@
       "item": "last_move",
       "class": "W",
       "f1": {
-        "exercised": 3020,
-        "equal": 2454,
+        "exercised": 3017,
+        "equal": 2451,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 3020,
-        "equal": 1874,
+        "exercised": 3017,
+        "equal": 1873,
         "blamed": 0,
         "missed": 0
       },
@@ -353,17 +354,34 @@
       "admitted": true
     },
     {
-      "item": "total_fainted",
+      "item": "substitute",
       "class": "W",
       "f1": {
-        "exercised": 2353,
-        "equal": 1903,
+        "exercised": 82,
+        "equal": 67,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 2353,
-        "equal": 1479,
+        "exercised": 82,
+        "equal": 59,
+        "blamed": 0,
+        "missed": 0
+      },
+      "admitted": true
+    },
+    {
+      "item": "total_fainted",
+      "class": "W",
+      "f1": {
+        "exercised": 2350,
+        "equal": 1900,
+        "blamed": 0,
+        "missed": 0
+      },
+      "f2": {
+        "exercised": 2350,
+        "equal": 1478,
         "blamed": 0,
         "missed": 0
       },
@@ -373,14 +391,14 @@
       "item": "toxic_stage",
       "class": "W",
       "f1": {
-        "exercised": 195,
-        "equal": 153,
+        "exercised": 194,
+        "equal": 152,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 195,
-        "equal": 114,
+        "exercised": 194,
+        "equal": 113,
         "blamed": 0,
         "missed": 0
       },
@@ -390,14 +408,14 @@
       "item": "turn_number",
       "class": "W",
       "f1": {
-        "exercised": 3028,
-        "equal": 2461,
+        "exercised": 3025,
+        "equal": 2458,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 3028,
-        "equal": 1881,
+        "exercised": 3025,
+        "equal": 1880,
         "blamed": 0,
         "missed": 0
       },
@@ -477,14 +495,14 @@
       "item": "trigger:metronome",
       "class": "W",
       "f1": {
-        "exercised": 419,
-        "equal": 335,
+        "exercised": 399,
+        "equal": 322,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 419,
-        "equal": 235,
+        "exercised": 399,
+        "equal": 222,
         "blamed": 0,
         "missed": 0
       },
@@ -528,14 +546,14 @@
       "item": "trigger:trace",
       "class": "W",
       "f1": {
-        "exercised": 83,
-        "equal": 75,
+        "exercised": 81,
+        "equal": 73,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 83,
-        "equal": 54,
+        "exercised": 81,
+        "equal": 53,
         "blamed": 0,
         "missed": 0
       },
@@ -662,7 +680,7 @@
     },
     {
       "item": "volatile:flashfire",
-      "class": "W",
+      "class": "E",
       "f1": {
         "exercised": 59,
         "equal": 49,
@@ -834,13 +852,13 @@
       "item": "volatile:taunt",
       "class": "W",
       "f1": {
-        "exercised": 80,
+        "exercised": 78,
         "equal": 67,
         "blamed": 0,
         "missed": 0
       },
       "f2": {
-        "exercised": 103,
+        "exercised": 101,
         "equal": 71,
         "blamed": 0,
         "missed": 0

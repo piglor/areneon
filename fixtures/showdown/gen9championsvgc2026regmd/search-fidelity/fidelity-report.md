@@ -1,6 +1,6 @@
 # Fork-oracle fidelity report (ADR-026 slice F)
 
-Corpora: random 40 battles / 1118 own move decisions; random-choice-lock 40 battles / 1142 own move decisions; unavailable 2 battles / 78 own move decisions; search-fidelity 191 battles / 5202 own move decisions; search-states 79 battles / 2048 own move decisions; search-states-held 237 battles / 6490 own move decisions. Decisions 16078; worlds built by the committed record 5617; refused 10461.
+Corpora: random 40 battles / 1118 own move decisions; random-choice-lock 40 battles / 1142 own move decisions; unavailable 2 battles / 78 own move decisions; search-fidelity 191 battles / 5202 own move decisions; search-states 79 battles / 2048 own move decisions; search-states-held 237 battles / 6490 own move decisions. Decisions 16078; worlds built by the committed record 5603; refused 10475.
 F2 samples 3 own candidates x 2 opponent replies per turn (a fixed stride sample of the canonical list). N_ex = 20.
 
 ## Refusals of the committed record (counted, not compared)
@@ -18,19 +18,20 @@ F2 samples 3 own candidates x 2 opponent replies per turn (a fixed stride sample
 | state_unwritten:substitute | 110 |
 | reader_flagged:- | 101 |
 | state_unwritten:truant_slow_start | 92 |
-| state_unwritten:ability_changed | 32 |
-| v2_request:choice_lock | 25 |
+| state_unwritten:ability_changed | 42 |
+| v2_request:choice_lock | 23 |
 | engine_refused:- | 12 |
+| state_unwritten:condition_duration | 6 |
 | v2_request:- | 4 |
 
 ## Fidelity, X-class turns apart
 
 | mode | compared (non-X) turns | equal | share | X-class turns | X equal | X share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| F1 | 3028 | 2461 | 81.27% | 2589 | 2145 | 82.85% |
-| F2 | 3028 | 1881 | 62.12% | 2589 | 1856 | 71.68% |
+| F1 | 3025 | 2458 | 81.25% | 2578 | 2137 | 82.89% |
+| F2 | 3025 | 1880 | 62.14% | 2578 | 1853 | 71.87% |
 
-F2 pairs (one pair is one own candidate against one opponent reply): non-X 14894 of 18136 equal (82.12%); X 13164 of 15517.
+F2 pairs (one pair is one own candidate against one opponent reply): non-X 14880 of 18118 equal (82.12%); X 13119 of 15451.
 
 ## Differences by kind and by cause (non-X turns)
 
@@ -39,7 +40,7 @@ A turn can have several causes. `writer`: a state difference classified against 
 | mode | outcome | draw_order | request | choice | writer | information | unmodelled | engine | unclassified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | F1 | 537 | 6 | 22 | 2 | 0 | 566 | 17 | 65 | 0 |
-| F2 | 1077 | 2 | 61 | 7 | 0 | 1147 | 29 | 96 | 0 |
+| F2 | 1075 | 2 | 61 | 7 | 0 | 1145 | 29 | 96 | 0 |
 
 ### Unmodelled state behind differing turns
 
@@ -59,8 +60,8 @@ A turn can have several causes. `writer`: a state difference classified against 
 | --- | ---: | ---: |
 | bench_pp | 63 | 349 |
 | opponent_drag | 2 | 5 |
-| opponent_hp | 475 | 2765 |
-| opponent_pp | 564 | 3235 |
+| opponent_hp | 475 | 2761 |
+| opponent_pp | 564 | 3231 |
 
 ### Other pre-turn state differences behind differing turns (engine)
 
@@ -74,19 +75,20 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 
 | item | class | F1 exercised | F1 equal | F1 blamed | F1 missed | F2 exercised | F2 equal | F2 blamed | F2 missed | passes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| ability_changed | W | 277 | 235 | 0 | 0 | 277 | 184 | 0 | 0 | yes |
-| active_turns | W | 3028 | 2461 | 0 | 0 | 3028 | 1881 | 0 | 0 | yes |
+| ability_changed | W | 275 | 233 | 0 | 0 | 275 | 184 | 0 | 0 | yes |
+| active_turns | W | 3025 | 2458 | 0 | 0 | 3025 | 1880 | 0 | 0 | yes |
 | bench_status | W | 275 | 213 | 0 | 0 | 275 | 138 | 0 | 0 | yes |
 | choice_lock | W | 265 | 215 | 0 | 0 | 265 | 165 | 0 | 0 | yes |
-| condition_duration | W | 1313 | 1051 | 0 | 0 | 1313 | 826 | 0 | 0 | yes |
+| condition_duration | W | 1312 | 1050 | 0 | 0 | 1312 | 825 | 0 | 0 | yes |
 | fainted_last_turn | W | 1164 | 980 | 0 | 0 | 1164 | 767 | 0 | 0 | yes |
 | item_removed | W | 1127 | 915 | 0 | 0 | 1127 | 689 | 0 | 0 | yes |
 | item_replaced | W | 102 | 80 | 0 | 0 | 102 | 68 | 0 | 0 | yes |
-| last_move | W | 3020 | 2454 | 0 | 0 | 3020 | 1874 | 0 | 0 | yes |
+| last_move | W | 3017 | 2451 | 0 | 0 | 3017 | 1873 | 0 | 0 | yes |
 | protect_counter | W | 215 | 189 | 0 | 0 | 215 | 139 | 0 | 0 | yes |
-| total_fainted | W | 2353 | 1903 | 0 | 0 | 2353 | 1479 | 0 | 0 | yes |
-| toxic_stage | W | 195 | 153 | 0 | 0 | 195 | 114 | 0 | 0 | yes |
-| turn_number | W | 3028 | 2461 | 0 | 0 | 3028 | 1881 | 0 | 0 | yes |
+| substitute | W | 82 | 67 | 0 | 0 | 82 | 59 | 0 | 0 | yes |
+| total_fainted | W | 2350 | 1900 | 0 | 0 | 2350 | 1478 | 0 | 0 | yes |
+| toxic_stage | W | 194 | 152 | 0 | 0 | 194 | 113 | 0 | 0 | yes |
+| turn_number | W | 3025 | 2458 | 0 | 0 | 3025 | 1880 | 0 | 0 | yes |
 | volatile_duration | W | 82 | 67 | 0 | 0 | 82 | 59 | 0 | 0 | yes |
 
 ## Candidate ids (admitted one at a time into a copy of the record)
@@ -98,10 +100,10 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 | trigger:adrenalineorb | W | 39 | 34 | 0 | 0 | 39 | 23 | 0 | 0 | yes |
 | trigger:electricseed | W | 48 | 39 | 0 | 0 | 48 | 39 | 0 | 0 | yes |
 | trigger:grassyseed | W | 67 | 47 | 0 | 0 | 67 | 32 | 0 | 0 | yes |
-| trigger:metronome | W | 419 | 335 | 0 | 0 | 419 | 235 | 0 | 0 | yes |
+| trigger:metronome | W | 399 | 322 | 0 | 0 | 399 | 222 | 0 | 0 | yes |
 | trigger:mirrorherb | W | 12 | 9 | 0 | 0 | 12 | 7 | 0 | 0 | no |
 | trigger:psychicseed | W | 49 | 35 | 0 | 0 | 49 | 37 | 0 | 0 | yes |
-| trigger:trace | W | 83 | 75 | 0 | 0 | 83 | 54 | 0 | 0 | yes |
+| trigger:trace | W | 81 | 73 | 0 | 0 | 81 | 53 | 0 | 0 | yes |
 | trigger:whiteherb | W | 94 | 78 | 0 | 0 | 94 | 59 | 0 | 0 | yes |
 | volatile:aquaring | E | 26 | 20 | 0 | 0 | 26 | 17 | 0 | 0 | no |
 | volatile:charge | E | 93 | 76 | 0 | 0 | 97 | 66 | 0 | 0 | yes |
@@ -109,7 +111,7 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 | volatile:disable | W | 48 | 39 | 0 | 0 | 63 | 31 | 0 | 0 | yes |
 | volatile:dragoncheer | E | 37 | 33 | 0 | 0 | 39 | 28 | 0 | 0 | yes |
 | volatile:encore | W | 46 | 40 | 0 | 0 | 60 | 47 | 0 | 0 | yes |
-| volatile:flashfire | W | 59 | 49 | 0 | 0 | 77 | 56 | 0 | 0 | yes |
+| volatile:flashfire | E | 59 | 49 | 0 | 0 | 77 | 56 | 0 | 0 | yes |
 | volatile:focusenergy | E | 80 | 60 | 0 | 0 | 97 | 60 | 0 | 0 | yes |
 | volatile:healblock | W | 16 | 0 | 16 | 0 | 18 | 1 | 17 | 0 | no |
 | volatile:imprison | E | 17 | 11 | 0 | 0 | 18 | 15 | 0 | 0 | no |
@@ -119,7 +121,7 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 | volatile:octolock | E | 4 | 3 | 0 | 0 | 4 | 2 | 0 | 0 | no |
 | volatile:smackdown | E | 12 | 12 | 0 | 0 | 14 | 10 | 0 | 0 | no |
 | volatile:syrupbomb | W | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 | no |
-| volatile:taunt | W | 80 | 67 | 0 | 0 | 103 | 71 | 0 | 0 | yes |
+| volatile:taunt | W | 78 | 67 | 0 | 0 | 101 | 71 | 0 | 0 | yes |
 | volatile:throatchop | W | 56 | 41 | 0 | 0 | 77 | 49 | 0 | 0 | yes |
 | volatile:torment | E | 146 | 117 | 0 | 0 | 166 | 109 | 0 | 0 | yes |
 | volatile:typechange | W | 175 | 138 | 0 | 0 | 224 | 134 | 0 | 0 | yes |
@@ -150,7 +152,7 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 
 ## Limits of the classification
 
-- A difference is attributed by the tags of the pre-turn state difference (`stateDelta`), not by a counterfactual run. Fields it does not compare (`slotConditions`, `abilityState`, `itemState`, `lastMoveUsed`, trapping flags, some per-turn fields) cannot be named: a turn that differs because of one of them AND carries an information tag (the opponent's hit points or PP differ in most differing turns) is classified `information`. For that reason an item passes only on its EQUAL exercising turns (at least N_ex of them in F1 and in F2), and the turns that differ for another cause are not evidence for it.
+- A difference is attributed by the tags of the pre-turn state difference (`stateDelta`), not by a counterfactual run. Fields it does not compare (`slotConditions`, `itemState`, an ability's own state unless an effect gave the ability, the last move's result unless an item counts repeats, `lastMoveUsed`, trapping flags, some per-turn fields) cannot be named: a turn that differs because of one of them AND carries an information tag (the opponent's hit points or PP differ in most differing turns) is classified `information`. For that reason an item passes only on its EQUAL exercising turns (at least N_ex of them in F1 and in F2), and the turns that differ for another cause are not evidence for it.
 - "Exercised" for a writer means it is present and some Pokemon acted: the writers that are written every turn (`active_turns`, `last_move`, `turn_number`) are exercised in every turn, so their rows say little beyond "no difference is classified against them".
 - F2 samples a fixed stride of the canonical candidate list, not a ranked top-k; a turn is one unit however many pairs it has.
 - The committed record is evaluated with `admitted` emptied, over the worlds it builds: refused decisions (the table at the top) are not compared.
