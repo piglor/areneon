@@ -991,14 +991,16 @@ class Early:
         played(one.out, 1, one.text, one.manifest, one.marker)
 
 
-def before_stream(tmp_path: Path, started: list[EarlyLoad], take_over: bool) -> Early:
+def before_stream(
+    tmp_path: Path, started: list[EarlyLoad], take_over: bool, workers: int = 2
+) -> Early:
     text, manifest = stream_of(examples_of())
     coded = encoders()
     out = tmp_path / "out"
     out.mkdir()
     marker, link = tmp_path / ".played.json", tmp_path / ".stream.jsonl"
     finished = tmp_path / ".finished.json"
-    load = begin(started, SpoolDirectory(out), coded)
+    load = begin(started, SpoolDirectory(out), coded, workers=workers)
     made = Early(Beside(out, load, text, manifest, coded, marker, link), finished, [], [])
     games = Follow(finished, tmp_path / ".episode.jsonl")
     load.follow(
@@ -1065,9 +1067,13 @@ def test_an_attempt_voided_before_the_results_are_here_still_counts_for_nothing(
     assert not made.beside.load.report.beside
 
 
-@pytest.mark.parametrize("take_over", [False, True])
+@pytest.mark.parametrize(("take_over", "workers"), [(False, 2), (True, 1), (True, 2), (True, 5)])
 def test_results_come_over_while_the_workers_still_encode(
-    tmp_path: Path, started: list[EarlyLoad], monkeypatch: pytest.MonkeyPatch, take_over: bool
+    tmp_path: Path,
+    started: list[EarlyLoad],
+    monkeypatch: pytest.MonkeyPatch,
+    take_over: bool,
+    workers: int,
 ) -> None:
     """After the last game as well: unpacking begins with the first result, not after the last."""
     monkeypatch.setattr(early, "TAKE_SECONDS", 1000.0)  # so nothing came over during the games
@@ -1090,7 +1096,7 @@ def test_results_come_over_while_the_workers_still_encode(
 
     monkeypatch.setattr(early._Keeper, "_encode", encode)
     monkeypatch.setattr(early, "_send", send)
-    made.append(before_stream(tmp_path, started, take_over))
+    made.append(before_stream(tmp_path, started, take_over, workers))
     made[0].finish()
     until(lambda: bool(made[0].given))
     assert set(here) == ({12} if take_over else {0})
