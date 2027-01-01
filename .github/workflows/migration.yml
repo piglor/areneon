@@ -11,7 +11,7 @@ name: migration
 #               corpus in parallel and then merged; the role-set prior (and the generator prior when `generator_commit` is
 #               given); `capture-samples.ts`; a last compare of the checks those steps touch. The artifact
 #               `migration-recapture` holds `recapture.patch` (apply it with `git apply`), `changed-files.txt` and the JSON
-#               summaries. Still by hand afterwards: edit `admitted` in config/search/world-writers.v1.json to the fidelity report,
+#               summaries. Still by hand afterwards: edit `admitted` in config/search/world-writers.v<N>.json (the newest) to the fidelity report,
 #               and derive the usage priors from the recorded Smogon inputs (their raw files are downloaded by hand).
 #   size-check  the battle-level differential at its full size (`differential-battle.ts --battles 2000`).
 #

@@ -21,6 +21,7 @@ import {
   type PoolTeam,
   playFidelityBattle,
   readFidelityTargets,
+  SEARCH_STATES_DIR,
 } from "../src/search-fidelity-corpus.ts";
 import { exportPaste, importPaste, validateTeam } from "../src/teams.ts";
 import { resolveFormat } from "../src/formats.ts";
@@ -32,12 +33,14 @@ beforeAll(() => {
 });
 
 const targets = loadFidelityTargets();
-const corpus = loadRandomCorpus(FIDELITY_DIR) as unknown as FidelityBattleFile[];
 const raw = JSON.parse(readFileSync(join(FIDELITY_DIR, "targets.json"), "utf8")) as Record<string, unknown>;
 
-describe("the committed targeted fidelity corpus", () => {
+describe.each([["targeted fidelity corpus", FIDELITY_DIR], ["corpus of the states the search learned to copy", SEARCH_STATES_DIR]])("the committed %s", (_name, dir) => {
+  const targets = loadFidelityTargets(dir);
+  const corpus = loadRandomCorpus(dir) as unknown as FidelityBattleFile[];
+
   it("is the set its manifest names", () => {
-    const manifest = JSON.parse(readFileSync(join(FIDELITY_DIR, RANDOM_MANIFEST), "utf8")) as {
+    const manifest = JSON.parse(readFileSync(join(dir, RANDOM_MANIFEST), "utf8")) as {
       format: string;
       battles: { id: string; seed: string; turns: number; winner: string | null; actors: unknown }[];
     };
@@ -69,7 +72,7 @@ describe("the committed targeted fidelity corpus", () => {
   });
 
   it("commits the coverage summary that its channels and target list give", () => {
-    const committed = JSON.parse(readFileSync(join(FIDELITY_DIR, FIDELITY_SUMMARY), "utf8"));
+    const committed = JSON.parse(readFileSync(join(dir, FIDELITY_SUMMARY), "utf8"));
     expect(committed).toEqual(JSON.parse(JSON.stringify(fidelitySummary(corpus, targets))));
   });
 

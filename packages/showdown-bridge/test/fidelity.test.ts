@@ -7,7 +7,7 @@ import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadMechanicsConfig } from "../src/mechanics-config.ts";
 import { checkScenario } from "../src/mechanics-scenario.ts";
 import { loadRandomCorpus, UNAVAILABLE_DIR } from "../src/random-corpus.ts";
-import { FIDELITY_DIR, loadFidelityTargets } from "../src/search-fidelity-corpus.ts";
+import { FIDELITY_DIR, loadFidelityTargets, SEARCH_STATES_DIR } from "../src/search-fidelity-corpus.ts";
 import { type WorldContext, createWorldBuilder } from "../src/world-builder.ts";
 import { loadWorldWriters, type WorldWriters } from "../src/world-writers.ts";
 import { type Comparison, captureDecisions, compare, copyRandomState, type Decision, type OracleSpec, playerView, revive, stateDelta, stride, translateChoice } from "./fidelity/oracle.ts";
@@ -264,7 +264,7 @@ describe("the committed full report", () => {
   });
 
   it("holds each reported fidelity target to its yield: at least report.min_equal EQUAL exercising turns in F1 and in F2, none blamed or missed", () => {
-    const reported = loadFidelityTargets().targets.filter((t) => t.report !== undefined);
+    const reported = [...loadFidelityTargets().targets, ...loadFidelityTargets(SEARCH_STATES_DIR).targets].filter((t) => t.report !== undefined);
     expect(reported.length).toBeGreaterThan(0);
     for (const target of reported) {
       const wanted = target.report as { item: string; min_equal: number };

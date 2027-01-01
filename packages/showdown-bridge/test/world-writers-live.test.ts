@@ -7,6 +7,7 @@ import { checkScenario } from "../src/mechanics-scenario.ts";
 import { loadRandomCorpus, playRandomBattle, type RandomBattleFile } from "../src/random-corpus.ts";
 import { randomLegalActor } from "../src/random-legal.ts";
 import type { Actor } from "../src/runner.ts";
+import { SEARCH_STATES_DIR } from "../src/search-fidelity-corpus.ts";
 import { type WorldContext, createWorldBuilder } from "../src/world-builder.ts";
 import { type WorldWriters, loadWorldWriters } from "../src/world-writers.ts";
 import { inputAtLastRequest, toId } from "./world-builder-support.ts";
@@ -79,11 +80,19 @@ function same(world: any, live: any, seat: number, where: string, extra: string[
         }
       }
       if (lm.volatiles.stall && lm.volatiles.stall.counter > 3) tick("stall counter > 3");
+      expect(wm.ability, `${at}: ability`).toBe(lm.ability);
+      if (toId(lm.ability) !== toId(lm.baseAbility)) tick("given ability");
+      expect(wm.types, `${at}: types`).toEqual(lm.types);
+      if (lm.types.join() !== lm.species.types.join()) tick("changed types");
+      if (toId(lm.item) !== "" && toId(lm.item) !== toId(lm.set.item)) tick("given item");
+      if (lm.volatiles.substitute) tick("substitute");
+      expect(wm.volatiles.substitute?.hp, `${at}: substitute`).toBe(lm.volatiles.substitute?.hp);
       for (const id of extra) {
         expect(!!wm.volatiles[id], `${at}: volatile ${id}`).toBe(!!lm.volatiles[id]);
         if (!lm.volatiles[id]) continue;
         tick(`volatile ${id}`);
         expect(wm.volatiles[id].duration, `${at}: ${id} remaining turns`).toBe(lm.volatiles[id].duration);
+        if (id === "leechseed") expect(wm.volatiles[id].sourceSlot, `${at}: ${id} source`).toBe(lm.volatiles[id].sourceSlot);
         if (lm.volatiles[id].move !== undefined) expect(wm.volatiles[id].move, `${at}: ${id} move`).toBe(lm.volatiles[id].move);
       }
     }
@@ -184,6 +193,16 @@ describe("the fixed-duration volatiles an admitting record lists keep the turns 
     for (const spec of loadRandomCorpus()) built += (await replay(spec, writers, ids)).built;
     console.log(`world writers live (admitted volatiles): ${built} worlds; compared ${JSON.stringify([...compared].filter(([k]) => k.startsWith("volatile")))}`);
     for (const id of ["taunt"]) expect(compared.get(`volatile ${id}`) ?? 0, id).toBeGreaterThan(0);
+  }, 600_000);
+});
+
+describe("the states an effect gives a Pokemon in play", () => {
+  it("are the live ones: a given ability or item, changed types, a whole Substitute, Disable, Leech Seed, Charge and a recharge turn", async () => {
+    const ids = ["charge", "disable", "leechseed", "mustrecharge"];
+    let built = 0;
+    for (const spec of loadRandomCorpus(SEARCH_STATES_DIR)) built += (await replay(spec, context.writers, ids)).built;
+    console.log(`world writers live (given states): ${built} worlds; compared ${JSON.stringify([...compared])}`);
+    for (const what of ["given ability", "given item", "changed types", "substitute", ...ids.map((id) => `volatile ${id}`)]) expect(compared.get(what) ?? 0, what).toBeGreaterThan(0);
   }, 600_000);
 });
 

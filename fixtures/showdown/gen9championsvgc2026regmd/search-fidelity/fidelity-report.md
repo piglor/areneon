@@ -1,38 +1,36 @@
 # Fork-oracle fidelity report (ADR-026 slice F)
 
-Corpora: random 40 battles / 1118 own move decisions; random-choice-lock 40 battles / 1142 own move decisions; unavailable 2 battles / 78 own move decisions; search-fidelity 191 battles / 5202 own move decisions. Decisions 7540; worlds built by the committed record 2901; refused 4639.
+Corpora: random 40 battles / 1118 own move decisions; random-choice-lock 40 battles / 1142 own move decisions; unavailable 2 battles / 78 own move decisions; search-fidelity 191 battles / 5202 own move decisions; search-states 79 battles / 2048 own move decisions; search-states-held 237 battles / 6490 own move decisions. Decisions 16078; worlds built by the committed record 5617; refused 10461.
 F2 samples 3 own candidates x 2 opponent replies per turn (a fixed stride sample of the canonical list). N_ex = 20.
 
 ## Refusals of the committed record (counted, not compared)
 
 | code:item | decisions |
 | --- | ---: |
-| state_unwritten:unadmitted_id | 1908 |
-| state_unwritten:locked_moves | 670 |
-| state_unwritten:ability_changed | 567 |
-| state_unwritten:start_trigger_restore | 298 |
-| state_unwritten:item_replaced | 236 |
-| state_unwritten:substitute | 224 |
-| v1_revealed_fact:- | 144 |
-| state_unwritten:illusion_transform | 137 |
-| state_unwritten:trapping | 119 |
-| facts_unavailable:- | 93 |
+| state_unwritten:unadmitted_id | 4672 |
+| state_unwritten:start_trigger_restore | 2961 |
+| state_unwritten:locked_moves | 1329 |
+| state_unwritten:trapping | 301 |
+| v1_revealed_fact:- | 251 |
+| state_unwritten:illusion_transform | 242 |
+| facts_unavailable:- | 217 |
+| state_unwritten:slot_conditions | 112 |
+| state_unwritten:substitute | 110 |
+| reader_flagged:- | 101 |
 | state_unwritten:truant_slow_start | 92 |
-| state_unwritten:slot_conditions | 48 |
-| reader_flagged:- | 37 |
-| v2_request:- | 25 |
-| opponent_team_mismatch:- | 24 |
+| state_unwritten:ability_changed | 32 |
+| v2_request:choice_lock | 25 |
 | engine_refused:- | 12 |
-| v2_request:choice_lock | 5 |
+| v2_request:- | 4 |
 
 ## Fidelity, X-class turns apart
 
 | mode | compared (non-X) turns | equal | share | X-class turns | X equal | X share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| F1 | 1528 | 1260 | 82.46% | 1373 | 1147 | 83.53% |
-| F2 | 1528 | 953 | 62.36% | 1373 | 993 | 72.32% |
+| F1 | 3028 | 2461 | 81.27% | 2589 | 2145 | 82.85% |
+| F2 | 3028 | 1881 | 62.12% | 2589 | 1856 | 71.68% |
 
-F2 pairs (one pair is one own candidate against one opponent reply): non-X 7604 of 9136 equal (83.23%); X 7014 of 8221.
+F2 pairs (one pair is one own candidate against one opponent reply): non-X 14894 of 18136 equal (82.12%); X 13164 of 15517.
 
 ## Differences by kind and by cause (non-X turns)
 
@@ -40,31 +38,35 @@ A turn can have several causes. `writer`: a state difference classified against 
 
 | mode | outcome | draw_order | request | choice | writer | information | unmodelled | engine | unclassified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| F1 | 258 | 0 | 8 | 2 | 0 | 267 | 2 | 33 | 0 |
-| F2 | 544 | 0 | 27 | 4 | 0 | 575 | 9 | 51 | 0 |
+| F1 | 537 | 6 | 22 | 2 | 0 | 566 | 17 | 65 | 0 |
+| F2 | 1077 | 2 | 61 | 7 | 0 | 1147 | 29 | 96 | 0 |
 
 ### Unmodelled state behind differing turns
 
 | engine id | F1 turns | F2 turns |
 | --- | ---: | ---: |
-| allyswitch | 1 | 23 |
-| lockon | 1 | 12 |
+| allyswitch | 2 | 29 |
+| destinybond | 4 | 25 |
+| unburden | 5 | 23 |
+| lockon | 2 | 18 |
+| metronome | 2 | 9 |
+| glaiverush | 0 | 8 |
+| minimize | 2 | 6 |
 
 ### Information-limited state behind differing turns
 
 | state | F1 turns | F2 turns |
 | --- | ---: | ---: |
-| bench_pp | 18 | 111 |
-| opponent_drag | 0 | 1 |
-| opponent_hp | 229 | 1338 |
-| opponent_pp | 267 | 1531 |
+| bench_pp | 63 | 349 |
+| opponent_drag | 2 | 5 |
+| opponent_hp | 475 | 2765 |
+| opponent_pp | 564 | 3235 |
 
 ### Other pre-turn state differences behind differing turns (engine)
 
 | state | F1 turns | F2 turns |
 | --- | ---: | ---: |
-| opponent_ability | 7 | 20 |
-| opponent_active_slots | 26 | 127 |
+| opponent_active_slots | 65 | 297 |
 
 ## Writers of the committed record
 
@@ -72,17 +74,20 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 
 | item | class | F1 exercised | F1 equal | F1 blamed | F1 missed | F2 exercised | F2 equal | F2 blamed | F2 missed | passes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| active_turns | W | 1528 | 1260 | 0 | 0 | 1528 | 953 | 0 | 0 | yes |
-| bench_status | W | 88 | 74 | 0 | 0 | 88 | 54 | 0 | 0 | yes |
-| choice_lock | W | 181 | 149 | 0 | 0 | 181 | 113 | 0 | 0 | yes |
-| condition_duration | W | 540 | 441 | 0 | 0 | 540 | 337 | 0 | 0 | yes |
-| fainted_last_turn | W | 553 | 472 | 0 | 0 | 553 | 385 | 0 | 0 | yes |
-| item_removed | W | 538 | 447 | 0 | 0 | 538 | 337 | 0 | 0 | yes |
-| last_move | W | 1520 | 1253 | 0 | 0 | 1520 | 946 | 0 | 0 | yes |
-| protect_counter | W | 124 | 102 | 0 | 0 | 124 | 77 | 0 | 0 | yes |
-| total_fainted | W | 1135 | 937 | 0 | 0 | 1135 | 729 | 0 | 0 | yes |
-| toxic_stage | W | 111 | 89 | 0 | 0 | 111 | 59 | 0 | 0 | yes |
-| turn_number | W | 1528 | 1260 | 0 | 0 | 1528 | 953 | 0 | 0 | yes |
+| ability_changed | W | 277 | 235 | 0 | 0 | 277 | 184 | 0 | 0 | yes |
+| active_turns | W | 3028 | 2461 | 0 | 0 | 3028 | 1881 | 0 | 0 | yes |
+| bench_status | W | 275 | 213 | 0 | 0 | 275 | 138 | 0 | 0 | yes |
+| choice_lock | W | 265 | 215 | 0 | 0 | 265 | 165 | 0 | 0 | yes |
+| condition_duration | W | 1313 | 1051 | 0 | 0 | 1313 | 826 | 0 | 0 | yes |
+| fainted_last_turn | W | 1164 | 980 | 0 | 0 | 1164 | 767 | 0 | 0 | yes |
+| item_removed | W | 1127 | 915 | 0 | 0 | 1127 | 689 | 0 | 0 | yes |
+| item_replaced | W | 102 | 80 | 0 | 0 | 102 | 68 | 0 | 0 | yes |
+| last_move | W | 3020 | 2454 | 0 | 0 | 3020 | 1874 | 0 | 0 | yes |
+| protect_counter | W | 215 | 189 | 0 | 0 | 215 | 139 | 0 | 0 | yes |
+| total_fainted | W | 2353 | 1903 | 0 | 0 | 2353 | 1479 | 0 | 0 | yes |
+| toxic_stage | W | 195 | 153 | 0 | 0 | 195 | 114 | 0 | 0 | yes |
+| turn_number | W | 3028 | 2461 | 0 | 0 | 3028 | 1881 | 0 | 0 | yes |
+| volatile_duration | W | 82 | 67 | 0 | 0 | 82 | 59 | 0 | 0 | yes |
 
 ## Candidate ids (admitted one at a time into a copy of the record)
 
@@ -90,35 +95,57 @@ An item passes with at least 20 exercising turns in F1 and in F2 that are equal,
 
 | item | class | F1 exercised | F1 equal | F1 blamed | F1 missed | F2 exercised | F2 equal | F2 blamed | F2 missed | passes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| trigger:whiteherb | W | 81 | 66 | 0 | 0 | 81 | 52 | 0 | 0 | yes |
-| volatile:charge | E | 4 | 4 | 0 | 0 | 4 | 3 | 0 | 0 | no |
-| volatile:curse | E | 9 | 7 | 0 | 0 | 11 | 5 | 0 | 0 | no |
-| volatile:disable | W | 17 | 10 | 7 | 0 | 20 | 5 | 15 | 0 | no |
-| volatile:dragoncheer | E | 8 | 8 | 0 | 0 | 8 | 4 | 0 | 0 | no |
-| volatile:encore | W | 28 | 25 | 0 | 0 | 36 | 30 | 0 | 0 | yes |
-| volatile:flashfire | E | 47 | 38 | 0 | 0 | 63 | 46 | 0 | 0 | yes |
-| volatile:focusenergy | E | 45 | 31 | 0 | 0 | 54 | 36 | 0 | 0 | yes |
-| volatile:healblock | W | 3 | 0 | 3 | 0 | 3 | 0 | 3 | 0 | no |
-| volatile:imprison | E | 7 | 6 | 0 | 0 | 8 | 7 | 0 | 0 | no |
-| volatile:leechseed | E | 18 | 0 | 0 | 0 | 18 | 1 | 0 | 0 | no |
+| trigger:adrenalineorb | W | 39 | 34 | 0 | 0 | 39 | 23 | 0 | 0 | yes |
+| trigger:electricseed | W | 48 | 39 | 0 | 0 | 48 | 39 | 0 | 0 | yes |
+| trigger:grassyseed | W | 67 | 47 | 0 | 0 | 67 | 32 | 0 | 0 | yes |
+| trigger:metronome | W | 419 | 335 | 0 | 0 | 419 | 235 | 0 | 0 | yes |
+| trigger:mirrorherb | W | 12 | 9 | 0 | 0 | 12 | 7 | 0 | 0 | no |
+| trigger:psychicseed | W | 49 | 35 | 0 | 0 | 49 | 37 | 0 | 0 | yes |
+| trigger:trace | W | 83 | 75 | 0 | 0 | 83 | 54 | 0 | 0 | yes |
+| trigger:whiteherb | W | 94 | 78 | 0 | 0 | 94 | 59 | 0 | 0 | yes |
+| volatile:aquaring | E | 26 | 20 | 0 | 0 | 26 | 17 | 0 | 0 | no |
+| volatile:charge | E | 93 | 76 | 0 | 0 | 97 | 66 | 0 | 0 | yes |
+| volatile:curse | E | 14 | 12 | 0 | 0 | 15 | 9 | 0 | 0 | no |
+| volatile:disable | W | 48 | 39 | 0 | 0 | 63 | 31 | 0 | 0 | yes |
+| volatile:dragoncheer | E | 37 | 33 | 0 | 0 | 39 | 28 | 0 | 0 | yes |
+| volatile:encore | W | 46 | 40 | 0 | 0 | 60 | 47 | 0 | 0 | yes |
+| volatile:flashfire | W | 59 | 49 | 0 | 0 | 77 | 56 | 0 | 0 | yes |
+| volatile:focusenergy | E | 80 | 60 | 0 | 0 | 97 | 60 | 0 | 0 | yes |
+| volatile:healblock | W | 16 | 0 | 16 | 0 | 18 | 1 | 17 | 0 | no |
+| volatile:imprison | E | 17 | 11 | 0 | 0 | 18 | 15 | 0 | 0 | no |
+| volatile:leechseed | W | 132 | 93 | 0 | 0 | 143 | 67 | 0 | 0 | yes |
 | volatile:magnetrise | W | 2 | 2 | 0 | 0 | 2 | 2 | 0 | 0 | no |
-| volatile:octolock | E | 2 | 2 | 0 | 0 | 2 | 1 | 0 | 0 | no |
-| volatile:smackdown | E | 8 | 8 | 0 | 0 | 8 | 4 | 0 | 0 | no |
+| volatile:mustrecharge | W | 254 | 219 | 0 | 0 | 275 | 188 | 0 | 0 | yes |
+| volatile:octolock | E | 4 | 3 | 0 | 0 | 4 | 2 | 0 | 0 | no |
+| volatile:smackdown | E | 12 | 12 | 0 | 0 | 14 | 10 | 0 | 0 | no |
 | volatile:syrupbomb | W | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 | no |
-| volatile:taunt | W | 41 | 32 | 0 | 0 | 46 | 31 | 0 | 0 | yes |
-| volatile:throatchop | W | 31 | 25 | 0 | 0 | 40 | 26 | 0 | 0 | yes |
-| volatile:torment | E | 98 | 77 | 0 | 0 | 111 | 72 | 0 | 0 | yes |
-| volatile:yawn | W | 36 | 30 | 0 | 0 | 40 | 28 | 0 | 0 | yes |
+| volatile:taunt | W | 80 | 67 | 0 | 0 | 103 | 71 | 0 | 0 | yes |
+| volatile:throatchop | W | 56 | 41 | 0 | 0 | 77 | 49 | 0 | 0 | yes |
+| volatile:torment | E | 146 | 117 | 0 | 0 | 166 | 109 | 0 | 0 | yes |
+| volatile:typechange | W | 175 | 138 | 0 | 0 | 224 | 134 | 0 | 0 | yes |
+| volatile:yawn | W | 44 | 36 | 0 | 0 | 48 | 36 | 0 | 0 | yes |
 
 ## Admissions this report supports
 
+- start_trigger adrenalineorb (class W)
+- start_trigger electricseed (class W)
+- start_trigger grassyseed (class W)
+- start_trigger metronome (class W)
+- start_trigger psychicseed (class W)
+- start_trigger trace (class W)
 - start_trigger whiteherb (class W)
+- volatile charge (class E)
+- volatile disable (class W)
+- volatile dragoncheer (class E)
 - volatile encore (class W)
 - volatile flashfire (class E)
 - volatile focusenergy (class E)
+- volatile leechseed (class W)
+- volatile mustrecharge (class W)
 - volatile taunt (class W)
 - volatile throatchop (class W)
 - volatile torment (class E)
+- volatile typechange (class W)
 - volatile yawn (class W)
 
 ## Limits of the classification

@@ -362,12 +362,12 @@ describe("the privacy boundary of the sampler path", () => {
       // @ts-expect-error: the stream is bytes, not a battle seed string
       void sampler.sample(input, "sodium,00000000000000000000000000000000");
       // @ts-expect-error: the request has no opponent team (the sampler fills it from the model)
-      void sampler.sample({ request: input.request, team: input.team, state: input.state, flags: input.flags, facts: input.facts, opponent: input.opponent }, STREAM);
+      void sampler.sample({ request: input.request, team: input.team, state: input.state, flags: input.flags, facts: input.facts, stay: input.stay, opponent: input.opponent }, STREAM);
       // @ts-expect-error: nor a field for a seed
       void sampler.sample({ ...input, seed: "sodium,00" }, STREAM);
     };
     expect(neverRun).toBeTypeOf("function");
-    expectTypeOf<keyof WorldRequest>().toEqualTypeOf<"request" | "team" | "state" | "believed" | "flags" | "facts">();
+    expectTypeOf<keyof WorldRequest>().toEqualTypeOf<"request" | "team" | "state" | "believed" | "flags" | "facts" | "stay">();
     expectTypeOf<Parameters<WorldSamplePort["open"]>[0]>().toEqualTypeOf<{ readonly opponent: PublicSide; readonly flags: readonly PublicFlag[]; readonly trapping?: TrappingCheckPort | null }>();
     expectTypeOf<Parameters<WorldSource["draw"]>>().toEqualTypeOf<[stream: Uint8Array, index: number]>();
   });

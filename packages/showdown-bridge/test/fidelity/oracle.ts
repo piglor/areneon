@@ -145,11 +145,13 @@ export function compare(engine: Engine, d: Decision, worldState: object, own: st
   const actors = f.lines.filter((l) => /^\|(move|cant)\|/.test(l)).map((l) => l.split("|").slice(2, 3)[0] as string);
   const make = (kind: Kind | null, where: string | null): Comparison => {
     const delta = kind === null ? [] : stateDelta(revive(engine, d.fork), revive(engine, worldState), d.player);
-    // A Dragon Tail, Roar or Whirlwind on the opponent's side drags a Pokemon the engine picks at random from a bench the player cannot see: when the turns differ
-    // in nothing but such a `|drag|` line of the opponent's side, the opponent's hidden bench is the difference.
-    if (kind === "outcome" && delta.length === 0 && f.lines.length === w.lines.length) {
-      const differing = f.lines.flatMap((line, i) => (line === w.lines[i] ? [] : [line]));
-      if (differing.length > 0 && differing.every((line) => line.startsWith("|drag|") && !line.startsWith(`|drag|${d.player}`))) delta.push("opponent:drag");
+    // A Dragon Tail, Roar or Whirlwind on the opponent's side drags a Pokemon the engine picks at random from a bench the player cannot see: when the
+    // positions are equal and the first line that differs is such a `|drag|` line in both turns, the order of the opponent's bench is the difference, and what
+    // the other Pokemon does next follows from it.
+    if (kind === "outcome" && delta.length === 0) {
+      const at = f.lines.findIndex((line, i) => line !== w.lines[i]);
+      const dragged = [f.lines[at], w.lines[at]].every((line) => line?.startsWith(`|drag|${other(d.player)}`) === true);
+      if (dragged) delta.push("opponent:drag");
     }
     return { equal: kind === null, kind, where, delta, actors, choices: [own, foe] };
   };
@@ -274,6 +276,7 @@ export function stateDelta(fork: any, world: any, seat: Player): string[] {
       if (fm.status !== wm.status) tags.add(`${who}:status`);
       if (fm.item !== wm.item) tags.add(`${who}:item`);
       if (fm.ability !== wm.ability) tags.add(`${who}:ability`);
+      if (fm.isActive && wm.isActive && fm.types.join("/") !== wm.types.join("/")) tags.add(`${who}:types`);
       if (bare(fm.boosts) !== bare(wm.boosts)) tags.add(`${who}:boosts`);
       if (fm.moveSlots.some((slot: any, i: number) => slot.id !== wm.moveSlots[i]?.id || slot.pp !== wm.moveSlots[i]?.pp)) tags.add(`${who}:pp`);
       if (!fm.isActive && !wm.isActive) continue;

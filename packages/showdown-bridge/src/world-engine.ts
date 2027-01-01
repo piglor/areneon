@@ -18,6 +18,7 @@ export interface WMon {
   status: string;
   statusState: EffectState;
   fainted: boolean;
+  isActive: boolean;
   level: number;
   gender: string;
   item: string;
@@ -32,6 +33,8 @@ export interface WMon {
   volatiles: Record<string, EffectState>;
   activeTurns: number;
   activeMoveActions: number;
+  lastMoveTargetLoc?: number;
+  moveThisTurnResult?: boolean | null;
   lastMove: ActiveMoveLike | null;
   lastMoveUsed: ActiveMoveLike | null;
   canMegaEvo: unknown;
@@ -41,6 +44,7 @@ export interface WMon {
   sethp(hp: number): unknown;
   deductPP(move: string, amount: number): number;
   formeChange(species: string, source: null, isPermanent: boolean): unknown;
+  setType(types: string[]): boolean;
   addVolatile(id: string, source?: WMon | null, sourceEffect?: null): unknown;
   getHealth(): { shared: string };
 }
@@ -78,6 +82,8 @@ export interface WBattle {
   dex: {
     conditions: { get(id: string): { exists: boolean; effectType: string } };
     items: { get(id: string): { exists: boolean; isChoice?: boolean } };
+    abilities: { get(id: string): { onDeductPP?: unknown } };
+    moves: { get(id: string): { id: string; exists: boolean } };
     getActiveMove(id: string): ActiveMoveLike;
   };
   queue: { list: unknown[] };

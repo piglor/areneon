@@ -58,6 +58,8 @@ function present(input: WorldInput, rows: Record<string, readonly string[]>): Se
     if (p.item !== "" && was !== p.item) items.add("item_replaced");
   }
   if (roster.some((m) => m.ability_received || m.ability_suppressed) || request.side.pokemon.some((p) => p.ability !== undefined && p.ability !== p.baseAbility)) items.add("ability_changed");
+  // A Skill Swap between two opposing allies: the reader keeps what it saw before, the stay facts say the ability is not named.
+  if (Object.values(input.stay.opponent).some((mon) => mon?.ability !== undefined && mon?.ability !== null)) items.add("ability_changed");
   if (roster.some((m) => m.phantom === true)) items.add("illusion_transform");
   if ((request.active ?? []).some((a, i) => a.moves.length < (request.side.pokemon[i]?.moves.length ?? 0))) items.add("locked_moves");
   for (const side of [facts?.own, facts?.opponent]) {
@@ -83,8 +85,8 @@ function present(input: WorldInput, rows: Record<string, readonly string[]>): Se
   return items;
 }
 
-/** The requests of the corpus (b26, seat p1) at which Chesnaught-Mega holds Mummy from a foe. */
-const KNOWN_MEGA_ABILITY = ["b26/p1/183", "b26/p1/211", "b26/p1/223", "b26/p1/235", "b26/p1/247"];
+/** The requests of the corpus (b28, seat p2) at which Oranguru, just sent in, cannot use Last Resort: the world does not know which moves it has used, so V2 refuses it. A refusal, never a wrong world. */
+const KNOWN_LAST_RESORT = ["b28/p2/215", "b28/p2/242"];
 
 describe("worlds at every move request of the committed channels", () => {
   it("build, pass all five checks, and are refused only for state the record classifies R, facts that refuse or an Illusion", () => {
@@ -107,18 +109,15 @@ describe("worlds at every move request of the committed channels", () => {
         const noFacts = result.refusal.code === "facts_unavailable" && input.facts === null;
         if (result.refusal.code === "state_unwritten") {
           expect(STATE_ITEM_IDS).toContain(result.refusal.item);
-          // The committed record admits a trigger, so the restore is a W writer; it still refuses a start that leaves a volatile, which it never restores.
-          expect(result.refusal.state_class).toBe(result.refusal.detail.startsWith("a switch-in effect left a volatile") ? "W" : "R");
+          expect(result.refusal.state_class).toBe(context.writers.items.find((item) => item.id === result.refusal.item)?.class);
           // The refusal is justified: the input really carries state of that kind (a start trigger is the engine's, seen only after the start).
           if (result.refusal.item !== "start_trigger_restore") expect(present(input, rows), `${id}: ${result.refusal.detail}`).toContain(result.refusal.item);
         } else if (result.refusal.code === "v2_request" && result.refusal.detail.includes("trapping flags")) {
           // The own request says it is trapped and the world has nothing that traps it (a Mean Look or Block volatile the reader never shows, or an ability the sampled opponent does not hold): evidence, so a redraw can try again.
           expect(result.refusal).toMatchObject({ check: "V2", state_class: null, redraw: true });
           trapped += 1;
-        } else if (KNOWN_MEGA_ABILITY.includes(id) && result.refusal.code === "v2_request") {
-          // A Mega Evolved own Pokemon whose ability a foe's Mummy changed afterwards (Chesnaught-Mega, Bulletproof to Mummy): the world re-runs the Mega forme's ability on the Mega Evolution, so
-          // its request shows the forme's ability and V2 refuses it. A refusal, never a wrong world; the builder does not restore the changed ability after the forme.
-          expect(result.refusal).toMatchObject({ check: "V2", state_class: "E" });
+        } else if (KNOWN_LAST_RESORT.includes(id) && result.refusal.code === "v2_request") {
+          expect(result.refusal).toMatchObject({ check: "V2", item: "choice_lock" });
         } else if (result.refusal.code !== "reader_flagged" && !disguised && !noFacts) other.push(`${id}: ${result.refusal.code} ${result.refusal.detail}`);
       } else {
         expect(result.world.battle.turn).toBe(input.state.turn);
@@ -128,7 +127,7 @@ describe("worlds at every move request of the committed channels", () => {
     }
     expect(other).toEqual([]);
     const counts = builder.counts();
-    expect(counts.refusals.v2_request).toBe(trapped + KNOWN_MEGA_ABILITY.length);
+    expect(counts.refusals.v2_request).toBe(trapped + KNOWN_LAST_RESORT.length);
     expect(counts.requests).toBe(all.length);
     expect(counts.built + counts.refused).toBe(all.length);
     // 479 of 1124 at the M-D corpus (870 of 1380 on M-C): more Trace users and persistent ability and item changes refuse more requests (see the world sampler bound)
@@ -271,7 +270,7 @@ describe("the state items written through the engine's own methods", () => {
     expect(battle.field.terrain).toBe("");
   });
 
-  it("gives a condition the length its source's item sets: Heat Rock on the source named by the log, not the default", () => {
+  it.each([["in play", 1], ["on the bench now", 2]] as const)("gives a condition the length its source's item sets: Heat Rock on the source named by the log, %s, not the default", (_where, position) => {
     const sun = withWorld(base.input, (state, facts) => {
       state.weather = "sunnyday";
       facts.weather = { id: "sunnyday", started_turn: facts.turn, after_residual: false, source: null };
@@ -281,15 +280,15 @@ describe("the state items written through the engine's own methods", () => {
     if (defaulted.kind !== "world") return;
     expect(defaulted.world.defaulted_sources).toBe(1);
     const plain = (defaulted.world.battle as unknown as { field: { weatherState: { duration: number } } }).field.weatherState.duration;
-    // The own Pokemon at position 1 holds Heat Rock in the world: the log names it as the source.
+    // The own Pokemon at that position holds Heat Rock in the world: the log names it as the source.
     const team = base.input.team.map((set) => structuredClone(set) as PokemonSet);
     const request = structuredClone(base.input.request);
-    const name = request.side.pokemon[1]?.ident.slice(request.side.pokemon[1].ident.indexOf(": ") + 2) as string;
+    const name = request.side.pokemon[position]?.ident.slice(request.side.pokemon[position].ident.indexOf(": ") + 2) as string;
     const set = team.find((candidate) => (candidate.name === "" ? candidate.species : candidate.name) === name) as PokemonSet;
     const used = new Set(team.map((s) => toId(s.item)));
     if (used.has("heatrock")) return;
     set.item = "Heat Rock";
-    (request.side.pokemon[1] as { item: string }).item = "heatrock";
+    (request.side.pokemon[position] as { item: string }).item = "heatrock";
     const named = withWorld({ ...sun, team, request }, (_state, facts) => {
       facts.weather = { id: "sunnyday", started_turn: facts.turn, after_residual: false, source: { side: "own", name } };
     });
@@ -416,21 +415,23 @@ describe("the checks and the typed, counted refusals", () => {
 
   const activeFoe = () => base.input.state.opponent.roster.findIndex((m) => m.active_slot === "a");
 
-  it("refuses state the record classifies R, with its item and class", () => {
+  it("refuses state the record classifies R, or a W state the log does not settle, with its item and class", () => {
     const foe = activeFoe();
-    const item = (change: (state: PublicState) => void) => {
+    const item = (change: (state: PublicState) => void, state_class = "R") => {
       const r = refusal(withState(base.input, change));
       expect(r.code).toBe("state_unwritten");
-      expect(r.state_class).toBe("R");
+      expect(r.state_class).toBe(state_class);
       expect(r.redraw).toBe(false);
       return r.item;
     };
-    expect(item((s) => { (s.opponent.roster[foe] as { volatiles: string[] }).volatiles = ["disable"]; })).toBe("unadmitted_id");
-    expect(item((s) => { (s.opponent.roster[foe] as { volatiles: string[] }).volatiles = ["substitute"]; })).toBe("substitute");
+    expect(item((s) => { (s.opponent.roster[foe] as { volatiles: string[] }).volatiles = ["smackdown"]; })).toBe("unadmitted_id");
+    // The reader shows it and the facts do not date it.
+    expect(item((s) => { (s.opponent.roster[foe] as { volatiles: string[] }).volatiles = ["disable"]; }, "W")).toBe("volatile_duration");
+    expect(item((s) => { (s.opponent.roster[foe] as { volatiles: string[] }).volatiles = ["substitute"]; }, "W")).toBe("substitute");
     expect(item((s) => { (s.opponent.roster[foe] as { volatiles: string[] }).volatiles = ["futuresight"]; })).toBe("slot_conditions");
     expect(item((s) => { (s.opponent.roster[foe] as { volatiles: string[] }).volatiles = ["transform"]; })).toBe("illusion_transform");
-    expect(item((s) => { (s.opponent.roster[foe] as { item_received: boolean }).item_received = true; })).toBe("item_replaced");
-    expect(item((s) => { (s.opponent.roster[foe] as { ability_suppressed: boolean }).ability_suppressed = true; })).toBe("ability_changed");
+    expect(item((s) => { (s.opponent.roster[foe] as { item_received: boolean }).item_received = true; (s.opponent.roster[foe] as { item_known: boolean }).item_known = false; }, "W")).toBe("item_replaced");
+    expect(item((s) => { (s.opponent.roster[foe] as { ability_suppressed: boolean }).ability_suppressed = true; }, "W")).toBe("ability_changed");
     const members = new Set(base.input.opponent.members.map((m) => m.roster_index));
     const outside = base.input.state.opponent.roster.findIndex((_, index) => !members.has(index));
     expect(item((s) => { (s.opponent.roster[outside] as { phantom: boolean }).phantom = true; })).toBe("illusion_transform");
@@ -439,12 +440,8 @@ describe("the checks and the typed, counted refusals", () => {
     const locked = structuredClone(base.input.request);
     (locked.active?.[0] as NonNullable<EngineRequest["active"]>[number]).moves = (locked.active?.[0] as NonNullable<EngineRequest["active"]>[number]).moves.slice(0, 1);
     expect(refusal({ ...base.input, request: locked })).toMatchObject({ code: "state_unwritten", item: "locked_moves", state_class: "R" });
-    const swapped = structuredClone(base.input.request);
-    (swapped.side.pokemon[0] as { item: string }).item = "leftovers";
-    expect(refusal({ ...base.input, request: swapped })).toMatchObject({ code: "state_unwritten", item: "item_replaced" });
-    const ability = structuredClone(base.input.request);
-    (ability.side.pokemon[0] as { ability: string }).ability = "wonderguard";
-    expect(refusal({ ...base.input, request: ability })).toMatchObject({ code: "state_unwritten", item: "ability_changed" });
+    const suppressed = withState(base.input, (s) => { (s.own.roster.find((m) => m.name !== null && m.active_slot !== null) as { ability_suppressed: boolean }).ability_suppressed = true; });
+    expect(refusal(suppressed)).toMatchObject({ code: "state_unwritten", item: "ability_changed" });
     const volatile = withState(base.input, (s) => { (s.own.roster.find((m) => m.name !== null && m.active_slot !== null) as { volatiles: string[] }).volatiles = ["substitute"]; });
     expect(refusal(volatile)).toMatchObject({ code: "state_unwritten", item: "substitute" });
   });
@@ -488,8 +485,7 @@ describe("the checks and the typed, counted refusals", () => {
       (facts[side].active.a as { locks: string[] }).locks = ids;
     });
     for (const side of ["own", "opponent"] as const) {
-      expect(refusal(lock(side, ["mustrecharge"]))).toMatchObject({ code: "state_unwritten", item: "locked_moves", state_class: "R", redraw: false });
-      expect(refusal(lock(side, ["twoturnmove"]))).toMatchObject({ code: "state_unwritten", item: "locked_moves", state_class: "R" });
+      expect(refusal(lock(side, ["twoturnmove"]))).toMatchObject({ code: "state_unwritten", item: "locked_moves", state_class: "R", redraw: false });
       for (const id of ["partiallytrapped", "trapped", "trapper"]) expect(refusal(lock(side, [id]))).toMatchObject({ code: "state_unwritten", item: "trapping", state_class: "R" });
     }
     // An id the record does not name is refused as unadmitted, never ignored.
@@ -624,6 +620,6 @@ describe("the privacy boundary of the world builder (ADR-026, ADR-008 section 5)
       void builder.build({ ...base.input, omniscient_log: log });
     };
     expect(neverRun).toBeTypeOf("function");
-    expectTypeOf<keyof WorldInput>().toEqualTypeOf<"request" | "team" | "state" | "flags" | "facts" | "opponent">();
+    expectTypeOf<keyof WorldInput>().toEqualTypeOf<"request" | "team" | "state" | "flags" | "facts" | "stay" | "opponent">();
   });
 });

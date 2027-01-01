@@ -33,6 +33,8 @@ const WRITER_OF_FIELD: Record<string, string> = {
   conditions: "condition_duration",
   status_state: "toxic_stage",
   item: "item_removed",
+  ability: "ability_changed",
+  types: "volatile:typechange",
   active_turns: "active_turns",
   last_move: "last_move",
 };
