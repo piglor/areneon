@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import gc
 import json
 import os
 import random
@@ -312,6 +313,94 @@ def test_a_piece_travels_as_one_blob_and_comes_back_bit_for_bit(tmp_path: Path) 
     odd = parallel._Piece(Collected([], {}, {}), set(), set(), "line 3: broken", ("a.B", "m"))
     again = parallel.unpack_piece(parallel.pack_piece(odd))
     assert (again.contract_error, again.encode_error) == ("line 3: broken", ("a.B", "m"))
+
+
+def test_steps_of_different_shapes_travel_in_one_piece_and_each_gets_its_own() -> None:
+    """Rows, widths and absent fields differ from step to step; the numbers keep every bit."""
+    step = next(iter(_one_piece().collected.steps.values()))[0]
+    odd = torch.tensor([0x7FC00001, -0x80000000, 1], dtype=torch.int32).view(torch.float32)
+    none = torch.empty((0, 3), dtype=torch.int64)
+    queries = [
+        step.query,
+        dataclasses.replace(step.query, pending=odd, n_own=3),
+        dataclasses.replace(step.query, thr_idx=none, thr_num=torch.rand(2, 5)),
+        dataclasses.replace(step.query, thr_idx=none + 1, thr_num=torch.rand(4, 7), kind="other"),
+        dataclasses.replace(step.query, mon_num=torch.rand(6, 4).t()),
+    ]
+    sent = {
+        ("e", "battle"): [Step(query, at) for at, query in enumerate(queries)],
+        ("f", "preview"): [Step(query, 9 - at) for at, query in enumerate(reversed(queries))],
+    }
+    piece = parallel._Piece(Collected(["e", "f"], {"e": 0.0, "f": 1.0}, sent), set(), set())
+    got = parallel.unpack_piece(parallel.pack_piece(piece)).collected.steps
+    assert list(got) == list(sent)
+    for key, steps in sent.items():
+        assert [s.chosen for s in got[key]] == [s.chosen for s in steps]
+        for mine, back in zip(steps, got[key], strict=True):
+            for field in dataclasses.fields(mine.query):
+                was, now = getattr(mine.query, field.name), getattr(back.query, field.name)
+                if not isinstance(was, torch.Tensor):
+                    assert was == now
+                    continue
+                assert (now.dtype, now.shape) == (was.dtype, was.shape)
+                assert now.is_contiguous()
+                raw = was.contiguous()
+                assert torch.equal(now.view(torch.int32), raw.view(torch.int32)), field.name
+
+
+def test_a_piece_has_one_block_for_a_field_however_many_steps_it_has(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    step = next(iter(_one_piece().collected.steps.values()))[0]
+    fields = len(step.query.tensors())
+    piece = parallel._Piece(
+        Collected(["e"], {"e": 0.0}, {("e", "battle"): [step] * 50}), set(), set()
+    )
+    blob = parallel.pack_piece(piece)
+    made: list[int] = []
+    real = torch.frombuffer
+
+    def frombuffer(*args: Any, **more: Any) -> torch.Tensor:
+        made.append(1)
+        return real(*args, **more)
+
+    monkeypatch.setattr(torch, "frombuffer", frombuffer)
+    assert len(parallel.unpack_piece(blob).collected.steps[("e", "battle")]) == 50
+    assert len(made) <= fields
+
+
+@pytest.mark.parametrize("collects", [True, False])
+def test_the_garbage_collector_rests_while_a_piece_is_unpacked_and_is_left_as_it_was(
+    monkeypatch: pytest.MonkeyPatch, collects: bool
+) -> None:
+    blob = parallel.pack_piece(_one_piece())
+    seen: list[bool] = []
+    real = parallel._queries
+
+    def queries(*args: Any) -> Any:
+        seen.append(gc.isenabled())
+        return real(*args)
+
+    monkeypatch.setattr(parallel, "_queries", queries)
+    try:
+        if not collects:
+            gc.disable()
+        parallel.unpack_piece(blob)
+        assert gc.isenabled() is collects
+        with pytest.raises(json.JSONDecodeError):
+            parallel.unpack_piece((1).to_bytes(8, "little") + b"{")
+        assert gc.isenabled() is collects
+    finally:
+        gc.enable()
+    assert seen == [False]
+
+
+def test_a_worker_refuses_to_send_a_tensor_without_rows() -> None:
+    step = next(iter(_one_piece().collected.steps.values()))[0]
+    bad = Step(dataclasses.replace(step.query, pending=torch.tensor(1.0)), 0)
+    piece = parallel._Piece(Collected(["e"], {"e": 0.0}, {("e", "battle"): [bad]}), set(), set())
+    with pytest.raises(LearnerDataError, match="without rows"):
+        parallel.pack_piece(piece)
 
 
 def test_a_worker_refuses_to_send_a_tensor_of_a_kind_the_loader_does_not_use() -> None:
