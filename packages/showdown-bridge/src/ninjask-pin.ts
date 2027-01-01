@@ -7,4 +7,4 @@
  * constant together, and `test/ninjask-pin.test.ts` fails on any that is left behind. The fork's Showdown pin
  * (`vendor/ninjask/refsim/SHOWDOWN_COMMIT`) must equal `PINNED_SHOWDOWN_COMMIT`.
  */
-export const PINNED_NINJASK_COMMIT = "866a7b20335f9eb4202651e97a57d6d157487209";
+export const PINNED_NINJASK_COMMIT = "838e4c961d5287af24ef13dfebf0c2a39505eae8";
