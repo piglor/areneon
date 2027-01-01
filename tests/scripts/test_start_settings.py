@@ -63,7 +63,8 @@ def test_the_earlier_settings_on_record_are_kept_for_the_runs_that_used_them() -
     # Only the engine's threads: each worker has two, where it had one.
     old: dict[str, Any] = {"name": before.name, "sha256": before.sha256}
     assert replace(after, native_threads=before.native_threads, **old) == before
-    assert [p.native_threads // p.native_workers for p in (before, after)] == [0, 2]
+    per_worker = [int(p.native_threads) // int(p.native_workers) for p in (before, after)]
+    assert per_worker == [0, 2]
 
 
 def test_the_settings_with_both_kinds_of_games_at_once_add_only_that() -> None:
@@ -102,11 +103,13 @@ def test_the_settings_for_a_g4_train_as_an_l4s_and_fit_its_main_memory() -> None
     rest = {k: v for k, v in found.items() if k != ss.PLAY}
     words = [w for k, v in rest.items() for w in ((k,) if v is True else (k, v))]
     assert _parser().parse_args([*base, *words]).check_processes == checks <= 8
-    assert native.writers is not None
+    workers, writers = native.native_workers, native.writers
+    assert isinstance(workers, int)
+    assert isinstance(writers, int)
     play = NativePlay(
-        service_workers=native.native_workers,
-        sheet_threads=native.writers,
-        audit_processes=native.writers,
+        service_workers=workers,
+        sheet_threads=writers,
+        audit_processes=writers,
         early_load_workers=learner.early_load_workers,
         early_load_mb=4096,
         check_processes=checks,

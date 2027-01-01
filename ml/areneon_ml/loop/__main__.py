@@ -48,6 +48,8 @@ import signal
 import sys
 import threading
 from collections.abc import Iterator
+from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +79,16 @@ from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError, population_learner_steps
 from areneon_ml.loop.learner_profile import LearnerProfileError, warn_of_another_machine
 from areneon_ml.loop.learner_profile import read_profile as read_learner_profile
+from areneon_ml.loop.machine_sizes import (
+    NAMES,
+    Found,
+    Needs,
+    Settled,
+    SizesError,
+    allowed_memory_mb,
+    allowed_processors,
+    settle,
+)
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
@@ -87,6 +99,8 @@ from areneon_ml.loop.native_install import (
     check_worker_build,
 )
 from areneon_ml.loop.native_profile import (
+    AUTO,
+    MACHINE_SIZES,
     NativeProfile,
     ProfileError,
     Start,
@@ -97,7 +111,12 @@ from areneon_ml.loop.native_profile import (
     service_record,
     speed_environment,
 )
-from areneon_ml.loop.native_run import NativeRun, NativeStandingError
+from areneon_ml.loop.native_run import (
+    DEFAULT_WRITERS,
+    NativeRun,
+    NativeStandingError,
+    summary_dir,
+)
 from areneon_ml.loop.native_service import (
     MAX_THREADS,
     MAX_UNITS,
@@ -119,6 +138,7 @@ from areneon_ml.loop.own_model_check import (
 )
 from areneon_ml.loop.play import FEATURES_CONFIG, SHEET_CONFIG, NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
+from areneon_ml.loop.records import features_hash
 from areneon_ml.loop.share import run_loop_share
 from areneon_ml.loop.start_point import StartPointError
 from areneon_ml.loop.start_point_import import describe, import_start_point, write_block
@@ -192,6 +212,11 @@ REPO = Path(__file__).resolve().parents[3]
 def _workers(text: str) -> int | str:
     """A positive count, or ``auto``."""
     return text if text == "auto" else _positive(text)
+
+
+def _size(text: str) -> int | str:
+    """A count that is checked later, or ``auto``."""
+    return text if text == AUTO else int(text)
 
 
 def _positive(text: str) -> int:
@@ -315,6 +340,14 @@ def _add_beside_checks(run: argparse.ArgumentParser) -> None:
 
 def _add_native_switches(run: argparse.ArgumentParser) -> None:
     """What a native generation may do otherwise with the same outcome."""
+    run.add_argument(
+        "--work-out-sizes-again",
+        action="store_true",
+        help="for a run with a size that is auto (--early-load-workers, --check-processes, "
+        "--rows-check-threads, or in its --native-profile): work those sizes out from the machine "
+        "of this start. Without it a run keeps the ones in native/sizes.json, also on another "
+        "machine. They change how fast a run is and nothing it computes",
+    )
     run.add_argument(
         "--writer-threads",
         action="store_true",
@@ -443,7 +476,7 @@ def _add_run(commands: Any) -> None:
     )
     run.add_argument(
         "--check-processes",
-        type=int,
+        type=_size,
         default=1,
         help="with --native-wave: how many threads replay the games of the check against Showdown "
         "beside each other, how many processes score the sample of decisions again and how many "
@@ -453,7 +486,7 @@ def _add_run(commands: Any) -> None:
     )
     run.add_argument(
         "--rows-check-threads",
-        type=int,
+        type=_size,
         default=None,
         help="with --parallel-checks, for a pair that reads damage rows: check the sample of those "
         "rows on this many threads of its own, from the moment the last native game is written, "
@@ -548,7 +581,7 @@ def _add_run(commands: Any) -> None:
     )
     run.add_argument(
         "--early-load-workers",
-        type=_positive,
+        type=_workers,
         default=0,
         help="encode finished games in this many worker processes while others are still played, "
         "so that the load phase finds them ready (default: off; for a run with natively played "
@@ -1326,7 +1359,64 @@ def gpu_flags_problem(
     return None
 
 
-def _native_profile(args: argparse.Namespace, config: RunConfig) -> NativeProfile | None:
+def _automatic_sizes(args: argparse.Namespace, config: RunConfig) -> Settled | None:
+    """Put a number in the place of every size that is ``auto``: the one written down for the run,
+    or one worked out from this machine. None: the run has no such size."""
+    given: dict[str, int] = {}
+    names = []
+    #: What the files say where nothing is typed, or what holds without either.
+    in_files: dict[str, int | str | None] = {"writers": DEFAULT_WRITERS, "policy_workers": 1}
+    with suppress(ProfileError, LearnerProfileError):  # said where the file is used
+        if args.learner_profile is not None:
+            learner = read_learner_profile(args.learner_profile)
+            in_files["early_load_workers"] = learner.early_load_workers
+        if args.native_profile is not None:
+            profile = read_profile(args.native_profile)
+            found_here = {name: getattr(profile, name) for name in MACHINE_SIZES}
+            in_files |= {name: size for name, size in found_here.items() if size is not None}
+            in_files["policy_workers"] = profile.policy_workers
+    for name in NAMES:
+        asked = getattr(args, name, None) or in_files.get(name) or 0
+        if asked == AUTO:
+            names.append(name)
+        else:
+            given[name] = int(asked)
+    if not names:
+        if args.work_out_sizes_again:
+            raise ConfigRefusedError("--work-out-sizes-again: no size of this run is auto")
+        return None
+    if args.native_units > 1:
+        raise ConfigRefusedError("a size that is auto is for a run with one play unit")
+    options = config.raw["model"]["encoder"].get("options", {})
+    needs = Needs(
+        sheet="opponent_sheet" in options,
+        writer_threads=args.writer_threads,
+        damage_rows=features_hash(config) is not None,
+        policy_workers=int(args.policy_workers or in_files["policy_workers"] or 1),
+        gpu_policy_workers=(
+            config.generation.inference_device is not None and not args.inference_cpu
+        ),
+        early_load_mb=args.early_load_mb,
+        given=given,
+    )
+    found = Found(allowed_processors(), allowed_memory_mb(), read_machine().gpu_name)
+    try:
+        settled = settle(
+            summary_dir(args.run_dir), names, needs, found, again=args.work_out_sizes_again
+        )
+    except SizesError as error:
+        raise ConfigRefusedError(str(error)) from error
+    for name, size in settled.sizes.items():
+        if name not in MACHINE_SIZES:
+            setattr(args, name, size)
+    if settled.said is not None:
+        sys.stderr.write(f"areneon loop: {settled.said}\n")
+    return settled
+
+
+def _native_profile(
+    args: argparse.Namespace, config: RunConfig, sizes: Settled | None = None
+) -> NativeProfile | None:
     """The run's named settings, put in the place of the flags a person would type."""
     if args.native_profile is None:
         if _plays_on_a_gpu(args, config) and not args.unmeasured_native_settings:
@@ -1352,6 +1442,12 @@ def _native_profile(args: argparse.Namespace, config: RunConfig) -> NativeProfil
             check_seat_shadow(profile, Path(flags["--damage-aware-config"]))
     except (ProfileError, ServiceCommandError) as error:
         raise ConfigRefusedError(f"--native-profile: {error}") from error
+    worked_out = {} if sizes is None else sizes.sizes
+    here: dict[str, Any] = {name: worked_out[name] for name in MACHINE_SIZES if name in worked_out}
+    for name in ("native_workers", "native_threads"):
+        if getattr(profile, name) == AUTO and name not in here:
+            here[name] = getattr(args, name)  # typed: a number wins over auto
+    profile = replace(profile, **here)
     for flag, given, value in (
         ("--native-workers", args.native_workers, profile.native_workers),
         ("--native-threads", args.native_threads, profile.native_threads),
@@ -1552,8 +1648,10 @@ def _check_audited(args: argparse.Namespace, declared: bool) -> None:
         )
 
 
-def _native_settings(args: argparse.Namespace, config: RunConfig) -> NativeProfile | None:
-    profile = _native_profile(args, config)
+def _native_settings(
+    args: argparse.Namespace, config: RunConfig, sizes: Settled | None = None
+) -> NativeProfile | None:
+    profile = _native_profile(args, config, sizes)
     _check_native_wave(args, config.raw, profile)
     encoder = config.raw["model"]["encoder"]
     if args.writer_threads and "opponent_sheet" in encoder.get("options", {}):
@@ -1607,8 +1705,9 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.hand_over_early = args.hand_over_early
 
 
-def _learner_profile(args: argparse.Namespace) -> None:
-    """``--learner-profile``: its settings, as if typed; what was typed beside it has to agree."""
+def _learner_profile(args: argparse.Namespace, sizes: Settled | None = None) -> None:
+    """``--learner-profile``: its settings, as if typed; what was typed beside it has to agree,
+    but ``--early-load-workers auto`` is worked out from the machine and not the file's."""
     if args.learner_profile is None:
         return
     try:
@@ -1621,6 +1720,8 @@ def _learner_profile(args: argparse.Namespace) -> None:
         ("--learner-shared-parts", "learner_shared_parts", profile.shared_parts),
         ("--early-load-workers", "early_load_workers", profile.early_load_workers),
     ):
+        if sizes is not None and name in sizes.sizes:
+            continue
         given = getattr(args, name)
         if given and given != value:
             raise ConfigRefusedError(f"{flag}: the learner profile {profile.name} says otherwise")
@@ -1628,9 +1729,11 @@ def _learner_profile(args: argparse.Namespace) -> None:
     warn_of_another_machine(profile)
 
 
-def _learner_settings(args: argparse.Namespace, declared: bool) -> None:
+def _learner_settings(
+    args: argparse.Namespace, declared: bool, sizes: Settled | None = None
+) -> None:
     """The learner's options, typed or from ``--learner-profile``, held to the run config."""
-    _learner_profile(args)
+    _learner_profile(args, sizes)
     if args.early_load_workers and not declared:
         raise ConfigRefusedError(
             "--early-load-workers: the run config declares no native battle backend, and only "
@@ -1675,12 +1778,13 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
         raise ConfigRefusedError(problem)
     engine_data = json.loads(args.engine_data.read_text(encoding="utf-8"))
     declared = routing_of(config) is not None
-    profile = _native_settings(args, config)
+    sizes = _automatic_sizes(args, config)
+    profile = _native_settings(args, config, sizes)
     if declared and args.backend_ledger is None:
         raise ConfigRefusedError(
             "the config declares generation.backends: give its root --backend-ledger"
         )
-    _learner_settings(args, declared)
+    _learner_settings(args, declared, sizes)
     if args.journaled_heads is not None and not declared:
         raise ConfigRefusedError(
             "--journaled-heads: the run config declares no native battle backend"
@@ -1718,6 +1822,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
             writer_threads=args.writer_threads,
             early_checks=args.early_checks,
             units=args.native_units,
+            sizes=sizes,
         )
     else:
         native = None

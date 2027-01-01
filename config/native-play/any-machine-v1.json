@@ -1,0 +1,18 @@
+{
+  "format": "native-play-profile/4",
+  "name": "any-machine-v1",
+  "status": "provisional",
+  "basis": "For any machine: the game workers, the engine's threads and the writers are worked out from the processors and the memory found when a run starts. For 12 processors that gives the numbers of colab-l4-6-writers-6-threads-v4, for 48 those of g4-12-writers-v1. Not measured on any machine. The slots and the rows of a graph are those of colab-l4-6-writers-6-threads-v4: they belong to how a run computes and are never worked out.",
+  "machine": "any",
+  "native_workers": "auto",
+  "native_threads": "auto",
+  "service_slots": 512,
+  "service_rows": 128,
+  "policy_workers": 1,
+  "writers": "auto",
+  "seat_shadow": {
+    "rate_ppm": 100000,
+    "seed": 1
+  },
+  "audit": "full:5,sampled:13"
+}
