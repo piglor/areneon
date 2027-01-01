@@ -965,3 +965,151 @@ def test_closing_ends_a_read_under_way_and_leaves_no_file(beside: Beside) -> Non
     assert beside.ready()
     assert not beside.marker.exists()
     assert not beside.link.exists()
+
+
+@dataclass
+class Early:
+    """A set whose update is to begin when its last game is finished, before its stream is there."""
+
+    beside: Beside
+    finished: Path
+    given: list[Any]
+    voided: list[bool]
+
+    def finish(self) -> None:
+        """Every game is played: their Episodes are there, and word of them."""
+        found = bodies(self.beside.text)
+        for episode, body in found.items():
+            spool(self.beside.out, 1, episode, body)
+        part = self.finished.with_suffix(".tmp")
+        where = str(self.beside.out / "attempts" / "1" / "spool")
+        part.write_bytes(jcs({"attempt": 1, "spool": where, "episodes": list(found)}))
+        part.rename(self.finished)
+
+    def play(self) -> None:
+        one = self.beside
+        played(one.out, 1, one.text, one.manifest, one.marker)
+
+
+def before_stream(tmp_path: Path, started: list[EarlyLoad], take_over: bool) -> Early:
+    text, manifest = stream_of(examples_of())
+    coded = encoders()
+    out = tmp_path / "out"
+    out.mkdir()
+    marker, link = tmp_path / ".played.json", tmp_path / ".stream.jsonl"
+    finished = tmp_path / ".finished.json"
+    load = begin(started, SpoolDirectory(out), coded)
+    made = Early(Beside(out, load, text, manifest, coded, marker, link), finished, [], [])
+    games = Follow(finished, tmp_path / ".episode.jsonl")
+    load.follow(
+        Follow(marker, link), made.given.append, lambda: made.voided.append(True), games, take_over
+    )
+    return made
+
+
+def test_a_play_that_ends_before_the_results_are_here_throws_nothing_away(
+    tmp_path: Path, started: list[EarlyLoad], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The generation takes the attempt's stream away by a move, and its directory goes."""
+    go_on = threading.Event()
+    real = EarlyLoad._read_games
+
+    def slow(self: EarlyLoad, episodes: list[str]) -> Any:
+        assert go_on.wait(30)
+        return real(self, episodes)
+
+    monkeypatch.setattr(EarlyLoad, "_read_games", slow)
+    forbid_processes(monkeypatch)
+    made = before_stream(tmp_path, started, False)
+    made.finish()
+    until((tmp_path / ".episode.jsonl").exists)
+    holds(made.beside.load, 12)
+    made.play()
+    until(made.beside.link.exists)
+    path = adopt(made.beside.out, 1)
+    go_on.set()
+    found = made.beside.found(path)
+    same(found, made.beside.plain())
+    assert len(made.given) == 1
+    assert made.given[0] is found
+    assert made.voided == []
+    assert not any(thread.name == "keep-stream" for thread in threading.enumerate())
+
+
+def test_an_attempt_voided_before_the_results_are_here_still_counts_for_nothing(
+    tmp_path: Path, started: list[EarlyLoad], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    go_on = threading.Event()
+    real = EarlyLoad._read_games
+
+    def slow(self: EarlyLoad, episodes: list[str]) -> Any:
+        assert go_on.wait(30)
+        return real(self, episodes)
+
+    monkeypatch.setattr(EarlyLoad, "_read_games", slow)
+    made = before_stream(tmp_path, started, False)
+    made.finish()
+    until((tmp_path / ".episode.jsonl").exists)
+    holds(made.beside.load, 12)
+    made.play()
+    until(made.beside.link.exists)
+    shutil.rmtree(made.beside.out / "attempts" / "1")
+    go_on.set()
+    until(made.beside.ready)
+    assert made.given == made.voided == []  # the workers have dropped its results themselves
+    played(made.beside.out, 2, made.beside.text, made.beside.manifest, made.beside.marker)
+    path = adopt(made.beside.out, 2)
+    found = made.beside.found(path)
+    same(found, made.beside.plain())
+    assert made.beside.load.report is not None
+    assert not made.beside.load.report.beside
+
+
+@pytest.mark.parametrize("take_over", [False, True])
+def test_results_come_over_while_the_workers_still_encode(
+    tmp_path: Path, started: list[EarlyLoad], monkeypatch: pytest.MonkeyPatch, take_over: bool
+) -> None:
+    """After the last game as well: unpacking begins with the first result, not after the last."""
+    monkeypatch.setattr(early, "TAKE_SECONDS", 1000.0)  # so nothing came over during the games
+    real_encode, real_send = early._Keeper._encode, early._send
+
+    def encode(self: early._Keeper, key: Any, body: bytes) -> None:
+        time.sleep(0.1)
+        real_encode(self, key, body)
+
+    made: list[Early] = []
+    here: list[int] = []
+    shares: list[int] = []
+
+    def send(worker: Any, connection: Any, message: Any) -> bool:
+        if isinstance(message, dict) and "give" in message:
+            shares.append(len(made[0].beside.load._taken))
+        if isinstance(message, dict) and "ready" in message:
+            here.append(len(made[0].beside.load._taken))
+        return real_send(worker, connection, message)
+
+    monkeypatch.setattr(early._Keeper, "_encode", encode)
+    monkeypatch.setattr(early, "_send", send)
+    made.append(before_stream(tmp_path, started, take_over))
+    made[0].finish()
+    until(lambda: bool(made[0].given))
+    assert set(here) == ({12} if take_over else {0})
+    assert any(0 < n < 12 for n in shares) is take_over
+    made[0].play()
+    until(made[0].beside.link.exists)
+    same(made[0].beside.found(adopt(made[0].beside.out, 1)), made[0].beside.plain())
+    assert made[0].voided == []
+
+
+def test_a_game_that_is_refused_does_not_keep_the_taking_over_waiting(
+    tmp_path: Path, started: list[EarlyLoad]
+) -> None:
+    made = before_stream(tmp_path, started, True)
+    first = next(iter(bodies(made.beside.text)))
+    made.finish()
+    spool(made.beside.out, 1, first, "{}\n")
+    began = time.monotonic()
+    made.play()
+    path = adopt(made.beside.out, 1)
+    same(made.beside.found(path), made.beside.plain())
+    assert time.monotonic() - began < early.FINISH_SECONDS / 2
