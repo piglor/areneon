@@ -362,11 +362,15 @@ def _no_collections() -> Iterator[None]:
 
 
 @_no_collections()
-def unpack_piece(blob: bytes) -> _Piece:
-    """The piece ``pack_piece`` made; its tensors equal the sent ones bit for bit."""
+def unpack_piece(blob: bytes | memoryview) -> _Piece:
+    """The piece ``pack_piece`` made; its tensors equal the sent ones bit for bit. Those of a
+    ``memoryview`` are not copied: they are the memory it shows, and keep it alive."""
     length = int.from_bytes(blob[:8], "little")
-    header = json.loads(blob[8 : 8 + length])
-    query = _queries(header["tensors"], memoryview(bytearray(memoryview(blob)[8 + length :])))
+    header = json.loads(bytes(blob[8 : 8 + length]))
+    data = memoryview(blob)[8 + length :]
+    query = _queries(
+        header["tensors"], data if isinstance(blob, memoryview) else memoryview(bytearray(data))
+    )
 
     steps: dict[tuple[str, str], list[Step]] = {}
     for episode, role, coded in header["steps"]:

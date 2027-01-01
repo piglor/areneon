@@ -18,6 +18,7 @@ export interface WMon {
   status: string;
   statusState: EffectState;
   fainted: boolean;
+  isActive: boolean;
   level: number;
   gender: string;
   item: string;
@@ -32,15 +33,20 @@ export interface WMon {
   volatiles: Record<string, EffectState>;
   activeTurns: number;
   activeMoveActions: number;
+  lastMoveTargetLoc?: number;
+  moveThisTurnResult?: boolean | null;
   lastMove: ActiveMoveLike | null;
   lastMoveUsed: ActiveMoveLike | null;
   canMegaEvo: unknown;
   side: WSide;
+  set: { item: string };
   faint(): unknown;
+  ignoringItem(): boolean;
   setStatus(status: string, source: null, sourceEffect: null, ignoreImmunities: boolean): unknown;
   sethp(hp: number): unknown;
   deductPP(move: string, amount: number): number;
   formeChange(species: string, source: null, isPermanent: boolean): unknown;
+  setType(types: string[]): boolean;
   addVolatile(id: string, source?: WMon | null, sourceEffect?: null): unknown;
   getHealth(): { shared: string };
 }
@@ -76,8 +82,10 @@ export interface WBattle {
   };
   actions: { runMegaEvo(pokemon: WMon): boolean };
   dex: {
-    conditions: { get(id: string): { exists: boolean; effectType: string } };
+    conditions: { get(id: string): { exists: boolean; effectType: string; durationCallback?(this: WBattle, target: WMon, source: WMon, effect: null): number } };
     items: { get(id: string): { exists: boolean; isChoice?: boolean } };
+    abilities: { get(id: string): { onDeductPP?: unknown } };
+    moves: { get(id: string): { id: string; exists: boolean } };
     getActiveMove(id: string): ActiveMoveLike;
   };
   queue: { list: unknown[] };
@@ -93,6 +101,13 @@ export const conditionKind = (battle: WBattle, id: string): string => {
   const found = battle.dex.conditions.get(id);
   return found.exists ? found.effectType : "none";
 };
+
+/**
+ * Whether an ability keeps a state of its own, which its handlers assign as it works (Unnerve: that it has begun): given to a Pokemon in a
+ * copied position, it would lack that state. Read from the engine's own handlers, so no list of abilities is kept here.
+ */
+export const keepsState = (battle: WBattle, ability: string): boolean =>
+  Object.values(battle.dex.abilities.get(ability)).some((handler) => typeof handler === "function" && /\beffectState\.\w+ = /.test(String(handler)));
 
 /** The position letter of an active slot (`a`, `b`, ...), as the protocol names it. */
 export const slotLetter = (position: number): string => String.fromCharCode(97 + position);

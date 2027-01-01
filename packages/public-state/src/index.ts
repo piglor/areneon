@@ -300,6 +300,7 @@ export function readerSha256(): string {
 }
 
 export * from "./world-facts.ts";
+export * from "./stay-facts.ts";
 export { parseSheet, SheetError } from "./sheet.ts";
 export { COSMETIC_FORMS_FILE, COSMETIC_FORMS_ROOT, type CosmeticForms, CosmeticFormsError, cosmeticForms, cosmeticFormsPath, cosmeticFormsRecord, readCosmeticForms } from "./cosmetic-forms.ts";
 export { readShownSpecies, SHOWN_SPECIES_FILE, SHOWN_SPECIES_ROOT, type ShownSpecies, ShownSpeciesError, shownSpecies, shownSpeciesPath } from "./shown-species.ts";

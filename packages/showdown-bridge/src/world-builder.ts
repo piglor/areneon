@@ -30,9 +30,9 @@
  * Bumped when the builder changes what it places or checks for the same input (it enters the search identity as
  * `world_builder_format`, ADR-026 section 5).
  */
-export const WORLD_BUILDER_FORMAT = 3;
+export const WORLD_BUILDER_FORMAT = 4;
 
-import { type PublicFlag, type PublicMon, type PublicState, type WorldFacts, shownSpecies } from "@areneon/public-state";
+import { type PublicFlag, type PublicMon, type PublicState, type StayFactsSides, type WorldFacts, shownSpecies } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import { assumedHp } from "./damage-aware-assumed-set.ts";
 import type { DamageAwareConfig } from "./damage-aware-config.ts";
@@ -40,7 +40,7 @@ import type { Engine, PokemonSet, SimBattle } from "./engine.ts";
 import { startScenario } from "./mechanics-scenario.ts";
 import { exportPaste, importPaste } from "./teams.ts";
 import { type Remainder, v2Candidates, v2Request, v4Conditions, v4Durations } from "./world-checks.ts";
-import { type WBattle, type WMon, type WSide, STAGES, conditionKind, slotLetter, toId } from "./world-engine.ts";
+import { type WBattle, type WMon, type WSide, STAGES, conditionKind, keepsState, slotLetter, toId } from "./world-engine.ts";
 import { Refuse, WORLD_CHECKS, WORLD_REFUSAL_CODES, type WorldCheck, type WorldRefusal, type WorldRefusalCode, need } from "./world-refusal.ts";
 import {
   type Classified,
@@ -49,7 +49,6 @@ import {
   type OwnEntry,
   type Resample,
   type StatePlan,
-  addVolatileAt,
   classify,
   flagItem,
   holds,
@@ -58,15 +57,20 @@ import {
   restoreStart,
   rollTurn,
   statePlan,
+  writeAbility,
   writeBenchStatus,
   writeChoiceLock,
+  writeItem,
   writeItemRemoved,
+  writeLock,
+  writeTypes,
+  writeVolatile,
   writeLastMove,
   writeProtectCounter,
   writeSide,
   writeToxicStage,
 } from "./world-state.ts";
-import { STATE_CLASSES, STATE_ITEM_IDS, type StateClass, type StateItemId, type WorldWriters } from "./world-writers.ts";
+import { STATE_CLASSES, STATE_ITEM_IDS, TYPE_CHANGE, type StateClass, type StateItemId, type WorldWriters } from "./world-writers.ts";
 import { settleFaints } from "./engine-faints.ts";
 
 export { WORLD_CHECKS, WORLD_REFUSAL_CODES };
@@ -103,6 +107,8 @@ export interface WorldInput {
   flags: readonly PublicFlag[];
   /** The world facts of the player's own channel at this request (null when the facts module refused: the world is refused). */
   facts: WorldFacts | null;
+  /** The stay facts of the same lines. */
+  stay: StayFactsSides;
   opponent: WorldOpponent;
 }
 
@@ -114,7 +120,7 @@ export interface WorldContext {
   scenario_id: string;
   /** How a shown percentage becomes hit points (ADR-018 `assumedHp`). The Champions display is `floor(100 * hp / max)`, which `ceil` inverts for a maximum of 100 or more. */
   hp_rounding: DamageAwareConfig["hp_rounding"];
-  /** The reviewed record of the state classes and writers (`config/search/world-writers.v1.a2eddd7d.json`). */
+  /** The reviewed record of the state classes and writers (`config/search/world-writers.v2.a2eddd7d.json`). */
   writers: WorldWriters;
 }
 
@@ -296,6 +302,39 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
     return mon as WMon;
   }
 
+  /**
+   * Begin a condition as its source did: in play (the engine ignores the item of a Pokemon on the bench) and with the item it held THEN, which
+   * the condition's length can depend on. An item that came or went in the turn the condition began, or an effect that kept items from
+   * working, leaves more than one length possible: refused when they differ.
+   */
+  function fromPlay(battle: WBattle, seat: number, stay: WorldInput["stay"], id: string, source: WMon, began: { started_turn: number } | undefined, begin: (source: WMon) => void): void {
+    const changes = stay.item_changes[battle.sides[seat]?.pokemon.includes(source) === true ? "own" : "opponent"][source.name] ?? [];
+    const start = began?.started_turn ?? 0;
+    const before = changes.filter((change) => change.turn < start).at(-1)?.item ?? toId(source.set.item);
+    const possible = new Set([before, ...changes.filter((change) => change.turn === start).map((change) => change.item), ...(stay.items_were_off ? [""] : [])]);
+    const { isActive, item } = source;
+    const { pseudoWeather } = battle.field;
+    const lengthWith = (held: string): number | undefined => {
+      source.item = held;
+      return battle.dex.conditions.get(id).durationCallback?.call(battle, source, source, null);
+    };
+    source.isActive = true;
+    try {
+      battle.field.pseudoWeather = {}; // a Magic Room that is up now says nothing about the turn the condition began
+      const lengths = new Set([...possible].map(lengthWith));
+      const same = lengths.has(lengthWith(item));
+      battle.field.pseudoWeather = pseudoWeather;
+      if (lengths.size > 1) refuseItem(plan, "condition_duration", "a condition's length depends on an item its source may not have held or used");
+      // Only an item that decides the length is given back: another one would work again as the condition begins (a Seed it has used up).
+      source.item = same ? item : before;
+      begin(source);
+      if (!same) source.item = item;
+    } finally {
+      battle.field.pseudoWeather = pseudoWeather;
+      source.isActive = isActive;
+    }
+  }
+
   /** The forme a Pokemon is in: its Mega Evolution, else the permanent forme its details show, then the temporary one the log showed. Done for every Pokemon, a fainted one included (it keeps only the permanent one). */
   function setForme(battle: WBattle, mon: WMon, to: { mega: boolean; permanent: string; temporary: string | null }, where: string): void {
     if (to.mega) need(battle.actions.runMegaEvo(mon), "engine_refused", `${where} cannot Mega Evolve`);
@@ -339,7 +378,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
   }
 
   /** The W state of one living Pokemon, written after its E state: Toxic stage, the item gone, last move, choice lock, Protect counter, volatiles. */
-  function writeWorking(battle: WBattle, mon: WMon, monPlan: MonPlan, turn: number, where: string, written: Set<StateItemId>, remainders: Remainder[]): void {
+  function writeWorking(battle: WBattle, mon: WMon, monPlan: MonPlan, turn: number, whose: "own" | "opponent", where: string, written: Set<StateItemId>, remainders: Remainder[]): void {
     if (monPlan.toxic_stage !== null) {
       writeToxicStage(mon, monPlan.toxic_stage);
       written.add("toxic_stage");
@@ -348,14 +387,26 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       writeItemRemoved(battle, mon);
       written.add("item_removed");
     }
+    if (monPlan.item !== null) {
+      // The volatile such an item adds began at a move or a line this writer does not date.
+      if (monPlan.facts !== null && plan.admittedTrigger(monPlan.item)) refuseItem(plan, "item_replaced", `${where} was given an item with a state of its own`);
+      writeItem(battle, mon, monPlan.item);
+      written.add("item_replaced");
+    }
+    if (monPlan.ability !== null) {
+      if (keepsState(battle, monPlan.ability)) refuseItem(plan, "ability_changed", `${where} was given an ability with a state of its own`);
+      writeAbility(battle, mon, monPlan.ability);
+      written.add("ability_changed");
+    }
     const facts = monPlan.facts;
     if (facts?.last_move != null) {
       holds(plan, "last_move", `${where} has a last move`);
       writeLastMove(battle, mon, facts.last_move);
       written.add("last_move");
-      if (battle.dex.items.get(mon.item).isChoice === true) {
+      // Its own ability can keep the item from working all along (Klutz): no lock then.
+      if (battle.dex.items.get(mon.item).isChoice === true && facts.item_move !== null && !(monPlan.ability === null && mon.ignoringItem())) {
         holds(plan, "choice_lock", `${where} holds a Choice item and has chosen a move`);
-        if (writeChoiceLock(battle, mon, plan.conditionOf("choice_lock"), facts.last_move)) written.add("choice_lock");
+        if (writeChoiceLock(battle, mon, plan.conditionOf("choice_lock"), facts.item_move)) written.add("choice_lock");
       }
     }
     if (facts !== null && facts.protect_streak > 0) {
@@ -364,18 +415,48 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       written.add("protect_counter");
     }
     for (const volatile of monPlan.volatiles) {
-      addVolatileAt(battle, mon, volatile.id, volatile.began?.moved_before ?? true);
+      const began = volatile.began;
+      if (volatile.id === TYPE_CHANGE) {
+        const types = (began?.detail ?? "").split("/").filter((type) => type !== ""); // as the engine printed them, its word for no type included
+        const from = began?.origin?.startsWith("ability: ") === true ? toId(began.origin.slice("ability: ".length)) : null;
+        // The ability that changed the types was lost or given since: whether it can change them again is not known.
+        if (types.length === 0 || (from !== null && (monPlan.ability !== null || from !== toId(mon.ability)))) refuseItem(plan, "volatile_duration", `${where} has changed its type in a way the log does not settle`);
+        need(writeTypes(mon, types, from), "engine_refused", `${where} cannot take the types shown`);
+        written.add("volatile_duration");
+        continue;
+      }
+      const from = began?.source ?? null;
+      const sourceSide = from === null ? undefined : from.side === whose ? mon.side : battle.sides.find((side) => side !== mon.side);
+      writeVolatile(battle, mon, volatile.id, began, sourceSide?.pokemon.find((other) => other.name === from?.name) ?? null, sourceSide === undefined ? null : `${sourceSide.id}${from?.letter}`);
       need(mon.volatiles[volatile.id] !== undefined, "engine_refused", `${where} cannot take a volatile shown`);
+      if (plan.rowOf(volatile.id) === "substitute") written.add("substitute");
       if (volatile.began !== null) {
         const remaining = remainingTurns(mon.volatiles[volatile.id], volatile.began, turn);
         if (remaining !== null) remainders.push({ what: "volatile", remaining });
         written.add("volatile_duration");
       }
     }
+    for (const lock of monPlan.locks) {
+      writeLock(mon, lock);
+      need(mon.volatiles[lock] !== undefined, "engine_refused", `${where} cannot take a state shown`);
+      written.add("volatile_duration");
+    }
+    if (monPlan.item_volatile !== null && facts !== null && monPlan.item === null && !monPlan.remove_item) {
+      // The item counts repeats of one move that succeeded; the log does not always tell a success.
+      if (facts.item_was_off) refuseItem(plan, "start_trigger_restore", `${where} holds an item that counts repeats and that did not work for a time`);
+      if (facts.same_moves > 1) refuseItem(plan, "start_trigger_restore", `${where} has used one move more than once with an item that counts repeats`);
+      if (facts.same_moves === 1 && facts.last_move_hit === null) refuseItem(plan, "start_trigger_restore", `${where} holds an item that counts repeats and the log does not tell whether its move succeeded`);
+      mon.addVolatile(monPlan.item_volatile);
+      const held = mon.volatiles[monPlan.item_volatile];
+      need(held !== undefined, "engine_refused", `${where} cannot take the state of its item`);
+      (held as Record<string, unknown>).lastMove = facts.last_move ?? "";
+      // The turn rollover makes this the result of last turn's move, which the next use of the same move reads.
+      if (facts.last_move_hit === true) mon.moveThisTurnResult = true;
+    }
   }
 
   /** The opponent Pokemon as the player would see it, rendered by the engine, against the reader's state (V3). */
-  function checkRendered(battle: WBattle, seat: number, slots: number, foes: readonly { mon: PublicMon; set: PokemonSet }[]): void {
+  function checkRendered(battle: WBattle, seat: number, slots: number, foes: readonly { mon: PublicMon; set: PokemonSet }[], plans: readonly MonPlan[]): void {
     const side = battle.sides[1 - seat] as WSide;
     for (const [position, foe] of foes.entries()) {
       const mon = side.pokemon[position] as WMon;
@@ -398,7 +479,10 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       }
       if (shown.item_known && !shown.item_lost) need(toId(mon.item) === (shown.item ?? ""), "v3_mismatch", `${at}: item`);
       // The reader keeps the ability a Pokemon showed before it Mega Evolved.
-      if (shown.ability !== null && !shown.mega) need(toId(mon.ability) === shown.ability, "v3_mismatch", `${at}: ability`);
+      const given = plans[position]?.ability ?? null;
+      if (given !== null) need(toId(mon.ability) === given, "v3_mismatch", `${at}: given ability`);
+      // An ability it was given earlier, before it left play or took another forme, is no longer its ability.
+      else if (shown.ability !== null && !shown.mega && !shown.ability_received) need(toId(mon.ability) === shown.ability, "v3_mismatch", `${at}: ability`);
       const moves = mon.moveSlots.map((slot) => slot.id);
       need(shown.moves_revealed.every((move) => moves.includes(move)), "v3_mismatch", `${at}: revealed moves`);
     }
@@ -433,7 +517,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       need(new Set(items).size === items.length, "v1_item_clause", "two opponent sets hold one item", { redraw: true });
     }
     if (state.opponent.roster.some((mon) => mon.phantom === true) || state.own.roster.some((mon) => mon.phantom === true)) refuseItem(plan, "illusion_transform", "the reader shows an Illusion pair");
-    const classified: Classified = classify({ request: input.request, state, own, foes, facts: worldFacts, plan });
+    const classified: Classified = classify({ request: input.request, state, own, foes, facts: worldFacts, stay: input.stay, plan });
 
     // Start: the own side on the player's seat.
     const teams = { p1: [] as PokemonSet[], p2: [] as PokemonSet[] };
@@ -454,7 +538,18 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
     const remainders: Remainder[] = [];
 
     // Switch-in effects of the start may have changed an item, an ability or left a volatile. An item or ability that an admitted trigger changed is restored; a volatile never is.
+    const shownFainted = (whose: string, index: number): boolean => (whose === "own" ? own[index]?.hp === 0 : foes[index]?.mon.fainted === true);
+    // A Mega Evolution replaced the ability since: the forme is written below.
+    const mega = (whose: string, index: number): boolean => (whose === "own" ? own[index]?.shown?.mega === true : foes[index]?.mon.mega === true);
     const afterStart = (mon: WMon, set: PokemonSet, whose: string, index: number): void => {
+      const monPlan = (whose === "own" ? classified.own : classified.foes)[index] as MonPlan;
+      const item = toId(set.item);
+      if (mon.volatiles[item] !== undefined && plan.admittedTrigger(item)) {
+        holds(plan, "start_trigger_restore", `a switch-in effect left a volatile on ${whose} Pokemon ${index}`);
+        Reflect.deleteProperty(mon.volatiles, item);
+        monPlan.item_volatile = item;
+        written.add("start_trigger_restore");
+      }
       if (Object.keys(mon.volatiles).length > 0) refuseItem(plan, "start_trigger_restore", `a switch-in effect left a volatile on ${whose} Pokemon ${index}`);
       const itemChanged = toId(mon.item) !== toId(set.item);
       const abilityChanged = toId(mon.ability) !== toId(set.ability);
@@ -462,6 +557,8 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       holds(plan, "start_trigger_restore", `a switch-in effect changed ${whose} Pokemon ${index}`);
       const covered = (!itemChanged || plan.admittedTrigger(toId(set.item))) && (!abilityChanged || plan.admittedTrigger(toId(set.ability)));
       if (!covered) refuseItem(plan, "start_trigger_restore", `a switch-in effect changed ${whose} Pokemon ${index} and no trigger is admitted for it`);
+      // A Pokemon still in play with its own ability did not change it: its ability waits in a state the log does not show.
+      if (abilityChanged && index < slots && monPlan.ability === null && !mega(whose, index) && !shownFainted(whose, index)) refuseItem(plan, "start_trigger_restore", `a switch-in effect changed the ability of ${whose} Pokemon ${index}, which still has its own`);
       restoreStart(battle, mon, set);
       written.add("start_trigger_restore");
     };
@@ -492,6 +589,14 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       const mon = ownSide.pokemon[index] as WMon;
       const pp = new Map<string, number>(Object.entries(entry.shown?.pp ?? {}));
       for (const move of input.request.active?.[index]?.moves ?? []) if (move.pp !== undefined) pp.set(move.id, move.pp);
+      // The request of a locked Pokemon lists no PP: the last one known is from before the move that locked it.
+      const locked = classified.own[index] as MonPlan;
+      if (locked.locks.length > 0) {
+        const move = locked.facts?.last_move ?? "";
+        const drains = foes.some((foe, at) => [foe.set.ability, foe.mon.ability ?? "", classified.foes[at]?.ability ?? ""].some((ability) => battle.dex.abilities.get(ability).onDeductPP !== undefined));
+        if (!pp.has(move) || drains || locked.facts?.pp_drained === true) refuseItem(plan, "locked_moves", `own Pokemon ${index} is locked and its PP is not known`);
+        pp.set(move, (pp.get(move) as number) - 1);
+      }
       writePP(mon, pp, `own Pokemon ${index}`);
       if (mon.fainted) continue;
       writeMon(battle, mon, { hp: entry.hp, status: entry.status, boosts: entry.shown?.boosts ?? {}, active: index < slots }, `own Pokemon ${index}`, written);
@@ -521,8 +626,16 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
           writeItemRemoved(battle, mon);
           written.add("item_removed");
         }
+        if (monPlan.item !== null && mon.fainted) {
+          writeItem(battle, mon, monPlan.item);
+          written.add("item_replaced");
+        }
         if (mon.fainted) continue;
-        writeWorking(battle, mon, monPlan, state.turn, `${sideName} Pokemon ${monPlan.index}`, written, remainders);
+        // The reader of the state does not follow every way an item changes hands; the item lines do.
+        const moved = input.stay.item_changes[sideName][mon.name]?.at(-1)?.item;
+        const item = monPlan.item ?? (monPlan.remove_item ? "" : toId(mon.item));
+        if (moved !== undefined && moved !== item) refuseItem(plan, "item_replaced", `${sideName} Pokemon ${monPlan.index} holds another item than the log shows it was left with`);
+        writeWorking(battle, mon, monPlan, state.turn, sideName, `${sideName} Pokemon ${monPlan.index}`, written, remainders);
         if (monPlan.facts !== null) rolled.push({ mon, turns: monPlan.facts.active_turns, actions: monPlan.facts.move_actions });
       }
     }
@@ -551,20 +664,22 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
     if (state.weather !== null) {
       need(conditionKind(battle, state.weather) === "Weather", "engine_refused", "the weather shown is not an engine weather");
       need(worldFacts.weather?.id === state.weather, "facts_mismatch", "the world facts show another weather than the state");
-      battle.field.setWeather(state.weather, sourceOf(battle, seatIndex, worldFacts.weather?.source, "own", defaulted));
+      const { weather } = state;
+      fromPlay(battle, seatIndex, input.stay, weather, sourceOf(battle, seatIndex, worldFacts.weather?.source, "own", defaulted), worldFacts.weather ?? undefined, (source) => battle.field.setWeather(weather, source));
       need(battle.field.weather === state.weather, "engine_refused", "the engine refused the weather shown");
       timed(battle.field.weatherState, worldFacts.weather ?? undefined, "weather");
     }
     if (state.terrain !== null) {
       need(conditionKind(battle, state.terrain) === "Terrain", "engine_refused", "the terrain shown is not an engine terrain");
       need(worldFacts.terrain?.id === state.terrain, "facts_mismatch", "the world facts show another terrain than the state");
-      battle.field.setTerrain(state.terrain, sourceOf(battle, seatIndex, worldFacts.terrain?.source, "own", defaulted));
+      const { terrain } = state;
+      fromPlay(battle, seatIndex, input.stay, terrain, sourceOf(battle, seatIndex, worldFacts.terrain?.source, "own", defaulted), worldFacts.terrain ?? undefined, (source) => battle.field.setTerrain(terrain, source));
       need(battle.field.terrain === state.terrain, "engine_refused", "the engine refused the terrain shown");
       timed(battle.field.terrainState, worldFacts.terrain ?? undefined, "terrain");
     }
     for (const id of state.field_conditions) {
       need(conditionKind(battle, id) !== "none", "engine_refused", "a field condition shown is not an engine condition");
-      battle.field.addPseudoWeather(id, sourceOf(battle, seatIndex, worldFacts.field_conditions[id]?.source, "own", defaulted));
+      fromPlay(battle, seatIndex, input.stay, id, sourceOf(battle, seatIndex, worldFacts.field_conditions[id]?.source, "own", defaulted), worldFacts.field_conditions[id], (source) => battle.field.addPseudoWeather(id, source));
       need(battle.field.pseudoWeather[id] !== undefined, "engine_refused", "the engine refused a field condition shown");
       timed(battle.field.pseudoWeather[id], worldFacts.field_conditions[id], "field");
     }
@@ -577,7 +692,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
         need(conditionKind(battle, id) !== "none", "engine_refused", "a side condition shown is not an engine condition");
         need(Number.isInteger(layers) && layers >= 1, "engine_refused", "a side condition has no layer count");
         for (let layer = 0; layer < layers; layer += 1) {
-          side.addSideCondition(id, sourceOf(battle, seatIndex, began[id]?.source, whose, defaulted));
+          fromPlay(battle, seatIndex, input.stay, id, sourceOf(battle, seatIndex, began[id]?.source, whose, defaulted), began[id], (source) => side.addSideCondition(id, source));
         }
         const held = side.sideConditions[id];
         need(held !== undefined && (held.layers === undefined ? layers === 1 : held.layers === layers), "engine_refused", "the engine refused a side condition or its layers");
@@ -594,7 +709,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
     // V5 and V3.
     need(own.every((entry, index) => (ownSide.pokemon[index] as WMon).name === entry.name), "v5_mismatch", "an own nickname differs from the request's");
     need(foes.every((foe, index) => foe.mon.name === null || (foeSide.pokemon[index] as WMon).name === foe.mon.name), "v5_mismatch", "an opponent nickname differs from the shown one");
-    checkRendered(battle, seatIndex, slots, foes);
+    checkRendered(battle, seatIndex, slots, foes, classified.foes);
 
     // V4.
     const layersOf = (side: WSide): Record<string, number> => Object.fromEntries(Object.entries(side.sideConditions).filter(([, held]) => held !== undefined).map(([id, held]) => [id, held?.layers ?? 1]));
