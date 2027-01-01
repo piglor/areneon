@@ -1,6 +1,7 @@
 // The owner's recorded permission for AI agents. `private-data/agent-permission.json` of this checkout names what the owner has allowed, one word
-// each. A guard that is asked with one of these words lets an agent's session pass; every other one refuses it as before. Only the owner's own
-// command writes the file (`ml/areneon_ml/private/allow_agents.py`); the owner deletes it to take the permission back.
+// each. A guard that is asked with one of these words lets an agent's session pass; every other one refuses it as before. Only
+// `ml/areneon_ml/private/allow_agents.py` writes the file: in the owner's own terminal, or for an agent that the owner has told to. The owner
+// deletes it to take the permission back.
 // It counts only as a private file of the invoking user and in exactly the form that is written; anything else is no permission.
 // The Python twin is `ml/areneon_ml/private/agent_permission.py`; `fixtures/private-guard/agent-permission.json` holds the cases both are tested on.
 // Node built-ins only.
