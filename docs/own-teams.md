@@ -178,6 +178,9 @@ watchdog named, and give `scripts.start_run` the same `--accept-stop N`, beside 
 For a run whose networks read the opponent sheet, each of the last generations also has `sheet_cost`. Its times are milliseconds summed over all
 threads, waiting for a processor included: not how much longer the generation took.
 
+For a run of the fast training loop it prints that loop's `status.json` in the same way: known words, whole numbers, and shares in millionths
+(`_ppm`).
+
 Treat everything else as holding your teams: the run directory, the directories beside it that begin with its name (`.watch`, `.plateau`,
 `.push`, `.check-...`), and `private-data/tmp`. That includes every log.
 
