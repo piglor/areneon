@@ -424,6 +424,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         }
       } catch (error) {
         await threads?.close();
+        await ready?.close(); // no check of this attempt will use them
         await begun?.check.ended; // it reads the attempt's files, which go now or are written again
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });

@@ -9,7 +9,7 @@ import { newStanding, runShadow, type ShadowInput, type ShadowReport } from "@ar
 import { activeFormatSample, actorRule, GOLDEN_FORMAT, loadEngine, type PolicyClient, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
-import { type FinishedGames, NativeGenerationAborted, type PlayedStream, playNativeGeneration } from "../src/native-generation.ts";
+import { type FinishedGames, NativeGenerationAborted, type NativeGenerationInput, type PlayedStream, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 import { readyWorkers, type RescoreInput, type RescoreWorker } from "../src/native-rescore.ts";
 import { ReplayPool } from "../src/native-wave-pool.ts";
@@ -68,6 +68,7 @@ interface Change {
   parallel?: boolean;
   processes?: number;
   early?: boolean;
+  audit?: NativeGenerationInput["audit"];
   backend?: NativeBackend;
   corrupt?: (attempt: number) => boolean;
   far?: boolean;
@@ -97,6 +98,7 @@ const play = (name: string, change: Change = {}) => {
     ...(change.max_attempts === undefined ? {} : { max_attempts: change.max_attempts }),
     ...(change.parallel === undefined ? {} : { parallel_checks: change.parallel }),
     ...(change.processes === undefined ? {} : { check_processes: change.processes }),
+    ...(change.audit === undefined ? {} : { audit: change.audit }),
     ...(change.early === undefined ? {} : { early_checks: change.early }),
     ...(change.on_played === undefined ? {} : { on_played: change.on_played }),
     ...(change.on_finished === undefined ? {} : { on_finished: change.on_finished }),
@@ -367,6 +369,21 @@ describe("the checks started when the last native game is written", () => {
     expect(failed.message).toBe("the attempt fails here");
     expect(happened).toEqual(["rescore starts", "rescore starts", "rescore ends", "rescore ends"]);
     expect(files("early-dies")).toEqual({});
+  }, 600_000);
+
+  it("an attempt that fails between its last written game and the end of the stream ends them too", async () => {
+    const all = ["rescore starts", "rescore starts", "rescore ends", "rescore ends"];
+    const common = { parallel: true, processes: 2, early: true } as const;
+    const thrown: Happened = [];
+    const failed = await failureOf(play("early-dies-in", { ...common, worker: worker(thrown), on_finished: () => { throw new Error("the attempt fails here"); } }));
+    expect(failed.message).toBe("the attempt fails here");
+    expect(thrown).toEqual(all);
+    // The audit's floor asks for more digests when every game is written. One that differs voids the attempt.
+    const differs: Happened = [];
+    const audit = { mode: "sampled", stride: 1_000, floor: (eligible: number) => eligible, digest: () => Promise.resolve("0".repeat(64)) } as const;
+    const voided = await failureOf(play("early-floor", { ...common, worker: worker(differs), audit, max_attempts: 1 }));
+    expect(voided.message).toBe("the generation was not committed within 1 attempts");
+    expect(differs).toEqual(all);
   }, 600_000);
 
   it("is refused without the checks beside each other", async () => {
