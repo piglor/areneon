@@ -120,6 +120,8 @@ class SessionSlot:
     def __init__(self) -> None:
         self.session: PlaySession | None = None
         self.shape: tuple[bool, tuple[str, ...]] | None = None
+        #: What the session's rounds took of the machine's memory (the memory guard's).
+        self.memory: guard.RoundMemory | None = None
 
 
 def _session_request(request: PlayRequest) -> SessionGeneration:
@@ -273,7 +275,9 @@ class NodePlayer:
     def _native_starts(self, native: NativeRequest) -> guard.NativePlay:
         """What this generation's play starts: a session that is up has its service and its sheet
         threads already, and the audit's processes are new ones in every generation."""
-        up = self.slot.session is not None
+        return self._starts_with(native, up=self.slot.session is not None)
+
+    def _starts_with(self, native: NativeRequest, *, up: bool) -> guard.NativePlay:
         return guard.NativePlay(
             None if up else native.workers,
             native.writers if native.sheet and not up else 0,
@@ -291,6 +295,14 @@ class NodePlayer:
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
         if not self.memory_guard:
             return
+        starts = None if native is None else self._native_starts(native)
+        # A session's rounds are alike but for what the first one starts.
+        shape = (members, None if native is None else self._starts_with(native, up=False))
+        memory = self.slot.memory
+        if memory is None and native is not None and self.session:
+            memory = guard.RoundMemory(lambda: guard.available_bytes(self.meminfo))
+            self.slot.memory = memory
+        available = guard.available_bytes(self.meminfo)
         try:
             guard.check(
                 game_processes=self.game_processes,
@@ -299,10 +311,16 @@ class NodePlayer:
                 metrics_dir=self.run_dir / "metrics",
                 meminfo=self.meminfo,
                 gpu_workers=self._cuda_workers(),
-                native=None if native is None else self._native_starts(native),
+                native=starts,
+                measured=None
+                if memory is None or available is None
+                else memory.measured(shape, available),
             )
         except guard.MemoryGuardError as exc:
             raise PlayError(str(exc)) from None
+        if memory is not None and available is not None:
+            memory.begins(shape, available)
+            memory.watch()
 
     def _cuda_workers(self) -> bool:
         """Whether the play workers are started from the CUDA Python (the larger worker).
@@ -532,6 +550,9 @@ class NodePlayer:
     def close(self) -> None:
         """End the run's play session, if one was started (the driver calls it when the run
         ends, by an error or by a signal). Safe to call again."""
+        memory, self.slot.memory = self.slot.memory, None
+        if memory is not None:
+            memory.end()
         session, self.slot.session = self.slot.session, None
         if session is not None:
             session.close()

@@ -16,16 +16,21 @@ has a much larger worker: it holds the CUDA context and libraries in host memory
 default is the measured one below, and it learns only from generations whose workers ran their
 passes on the device (``inference_device.device_batches > 0``): the peak of a rolled-back or
 fallen-back generation is a CPU worker's and would understate the next CUDA one.
+
+The estimates are for the first round of a play session. In a later one the session, the learner
+and what they keep are in memory already, and the estimates would count a part of it again. So
+from then on the guard compares with what the rounds before took on this machine
+(``RoundMemory``).
 """
 
 from __future__ import annotations
 
 import json
+import threading
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-from areneon_ml.learner.parallel import WORKER_MB
 
 GIB = 1 << 30
 #: Without a measurement: a Node game process (0.6 GB with ``--node-heap-mb 640``) ...
@@ -58,12 +63,22 @@ AUDIT_PROCESS_BYTES = GIB // 4
 REPLAY_THREAD_BYTES = GIB // 2
 #: A thread that compares damage rows after the games (``--check-processes``, a pair that reads
 #: them): its own copy of the pinned engine and of the run's feature set. An estimate: such a
-#: thread took 0.19 GiB on a laptop before its first game.
-ROWS_THREAD_BYTES = GIB // 2
+#: thread took 0.19 GiB on a laptop before its first game. On a machine with 48 processors the
+#: whole play process, with 8 of them, 12 writer threads and 6 replay threads, took at most 6.8 GB.
+ROWS_THREAD_BYTES = GIB // 4
 #: A thread that writes finished native games (``--writer-threads``): its own copy of the pinned
-#: engine and of the run's feature set. An estimate: such a thread took about 0.2 GiB on a PC.
-WRITER_THREAD_BYTES = GIB // 2
+#: engine and of the run's feature set. Such a thread took about 0.2 GiB on a PC; see above for a
+#: larger machine.
+WRITER_THREAD_BYTES = GIB // 4
+#: A worker of ``--early-load-workers`` beside the results it holds. 24 workers and their results
+#: were seen to take 19 to 22 GB on one machine, with a limit of 4 GB for the results.
+EARLY_WORKER_BYTES = 3 * GIB // 4
 MEMINFO = Path("/proc/meminfo")
+#: What the second round of a session takes beyond the first one's fall without what that left in
+#: memory: 4.7 to 9.9 GB in eight runs on a machine with 48 processors. The reserve covers the rest.
+LATER_ROUNDS_BYTES = 6 * GIB
+#: How often the free memory is read while a round runs.
+LOOK_SECONDS = 0.5
 
 
 class MemoryGuardError(RuntimeError):
@@ -125,8 +140,8 @@ class NativePlay:
             )
         if self.early_load_workers > 0:
             found[f"{self.early_load_workers} early load workers and what they hold"] = (
-                WORKER_MB * self.early_load_workers + self.early_load_mb
-            ) << 20
+                EARLY_WORKER_BYTES * self.early_load_workers + (self.early_load_mb << 20)
+            )
         return found
 
     @property
@@ -166,6 +181,69 @@ def available_bytes(meminfo: Path = MEMINFO) -> int | None:
         if name == "MemAvailable" and parts and parts[0].isdigit():
             return int(parts[0]) * 1024
     return None
+
+
+class RoundMemory:
+    """What the rounds of a run took of the machine's memory: in each round, the deepest fall of
+    the free memory from any earlier high. So a fall counts in full although another program gave
+    memory back before it.
+
+    ``begins`` is called when a round begins and ends the one before. Rounds count together while
+    they start the same things (``shape``). The first of them may have started more, which is still
+    in memory when the second begins: that part is taken off, ``LATER_ROUNDS_BYTES`` are added, and
+    it counts only until another one is measured. A thread reads the free memory in between
+    (``watch``); it holds no lock, so a process that is forked meanwhile has nothing to wait for.
+    """
+
+    NAME = "areneon-round-memory"
+
+    def __init__(self, free: Callable[[], int | None], every_s: float = LOOK_SECONDS) -> None:
+        self._free, self._every_s = free, every_s
+        self._shape: Hashable = None
+        self._taken: list[int] = []
+        self._high = self._fall = self._first = 0
+        self._ended = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def begins(self, shape: Hashable, available: int) -> None:
+        fall, self._fall, self._high = self._fall, 0, available
+        if shape != self._shape:
+            self._shape, self._taken, self._first = shape, [], available
+        elif fall > 0:
+            self._taken.append(fall)
+
+    def look(self) -> None:
+        free = self._free()
+        if free is not None:
+            self._high = max(self._high, free)
+            self._fall = max(self._fall, self._high - free)
+
+    def measured(self, shape: Hashable, available: int) -> int | None:
+        """What a round of this shape takes that begins with ``available`` bytes free, by the
+        rounds before it, the one that just ran included; None: none was measured."""
+        taken = [*self._taken, self._fall] if self._fall > 0 else self._taken
+        if shape != self._shape or not taken:
+            return None
+        if len(taken) > 1:
+            return max(taken[1:])
+        held = max(0, self._first - available)
+        # Another program may hold a part of that, so at least half of the fall counts: a second
+        # round took 0.58 to 0.79 of the first one's in the runs above.
+        return min(taken[0], max(taken[0] // 2, taken[0] - held + LATER_ROUNDS_BYTES))
+
+    def watch(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._watch, name=self.NAME, daemon=True)
+            self._thread.start()
+
+    def _watch(self) -> None:
+        while not self._ended.wait(self._every_s):
+            self.look()
+
+    def end(self) -> None:
+        self._ended.set()
+        if self._thread is not None:
+            self._thread.join()
 
 
 def _ran_on_the_device(record: dict[str, Any]) -> bool:
@@ -243,13 +321,24 @@ def check(  # noqa: PLR0913
     meminfo: Path = MEMINFO,
     gpu_workers: bool = False,
     native: NativePlay | None = None,
+    measured: int | None = None,
 ) -> None:
     """Raise :class:`MemoryGuardError` when ``game_processes`` do not fit; else return.
 
-    ``native``: what a natively played generation starts beside the game processes."""
+    ``native``: what a natively played generation starts beside the game processes. ``measured``:
+    what the rounds before took of this machine's memory; it is compared in place of the
+    estimates."""
     available = available_bytes(meminfo)
     if available is None:
         return  # no /proc/meminfo (not Linux): nothing to compare with
+    if measured is not None:
+        if measured + DRIVER_RESERVE_BYTES <= available:
+            return
+        raise MemoryGuardError(
+            f"memory guard: the rounds before took up to {measured >> 20} MB, which does not fit "
+            f"{available >> 20} MB available (MemAvailable, less {DRIVER_RESERVE_BYTES >> 20} MB "
+            f"kept free): start less beside the games, or pass --no-memory-guard"
+        )
     found = estimate(metrics_dir, policy_workers, members, game_processes, gpu_workers)
     parts = {} if native is None else native.parts
     fit = largest_fit(available, found.per_process_bytes, sum(parts.values()))

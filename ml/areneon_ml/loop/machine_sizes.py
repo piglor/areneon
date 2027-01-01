@@ -166,8 +166,15 @@ def allowed_memory_mb(
     return None if free is None else free >> 20
 
 
+#: What later rounds need beyond the memory guard's count for a first one: the session, the learner
+#: and the load keep memory between rounds. Two runs on a machine with 48 processors needed 3.2 and
+#: 4.5 GB more at their lowest point, the guard's reserve included.
+KEPT_BETWEEN_ROUNDS_MB = 5 * 1024
+
+
 def _memory_mb(sizes: Mapping[str, int], needs: Needs) -> int:
-    """What the memory guard will count for a first generation with these sizes."""
+    """What the memory guard will count for a first generation with these sizes, and what later
+    ones need beyond it."""
     writers = sizes["writers"]
     # A run that names no number of these threads uses as many as the parts of each check.
     rows = sizes["rows_check_threads"] or sizes["check_processes"]
@@ -187,7 +194,8 @@ def _memory_mb(sizes: Mapping[str, int], needs: Needs) -> int:
         if needs.gpu_policy_workers
         else memory_guard.DEFAULT_POLICY_WORKER_BYTES
     )
-    return (sum(play.parts.values()) + process + memory_guard.DRIVER_RESERVE_BYTES) >> 20
+    first = sum(play.parts.values()) + process + memory_guard.DRIVER_RESERVE_BYTES
+    return (first >> 20) + KEPT_BETWEEN_ROUNDS_MB
 
 
 def work_out(found: Found, names: Sequence[str], needs: Needs) -> dict[str, int]:
