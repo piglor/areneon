@@ -15,13 +15,14 @@ from areneon_ml.loop.machine_sizes import (
     Found,
     Needs,
     SizesError,
+    _memory_mb,
     allowed_memory_mb,
     allowed_processors,
     bind_sizes,
     settle,
     work_out,
 )
-from areneon_ml.loop.memory_guard import NativePlay
+from areneon_ml.loop.memory_guard import DRIVER_RESERVE_BYTES, NativePlay
 
 PLENTY = 1_000_000
 L4 = Found(12, PLENTY, "NVIDIA L4")
@@ -235,3 +236,18 @@ def test_a_record_that_is_not_one_stops_the_start(tmp_path: Path, text: str) -> 
     (tmp_path / RECORD).write_text(text)
     with pytest.raises(SizesError, match=r"native/sizes\.json"):
         settle(tmp_path, ("writers",), NEEDS, L4, again=False)
+
+
+def test_the_sizes_leave_room_for_what_later_rounds_keep() -> None:
+    """Two runs on a machine with 48 processors and 62,300 MB free at the start. In their third
+    round they came down to 12,828 and 26,906 MB free."""
+    threads = {**sizes(48), "rows_check_threads": 4}
+    processes = {**threads, "early_load_workers": 8}
+    writer_threads = Needs(writer_threads=True, damage_rows=True)
+    for found, needs, lowest in (
+        (threads, writer_threads, 12828),
+        (processes, Needs(damage_rows=True), 26906),
+    ):
+        counted = _memory_mb(found, needs)
+        assert counted >= 62300 - lowest + (DRIVER_RESERVE_BYTES >> 20)
+    assert _memory_mb(threads, writer_threads) < 62300  # it ran, so it is not refused
