@@ -6,12 +6,12 @@
 // items into the engine's objects (`writeMon`, `writeSide`, `writeConditionDuration`, `rollTurn`). The ids a
 // writer or a refusal names come from the record; nothing here lists a move, ability, item or condition.
 
-import type { ActiveFacts, PublicMon, WorldFacts } from "@areneon/public-state";
+import type { ActiveFacts, PublicMon, StartFacts, StayFacts, StayFactsSides, WorldFacts } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import type { PokemonSet } from "./engine.ts";
 import { type WBattle, type WMon, type WSide, slotLetter, toId } from "./world-engine.ts";
 import { Refuse, type WorldRefusalCode } from "./world-refusal.ts";
-import type { StateClass, StateItemId, WorldWriters } from "./world-writers.ts";
+import { type StateClass, type StateItemId, TYPE_CHANGE, type WorldWriters } from "./world-writers.ts";
 
 /** The record, indexed. */
 export interface StatePlan {
@@ -75,15 +75,39 @@ export interface Foe {
   mon: PublicMon;
 }
 
+/** A volatile in play: when it began (world facts) and what began it (stay facts). */
+export type VolatileFacts = ActiveFacts["volatiles"][string] & StartFacts;
+
+/** Everything the log tells about the Pokemon in one position. */
+export interface PositionFacts extends Omit<ActiveFacts, "volatiles">, Omit<StayFacts, "starts"> {
+  /** A volatile the stay facts have forgotten (a type change before a forme change) is not in it. */
+  volatiles: Record<string, VolatileFacts>;
+}
+
+/** The world facts and the stay facts of one position, which must name the same Pokemon. */
+function positionFacts(facts: ActiveFacts, stay: StayFacts | null | undefined, where: string): PositionFacts {
+  if (stay == null || stay.name !== facts.name) throw new Refuse("facts_mismatch", `${where}: the stay facts name another Pokemon in its position`);
+  const { starts, ...rest } = stay;
+  return { ...facts, ...rest, volatiles: Object.fromEntries(Object.entries(facts.volatiles).flatMap(([id, began]) => (starts[id] === undefined ? [] : [[id, { ...began, ...starts[id] }]]))) };
+}
+
 /** What one Pokemon of the world needs written beyond part 1's E items. */
 export interface MonPlan {
   /** Position in `side.pokemon` order. */
   index: number;
   /** The facts of its position (null on the bench). */
-  facts: ActiveFacts | null;
+  facts: PositionFacts | null;
   /** Volatiles to add, in the reader's order. */
-  volatiles: { id: string; class: StateClass; began: { started_turn: number; after_residual: boolean; moved_before: boolean } | null }[];
+  volatiles: { id: string; class: StateClass; began: VolatileFacts | null }[];
+  /** The locks to write: states that began last turn and end with its next action. */
+  locks: string[];
   remove_item: boolean;
+  /** The item an effect gave it, to write in place of the one it was brought with; null when it was given none. */
+  item: string | null;
+  /** The volatile its item added at the scenario start, when the record admits that trigger: added again in the state the log shows. */
+  item_volatile: string | null;
+  /** The ability an effect gave it, to write in place of its own; null when it has its own. */
+  ability: string | null;
   /** The Toxic stage to write, null when it is not badly poisoned and active. */
   toxic_stage: number | null;
   /** The shown major status of a Pokemon on the bench (written by the bench writer). */
@@ -100,12 +124,11 @@ export interface Classified {
   resampled: Resample[];
 }
 
-
-function volatilePlans(plan: StatePlan, slots: number, mon: PublicMon | undefined, facts: ActiveFacts | null, index: number, side: "own" | "opponent", resampled: Resample[]): MonPlan["volatiles"] {
+function volatilePlans(plan: StatePlan, slots: number, mon: PublicMon | undefined, facts: PositionFacts | null, index: number, side: "own" | "opponent", resampled: Resample[]): MonPlan["volatiles"] {
   const out: MonPlan["volatiles"] = [];
   for (const id of mon?.volatiles ?? []) {
     const row = plan.rowOf(id);
-    if (row !== undefined) refuseItem(plan, row, `${side} Pokemon ${index} has a volatile of a refused kind`);
+    if (row !== undefined && plan.classOf(row) !== "W") refuseItem(plan, row, `${side} Pokemon ${index} has a volatile of a refused kind`);
     if (index >= slots) refuseItem(plan, "unadmitted_id", `${side} Pokemon ${index} is on the bench with a volatile`);
     if (id === plan.conditionOf("confusion_duration")) {
       holds(plan, "confusion_duration", `${side} Pokemon ${index} is confused`);
@@ -113,13 +136,19 @@ function volatilePlans(plan: StatePlan, slots: number, mon: PublicMon | undefine
       out.push({ id, class: "X", began: null });
       continue;
     }
-    const admitted = plan.admittedVolatile(id);
+    const began = facts?.volatiles[id];
+    // A forme change since then gave the Pokemon the types of the forme; the reader keeps the mark.
+    if (id === TYPE_CHANGE && began === undefined) continue;
+    if (row !== undefined) {
+      holds(plan, row, `${side} Pokemon ${index} has a volatile of its own row`);
+      if (began === undefined || began.hit) refuseItem(plan, row, `${side} Pokemon ${index} has a Substitute the log does not show whole`);
+    }
+    const admitted = row !== undefined ? "W" : plan.admittedVolatile(id);
     if (admitted === undefined) refuseItem(plan, "unadmitted_id", `${side} Pokemon ${index} has a volatile that is not admitted`);
     if (admitted === "W") {
       holds(plan, "volatile_duration", `${side} Pokemon ${index} has a volatile with a remaining duration`);
-      const began = facts?.volatiles[id];
       if (began === undefined) refuseItem(plan, "volatile_duration", `${side} Pokemon ${index}: the log does not date a volatile`);
-      out.push({ id, class: "W", began: began as { started_turn: number; after_residual: boolean; moved_before: boolean } });
+      out.push({ id, class: "W", began: began as VolatileFacts });
     } else out.push({ id, class: admitted as StateClass, began: null });
   }
   return out;
@@ -136,6 +165,7 @@ export function classify(input: {
   own: readonly OwnEntry[];
   foes: readonly Foe[];
   facts: WorldFacts;
+  stay: StayFactsSides;
   plan: StatePlan;
 }): Classified {
   const { request, own, foes, facts, plan } = input;
@@ -151,8 +181,9 @@ export function classify(input: {
       if (index < slots && living) {
         if (active === null || (mon?.name != null && active.name !== mon.name)) throw new Refuse("facts_mismatch", `${side} Pokemon ${index}: the world facts name another Pokemon in its position`);
       }
+      const position = active === null || !living ? null : positionFacts(active, input.stay[side][letter as string], `${side} Pokemon ${index}`);
       const status = statuses[index] ?? null;
-      const volatiles = living ? volatilePlans(plan, slots, mon, active, index, side, resampled) : [];
+      const volatiles = living ? volatilePlans(plan, slots, mon, position, index, side, resampled) : [];
       let toxic: number | null = null;
       if (living && status === "tox" && index < slots) {
         holds(plan, "toxic_stage", `${side} Pokemon ${index} is badly poisoned`);
@@ -164,11 +195,16 @@ export function classify(input: {
         holds(plan, "sleep_counter", `${side} Pokemon ${index} is asleep`);
         resampled.push({ side, position: index, item: "sleep_counter" });
       }
-      return { index, facts: active, volatiles, remove_item: false, toxic_stage: toxic, bench_status: living && status !== null && index >= slots, sleeping: living && status === "slp" };
+      return { index, facts: position, volatiles, locks: [], remove_item: false, item: null, item_volatile: null, ability: null, toxic_stage: toxic, bench_status: living && status !== null && index >= slots, sleeping: living && status === "slp" };
     });
 
   // A Pokemon that can hide as another (the record's ability ids) makes the names the channel shows unreliable: Illusion pairs are refused.
   // The same for a turn-parity ability (Truant, Slow Start) in play: its counter is not in the log.
+  const given = (ability: string, whose: string, monPlan: MonPlan): void => {
+    holds(plan, "ability_changed", `${whose} Pokemon ${monPlan.index} has a changed ability`);
+    byAbility(ability, whose, monPlan.index, false);
+    monPlan.ability = ability;
+  };
   const byAbility = (ability: string, whose: string, index: number, redraw: boolean): void => {
     const row = plan.rowOf(toId(ability));
     if (row === "illusion_transform") refuseItem(plan, row, `${whose} Pokemon ${index} can hide as another Pokemon`, redraw);
@@ -197,24 +233,40 @@ export function classify(input: {
       if (now === "") {
         holds(plan, "item_removed", `own Pokemon ${index} no longer holds its item`);
         (ownPlans[index] as MonPlan).remove_item = true;
-      } else refuseItem(plan, "item_replaced", `own Pokemon ${index} holds another item than it was brought with`);
+      } else {
+        holds(plan, "item_replaced", `own Pokemon ${index} holds another item than it was brought with`);
+        (ownPlans[index] as MonPlan).item = now;
+      }
     }
     // A Mega Evolution replaces the permanent ability too, so a Mega Evolved Pokemon's request shows the Mega forme's.
     if (shown?.mega !== true && toId(requested.baseAbility) !== toId(entry.set.ability)) throw new Refuse("own_team_mismatch", `own Pokemon ${index} has another ability than its set`);
-    if (shown?.mega !== true && toId(requested.ability ?? requested.baseAbility) !== toId(requested.baseAbility)) refuseItem(plan, "ability_changed", `own Pokemon ${index} has another ability than it was brought with`);
-    if (shown !== undefined && (shown.ability_suppressed || shown.ability_received)) refuseItem(plan, "ability_changed", `own Pokemon ${index} has a changed ability`);
+    // Only a Pokemon in play can have another ability than its own: leaving play brings its own back. The request names the own side's.
+    if (index < slots && requested.condition !== "0 fnt") {
+      if (shown?.ability_suppressed === true) refuseItem(plan, "ability_changed", `own Pokemon ${index} has a suppressed ability`);
+      const current = toId(requested.ability ?? requested.baseAbility);
+      if (current !== toId(requested.baseAbility)) given(current, "own", ownPlans[index] as MonPlan);
+    }
     const slot = request.active?.[index];
     // A request that lists fewer moves than the set holds is a locked, charging or recharging Pokemon.
-    if (slot !== undefined && slot.moves.length < requested.moves.length) refuseItem(plan, "locked_moves", `own Pokemon ${index} is locked into a move`);
+    if (slot !== undefined && slot.moves.length < requested.moves.length && !(ownPlans[index]?.facts?.locks ?? []).some((lock) => plan.admittedVolatile(lock) === "W")) refuseItem(plan, "locked_moves", `own Pokemon ${index} is locked into a move`);
   });
   foes.forEach((foe, index) => {
     const mon = foe.mon;
-    if (mon.item_received) refuseItem(plan, "item_replaced", `opponent Pokemon ${index} has received an item`);
+    if (mon.item_received && !mon.item_lost) {
+      holds(plan, "item_replaced", `opponent Pokemon ${index} has received an item`);
+      if (!mon.item_known || mon.item === null) refuseItem(plan, "item_replaced", `opponent Pokemon ${index} holds an item the log does not name`);
+      (foePlans[index] as MonPlan).item = mon.item;
+    }
     if (mon.item_lost) {
       holds(plan, "item_removed", `opponent Pokemon ${index} has lost its item`);
       (foePlans[index] as MonPlan).remove_item = true;
     }
-    if (mon.ability_received || mon.ability_suppressed) refuseItem(plan, "ability_changed", `opponent Pokemon ${index} has a changed ability`);
+    if (index < slots && !mon.fainted) {
+      if (mon.ability_suppressed) refuseItem(plan, "ability_changed", `opponent Pokemon ${index} has a suppressed ability`);
+      const now = foePlans[index]?.facts?.ability ?? null;
+      if (now !== null && now.id === null) refuseItem(plan, "ability_changed", `opponent Pokemon ${index} has an ability the log does not name`);
+      if (now !== null) given(now.id as string, "opponent", foePlans[index] as MonPlan);
+    }
   });
 
   // Slot conditions and locked moves the log shows as the last move.
@@ -222,6 +274,11 @@ export function classify(input: {
     for (const monPlan of plans) {
       // A locked, charging or trapping state the engine keeps as a volatile and the reader never shows (world facts, #1186).
       for (const lock of monPlan.facts?.locks ?? []) {
+        if (plan.admittedVolatile(lock) === "W") {
+          holds(plan, "volatile_duration", `${side} Pokemon ${monPlan.index} is in a state that lasts through this turn`);
+          monPlan.locks.push(lock);
+          continue;
+        }
         const lockRow = plan.rowOf(lock);
         if (lockRow === undefined) refuseItem(plan, "unadmitted_id", `${side} Pokemon ${monPlan.index} is in a state the record does not name`);
         refuseItem(plan, lockRow as StateItemId, `${side} Pokemon ${monPlan.index} is locked, charging or trapping`);
@@ -270,20 +327,25 @@ export function writeToxicStage(mon: WMon, ticks: number): void {
 
 /** The item is gone (consumed or knocked off). */
 export function writeItemRemoved(battle: WBattle, mon: WMon): void {
-  mon.item = "";
-  mon.itemState = battle.initEffectState({ id: "", target: mon });
+  writeItem(battle, mon, "");
+}
+
+/** An item an effect gave it: its state starts anew, and its start effects have already run in the real battle. */
+export function writeItem(battle: WBattle, mon: WMon, item: string): void {
+  mon.item = item;
+  mon.itemState = battle.initEffectState({ id: item, target: mon });
+}
+
+/** An ability an effect gave it: the state the engine keeps for it starts anew, and its start effects have already run in the real battle. */
+export function writeAbility(battle: WBattle, mon: WMon, ability: string): void {
+  mon.ability = ability;
+  mon.abilityState = battle.initEffectState({ id: ability, target: mon });
 }
 
 /** An item or ability a scenario-start trigger changed goes back to the set's. */
 export function restoreStart(battle: WBattle, mon: WMon, set: { item: string; ability: string }): void {
-  if (toId(mon.item) !== toId(set.item)) {
-    mon.item = toId(set.item);
-    mon.itemState = battle.initEffectState({ id: mon.item, target: mon });
-  }
-  if (toId(mon.ability) !== toId(set.ability)) {
-    mon.ability = toId(set.ability);
-    mon.abilityState = battle.initEffectState({ id: mon.ability, target: mon });
-  }
+  if (toId(mon.item) !== toId(set.item)) writeItem(battle, mon, toId(set.item));
+  if (toId(mon.ability) !== toId(set.ability)) writeAbility(battle, mon, toId(set.ability));
 }
 
 /** The last move the Pokemon chose (Encore, Disable and Instruct read it). */
@@ -348,6 +410,40 @@ export function addVolatileAt(battle: WBattle, mon: WMon, id: string, movedBefor
   } finally {
     if (!movedBefore) battle.queue.list.splice(battle.queue.list.indexOf(pending), 1);
   }
+}
+
+/** The types a type change gave it. An ability that changed them has done so for this stay in play: the engine keeps that in the ability's own state, under its id. */
+export function writeTypes(mon: WMon, types: readonly string[], ability: string | null): boolean {
+  if (!mon.setType([...types])) return false;
+  if (ability !== null) mon.abilityState[ability] = true;
+  return true;
+}
+
+/**
+ * A volatile with what its start line says: the move it names takes the place of the last move for the engine's start handler (Disable reads
+ * it) and in the state; the source is the Pokemon that began it, and the position it stood in then stays the source's position (Leech Seed).
+ */
+export function writeVolatile(battle: WBattle, mon: WMon, id: string, began: VolatileFacts | null, source: WMon | null, sourceSlot: string | null): void {
+  const named = began?.detail == null ? null : battle.dex.moves.get(began.detail);
+  const last = mon.lastMove;
+  if (named?.exists === true) mon.lastMove = battle.dex.getActiveMove(named.id);
+  try {
+    // An ability that begins it in answer to the target's own move counts that turn, as for a target that has not moved.
+    addVolatileAt(battle, mon, id, (began?.moved_before ?? true) && began?.origin?.startsWith("ability: ") !== true, source);
+  } finally {
+    mon.lastMove = last;
+  }
+  const held = mon.volatiles[id];
+  if (held !== undefined && sourceSlot !== null) held.sourceSlot = sourceSlot;
+}
+
+/** A state that began with the move of last turn and ends with its next action: one turn of it is left. */
+export function writeLock(mon: WMon, condition: string): void {
+  mon.addVolatile(condition);
+  const held = mon.volatiles[condition];
+  if (held !== undefined) held.duration = 1;
+  // The locked action takes the position of the last target; without one the engine draws a position the real battle did not draw.
+  mon.lastMoveTargetLoc = 1;
 }
 
 /** Remaining turns of an effect that counts down: the engine's own base length less the turns since it began, never a fresh full duration. Returns the remaining turns, null when the effect has no duration. */

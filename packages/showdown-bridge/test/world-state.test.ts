@@ -32,7 +32,8 @@ describe("the record indexes into a plan", () => {
     const plan = statePlan(readWorldWriters(writers, engine));
     expect(plan.classOf("toxic_stage")).toBe("W");
     expect(plan.classOf("bench_status")).toBe("W");
-    expect(plan.classOf("substitute")).toBe("R");
+    expect(plan.classOf("substitute")).toBe("W");
+    expect(plan.classOf("trapping")).toBe("R");
     expect(plan.conditionOf("protect_counter")).toBe("stall");
     expect(plan.rowOf("substitute")).toBe("substitute");
     expect(plan.rowOf("wish")).toBe("slot_conditions");
@@ -103,6 +104,87 @@ describe("the X items are counted, not written", () => {
     const confused = mons.filter((m: any) => m.volatiles.confusion !== undefined);
     expect(confused.length).toBeGreaterThan(0);
     expect(confused[0].volatiles.confusion.time).toBeGreaterThan(0);
+  });
+});
+
+describe("what an effect gave a Pokemon in play", () => {
+  const refusal = (input: WorldInput, writers = context.writers) => {
+    const result = createWorldBuilder({ ...context, writers }).build(input);
+    if (result.kind !== "refused") throw new Error("the world was built");
+    return result.refusal;
+  };
+  const buildable = (wanted: (input: WorldInput) => boolean): WorldInput => {
+    const builder = createWorldBuilder(context);
+    const found = all.find((c) => wanted(c.input) && builder.build(c.input).kind === "world");
+    return structuredClone((found as Case).input);
+  };
+  const first = (input: WorldInput): any => Object.values(input.stay.own).find((mon) => mon !== null);
+  /** A type change shown on the first own Pokemon in play, which the log dates to last turn. */
+  const typed = (detail: string | null, origin: string | null, more?: (input: WorldInput, mon: any) => void): WorldInput => {
+    const input = buildable((i) => i.state.turn > 1 && Object.values(i.stay.own).every((mon) => mon !== null && mon.ability === null));
+    const mon = first(input);
+    const shown = input.state.own.roster.find((m) => m.name === mon.name && m.active_slot !== null) as any;
+    shown.volatiles = [...shown.volatiles, "typechange"];
+    const facts = Object.values((input.facts as any).own.active).find((m: any) => m?.name === mon.name) as any;
+    facts.volatiles.typechange = { started_turn: input.state.turn - 1, after_residual: false, moved_before: true };
+    mon.starts.typechange = { detail, origin, source: null, hit: false };
+    more?.(input, mon);
+    return input;
+  };
+  const typesOf = (input: WorldInput): string[] => {
+    const result = createWorldBuilder(context).build(input);
+    if (result.kind !== "world") throw new Error(JSON.stringify(result.refusal));
+    const name = first(input).name;
+    return (result.world.battle as any).sides.flatMap((s: any) => s.active).find((m: any) => m.name === name).types;
+  };
+
+  it("takes the types as the log prints them, the engine's word for no type included", () => {
+    expect(typesOf(typed("Water", null))).toEqual(["Water"]);
+    expect(typesOf(typed("???/Psychic", null))).toEqual(["???", "Psychic"]);
+  });
+
+  it("refuses types the log does not name, types an ability it no longer has gave it, and types the engine refuses", () => {
+    expect(refusal(typed(null, null))).toMatchObject({ code: "state_unwritten", item: "volatile_duration" });
+    expect(refusal(typed("Water", "ability: Protean"))).toMatchObject({ code: "state_unwritten", item: "volatile_duration" });
+    expect(refusal(typed("Stellar", null))).toMatchObject({ code: "engine_refused" });
+  });
+
+  it("leaves a type change out that a later forme change ended", () => {
+    const kept = typesOf(typed("Water", null, (_, mon) => Reflect.deleteProperty(mon.starts, "typechange")));
+    expect(kept).not.toEqual(["Water"]);
+  });
+
+  it("refuses stay facts that name another Pokemon, or none", () => {
+    const other = buildable(() => true);
+    first(other).name = "Nobody";
+    expect(refusal(other)).toMatchObject({ code: "facts_mismatch" });
+    const none = buildable(() => true);
+    for (const letter of Object.keys(none.stay.own)) none.stay.own[letter] = null;
+    expect(refusal(none)).toMatchObject({ code: "facts_mismatch" });
+  });
+
+  it("writes an item it was given, and refuses one with a state of its own", () => {
+    const given = (item: string): WorldInput => {
+      const input = buildable((i) => i.opponent.members.every((m) => toId(m.set.item) !== item) && i.request.side.pokemon.every((p) => p.item !== item) && i.state.own.roster.every((m) => !m.item_lost && !m.mega) && first(i as WorldInput) !== undefined);
+      (input.request.side.pokemon[0] as any).item = item;
+      return input;
+    };
+    const result = createWorldBuilder(context).build(given("leftovers"));
+    expect(result.kind).toBe("world");
+    if (result.kind === "world") expect(result.world.written).toContain("item_replaced");
+    expect(refusal(given("metronome"))).toMatchObject({ code: "state_unwritten", item: "item_replaced" });
+  });
+
+  it("refuses an item that counts repeats when it did not work for a time", () => {
+    const input = buildable((i) => i.state.turn > 1 && i.request.side.pokemon[0]?.condition !== "0 fnt" && Object.values(i.stay.own).every((mon) => mon !== null && mon.same_moves === 0));
+    const name = (input.request.side.pokemon[0] as any).ident.slice(4);
+    const set = input.team.find((s) => (s.name === "" ? s.species : s.name) === name) as PokemonSet;
+    set.item = "Metronome";
+    (input.request.side.pokemon[0] as any).item = "metronome";
+    const result = createWorldBuilder(context).build(input);
+    expect(result.kind === "world" ? result.world.written : result.refusal).toContain("start_trigger_restore");
+    Object.values(input.stay.own).forEach((mon: any) => (mon.item_was_off = true));
+    expect(refusal(input)).toMatchObject({ code: "state_unwritten", item: "start_trigger_restore" });
   });
 });
 
