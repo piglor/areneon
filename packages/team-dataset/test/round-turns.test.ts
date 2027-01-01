@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NativeRunHost } from "@areneon/showdown-bridge";
 import { defaultRunHost } from "../src/native-run.ts";
+import type { RecordReader } from "../src/held-record.ts";
 import type { WaveEvent, WaveHost } from "../src/native-wave-host.ts";
 import type { WaveRequest } from "../src/native-wave-request.ts";
 import type { RunRingHost } from "../src/native-wave-run-ring.ts";
@@ -70,6 +71,19 @@ describe("rounds that take turns on one service", () => {
       expect(await games).toEqual(["done"]);
     }
     expect(log).toEqual(["load 1", "wave 1", "played 1", "load 2", "wave 2", "played 2"]);
+  });
+
+  it("hands on who reads the record lines", async () => {
+    const { host } = fake();
+    const given: unknown[] = [];
+    host.wave.play = async function* (_request, read) {
+      given.push(read);
+      yield { kind: "done" } as WaveEvent;
+    };
+    const { handle } = await roundTurns(host)(round(1));
+    const read: RecordReader = () => Promise.reject(new Error("not asked"));
+    for await (const event of (handle as WaveHost).play(wave(1), read)) expect(event.kind).toBe("done");
+    expect(given).toEqual([read]);
   });
 
   it("gives a round that plays once more its own pair, after the other round's wave, and then the other one its own", async () => {
