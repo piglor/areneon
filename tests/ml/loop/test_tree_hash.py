@@ -129,9 +129,10 @@ def test_a_hashing_process_that_gives_nothing_costs_only_time(
     if running.process is not None:
         running.process.send_signal(signal.SIGKILL if how == "ended" else signal.SIGSTOP)
     assert running.take() == {}
-    running.close()
-    running.close()
+    # It has ended before the commit flushes: what it learns of a failed write would be lost.
     assert running.process is None or running.process.returncode is not None
+    running.close()
+    running.close()
     layout.verify_generation(layout.commit_generation(tmp_path, 1, {}, {}), 1)
 
 
@@ -163,6 +164,22 @@ def test_a_failed_flush_in_the_other_process_stops_the_commit(
         layout.commit_generation(tmp_path, 1, {}, running.take())
     running.close()
     assert not layout.generation_dir(tmp_path, 1).exists()
+
+
+def test_a_failed_flush_counts_also_when_the_answer_does_not_come(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The program has ended with its exit code, but something still holds its output open."""
+    program = tmp_path / "program.py"
+    program.write_text(
+        "import subprocess, sys\nsubprocess.Popen(['sleep', '6'])\n"
+        f"sys.exit({tree_hash.FLUSH_FAILED})\n"
+    )
+    monkeypatch.setattr(tree_hash, "PROGRAM", str(program))
+    monkeypatch.setattr(tree_hash, "TAKE_SECONDS", 3.0)
+    running = TreeHash(build(tmp_path, 1, OLD))
+    with pytest.raises(OSError, match="could not be flushed"):
+        running.take()
 
 
 def test_a_clock_that_was_set_back_costs_one_wait(

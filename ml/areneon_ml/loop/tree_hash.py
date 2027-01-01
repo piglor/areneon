@@ -90,17 +90,20 @@ class TreeHash:
         not be flushed, as the commit's own flush would raise."""
         if self.process is None:
             return {}
+        answer = b""
         try:
             answer, _ = self.process.communicate(timeout=TAKE_SECONDS)
-            if self.process.returncode == FLUSH_FAILED:
-                raise OSError("a file of the generation could not be flushed to disk")
-            if self.process.returncode != 0:
-                return {}
-            return {
-                name: (tuple(was), digest) for name, (was, digest) in json.loads(answer).items()
-            }
-        except (subprocess.TimeoutExpired, ValueError):
+        except subprocess.TimeoutExpired:
+            self.close()  # before the commit flushes the same files
+        if self.process.returncode == FLUSH_FAILED:
+            raise OSError("a file of the generation could not be flushed to disk")
+        if self.process.returncode != 0:
             return {}
+        try:
+            found = json.loads(answer)
+        except ValueError:
+            return {}
+        return {name: (tuple(was), digest) for name, (was, digest) in found.items()}
 
     def close(self) -> None:
         """End it; safe at any time, and twice."""
