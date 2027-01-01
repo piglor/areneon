@@ -6,7 +6,7 @@
 // every candidate against the same M replies (the probe's max-damage reply at weight max_damage_ppm and `uniform_draws` uniform
 // draws over the non-pending legal replies, `reply-model.ts`) for ONE turn on a clone of the world with the same engine seed
 // (`search-engine/1`). The player's view of the turn, appended to the real channel, is a hypothetical channel that ends at the
-// world's next own request; the worker's value head scores it (batch 1, one query at a time). A turn that ends the game scores
+// world's next own request; the worker's value head scores it (one query at a time, or `leaf.batch` at a time). A turn that ends the game scores
 // the game; a `wait` request is played on with the opponent's forced switch (the first legal choice in canonical order: the
 // `actor-rule` choice, because the only options of a forced switch are switches, which the max-damage reply never plays). The
 // candidate with the highest weighted sum wins, ties by prior rank.
