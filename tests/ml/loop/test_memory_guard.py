@@ -531,20 +531,20 @@ def test_a_round_takes_the_deepest_fall_from_any_earlier_high() -> None:
     for _ in range(7):
         used.look()
     used.begins("a", gib(44)[0])
-    assert used.measured("a") == 30 * GIB  # from 50 to 20, not from 40 to 20
+    assert used.measured("a", 44 * GIB) == 30 * GIB  # from 50 to 20, not from 40 to 20
 
 
 def test_the_first_round_counts_only_until_a_later_one_is_measured() -> None:
     lows = iter(gib(26, 36, 30, 34))
     used = guard.RoundMemory(lambda: next(lows))
-    assert used.measured("a") is None
+    assert used.measured("a", 44 * GIB) is None
     taken = []
     for _ in range(4):
         used.begins("a", 44 * GIB)
-        taken.append(used.measured("a"))
+        taken.append(used.measured("a", 44 * GIB))
         used.look()
     used.begins("a", 44 * GIB)
-    taken.append(used.measured("a"))
+    taken.append(used.measured("a", 44 * GIB))
     # 18 (it started the session too), then the largest of the later ones: 8, 14, 14
     assert taken == [None, *gib(18, 8, 14, 14)]
 
@@ -554,11 +554,11 @@ def test_a_round_of_another_shape_starts_to_measure_again() -> None:
     used.begins("a", 40 * GIB)
     used.look()
     used.begins("b", 40 * GIB)
-    assert used.measured("b") is None
+    assert used.measured("b", 40 * GIB) is None
     used.look()
     used.begins("b", 40 * GIB)
-    assert used.measured("b") == 20 * GIB
-    assert used.measured("a") is None
+    assert used.measured("b", 40 * GIB) == 20 * GIB
+    assert used.measured("a", 44 * GIB) is None
 
 
 def test_a_round_nobody_looked_at_measures_nothing() -> None:
@@ -566,7 +566,7 @@ def test_a_round_nobody_looked_at_measures_nothing() -> None:
     used.begins("a", 40 * GIB)
     used.look()
     used.begins("a", 40 * GIB)
-    assert used.measured("a") is None
+    assert used.measured("a", 44 * GIB) is None
 
 
 def test_the_look_out_runs_beside_the_rounds_and_ends() -> None:
@@ -607,7 +607,7 @@ def test_rounds_that_fitted_are_not_refused_once_they_are_measured(tmp_path: Pat
             metrics_dir=tmp_path,
             meminfo=info,
             native=native,
-            measured=used.measured("a"),
+            measured=used.measured("a", free_mb << 20),
         )
         used.begins("a", free_mb << 20)
         used.look()
@@ -678,3 +678,40 @@ def test_the_first_round_of_a_large_machine_fits_and_what_it_took_is_covered(
     native = replace(native, writer_threads=12)
     counted = sum(native.parts.values()) + guard.estimate(tmp_path, 1, 1).per_process_bytes
     assert 33480 << 20 <= counted <= (56020 << 20) - guard.DRIVER_RESERVE_BYTES
+
+
+#: Free main memory in MB when the first round began, its deepest fall, free when the second began
+#: and the second's fall, in eight runs on a machine with 48 processors. The first round started
+#: the play session.
+FIRST_ROUNDS = (
+    (58176, 22456, 44147, 13132),
+    (56289, 34310, 41269, 27078),
+    (56020, 33481, 38446, 25783),
+    (58240, 22344, 44022, 14208),
+    (58145, 23940, 44117, 15155),
+    (58033, 21311, 44748, 13436),
+    (58190, 21213, 44300, 13641),
+    (58152, 23297, 44774, 14722),
+)
+
+
+@pytest.mark.parametrize(("begin", "fall", "then", "second"), FIRST_ROUNDS)
+def test_what_the_first_round_left_in_memory_is_not_counted_again(
+    begin: int, fall: int, then: int, second: int
+) -> None:
+    used = guard.RoundMemory(lambda: (begin - fall) << 20)
+    used.begins("a", begin << 20)
+    used.look()
+    needed = used.measured("a", then << 20)
+    assert needed is not None
+    needed += guard.DRIVER_RESERVE_BYTES
+    assert second << 20 <= needed <= (then - 8000) << 20  # enough for it, and with room to spare
+
+
+def test_a_first_round_that_came_lower_than_the_second_may_go_still_starts_it() -> None:
+    """60 GiB free, down to 12, then 37: 23 stay held, so 25 and the margin are needed, not 48."""
+    used = guard.RoundMemory(lambda: 12 * GIB)
+    used.begins("a", 60 * GIB)
+    used.look()
+    assert used.measured("a", 37 * GIB) == 25 * GIB + guard.LATER_ROUNDS_BYTES
+    assert used.measured("a", 60 * GIB) == 48 * GIB  # never more than the round took

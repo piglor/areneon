@@ -74,6 +74,9 @@ WRITER_THREAD_BYTES = GIB // 4
 #: were seen to take 19 to 22 GB on one machine, with a limit of 4 GB for the results.
 EARLY_WORKER_BYTES = 3 * GIB // 4
 MEMINFO = Path("/proc/meminfo")
+#: What the second round of a session takes beyond the first one's fall without what that left in
+#: memory: 4.7 to 9.9 GB in eight runs on a machine with 48 processors. The reserve covers the rest.
+LATER_ROUNDS_BYTES = 6 * GIB
 #: How often the free memory is read while a round runs.
 LOOK_SECONDS = 0.5
 
@@ -186,9 +189,10 @@ class RoundMemory:
     memory back before it.
 
     ``begins`` is called when a round begins and ends the one before. Rounds count together while
-    they start the same things (``shape``); the first of them may have started more, and counts
-    only until another one is measured. A thread reads the free memory in between (``watch``); it
-    holds no lock, so a process that is forked meanwhile has nothing to wait for.
+    they start the same things (``shape``). The first of them may have started more, which is still
+    in memory when the second begins: that part is taken off, ``LATER_ROUNDS_BYTES`` are added, and
+    it counts only until another one is measured. A thread reads the free memory in between
+    (``watch``); it holds no lock, so a process that is forked meanwhile has nothing to wait for.
     """
 
     NAME = "areneon-round-memory"
@@ -197,14 +201,14 @@ class RoundMemory:
         self._free, self._every_s = free, every_s
         self._shape: Hashable = None
         self._taken: list[int] = []
-        self._high = self._fall = 0
+        self._high = self._fall = self._first = 0
         self._ended = threading.Event()
         self._thread: threading.Thread | None = None
 
     def begins(self, shape: Hashable, available: int) -> None:
         fall, self._fall, self._high = self._fall, 0, available
         if shape != self._shape:
-            self._shape, self._taken = shape, []
+            self._shape, self._taken, self._first = shape, [], available
         elif fall > 0:
             self._taken.append(fall)
 
@@ -214,13 +218,16 @@ class RoundMemory:
             self._high = max(self._high, free)
             self._fall = max(self._fall, self._high - free)
 
-    def measured(self, shape: Hashable) -> int | None:
-        """The most a round of this shape took, the one that just ran included; None: none was
-        measured."""
+    def measured(self, shape: Hashable, available: int) -> int | None:
+        """What a round of this shape takes that begins with ``available`` bytes free, by the
+        rounds before it, the one that just ran included; None: none was measured."""
         taken = [*self._taken, self._fall] if self._fall > 0 else self._taken
         if shape != self._shape or not taken:
             return None
-        return max(taken[1:] or taken)
+        if len(taken) > 1:
+            return max(taken[1:])
+        held = max(0, self._first - available)
+        return min(taken[0], max(0, taken[0] - held) + LATER_ROUNDS_BYTES)
 
     def watch(self) -> None:
         if self._thread is None:

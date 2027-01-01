@@ -1873,7 +1873,8 @@ The memory guard also counts what the generation starts beside its game processe
 and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB), and the parts of `--check-processes`. These are estimates.
 With `--play-session` they count for the first round after a start only. From then on the guard compares the free memory with what
 the rounds since the start took on this machine: the deepest fall of `MemAvailable` in a round, read twice a second, and 4 GB more.
-The first round counts only until a second one is measured, because it also starts the session.
+The first round also starts the session. So for the second one, what the first left in memory is taken off and 6 GB are added;
+from the third on the first no longer counts.
 The estimates count again when a round starts other things. If another program takes memory during a round, that round counts as
 larger. If another program gives memory back at the same moment as the round takes it, the round counts as smaller.
 

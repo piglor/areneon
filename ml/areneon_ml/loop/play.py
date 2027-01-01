@@ -302,6 +302,7 @@ class NodePlayer:
         if memory is None and native is not None and self.session:
             memory = guard.RoundMemory(lambda: guard.available_bytes(self.meminfo))
             self.slot.memory = memory
+        available = guard.available_bytes(self.meminfo)
         try:
             guard.check(
                 game_processes=self.game_processes,
@@ -311,11 +312,12 @@ class NodePlayer:
                 meminfo=self.meminfo,
                 gpu_workers=self._cuda_workers(),
                 native=starts,
-                measured=None if memory is None else memory.measured(shape),
+                measured=None
+                if memory is None or available is None
+                else memory.measured(shape, available),
             )
         except guard.MemoryGuardError as exc:
             raise PlayError(str(exc)) from None
-        available = guard.available_bytes(self.meminfo)
         if memory is not None and available is not None:
             memory.begins(shape, available)
             memory.watch()
