@@ -33,7 +33,7 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
 };
 
-/** Play the turns (each side's choices) and return the live battle and the world each player's view gives. */
+/** Play the turns (each side's choices; a side with an empty choice waits, as at the replacement of a fainted Pokemon) and return the live battle and the world each player's view gives. */
 async function play(teams: Teams, turns: readonly (readonly [string, string])[], seed = 1): Promise<{ live: any; world: (player: Player) => WorldResult }> {
   const sim = engine.sim as any;
   const stream = new sim.BattleStream();
@@ -49,11 +49,11 @@ async function play(teams: Teams, turns: readonly (readonly [string, string])[],
   streams.omniscient.write([`>start ${JSON.stringify({ formatid: GOLDEN_FORMAT, seed: `sodium,${String(seed).padStart(32, "0")}` })}`, `>player p1 ${JSON.stringify({ name: "p1", team: pack(teams.p1) })}`, `>player p2 ${JSON.stringify({ name: "p2", team: pack(teams.p2) })}`].join("\n"));
   await settle();
   for (const [p1, p2] of [["team 1234", "team 1234"], ...turns]) {
-    const before = stream.battle.turn;
-    streams.omniscient.write(`>p1 ${p1}\n>p2 ${p2}`);
+    streams.omniscient.write([p1 === "" ? "" : `>p1 ${p1}`, p2 === "" ? "" : `>p2 ${p2}`].filter((line) => line !== "").join("\n"));
     await settle();
-    expect(stream.battle.turn, `after ${p1} / ${p2}`).toBe(before + 1);
   }
+  expect(stream.battle.requestState, "every turn was played").toBe("move");
+  expect(stream.battle.turn).toBe(1 + turns.filter(([p1, p2]) => p1 !== "" && p2 !== "").length);
   const world = (player: Player): WorldResult => {
     const lines = channels[player].slice();
     while (lines.at(-1) === "") lines.pop();
@@ -142,6 +142,22 @@ describe("the length of a condition", () => {
       expect(live.sides[0].active[1].item).toBe("heatrock");
       sameLength(world, "p1", (battle) => battle.field.weatherState.duration, live, second);
     }
+  }, 60_000);
+
+  it("is not misled by a second line for a berry that is long gone: one that weakened a hit, or that Cud Chew eats again", async () => {
+    const sun = (battle: any): number => battle.field.weatherState.duration;
+    const passed: Teams = { p1: [mon("Oranguru", "Symbiosis", "Heat Rock", ["Calm Mind", "Protect"]), mon("Whimsicott", "Infiltrator", "Occa Berry", ["Sunny Day", "Memento", "Cotton Guard"]), mon("Gardevoir", "Synchronize", "", ["Protect", "Calm Mind"]), GARCHOMP], p2: [mon("Incineroar", "Blaze", "", ["Flamethrower", "Swords Dance"]), mon("Mimikyu", "Disguise", "", ["Swords Dance", "Protect"]), MILOTIC, SNORLAX] };
+    const set: [string, string][] = [["move 1, move 3", "move 1 2, move 1"], ["move 1, move 1", "move 2, move 1"]];
+    const chewed: Teams = { p1: [mon("Farigiraf", "Cud Chew", "Lum Berry", ["Calm Mind", "Reflect"]), mon("Gardevoir", "Synchronize", "Light Clay", ["Calm Mind", "Trick"]), GARCHOMP, SNORLAX], p2: [mon("Gengar", "Cursed Body", "", ["Will-O-Wisp", "Protect", "Nasty Plot"]), mon("Kingambit", "Defiant", "", ["Swords Dance", "Kowtow Cleave"]), MILOTIC, INCINEROAR] };
+    const screen: [string, string][] = [["move 1, move 1", "move 1 1, move 1"], ["move 1, move 2 -1", "move 3, move 1"], ["move 2, move 1", "move 3, move 1"]];
+    const alive = await play(passed, set);
+    sameLength(alive.world, "p1", sun, alive.live, "weakened");
+    const gone = await play(passed, [...set, ["move 1, move 2 2", "move 2, move 1"], ["pass, switch 3", ""]]);
+    expect(gone.live.sides[0].pokemon.find((m: any) => m.name === "Whimsicott").fainted).toBe(true);
+    sameLength(gone.world, "p1", sun, gone.live, "weakened, fainted since");
+    const again = await play(chewed, screen, 2);
+    expect(again.live.sides[0].active[0].item).toBe("lightclay");
+    sameLength(again.world, "p1", reflect, again.live, "eaten again");
   }, 60_000);
 
   it("is refused when the item came or went in the turn it began and the item matters", async () => {

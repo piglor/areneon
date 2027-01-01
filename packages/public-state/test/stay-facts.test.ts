@@ -46,6 +46,14 @@ describe("the items a Pokemon was given and lost", () => {
     expect(moved("|-activate|p1a: Alpha|ability: Symbiosis|Heat Rock|[of] p1b: Beta")).toEqual(["", "heatrock", undefined]);
   });
 
+  it("leave out the second line for a berry: one that weakened a hit, or that Cud Chew eats again", () => {
+    const weakened = ["|-enditem|p1a: Alpha|Occa Berry|[eat]", "|-activate|p1b: Beta|ability: Symbiosis|Heat Rock|[of] p1a: Alpha", "|-enditem|p1a: Alpha|Occa Berry|[weaken]"];
+    expect(run(weakened).item_changes.own.Alpha?.map((change) => change.item)).toEqual(["", "heatrock"]);
+    const chew = ["|-item|p1a: Alpha|Light Clay|[from] move: Trick", "|-activate|p1a: Alpha|ability: Cud Chew", "|-enditem|p1a: Alpha|Lum Berry|[eat]"];
+    expect(run(chew).item_changes.own.Alpha?.map((change) => change.item)).toEqual(["lightclay"]);
+    expect(run([...chew, "|-enditem|p1a: Alpha|Light Clay|[from] move: Knock Off"]).item_changes.own.Alpha?.map((change) => change.item)).toEqual(["lightclay", ""]);
+  });
+
   it("go with whether an effect has kept items from working at any moment of the battle", () => {
     expect(run([]).items_were_off).toBe(false);
     expect(run(["|-fieldstart|move: Magic Room|[of] p1a: Alpha", "|-fieldend|move: Magic Room"]).items_were_off).toBe(true);

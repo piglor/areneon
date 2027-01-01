@@ -94,6 +94,8 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
   /** Magic Room is up: no held item works. */
   let itemsOff = false;
   let itemsWereOff = false;
+  /** Whom the latest line shows eating its berry again. */
+  let chewed: string | null = null;
   let turn = 0;
   /** Who used a move of its own this turn. */
   const moved = new Set<StayFacts>();
@@ -131,6 +133,8 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
     const ref = refOf(args[0]);
     const mon = inPlay(ref);
     const from = tags.get("from");
+    const chewing = chewed;
+    chewed = kind === "-activate" && effectId(args[1] ?? "") === "cudchew" ? (args[0] as string) : null;
 
     if (running !== null) {
       if (BOUNDARY.has(kind)) {
@@ -216,6 +220,8 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
       case "-enditem":
         // `-item` without `[from]`, or from Frisk, only shows the item the Pokemon holds.
         if (kind === "-item" && (from === undefined || toId(from) === "abilityfrisk")) break;
+        // The second line for a berry that is gone already (the slot may hold another item by now): it weakened a hit, or Cud Chew eats it again.
+        if (kind === "-enditem" && (tags.has("weaken") || (chewing !== null && chewing === args[0]))) break;
         // An item that came from another Pokemon left that one: its own line is not always printed (Covet, Magician).
         if (kind === "-item") itemTo(refOf(tags.get("of")), "");
         itemTo(ref, kind === "-item" ? toId(args[1] ?? "") : "");
