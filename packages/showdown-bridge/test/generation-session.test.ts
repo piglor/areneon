@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { engineDataHash, engineDataPath, readEngineDataAny } from "../src/engine-data.ts";
 import { type GenerationRequest, type NativeRunSetup, openGenerationRun, runGenerationCli, ServiceLifetimeError, UsageError } from "../src/generation-cli.ts";
-import { GENERATION_SESSION_FORMAT, parseSessionLine, runSession, SessionRequestError } from "../src/generation-session.ts";
+import { GENERATION_SESSION_FORMAT, parseSessionLine, runSession, type SessionRound, SessionRequestError } from "../src/generation-session.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { trainingTeamPool } from "../src/league-generation.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
@@ -272,6 +272,146 @@ describe("the session loop", () => {
   });
 });
 
+describe("a session that begins the next generation early", () => {
+  const ask = (generation: number): string => request(generation, A, B, `o${generation}`);
+  const end = (generation: number, code = 0): string => `{"code":${code},"generation":${generation},"kind":"generation_end"}`;
+  /** Generations that the test lets go: `write` says that the games are written, `finish` ends one. */
+  const stage = () => {
+    const rounds = new Map<number, { round: SessionRound; finish: (code: number) => void; fail: (error: Error) => void }>();
+    const play = vi.fn((asked: GenerationRequest, round: SessionRound) => new Promise<number>((finish, fail) => void rounds.set(asked.generation, { round, finish, fail })));
+    const of = async (generation: number) => {
+      await vi.waitFor(() => expect(rounds.has(generation)).toBe(true));
+      return rounds.get(generation) as NonNullable<ReturnType<typeof rounds.get>>;
+    };
+    return { play, of, begun: () => [...rounds.keys()] };
+  };
+  /** Input that stays open until the test sends or closes it. */
+  const wire = () => {
+    const waiting: ((read: IteratorResult<string>) => void)[] = [];
+    const sent: IteratorResult<string>[] = [];
+    const push = (read: IteratorResult<string>): void => {
+      const reader = waiting.shift();
+      if (reader === undefined) sent.push(read);
+      else reader(read);
+    };
+    const input: AsyncIterable<string> = { [Symbol.asyncIterator]: () => ({ next: () => new Promise((resolve) => (sent.length > 0 ? resolve(sent.shift() as IteratorResult<string>) : void waiting.push(resolve))) }) };
+    return { input, send: (...all: string[]) => all.forEach((value) => push({ done: false, value })), close: () => push({ done: true, value: undefined }) };
+  };
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("begins it when the games of the one before are written, keeps its lines back until that one has ended, and has two in play at most", async () => {
+    const out: string[] = [];
+    const { play, of, begun } = stage();
+    const { input, send, close } = wire();
+    const done = runSession({ input, print: (line) => out.push(line), play, early: true });
+    send(ask(1), ask(2), ask(3));
+    const one = await of(1);
+    await settle();
+    expect(begun()).toEqual([1]);
+    one.round.written();
+    const two = await of(2);
+    two.round.print("two a");
+    two.round.written();
+    one.round.print("one");
+    await settle();
+    expect(begun()).toEqual([1, 2]); // the third waits for the end of the first
+    expect(out.slice(1)).toEqual(["one"]);
+    one.finish(0);
+    const three = await of(3);
+    two.round.print("two b");
+    expect(out.slice(1)).toEqual(["one", end(1), "two a", "two b"]);
+    three.round.print("three");
+    three.finish(0); // it ends first and is heard of last
+    await settle();
+    two.finish(0);
+    close();
+    expect(await done).toBe(0);
+    expect(out.slice(1)).toEqual(["one", end(1), "two a", "two b", end(2), "three", end(3)]);
+  });
+
+  it("without early, and for a generation that does not say when its games are written, the next one waits for its end", async () => {
+    for (const early of [false, true]) {
+      const { play, of, begun } = stage();
+      const { input, send, close } = wire();
+      const done = runSession({ input, print: () => undefined, play, early });
+      send(ask(1), ask(2));
+      const one = await of(1);
+      if (!early) one.round.written();
+      await settle();
+      expect(begun()).toEqual([1]);
+      one.finish(0);
+      const two = await of(2);
+      one.round.written(); // too late to begin anything
+      two.finish(0);
+      close();
+      expect(await done).toBe(0);
+      expect(play).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("a generation that fails beside the one before is heard of in its turn; one that fails before it ends the session", async () => {
+    const out: string[] = [];
+    const both = stage();
+    const open = wire();
+    const done = runSession({ input: open.input, print: (line) => out.push(line), play: both.play, early: true });
+    open.send(ask(1), ask(2));
+    (await both.of(1)).round.written();
+    (await both.of(2)).finish(1);
+    await settle();
+    expect(out).toHaveLength(1);
+    (await both.of(1)).finish(0);
+    expect(await done).toBe(1);
+    expect(out.slice(1)).toEqual([end(1), end(2, 1)]);
+
+    const first = stage();
+    const other = wire();
+    const said: string[] = [];
+    const ended = runSession({ input: other.input, print: (line) => said.push(line), play: first.play, early: true });
+    other.send(ask(1), ask(2));
+    (await first.of(1)).round.written();
+    const two = await first.of(2);
+    (await first.of(1)).finish(3);
+    expect(await ended).toBe(3);
+    expect(said.slice(1)).toEqual([end(1, 3)]);
+    two.fail(new Error("too late")); // an unhandled rejection would fail this test
+    await settle();
+  });
+
+  it("hears an end request, a line it cannot read and the death of its driver while two are in play", async () => {
+    const playing = async (orphaned = (): boolean => false) => {
+      const out: string[] = [];
+      const left: number[] = [];
+      const { play, of } = stage();
+      const open = wire();
+      const done = runSession({ input: open.input, print: (line) => out.push(line), play, early: true, orphaned, leave: (code) => void left.push(code) });
+      open.send(ask(1), ask(2));
+      (await of(1)).round.written();
+      await of(2);
+      return { out, left, of, open, done };
+    };
+    const ended = await playing();
+    ended.open.send('{"kind":"end"}');
+    expect(await ended.done).toBe(0);
+    expect(ended.out.slice(1)).toEqual([end(1, 1)]);
+
+    const dead = await playing(() => true);
+    dead.open.close();
+    expect([await dead.done, dead.left, dead.out.length]).toEqual([1, [1], 1]);
+
+    const error = quiet();
+    try {
+      const wrong = await playing();
+      wrong.open.send("nonsense");
+      (await wrong.of(1)).finish(0);
+      (await wrong.of(2)).finish(0);
+      expect(await wrong.done).toBe(2); // in its turn, as without early
+      expect(wrong.out.slice(1)).toEqual([end(1), end(2)]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+});
+
 describe("play-generation --session", () => {
   it("plays generation k after others, with other checkpoints, as a fresh process plays it: the same files byte for byte, the pool read once", async () => {
     const root = mkdtempSync(join(dir, "persistent-"));
@@ -439,6 +579,28 @@ describe("play-generation --session", () => {
       expect(log.filter((line) => line.startsWith("open") || line.startsWith("begin") || line === "close")).toEqual([]);
       expect(log.filter((line) => line === "start")).toHaveLength(2);
       expect(readFileSync(join(root, "g1", SERVED_WEIGHTS_FILE), "utf8")).toBe(`{"battle":{"id":"${B}"},"format":"served-weights/1","preview":{"id":"${A}"}}\n`);
+    }, 120_000);
+
+    it("with --next-round-early begins a generation when the games of the one before are written: the same files and lines", async () => {
+      const { log, runner } = kit();
+      const inner = runner as unknown as (context: object) => Promise<unknown>;
+      const early = Object.assign(
+        async (context: { generation: number; on_games_written?: () => void }) => {
+          const answer = await inner(context);
+          context.on_games_written?.();
+          if (context.generation === 1) await vi.waitFor(() => expect(log).toContain("checked 2"), { timeout: 20_000 });
+          log.push(`checked ${context.generation}`);
+          return answer;
+        },
+        { run_host: (wave: { workers?: number }, run: { run_dir: string; next_round_early?: boolean }) => (log.push(`early ${String(run.next_round_early)}`), runner.run_host(wave, run)) },
+      );
+      const beside = await play(["--next-round-early"], [1, 2], early);
+      expect(beside.code).toBe(0);
+      expect(log).toEqual(["early true", "open 3 true", "warm true", "begin 1", "play 1 g1", "begin 2", "play 2 g2", "checked 2", "checked 1", "close"]);
+      const plain = await play([], [1, 2], kit().runner);
+      expect(beside.printed).toEqual(plain.printed);
+      for (const g of ["g1", "g2"]) expect(readFileSync(join(beside.root, g, SERVED_WEIGHTS_FILE), "utf8")).toBe(readFileSync(join(plain.root, g, SERVED_WEIGHTS_FILE), "utf8"));
+      for (const flags of [["--service-lifetime", "play"], ["--native-units", "2"]]) await expect(play(["--next-round-early", ...flags], [1], kit().runner, "play.ts")).rejects.toThrow("whose one inference service lives for the run");
     }, 120_000);
 
     it("ends the session with code 1 and closes the host when a reload fails", async () => {

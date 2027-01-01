@@ -66,6 +66,16 @@ it("runs the two checks after the play at once when the standing file says so, a
   const finished = { attempt: 1, spool: "/nowhere/spool", episodes: ["b", "a"] };
   asked[4]?.on_finished?.(finished);
   expect(JSON.parse(readFileSync(join(scratch, "finished.json"), "utf8"))).toEqual(finished);
+  // A session that begins the next generation early is told as well, with or without a file.
+  for (const named of [{}, { finished: join(scratch, "told.json") }]) {
+    const told = vi.fn();
+    const context = { engine, config, generation: 1, pair: { preview: "a".repeat(64), battle: "b".repeat(64) }, policy_id: `policy:${"c".repeat(64)}`, routed_policy_id: `policy:${"d".repeat(64)}`, client: {}, pool, out: "/nowhere", state: { ...state, ...named }, native_wave: { routed: 1 }, batch1: () => ({}), on_games_written: told };
+    await expect(run(context as never)).rejects.toThrow("only the input is wanted");
+    asked.pop()?.on_finished?.(finished);
+    expect(told.mock.calls).toEqual([[]]);
+    threads.pop();
+  }
+  expect(JSON.parse(readFileSync(join(scratch, "told.json"), "utf8"))).toEqual(finished);
   // The re-score looks at every used graph only when the standing file says so.
   expect(asked.map((input) => input.rescore?.every_graph)).toEqual([false, false, false, false, false, true, false]);
   // With damage rows: threads as many as the parts of each check, which have the engine, the feature set and the teams of this process. One part: this process compares them itself,

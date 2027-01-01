@@ -32,7 +32,7 @@ import { concurrentStarts } from "./start-slots.ts";
 import { largest, ownPeakRss } from "./process-usage.ts";
 import { combineUsage, featuresDirOf, optionalFlag, ownShard, parallelCount, POOL_FILE, readShardFile, type ResourceUsage, SHARD_FILE, type ShardProcess, startShard, USAGE_FILE, usageOf, writeShardFile } from "./shard-process.ts";
 import { readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
-import { type ReloadRequest, runSession } from "./generation-session.ts";
+import { type ReloadRequest, runSession, type SessionRound } from "./generation-session.ts";
 import { phased, phasedAsync, startPhase, startWhole } from "./phase-log.ts";
 import { SheetClock } from "./sheet-clock.ts";
 import { servedWeights, writeServedWeights } from "./served-weights.ts";
@@ -84,6 +84,8 @@ export interface NativeGenerationContext {
   seam?: { on_seam_stats?: (stats: SeamStats) => void };
   /** Makes the batch-1 CPU worker of the run's own checkpoints (never batching): required on the wave path, which scores a sample of its decisions on it every generation. */
   batch1?: () => PolicyClient & EvaluationClient & { start(): Promise<void>; close(): Promise<void> };
+  /** With `--next-round-early`: called when the last game of the generation is written. Its checks go on, and the next generation may start. */
+  on_games_written?: () => void;
 }
 /** A generation's checkpoints, by id, and the run directory whose store holds them. */
 export interface ServedPair {
@@ -108,6 +110,8 @@ export type NativeGenerationRunner = ((context: NativeGenerationContext) => Prom
 /** What a run-lifetime host is made from. */
 export interface NativeRunSetup {
   run_dir: string;
+  /** With `--next-round-early`: two generations use the host in turns, so a wave is played only on its own generation's pair. */
+  next_round_early?: boolean;
   /** For `--native-units`: the interpreter of the policy workers, and the command that starts this run's play process again as a unit, with its inference service or (for Showdown) without. */
   worker_python?: string;
   unit_command?: (kind: "native" | "showdown", unit_threads: number) => string[];
@@ -183,6 +187,8 @@ const FLAGS = {
   session: { type: "boolean" },
   // Only with --session: how long the inference service lives. `run` (the default for a native wave session with workers, when the runner has a run-lifetime host) keeps one service and its workers for the whole run and reloads it between generations; `play` starts them for each generation.
   "service-lifetime": { type: "string" },
+  // Operational, only for a --session whose inference service lives for the run: a generation that is asked for while another one plays starts when the last game of that one is written, beside its checks, and not after its end.
+  "next-round-early": { type: "boolean" },
   // A population run (ADR-021): one `m<k>,PREVIEW,BATTLE,POLICY_ID` per member, in place of --preview, --battle and --policy-id.
   member: { type: "string", multiple: true },
   // A population run with a past-pool share (ADR-021 section 3, slice 10): the committed `past-pool.json` of the generation before.
@@ -212,7 +218,7 @@ const FLAGS = {
   "native-units": { type: "string" },
 } as const;
 
-const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["session", "service-lifetime", "native-state", "native-wave", "native-routed", "native-threads", "native-unit-threads", "native-workers", "native-units", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
+const OPTIONAL: readonly (keyof typeof FLAGS)[] = ["session", "service-lifetime", "next-round-early", "native-state", "native-wave", "native-routed", "native-threads", "native-unit-threads", "native-workers", "native-units", "native-probe-ledger", "native-probe-admission-hash", "native-summary", "routed-policy-id", "policy-workers", "game-processes", "max-concurrent-starts", "start-slots-dir", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "profile", "profile-dir", "batch-seam", "member", "calibrate", "past-pool", "inference-worker-python", "inference-cpu", "inference-stats-dir"];
 /** The flags a session takes in each generation's request instead (a session refuses them on the command line). */
 const PER_REQUEST: readonly (keyof typeof FLAGS)[] = ["generation", "preview", "battle", "policy-id", "out", "native-state", "native-summary", "routed-policy-id", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "calibrate", "member"];
 /** The flags a population run gives per member instead. */
@@ -248,7 +254,7 @@ export function seamArgs(on: boolean, write: (line: string) => void = (line) => 
 
 /** The flags a further game process is started with: the ones this process was given, but its own output, slice and internal directories. */
 export function forwardedFlags(values: Record<string, string | string[] | boolean | undefined>): string[] {
-  const internal = ["out", "service-lifetime", "game-processes", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "start-slots-dir", "profile", "profile-dir"];
+  const internal = ["out", "service-lifetime", "next-round-early", "game-processes", "shard", "episodes-dir", "features-dir", "labels-dir", "pool-file", "start-slots-dir", "profile", "profile-dir"];
   return Object.entries(values).flatMap(([name, value]) => {
     if (name === "batch-seam") return value === true ? ["--batch-seam"] : []; // operational: every game process of the generation plays it
     if (name === "inference-cpu") return value === true ? ["--inference-cpu"] : []; // the rollback holds for every game process
@@ -265,7 +271,7 @@ const SERVICE_FLAGS: readonly string[] = ["native-wave", "native-routed", "nativ
 
 /** The command that starts this run's session once more, as one of its play units: the run's own flags with the unit's part of the processor, and for Showdown without the inference service. */
 export function unitCommand(script: string, values: Record<string, string | string[] | boolean | undefined>, kind: "native" | "showdown", unit_threads: number): string[] {
-  const own = ["native-units", "native-unit-threads", "service-lifetime", "profile", ...(kind === "showdown" ? SERVICE_FLAGS : [])];
+  const own = ["native-units", "native-unit-threads", "service-lifetime", "next-round-early", "profile", ...(kind === "showdown" ? SERVICE_FLAGS : [])];
   const flags = Object.entries(values).flatMap(([name, value]) => (own.includes(name) || value === undefined || value === false ? [] : value === true ? [`--${name}`] : [`--${name}`, String(value)]));
   return [process.execPath, ...process.execArgv, script, ...flags, ...(kind === "native" ? ["--native-unit-threads", String(unit_threads)] : [])];
 }
@@ -288,8 +294,8 @@ function writeSummaryAtomically(path: string, text: string): void {
   renameSync(tmp, path);
 }
 
-type FlagName = Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave" | "session">;
-type FlagValues = Record<FlagName, string | undefined> & { member?: string[]; calibrate?: boolean; session?: boolean; profile?: boolean; "batch-seam"?: boolean; "inference-cpu"?: boolean; "native-wave"?: boolean };
+type FlagName = Exclude<keyof typeof FLAGS, "member" | "calibrate" | "profile" | "batch-seam" | "inference-cpu" | "native-wave" | "next-round-early" | "session">;
+type FlagValues = Record<FlagName, string | undefined> & { member?: string[]; calibrate?: boolean; session?: boolean; profile?: boolean; "batch-seam"?: boolean; "inference-cpu"?: boolean; "native-wave"?: boolean; "next-round-early"?: boolean };
 
 /** What the composition root supplies to a run: where the lines go, where the teams come from, the script further game processes run, and the optional ports. */
 export interface GenerationRunPorts {
@@ -433,7 +439,7 @@ export class GenerationRun {
   runHost(wave: NonNullable<NativeGenerationContext["native_wave"]>, first: { preview: string; battle: string }): NativeRunHost {
     this.assertOpen();
     if (this.#runHost === undefined) {
-      this.#runHost = (this.ports.nativeRunner?.run_host as NonNullable<NativeGenerationRunner["run_host"]>)(wave, { run_dir: this.need("run-dir"), worker_python: this.need("worker-python"), unit_command: (kind, threads) => unitCommand(this.ports.shardScript as string, this.values, kind, threads) });
+      this.#runHost = (this.ports.nativeRunner?.run_host as NonNullable<NativeGenerationRunner["run_host"]>)(wave, { run_dir: this.need("run-dir"), ...(this.values["next-round-early"] === true ? { next_round_early: true } : {}), worker_python: this.need("worker-python"), unit_command: (kind, threads) => unitCommand(this.ports.shardScript as string, this.values, kind, threads) });
       this.#runHost.warm?.(first); // its start-up runs beside the pool read and the policy workers' start
     }
     return this.#runHost;
@@ -551,6 +557,7 @@ export function openGenerationRun(argv: readonly string[], ports: GenerationRunP
   if (lifetime === "run" && !runHostPossible) throw new ServiceLifetimeError("--service-lifetime run needs a --session with --native-wave and --native-workers, and a native runner with a run-lifetime host: otherwise the service starts for each generation (play)");
   const runLifetime = lifetime === "play" ? false : runHostPossible;
   if (units > 1 && (!runLifetime || ports.shardScript === undefined)) throw new UsageError("--native-units is for a --session with --native-wave and --native-workers, whose service lives for the run");
+  if (values["next-round-early"] === true && (!runLifetime || units > 1)) throw new UsageError("--next-round-early is for a --session with --native-wave and --native-workers, whose one inference service lives for the run");
   const nativeProbe = probeLedger === undefined ? undefined : { ledger: probeLedger, ...(probeHash === undefined ? {} : { admission_hash: probeHash }) };
   const config = readTrainingRunConfig(JSON.parse(readFileSync(need("config"), "utf8")));
   if (config.seeds.run_key.startsWith("CHANGE-ME")) throw new UsageError("seeds.run_key is still the CHANGE-ME placeholder: give the run its own name");
@@ -633,18 +640,19 @@ export async function runGenerationCli(
   }
 }
 
-/** Play the generations a session's requests ask for, one after the other in this process, with the run's setup and pool shared. */
+/** Play the generations a session's requests ask for in this process, one after the other or (`--next-round-early`) each beside the checks of the one before, with the run's setup and pool shared. */
 function playSession(run: GenerationRun, input: AsyncIterable<string>): Promise<number> {
   return runSession({
     input,
     print: run.ports.print,
     reload: (request) => run.reloadAhead(request),
-    play: async (request) => {
+    early: run.values["next-round-early"] === true,
+    play: async (request, round) => {
       try {
         // Fail closed: the native flags are the run's, so a request that is not native must not play with them silently ignored.
         const nativeFlags = (["native-wave", "native-routed", "native-probe-ledger"] as const).find((name) => run.values[name] !== undefined);
         if (request.native_state === undefined && nativeFlags !== undefined) throw new UsageError(`--${nativeFlags} is for native generations: a session request without native_state would ignore it`);
-        return await playOneGeneration(run, request);
+        return await playOneGeneration(run, request, round);
       } catch (error) {
         console.error(`play-generation: ${(error as Error).message}`);
         return error instanceof UsageError ? 2 : 1;
@@ -749,13 +757,14 @@ async function playRun(run: GenerationRun): Promise<number> {
  * Play one generation of a single-lineage run: start its policy workers and further game processes, play and write its files, and print its
  * summary line. Returns the process exit code (0 ok, 1 a generation that failed). The run's own setup and pool are shared, not redone.
  */
-export async function playOneGeneration(run: GenerationRun, request: GenerationRequest): Promise<number> {
+export async function playOneGeneration(run: GenerationRun, request: GenerationRequest, round: Partial<SessionRound> = {}): Promise<number> {
   run.assertOpen();
   const single = run.single;
   if (single === undefined) throw new UsageError("this run is not a single-lineage run");
   const { values, config, engine, dataFile, dataHash } = run;
   const { generation, preview, battle } = request;
-  const { print, nativeRunner, beliefWorlds, shardScript } = run.ports;
+  const { nativeRunner, beliefWorlds, shardScript } = run.ports;
+  const print = round.print ?? run.ports.print;
   const { max_line_bytes, n_parallel, handshake_timeout_ms } = config.generation;
   const { inferenceFlags, workerCount, processes, own, nativeWave, nativeProbe, runLifetime } = single;
   // The whole of a native generation in this process, from its request to its last file; the phases inside divide it.
@@ -900,7 +909,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
       const state = phased("play", "read_standing", () => JSON.parse(readFileSync(statePath, "utf8")) as unknown);
       // A play unit is asked for one share: the generation is the asking process's.
       if ((state as { unit?: unknown }).unit === undefined) wholeEnded = generationEnded;
-      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state, ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(run.values["next-round-early"] === true && round.written !== undefined ? { on_games_written: round.written } : {}), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {

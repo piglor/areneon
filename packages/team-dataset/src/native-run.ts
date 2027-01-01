@@ -23,6 +23,7 @@ import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-p
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { type FinishedGames, type NativeGenerationInput, type PlayedStream, playNativeGeneration } from "./native-generation.ts";
+import { roundTurns } from "./round-turns.ts";
 import { compareRowsOnThreads } from "./rows-check.ts";
 import { writerThreads } from "./writer-pool.ts";
 import { priorsDir } from "./native-rescore-priors.ts";
@@ -103,7 +104,7 @@ function pairArguments(name: string, command: readonly string[], pair: ServedPai
  * as `defaultWaveHost`, serving the checkpoints of `run_dir`. It is given
  * every generation's pair, so a command that names any checkpoint, or seeds its own weights, is refused. `begin` reloads it between generations and hands the runner the host to play the generation on.
  */
-export function defaultRunHost(workers: number, run: { run_dir: string }, env: NodeJS.ProcessEnv = process.env): NativeRunHost {
+export function defaultRunHost(workers: number, run: { run_dir: string; next_round_early?: boolean }, env: NodeJS.ProcessEnv = process.env): NativeRunHost {
   const list = commandList("ARENEON_WAVE_SERVICE_COMMAND", "inference service program");
   const fixed = ["--preview", "--battle", "--seeded-config"].find((flag) => names(list, flag));
   if (fixed !== undefined) throw new NativeRunError(`ARENEON_WAVE_SERVICE_COMMAND gives ${fixed}: the run's service is given each generation's own checkpoints`);
@@ -111,7 +112,7 @@ export function defaultRunHost(workers: number, run: { run_dir: string }, env: N
   return {
     warm: (first) => host.warm(first),
     // After a service that was lost in play the run is on Showdown: there is nothing to reload. If it were asked for a game all the same, that attempt fails again.
-    begin: async (next) => (host.lost_in_play ? { handle: host.wave } : { handle: host.wave, served: await host.begin(next) }),
+    begin: run.next_round_early === true ? roundTurns(host) : async (next) => (host.lost_in_play ? { handle: host.wave } : { handle: host.wave, served: await host.begin(next) }),
     check: () => {
       if (!host.lost_in_play) host.check();
     },
@@ -328,6 +329,11 @@ export const wordAt = (path: string) => (word: PlayedStream | FinishedGames): vo
   writeFileSync(`${path}.tmp`, JSON.stringify(word));
   renameSync(`${path}.tmp`, path);
 };
+/** Tells the driver (by the file it named) and the session that the games of an attempt are written. */
+const tellFinished = (path: string | undefined, session: (() => void) | undefined) => (games: FinishedGames): void => {
+  if (path !== undefined) wordAt(path)(games);
+  session?.();
+};
 /** A share on Showdown recomputes no tensor. */
 const noDigest = (): Promise<string> => Promise.reject(new NativeRunError("games on Showdown have no tensor audit"));
 
@@ -470,7 +476,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       out,
       root_ledger: root,
       ...(state.played === undefined ? {} : { on_played: wordAt(state.played) }),
-      ...(state.finished === undefined ? {} : { on_finished: wordAt(state.finished) }),
+      ...(state.finished === undefined && context.on_games_written === undefined ? {} : { on_finished: tellFinished(state.finished, context.on_games_written) }),
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.
