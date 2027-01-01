@@ -123,7 +123,12 @@ def test_a_run_from_a_stored_round_is_the_same_bytes_with_every_early_step(
     monkeypatch.setattr(
         test_early_load, "make_loop", lambda run_dir, player: make_loop(run_dir, config, player)
     )
-    loop = over_loop(over, during)
+
+    def without_a_stream(out: Path) -> None:
+        beside.wait_for_the_update(out)
+        assert not (out / "attempts" / "1" / "stream.jsonl").exists()
+
+    loop = over_loop(over, during, before=without_a_stream)
     vars(loop.player)["config"] = config
     loop.run(3)
     assert trained_by == ["train-beside"] * 3
