@@ -335,3 +335,28 @@ def test_a_session_with_a_damage_aware_request_equals_its_single_runs(tmp_path: 
         ["--damage-aware-config", str(config)],
     )
     assert counts == [4, 5]
+
+
+def test_games_in_flight_threads_and_halves_that_go_on_change_no_record(tmp_path: Path) -> None:
+    """Every record of a play is the same bytes however its games are spread over time."""
+    _, encoder_text = setup_args()
+    environment = tmp_path / "inference-env.json"
+
+    def play(extra: list[str], threads: int, offset: int = 0) -> tuple[list[str], dict[str, Any]]:
+        document = request(environment, 6, (0, 2), offset) | {"threads": threads}
+        code, lines, err = run_worker(tmp_path, [document], encoder_text, extra)
+        assert code == 0, err
+        return sorted(lines[:-1]), json.loads(lines[-1])["stats"]
+
+    wanted, half = play([], 1)
+    assert len(wanted) == 6
+    assert play([], 1, offset=90)[0] != wanted  # other games are other bytes
+    every = ["--in-flight", "all"]
+    for threads in (1, 2, 4):
+        for extra in ([], every, ["--halves", "go-on"], [*every, "--halves", "go-on"]):
+            records, stats = play(extra, threads)
+            assert records == wanted, (threads, extra)
+            assert stats["policy_rows"] == half["policy_rows"]
+            # twice the slots: 3 in flight for 6 games, or all 6
+            slots = stats["total_slots"] / stats["advances"]
+            assert slots <= 2 if "all" not in extra else slots == 3

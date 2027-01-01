@@ -47,6 +47,7 @@ VALUED = (
     "--load-processes",
     "--check-processes",
     "--rows-check-threads",
+    "--calls-ahead",
 )
 SWITCHES = (
     "--learner-shared-parts",
@@ -61,6 +62,8 @@ SWITCHES = (
     "--writer-threads",
     "--early-checks",
     "--learner-ready-actions",
+    "--all-games-at-once",
+    "--halves-go-on",
     REGIMES_TOGETHER,
     NEEDED_SCENARIOS,
 )

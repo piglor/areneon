@@ -112,7 +112,9 @@ from areneon_ml.loop.native_profile import (
     speed_environment,
 )
 from areneon_ml.loop.native_run import (
+    CALLS_AHEAD,
     DEFAULT_WRITERS,
+    GamesOverlap,
     NativeRun,
     NativeStandingError,
     summary_dir,
@@ -369,6 +371,29 @@ def _add_native_switches(run: argparse.ArgumentParser) -> None:
         "not in turns on the thread that plays (operational; the same files are written, the same "
         "things are checked and the same things fail; each thread takes memory; not for a pair "
         "that reads the opponent sheet, and only with one play unit)",
+    )
+    run.add_argument(
+        "--all-games-at-once",
+        action="store_true",
+        help="with --native-workers: a game worker has all its games in flight at once, up to its "
+        "slots, not half of them, so that fewer and larger calls go to the GPU (default: off; "
+        "operational: every game and hash is the same; a worker takes more memory)",
+    )
+    run.add_argument(
+        "--halves-go-on",
+        action="store_true",
+        help="with --native-workers: once every game has started, each half of a worker's games "
+        "works out its next questions right after its moves, and does not wait for its turn "
+        "(default: off; operational: every game and hash is the same)",
+    )
+    run.add_argument(
+        "--calls-ahead",
+        type=int,
+        choices=CALLS_AHEAD,
+        default=1,
+        help="with --native-workers: how many calls are on their way to the GPU at once. With 2 "
+        "the service prepares the next one while the GPU works (default: 1; operational: every "
+        "answer, game and hash is the same; the service takes more memory)",
     )
     run.add_argument(
         "--early-checks",
@@ -1411,6 +1436,8 @@ def _automatic_sizes(args: argparse.Namespace, config: RunConfig) -> Settled | N
             config.generation.inference_device is not None and not args.inference_cpu
         ),
         early_load_mb=args.early_load_mb,
+        all_games=args.all_games_at_once,
+        calls_ahead=args.calls_ahead > 1,
         given=given,
     )
     found = Found(allowed_processors(), allowed_memory_mb(), read_machine().gpu_name)
@@ -1495,7 +1522,11 @@ def _on_cpu(command: str) -> bool:
     return re.search(r'"--device(=|",\s*")cpu"', command) is not None
 
 
-def _start_of(profile: NativeProfile | None) -> Start | None:
+def _overlap(args: argparse.Namespace) -> GamesOverlap:
+    return GamesOverlap(args.all_games_at_once, args.halves_go_on, args.calls_ahead)
+
+
+def _start_of(profile: NativeProfile | None, overlap: GamesOverlap) -> Start | None:
     """What this start is on, said when it is not what the profile was made for."""
     if profile is None:
         return None
@@ -1507,12 +1538,12 @@ def _start_of(profile: NativeProfile | None) -> Start | None:
             f"machine: this one has {'; '.join(differs)}. The games are the same, but the speed "
             "measured with the profile does not describe this run.\n"
         )
-    command = service_command(os.environ, profile.service_slots, profile.service_rows)
+    command = service_command(os.environ, profile.service_slots, profile.service_rows, overlap)
     return Start(
         machine,
         tuple(differs),
         speed_environment(os.environ, REPO),
-        service_record(command, REPO, profile.service_rows),
+        service_record(command, REPO, profile.service_rows, overlap),
     )
 
 
@@ -1587,6 +1618,11 @@ def _check_switches(args: argparse.Namespace) -> None:
     ):
         if given and not args.native_wave:
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
+    if _overlap(args).flags and args.native_workers is None:
+        raise ConfigRefusedError(
+            "--all-games-at-once, --halves-go-on and --calls-ahead are for a run on the inference "
+            "service (--native-workers)"
+        )
     if args.writer_threads and args.native_units > 1:
         raise ConfigRefusedError("--writer-threads is for a run with one play unit")
     if args.early_checks and not args.parallel_checks:
@@ -1834,13 +1870,14 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
             else ProgramFiles(worker_program(service_command(os.environ)), REPO),
             profile,
             args.switch_native_profile,
-            _start_of(profile),
+            _start_of(profile, _overlap(args)),
             parallel_checks=args.parallel_checks,
             check_processes=args.check_processes,
             rows_check_threads=args.rows_check_threads,
             rescore_every_graph=args.rescore_every_graph,
             writer_threads=args.writer_threads,
             early_checks=args.early_checks,
+            overlap=_overlap(args),
             units=args.native_units,
             sizes=sizes,
         )

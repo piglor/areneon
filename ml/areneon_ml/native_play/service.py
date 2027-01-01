@@ -59,8 +59,8 @@ import signal
 import subprocess
 import sys
 import time
-from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -77,7 +77,7 @@ from areneon_ml.native_play import ring_layout as rl
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS
 from areneon_ml.native_play.host import NO_REPORT, NativeDriver, RinvFailed
-from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.native_play.inference import POLL_SECONDS, BucketedInference, Issued
 from areneon_ml.native_play.ring import ServiceRing, ring_name
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
 from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
@@ -95,6 +95,7 @@ LARGEST_FIRST_ENV = "ARENEON_LARGEST_FIRST"
 CALL_LOG_ENV = "ARENEON_CALL_LOG"
 REGIMES = ("apart", "together")
 ENCODER_CONFIG_FILE = "encoder-config.json"
+CALLS_AHEAD = (1, 2)  # calls on the way to the device at once; two keep it busy, and use one thread
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
 #: Placements in each graph that those do not reach. Games play Team Preview in one graph only (a
 #: full team has 360 orders), so its others get fewer.
@@ -118,6 +119,10 @@ class _Pending:
     ring: int
     section: int
     queries: list[EncodedQuery]
+
+
+#: One call: its role, its bucket and the sections it answers.
+type _Batch = tuple[str, int, list[_Pending]]
 
 
 @dataclass(frozen=True)
@@ -205,9 +210,13 @@ class InferenceService:
         gpus: int = 1,
         stdio_base: int | None = None,
         largest_first: bool = False,
+        calls_ahead: int = 1,
     ) -> None:
         if workers < 1:
             raise ServiceError("a service needs at least one worker")
+        if calls_ahead not in CALLS_AHEAD:
+            raise ServiceError("the calls on the way to the device are 1 or 2")
+        self.calls_ahead = calls_ahead
         self.stdio_base = stdio_base
         self.stopping = False  # stop() has begun: a later signal or stop() leaves it alone
         self._stdio_open: set[int] = set()
@@ -843,50 +852,116 @@ class InferenceService:
                 if ring.req_fd in ready:
                     ring._drain(ring.req_fd)
             pending = self._gather()
+        if self.calls_ahead > 1:
+            return self._serve_ahead(pending, wake)
         return self._serve(pending)
 
-    def _gather(self) -> list[_Pending]:
+    def _gather(self, taken: Container[tuple[int, int]] = ()) -> list[_Pending]:
+        """The published sections that wait for an answer, without those ``taken`` already."""
         out: list[_Pending] = []
         for r, ring in enumerate(self.rings):
             for i in ring.poll():
+                if (r, i) in taken:
+                    continue
                 out.append(_Pending(r, i, self.sources[r].queries(i, ring.rows(i))))
         return out
 
     def _serve(self, pending: list[_Pending]) -> int:
+        try:
+            for role, bucket, batch in self._batches(pending):
+                queries = [q for item in batch for q in item.queries]
+                _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
+                self._answer(role, bucket, batch, probabilities)
+        except BaseException:
+            self._fail(pending)
+            raise
+        return len(pending)
+
+    def _serve_ahead(self, pending: list[_Pending], wake: Sequence[int]) -> int:
+        """``_serve`` with up to ``calls_ahead`` calls on the way: while the device works on one,
+        this thread prepares the next, also from sections published meanwhile.
+
+        Calls are answered in the order they were issued. None is on the way when this returns or
+        raises an error that failed its sections, so a reload, a stop and a control request never
+        meet one: once a descriptor of ``wake`` is readable, nothing new is taken.
+        """
+        waiting = {(item.ring, item.section): item for item in pending}
+        queue = deque(self._batches(pending))
+        out: deque[tuple[_Batch, Issued]] = deque()
+        taking, served = True, 0
+        try:
+            while queue or out:
+                room = len(out) < self.calls_ahead
+                if not (out and self.inference.finished(out[0][1])):
+                    if queue and room:
+                        role, bucket, batch = queue.popleft()
+                        queries = [q for item in batch for q in item.queries]
+                        issued = self.inference.issue_rows(role, bucket, queries)
+                        out.append(((role, bucket, batch), issued))
+                        continue
+                    if room and taking:
+                        new, taking = self._arrived(waiting, wake)
+                        waiting.update({(item.ring, item.section): item for item in new})
+                        queue.extend(self._batches(new))
+                        continue
+                (role, bucket, batch), issued = out.popleft()
+                self._answer(role, bucket, batch, self.inference.finish_rows(issued))
+                for item in batch:
+                    del waiting[(item.ring, item.section)]
+                served += len(batch)
+        except BaseException:
+            self._fail(waiting.values())
+            raise
+        return served
+
+    def _arrived(
+        self, waiting: Container[tuple[int, int]], wake: Sequence[int]
+    ) -> tuple[list[_Pending], bool]:
+        """The sections published since, after a wait of at most one poll for the first; and whether
+        to go on taking sections, which ends when a descriptor of ``wake`` is readable."""
+        fds = [ring.req_fd for ring in self.rings]
+        ready, _, _ = select.select([*fds, *wake], [], [], POLL_SECONDS)
+        if any(fd in ready for fd in wake):
+            return [], False
+        if not ready:
+            return [], True
+        for ring in self.rings:
+            if ring.req_fd in ready:
+                ring._drain(ring.req_fd)
+        return self._gather(waiting), True
+
+    def _fail(self, items: Iterable[_Pending]) -> None:
+        """Answer every one of ``items`` that has no answer yet with the error status."""
+        for item in items:
+            ring = self.rings[item.ring]
+            if ring.req_seq(item.section) != ring.done_seq(item.section):
+                ring.fail(item.section)
+
+    def _batches(self, pending: Iterable[_Pending]) -> Iterator[_Batch]:
+        """Pack sections into replays of at most the bucket's rows, graph by graph, in ring then
+        section order; a section is never split across replays."""
         groups: dict[tuple[str, int], list[_Pending]] = {}
         for item in pending:
             section = self.rings[item.ring].sections[item.section]
             groups.setdefault((rl.ROLE_ORDER[section.role], section.bucket), []).append(item)
-        try:
-            for (role, bucket), items in sorted(groups.items()):
-                self._replays(role, bucket, items)
-        except BaseException:
-            for item in pending:
-                ring = self.rings[item.ring]
-                if ring.req_seq(item.section) != ring.done_seq(item.section):
-                    ring.fail(item.section)
-            raise
-        return len(pending)
+        for (role, bucket), items in sorted(groups.items()):
+            rows = self.inference.buckets[bucket].rows
+            batch: list[_Pending] = []
+            count = 0
+            for item in items:
+                # without mixing (ADR-034 §3, if R-inv fails across workers) a section is its own
+                # replay
+                if batch and (not self.mix_workers or count + len(item.queries) > rows):
+                    yield role, bucket, batch
+                    batch, count = [], 0
+                batch.append(item)
+                count += len(item.queries)
+            yield role, bucket, batch
 
-    def _replays(self, role: str, bucket: int, items: list[_Pending]) -> None:
-        """Pack sections into replays of at most the bucket's rows, in ring then section order;
-        a section is never split across replays."""
-        rows = self.inference.buckets[bucket].rows
-        batch: list[_Pending] = []
-        count = 0
-        for item in items:
-            # without mixing (ADR-034 §3, if R-inv fails across workers) a section is its own replay
-            if batch and (not self.mix_workers or count + len(item.queries) > rows):
-                self._replay(role, bucket, batch)
-                batch, count = [], 0
-            batch.append(item)
-            count += len(item.queries)
-        if batch:
-            self._replay(role, bucket, batch)
-
-    def _replay(self, role: str, bucket: int, batch: list[_Pending]) -> None:
+    def _answer(
+        self, role: str, bucket: int, batch: list[_Pending], probabilities: torch.Tensor
+    ) -> None:
         queries = [q for item in batch for q in item.queries]
-        _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
         self.replays_served += 1
         if self._call_log is not None:
             calls, sections = self._calls.setdefault((role, bucket), (Counter(), Counter()))
@@ -1130,6 +1205,28 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--root", help="the root of the engine data (default: the repository)")
     parser.add_argument("--slots", type=int, default=None, help="game slots of each worker")
+    parser.add_argument(
+        "--in-flight",
+        choices=["half", "all"],
+        default=None,
+        help="how many of its games a worker has in flight at once, up to --slots: half of them "
+        "(a worker's default) or all. The records are the same; all holds twice the row buffers",
+    )
+    parser.add_argument(
+        "--halves",
+        choices=["turn", "go-on"],
+        default=None,
+        help="whether a worker's half-wave waits for its turn after its moves (a worker's default) "
+        "or goes on to its next questions, once every game has started. The records are the same",
+    )
+    parser.add_argument(
+        "--calls-ahead",
+        type=int,
+        choices=CALLS_AHEAD,
+        default=1,
+        help="calls on the way to the device at once: with 2 the next one is prepared while the "
+        "device works. One thread and one stream either way, and the same answers",
+    )
     parser.add_argument("--regime", choices=["closed", "open"], default=None)
     parser.add_argument("--damage-aware-config", help="the damage-aware seat's configuration")
     parser.add_argument(
@@ -1187,6 +1284,10 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
         out += ["--rows", str(args.rows)]
     if args.slots is not None:
         out += ["--slots", str(args.slots)]
+    if args.in_flight is not None:
+        out += ["--in-flight", args.in_flight]
+    if args.halves is not None:
+        out += ["--halves", args.halves]
     if args.regime is not None:
         out += ["--regime", args.regime]
     regimes = os.environ.get(REGIMES_ENV, "")
@@ -1250,6 +1351,7 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
                 gpus=args.gpus,
                 stdio_base=args.stdio_base,
                 largest_first=args.largest_first,
+                calls_ahead=args.calls_ahead,
             )
         running.append(service)
     except BaseException:

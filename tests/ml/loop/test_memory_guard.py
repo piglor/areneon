@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 from areneon_ml.loop import memory_guard as guard
-from areneon_ml.loop.native_run import DEFAULT_WRITERS, NativeRequest
+from areneon_ml.loop.native_run import DEFAULT_WRITERS, GamesOverlap, NativeRequest
 from areneon_ml.loop.play import (
     MemberPair,
     NodePlayer,
@@ -439,6 +439,8 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player._guard(1, replace(native, check_processes=3))
     player._guard(1, replace(native, check_processes=3, rows_threads=3))
     player._guard(1, replace(native, sheet=False, writer_threads=True))
+    player._guard(1, replace(native, overlap=GamesOverlap(all_games=True, calls_ahead=2)))
+    player._guard(1, replace(native, overlap=GamesOverlap(halves_go_on=True)))  # takes nothing
     player._guard(1, NativeRequest(tmp_path, tmp_path, "policy:x"))
     player._guard(1, replace(native, units=2))
     player._guard(1)
@@ -451,12 +453,24 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         guard.NativePlay(3, 4, 4, check_processes=3),
         guard.NativePlay(3, 4, 4, check_processes=3, rows_threads=3),
         guard.NativePlay(3, 0, 4, writer_threads=4),
+        guard.NativePlay(3, 4, 4, all_games=True, calls_ahead=True),
+        guard.NativePlay(3, 4, 4),
         guard.NativePlay(),
         guard.NativePlay(3, 4, 4, units=2, unit_policy_workers=1),
         None,
         guard.NativePlay(None, 0, 4, units_up=True),
         guard.NativePlay(None, 0, 4, units=2, unit_policy_workers=1, units_up=True),
     ]
+
+
+def test_more_games_and_calls_at_once_take_memory_of_the_service() -> None:
+    def size(**more: bool) -> int:
+        (found,) = guard.NativePlay(6, **more).parts.values()
+        return found
+
+    assert size(all_games=True) - size() == 6 * guard.ALL_GAMES_BYTES
+    assert size(calls_ahead=True) - size() == guard.CALLS_AHEAD_BYTES
+    assert guard.NativePlay(all_games=True, calls_ahead=True).parts == {}  # the service is up
 
 
 def test_every_play_unit_is_counted_with_its_own_process() -> None:

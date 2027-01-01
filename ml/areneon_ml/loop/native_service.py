@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from areneon_ml.loop.native_run import NativeRequest
+from areneon_ml.loop.native_run import GamesOverlap, NativeRequest
 
 SERVICE_COMMAND = "ARENEON_WAVE_SERVICE_COMMAND"
 WAVE_HOST_COMMAND = "ARENEON_WAVE_HOST_COMMAND"
@@ -30,6 +30,9 @@ MAX_WORKERS = 999
 MAX_THREADS = 1024
 #: The play units of one machine, as the play script limits them.
 MAX_UNITS = 16
+#: The service's arguments that only the run's own options give (``GamesOverlap.flags``).
+OVERLAP_FLAGS = ("--in-flight", "--halves", "--calls-ahead")
+NO_OVERLAP = GamesOverlap()
 #: What a generation decides, so a service command that fixes it is refused.
 _PER_GENERATION = ("--preview", "--battle", "--seeded-config")
 
@@ -117,12 +120,25 @@ def features_file(
     return FeaturesFile(exports.parent, {"--features-config": str(out)})
 
 
+def _refuse_overlap(command: Sequence[str]) -> None:
+    for flag in OVERLAP_FLAGS:
+        if any(item == flag or item.startswith(f"{flag}=") for item in command):
+            raise ServiceCommandError(
+                f"{SERVICE_COMMAND} gives {flag}: leave it to --all-games-at-once, "
+                "--halves-go-on and --calls-ahead of the run, which the memory guard reads too"
+            )
+
+
 def service_command(
-    env: Mapping[str, str], slots: int | None = None, rows: int | None = None
+    env: Mapping[str, str],
+    slots: int | None = None,
+    rows: int | None = None,
+    overlap: GamesOverlap = NO_OVERLAP,
 ) -> list[str]:
     """The run's inference service command, checked before anything starts. ``slots``: the
     profile's game slots of each worker, added unless the command already names them. ``rows``:
-    the profile's rows of an inference graph, which the command must not name."""
+    the profile's rows of an inference graph, which the command must not name. ``overlap``: what
+    the run's options add, which the command must not name either."""
     text = env.get(SERVICE_COMMAND, "")
     if text == "":
         raise ServiceCommandError(
@@ -143,6 +159,10 @@ def service_command(
                 f"{SERVICE_COMMAND} gives {flag}: every generation is played with its own "
                 "checkpoints, which the play adds"
             )
+    _refuse_overlap(command)
+    if overlap.flags:
+        added = [part for flag in overlap.flags.items() for part in flag]
+        return [*service_command(env, slots, rows), *added]
     if rows is not None:
         if any(item == "--rows" or item.startswith("--rows=") for item in command):
             raise ServiceCommandError(
@@ -179,12 +199,15 @@ PROFILED_FLAGS = frozenset(
 )
 
 
-def profiled_flags(command: Sequence[str], rows: int | None = None) -> dict[str, str]:
+def profiled_flags(
+    command: Sequence[str], rows: int | None = None, overlap: GamesOverlap = NO_OVERLAP
+) -> dict[str, str]:
     """The flags of a service command that is started with a native profile, or a
     ``ServiceCommandError``. Everything that is not a file can change the speed without a word, so
     only the known flags are let through, whole and once, after ``[env PYTHONPATH=...]
     INTERPRETER -m`` and the module (``fixtures/native-loop/profiled-command-cases.json``).
-    ``rows``: the profile's, for a command that has them from it; ``--rows`` is refused else."""
+    ``rows``: the profile's, for a command that has them from it; ``--rows`` is refused else, and
+    so are the flags of ``overlap``, the run's own options."""
 
     def refuse(what: str) -> ServiceCommandError:
         return ServiceCommandError(
@@ -204,14 +227,15 @@ def profiled_flags(command: Sequence[str], rows: int | None = None) -> dict[str,
             before = before[1:]
     if len(before) != 2 or before[1] != "-m":  # noqa: PLR2004 (the interpreter and -m)
         raise refuse(" ".join(before))
+    theirs = {**({} if rows is None else {"--rows": str(rows)}), **overlap.flags}
     found: dict[str, str] = {}
     rest = list(command[at + 1 :])
     while rest:
         name, joined, value = rest.pop(0).partition("=")
-        if name not in PROFILED_FLAGS | {"--rows"} or name in found or (not joined and not rest):
+        if name not in PROFILED_FLAGS | theirs.keys() or name in found or (not joined and not rest):
             raise refuse(name)
         found[name] = value if joined else rest.pop(0)
-        if name == "--rows" and found[name] != str(rows):
+        if name in theirs and found[name] != theirs[name]:
             raise refuse(name)
     return found
 
@@ -251,7 +275,8 @@ def native_environment(
     if native.workers is not None:
         # The one place that builds the run's service command.
         added = [part for flag in {**files.sheet, **files.features}.items() for part in flag]
-        found[SERVICE_COMMAND] = _json([*service_command(env, native.slots, native.rows), *added])
+        command = service_command(env, native.slots, native.rows, native.overlap)
+        found[SERVICE_COMMAND] = _json([*command, *added])
     return found
 
 

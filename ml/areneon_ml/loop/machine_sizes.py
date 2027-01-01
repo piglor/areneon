@@ -39,10 +39,12 @@ class _Rule:
 #: The parts are not all busy at the same time and the loading gives way to the games, so their sum
 #: may be more than the processors. For 12 and 48 processors these are the sizes that were chosen by
 #: hand for such machines, except for the early load workers on 12 (4 by hand). 12 writers are as
-#: many as the play script's own thread budget holds beside its other parts.
+#: many as the play script's own thread budget holds beside its other parts. 24 engine threads, not
+#: the 12 of the hand-made file for 48 processors: there a wave of games took 10.8 s with 24 and
+#: 13.3 s with 12, and had the same bytes.
 RULES = {
     "native_workers": _Rule(4, 6),
-    "native_threads": _Rule(2, 12),
+    "native_threads": _Rule(2, 24),
     "writers": _Rule(2, 12),
     "early_load_workers": _Rule(2, 24),
     "check_processes": _Rule(4, 6),
@@ -83,6 +85,8 @@ class Needs:
     #: They hold the network on a GPU, which takes more main memory each.
     gpu_policy_workers: bool = False
     early_load_mb: int = DEFAULT_LIMIT_MB
+    all_games: bool = False
+    calls_ahead: bool = False
     #: The sizes that are numbers already.
     given: Mapping[str, int] = field(default_factory=dict)
 
@@ -187,6 +191,8 @@ def _memory_mb(sizes: Mapping[str, int], needs: Needs) -> int:
         check_processes=sizes["check_processes"],
         rows_threads=rows if needs.damage_rows else 0,
         writer_threads=writers if needs.writer_threads else 0,
+        all_games=needs.all_games,
+        calls_ahead=needs.calls_ahead,
     )
     process = memory_guard.DEFAULT_GAME_PROCESS_BYTES
     process += needs.policy_workers * (

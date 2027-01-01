@@ -27,7 +27,8 @@ from typing import Any, Literal, Protocol
 from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.loop import layout
-from areneon_ml.loop.native_service import profiled_flags
+from areneon_ml.loop.native_run import GamesOverlap
+from areneon_ml.loop.native_service import NO_OVERLAP, OVERLAP_FLAGS, profiled_flags
 
 #: ``/2`` adds ``writers``: how many finished games are written at once, each with a thread that
 #: rebuilds its opponent sheet blocks. A file of ``/1`` leaves it to the play script (2).
@@ -291,7 +292,7 @@ def speed_environment(env: Mapping[str, str], root: Path) -> dict[str, str]:
 
 #: What the service command names beside files it reads as they are: a directory, a cache that
 #: grows, a number.
-_NO_CONTENTS = ("--root", "--rinv-cache", "--slots", "--rows")
+_NO_CONTENTS = ("--root", "--rinv-cache", "--slots", "--rows", *OVERLAP_FLAGS)
 
 
 @dataclass(frozen=True)
@@ -303,11 +304,16 @@ class ServiceRecord:
     files: dict[str, str | None]
 
 
-def service_record(command: Sequence[str], root: Path, rows: int | None = None) -> ServiceRecord:
-    """``command``: one that ``profiled_flags`` accepts for a profile with these ``rows``; its
-    relative paths are from ``root``."""
+def service_record(
+    command: Sequence[str],
+    root: Path,
+    rows: int | None = None,
+    overlap: GamesOverlap = NO_OVERLAP,
+) -> ServiceRecord:
+    """``command``: one that ``profiled_flags`` accepts for a profile with these ``rows`` and a run
+    with this ``overlap``; its relative paths are from ``root``."""
     named = {"interpreter": command[command.index("-m") - 1]}
-    flags = profiled_flags(command, rows).items()
+    flags = profiled_flags(command, rows, overlap).items()
     named.update({flag: path for flag, path in flags if flag not in _NO_CONTENTS})
     return ServiceRecord(
         tuple(kept_text(item, root) for item in command),

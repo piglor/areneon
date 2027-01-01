@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from areneon_ml.loop import __main__ as main_module
-from areneon_ml.loop.native_run import NativeRequest
+from areneon_ml.loop.native_run import CALLS_AHEAD, GamesOverlap, NativeRequest
 from areneon_ml.loop.native_service import (
     AUDIT_COMMAND,
     SERVICE_COMMAND,
@@ -27,6 +27,7 @@ from areneon_ml.loop.native_service import (
     sheet_flags,
 )
 from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
+from areneon_ml.native_play.service import CALLS_AHEAD as SERVICE_CALLS_AHEAD
 from areneon_ml.native_play.service import parse_args
 from areneon_ml.node_flags import NODE_FLAGS
 
@@ -168,6 +169,35 @@ def test_only_the_profile_names_the_rows_of_a_graph() -> None:
             service_command({SERVICE_COMMAND: json.dumps([*GOOD, *given])}, 512, 128)
     found = native_environment(native(workers=3, slots=512, rows=128), FILES, env) or {}
     assert json.loads(found[SERVICE_COMMAND]) == with_rows
+
+
+def test_only_the_runs_options_ask_for_more_at_the_same_time() -> None:
+    env = {SERVICE_COMMAND: json.dumps(GOOD[:3])}
+    alone = {
+        ("--in-flight", "all"): GamesOverlap(all_games=True),
+        ("--halves", "go-on"): GamesOverlap(halves_go_on=True),
+        ("--calls-ahead", "2"): GamesOverlap(calls_ahead=2),
+    }
+    for (flag, value), overlap in alone.items():
+        command = service_command(env, 512, None, overlap)
+        assert command == [*GOOD, flag, value]
+        assert profiled_flags(command, None, overlap)[flag] == value
+        for other in (GamesOverlap(), *(o for o in alone.values() if o != overlap)):
+            with pytest.raises(ServiceCommandError, match=f"gives {flag}"):
+                profiled_flags(command, None, other)
+        for given in ([flag, value], [f"{flag}={value}"]):
+            with pytest.raises(ServiceCommandError, match=f"gives {flag}"):
+                service_command({SERVICE_COMMAND: json.dumps([*GOOD, *given])})
+    every = GamesOverlap(True, True, 2)
+    found = native_environment(native(workers=3, slots=512, rows=128, overlap=every), FILES, env)
+    command = json.loads((found or {})[SERVICE_COMMAND])
+    assert command == [*GOOD, "--rows", "128", *(part for flag in alone for part in flag)]
+    with pytest.raises(ServiceCommandError, match="gives --calls-ahead"):
+        profiled_flags([*GOOD, "--calls-ahead", "1"], None, every)
+    needed = ["--run-id", "a", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    read = parse_args([*needed, *command[3:]])
+    assert (read.in_flight, read.halves, read.calls_ahead) == ("all", "go-on", 2)
+    assert SERVICE_CALLS_AHEAD == CALLS_AHEAD
 
 
 COMMANDS = json.loads((FIXTURE.parent / "profiled-command-cases.json").read_text())["cases"]

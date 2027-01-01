@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -54,12 +55,13 @@ def other_networks(seed: int = 99) -> dict[str, PolicyNetwork]:
     }
 
 
-def make_service(
+def make_service(  # noqa: PLR0913, PLR0917
     workers: int = 1,
     nets: dict[str, PolicyNetwork] | None = None,
     mix: bool = True,
     stdio_base: int | None = None,
     device: torch.device = CPU,
+    calls_ahead: int = 1,
 ) -> InferenceService:
     nets = nets if nets is not None else networks()
     return InferenceService(
@@ -74,6 +76,7 @@ def make_service(
         timeout=5,
         mix_workers=mix,
         stdio_base=stdio_base,
+        calls_ahead=calls_ahead,
     )
 
 
@@ -300,9 +303,14 @@ def games() -> list[list[tuple[str, int, list[EncodedQuery]]]]:
     return out
 
 
-def play_games(workers: int) -> dict[int, str]:
+def play_games(
+    workers: int,
+    calls_ahead: int = 1,
+    prepare: Callable[[InferenceService], object] = lambda service: None,
+) -> dict[int, str]:
     """Play every game through ``workers`` rings; the digest of each game's answers."""
-    service = make_service(workers, mix=False)
+    service = make_service(workers, mix=False, calls_ahead=calls_ahead)
+    prepare(service)
     try:
         service.set_ready()
         rings = [attach(service, i) for i in range(workers)]
@@ -333,6 +341,198 @@ def test_one_worker_and_three_workers_play_byte_identical_games() -> None:
     assert one == three
     assert play_games(3) == three  # and a rerun is byte-identical
     assert len(set(one.values())) > 1  # the games differ from each other (a live comparison)
+
+
+# -- two calls on the way -----------------------------------------------------------------------
+
+
+class Device:
+    """A device whose answers are there only when a call was asked for the third time, as a busy
+    card; it keeps the order of the calls and the most that were on their way at once."""
+
+    def __init__(self, service: InferenceService, patch: pytest.MonkeyPatch) -> None:
+        self.events: list[str] = []
+        self.out = self.most = 0
+        asked: Counter[int] = Counter()
+        issue, finish = service.inference.issue_rows, service.inference.finish_rows
+
+        def issued(*args: Any) -> Any:
+            call = issue(*args)
+            self.events.append("issue")
+            self.out += 1
+            self.most = max(self.most, self.out)
+            return call
+
+        def ready(call: Any) -> bool:
+            asked[id(call)] += 1
+            return asked[id(call)] > 2
+
+        def finished(call: Any) -> torch.Tensor:
+            del asked[id(call)]
+            self.events.append("finish")
+            self.out -= 1
+            return finish(call)
+
+        patch.setattr(service.inference, "issue_rows", issued)
+        patch.setattr(service.inference, "finish_rows", finished)
+        patch.setattr(service.inference, "finished", ready)
+
+
+@pytest.fixture
+def ahead() -> Any:
+    s = make_service(2, mix=False, calls_ahead=2)
+    s.set_ready()
+    yield s
+    s.stop()
+
+
+def test_games_answered_with_two_calls_on_the_way_are_the_bytes_of_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wanted = play_games(3)
+    assert play_games(3, calls_ahead=2) == wanted  # every call is answered before the next
+    devices: list[Device] = []
+    for workers in (1, 2, 3):
+        got = play_games(workers, 2, lambda s: devices.append(Device(s, monkeypatch)))
+        assert got == wanted
+    assert [d.most for d in devices] == [1, 2, 2]  # one worker here asks one thing at a time
+
+
+def test_an_answer_read_from_the_wrong_call_is_noticed(
+    ahead: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control of the test above: two calls that share their host buffers, where the second
+    overwrites the first one's answers, do not pass as equal."""
+    bucket, queries = bucket_queries("battle", 2)
+    alone = [ahead.inference.forward_rows("battle", bucket, [q])[2] for q in queries]
+    Device(ahead, monkeypatch)
+    workers = [attach(ahead, 0), attach(ahead, 1)]
+    work = [(0, "battle", bucket, [q]) for q in queries]
+    good = drive(ahead, workers, work)
+    lane = ahead.inference._new_lane(ahead.inference._slots[("battle", bucket)])
+    ahead.inference._lanes.clear()
+    monkeypatch.setattr(ahead.inference, "_new_lane", lambda slot: lane)
+    bad = drive(ahead, workers, work)
+    for got, want in zip(good, alone, strict=True):
+        assert torch.equal(got[0], want[0, : got[0].shape[0]])
+    assert not torch.equal(bad[0][0], good[0][0])
+    assert torch.equal(bad[1][0], good[1][0])
+
+
+def test_a_section_published_while_a_call_is_out_joins_the_next_call(
+    ahead: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = Device(ahead, monkeypatch)
+    w0, w1 = attach(ahead, 0), attach(ahead, 1)
+    bucket, queries = bucket_queries("battle", 2)
+    first = w0.submit(0, "battle", bucket, queries[:1])
+    issue = ahead.inference.issue_rows
+    later: list[int] = []
+
+    def publish_meanwhile(*args: Any) -> Any:
+        call = issue(*args)
+        if not later:
+            later.append(w1.submit(1, "battle", bucket, queries[1:]))
+        return call
+
+    monkeypatch.setattr(ahead.inference, "issue_rows", publish_meanwhile)
+    assert ahead.serve_step(timeout=1) == 2
+    assert device.events == ["issue", "issue", "finish", "finish"]
+    assert len(w0.wait(first)) == len(w1.wait(later[0])) == 1
+
+
+def test_a_call_that_is_ready_is_answered_before_the_next_one_is_prepared(
+    ahead: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = Device(ahead, monkeypatch)
+    monkeypatch.setattr(ahead.inference, "finished", lambda call: True)
+    bucket, queries = bucket_queries("battle", 2)
+    drive(
+        ahead,
+        [attach(ahead, 0), attach(ahead, 1)],
+        [(0, "battle", bucket, queries[:1]), (0, "battle", bucket, queries[1:])],
+    )
+    assert device.events == ["issue", "finish"] * 2
+
+
+def test_a_control_request_ends_the_step_with_every_call_answered(
+    ahead: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = Device(ahead, monkeypatch)
+    w0, w1 = attach(ahead, 0), attach(ahead, 1)
+    bucket, queries = bucket_queries("battle", 2)
+    first = w0.submit(0, "battle", bucket, queries[:1])
+    requests, ours = os.pipe()
+    issue = ahead.inference.issue_rows
+    later: list[int] = []
+
+    def ask_meanwhile(*args: Any) -> Any:
+        call = issue(*args)
+        later.append(w1.submit(1, "battle", bucket, queries[1:]))
+        os.write(ours, b"{}\n")
+        return call
+
+    monkeypatch.setattr(ahead.inference, "issue_rows", ask_meanwhile)
+    try:
+        assert ahead.serve_step(timeout=1, wake=(requests,)) == 1
+    finally:
+        os.close(requests)
+        os.close(ours)
+    assert device.events == ["issue", "finish"]
+    assert len(w0.wait(first)) == 1
+    monkeypatch.setattr(ahead.inference, "issue_rows", issue)
+    assert ahead.serve_step(timeout=1) == 1  # the section that came too late is the next step's
+    assert len(w1.wait(later[0])) == 1
+
+
+@pytest.mark.parametrize("error", [RuntimeError("device lost"), SystemExit(143)])
+@pytest.mark.parametrize("where", ["issue_rows", "finish_rows"])
+def test_an_error_or_a_stop_with_two_calls_out_fails_every_section_that_has_no_answer(
+    ahead: Any, monkeypatch: pytest.MonkeyPatch, where: str, error: BaseException
+) -> None:
+    Device(ahead, monkeypatch)
+    w0, w1 = attach(ahead, 0), attach(ahead, 1)
+    bucket, queries = bucket_queries("battle", 3)
+    alone = ahead.inference.forward_rows("battle", bucket, queries[:1])[2]
+
+    def submit() -> list[tuple[WorkerRing, int]]:
+        return [
+            (w0, w0.submit(0, "battle", bucket, queries[:1])),
+            (w0, w0.submit(1, "battle", bucket, queries[1:2])),
+            (w1, w1.submit(0, "battle", bucket, queries[2:])),
+        ]
+
+    real = getattr(ahead.inference, where)
+    calls: list[Any] = []
+
+    def second_or_third_fails(*args: Any) -> Any:
+        calls.append(args)
+        # the third issue and the second finish: the first call is answered, the second is out
+        if len(calls) == (3 if where == "issue_rows" else 2):
+            raise error
+        return real(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ahead.inference, where, second_or_third_fails)
+        sections = submit()
+        with pytest.raises(type(error)):
+            ahead.serve_step(timeout=1)
+    (ring, section), *others = sections
+    got = ring.wait(section)
+    assert torch.equal(got[0], alone[0, : got[0].shape[0]])
+    for ring, section in others:
+        with pytest.raises(RingProtocolError, match="error"):
+            ring.wait(section)
+    # nothing of the lost calls is left: what is asked next gets its own answers
+    sections = submit()
+    assert ahead.serve_step(timeout=1) == 3
+    again = sections[0][0].wait(sections[0][1])
+    assert torch.equal(again[0], got[0])
+
+
+def test_the_calls_on_the_way_are_one_or_two() -> None:
+    with pytest.raises(ServiceError, match="1 or 2"):
+        make_service(calls_ahead=3)
 
 
 # -- failure ------------------------------------------------------------------------------------
@@ -634,6 +834,7 @@ def test_main_hands_every_worker_the_shared_arguments(tmp_path: Path) -> None:
                 "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "72",
                 "--dex", "/d/dex.json", "--root", "/r", "--slots", "5", "--regime", "open",
                 "--damage-aware-config", "/c/da.json",
+                "--in-flight", "all", "--halves", "go-on", "--calls-ahead", "2",
             ]
         )  # fmt: skip
         text = os.read(ours[0][1], 8192).decode().split()
@@ -645,7 +846,8 @@ def test_main_hands_every_worker_the_shared_arguments(tmp_path: Path) -> None:
     encoder = str(tmp_path / "env" / service_module.ENCODER_CONFIG_FILE)
     assert shared == [
         "--root", "/r", "--encoder-config", encoder, "--dex", "/d/dex.json", "--rows", "1",
-        "--slots", "5", "--regime", "open", "--damage-aware-config", "/c/da.json",
+        "--slots", "5", "--in-flight", "all", "--halves", "go-on",
+        "--regime", "open", "--damage-aware-config", "/c/da.json",
     ]  # fmt: skip
     written = json.loads(Path(encoder).read_text(encoding="utf-8"))
     assert written["max_picks"] == networks()["battle"].config.encoder.max_picks

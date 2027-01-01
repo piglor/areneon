@@ -24,7 +24,7 @@ from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError
 from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
-from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.native_run import GamesOverlap, NativeRun
 from areneon_ml.loop.play import PlayError
 from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
@@ -992,6 +992,10 @@ def test_the_units_and_the_parallel_checks_are_not_taken_for_each_other(
             ON_CPU,
             "--writer-threads is for a run with one play unit",
         ),
+        *(
+            (("--native-wave", *flag), ON_CPU, "are for a run on the inference service")
+            for flag in (("--all-games-at-once",), ("--halves-go-on",), ("--calls-ahead", "2"))
+        ),
         (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
     ],
 )
@@ -1051,8 +1055,11 @@ def test_a_profile_takes_the_place_of_the_typed_settings(
     config, ledger = backend_config(tmp_path)
     made: list[Any] = []
 
+    overlaps: list[GamesOverlap] = []
+
     def record(*args: Any, **named: Any) -> NativeRun:
         made.append(args)
+        overlaps.append(named["overlap"])
         return NativeRun(*args, **named)
 
     monkeypatch.setattr(module, "NativeRun", record)
@@ -1076,6 +1083,12 @@ def test_a_profile_takes_the_place_of_the_typed_settings(
     )
     main(run(config, tmp_path / "s", 1, *flags, "--native-workers", "3", "--switch-native-profile"))
     assert made[1][11] is True
+    # What the run asks the service to do at the same time is in the record of its command.
+    asked = ("--all-games-at-once", "--halves-go-on", "--calls-ahead", "2")
+    main(run(config, tmp_path / "t", 1, *flags, *asked))
+    more = ("--in-flight", "all", "--halves", "go-on", "--calls-ahead", "2")
+    assert made[2][12].service.command == (*start.service.command, *more)
+    assert overlaps == [GamesOverlap(), GamesOverlap(), GamesOverlap(True, True, 2)]
 
 
 ANY_MACHINE = PROFILE.with_name("any-machine-v1.json")
@@ -1126,7 +1139,7 @@ def test_a_run_works_its_sizes_out_once_and_keeps_them_on_another_machine(
     assert (tmp_path / "r" / "native" / "sizes.json").read_bytes() == written
 
     native, play = started_on(monkeypatch, 48, [*args, "--work-out-sizes-again"])
-    assert (native.workers, native.threads, native.check_processes) == (6, 12, 6)
+    assert (native.workers, native.threads, native.check_processes) == (6, 24, 6)
     assert play["early_load_workers"] == 24
 
 

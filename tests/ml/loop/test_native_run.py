@@ -23,6 +23,7 @@ from areneon_ml.loop.driver import LearnerMemoryError
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.native_run import (
     HISTORY,
+    GamesOverlap,
     NativeRun,
     NativeStandingError,
     StandingEncoder,
@@ -144,6 +145,19 @@ def test_the_phase_log_divides_each_generation_and_says_what_no_phase_covers(
         *("train", "write", "write", "seal", "metrics", "record_native", "end_loaders"),
         *("generation_unnamed", "generation"),
     ]
+
+
+@pytest.mark.parametrize("overlap", [GamesOverlap(), GamesOverlap(True, True, 2)])
+def test_what_runs_at_the_same_time_reaches_the_play_request(
+    tmp_path: Path, overlap: GamesOverlap
+) -> None:
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun({}, {}, wave=True, overlap=overlap)
+    made.run(1)
+    asked = player.requests[0].native
+    assert asked is not None
+    assert asked.overlap == overlap
 
 
 def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(

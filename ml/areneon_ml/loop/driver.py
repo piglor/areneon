@@ -1209,6 +1209,7 @@ class Loop:
             self.native.check_processes,
             rows_threads(self.native, features_hash(self.config) is not None),
             self.native.writer_threads,
+            self.native.overlap,
         )
 
     def _say_checkout_changed(self, when: str) -> None:

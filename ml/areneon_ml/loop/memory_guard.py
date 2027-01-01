@@ -53,6 +53,15 @@ DRIVER_RESERVE_BYTES = 4 * GIB
 #: game slots. A machine that is refused for them can pass ``--no-memory-guard``.
 SERVICE_BYTES = 4 * GIB
 SERVICE_WORKER_BYTES = 1 * GIB
+#: What a game worker takes more with all its games in flight (``--all-games-at-once``): each game
+#: has the rows and the candidates of two decisions in the row buffers, and its battle. Computed for
+#: the largest encoder: 384 games, not 192, write 0.12 GB of them, not 0.06, when all
+#: are at the Team Preview, and the battles are small beside that. An estimate, high on purpose.
+ALL_GAMES_BYTES = GIB // 4
+#: What a second call on its way takes in the service (``--calls-ahead``): for each graph that is
+#: used, two batches and two answers in memory the GPU reads by itself. Computed: at most 0.8 GB
+#: with 512 rows a graph, and less with 128.
+CALLS_AHEAD_BYTES = 1 * GIB
 #: What each writer of finished native games has beside it: a thread that rebuilds the opponent
 #: sheet blocks, and a process that audits the tensors. Seen once each on one machine, so estimates.
 SHEET_THREAD_BYTES = GIB // 2
@@ -109,6 +118,9 @@ class NativePlay:
     rows_threads: int = 0
     #: The threads that write finished native games (``--writer-threads``).
     writer_threads: int = 0
+    #: ``--all-games-at-once`` and ``--calls-ahead`` above 1, for the service that is started.
+    all_games: bool = False
+    calls_ahead: bool = False
 
     @property
     def parts(self) -> dict[str, int]:
@@ -149,7 +161,9 @@ class NativePlay:
         found = {}
         if self.service_workers is not None:
             found[f"the inference service and its {self.service_workers} game workers"] = (
-                SERVICE_BYTES + SERVICE_WORKER_BYTES * self.service_workers
+                SERVICE_BYTES
+                + CALLS_AHEAD_BYTES * self.calls_ahead
+                + (SERVICE_WORKER_BYTES + ALL_GAMES_BYTES * self.all_games) * self.service_workers
             )
         if self.sheet_threads > 0:
             found[f"{self.sheet_threads} opponent sheet threads"] = (

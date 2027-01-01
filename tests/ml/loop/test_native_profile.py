@@ -33,7 +33,7 @@ from areneon_ml.loop.native_profile import (
     service_record,
     speed_environment,
 )
-from areneon_ml.loop.native_run import NativeRequest, NativeRun
+from areneon_ml.loop.native_run import GamesOverlap, NativeRequest, NativeRun
 from areneon_ml.loop.play import PlayRequest
 
 from tests.ml.loop.support import Killed, make_loop
@@ -180,6 +180,9 @@ def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) ->
     assert kept.files == {"interpreter": None, "--dex": hashlib.sha256(b"{}").hexdigest()}
     rows = service_record([*command, "--rows", "128"], tmp_path, 128)
     assert (rows.command[-2:], rows.files) == (("--rows", "128"), kept.files)
+    ahead = [*command, "--calls-ahead", "2"]
+    two = service_record(ahead, tmp_path, None, GamesOverlap(calls_ahead=2))
+    assert (two.command[-2:], two.files) == (("--calls-ahead", "2"), kept.files)
     relative = [*head, "areneon_ml.native_play.service", "--dex", "dex.json"]
     assert service_record(relative, tmp_path).files == kept.files
 
