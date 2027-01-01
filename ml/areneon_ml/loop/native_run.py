@@ -199,7 +199,8 @@ def recover_aborted(run_dir: Path) -> int:
     if not directory.is_dir():
         return 0
     added = 0
-    last = layout.latest_complete(run_dir)
+    ahead = [*directory.glob(".ahead-g*.json"), *directory.glob("unsettled-g*.json")]
+    last = layout.latest_complete(run_dir) if ahead else None
     newest = 0 if last is None else last.generation
     round_ahead.lay_aside(directory, newest)
     for path in sorted(directory.glob(".summary-g*.json")):
@@ -211,16 +212,20 @@ def recover_aborted(run_dir: Path) -> int:
                 f"{path.name} cannot be read: repair or remove it by hand ({error})"
             ) from error
         marker = path.with_name(path.name.replace(".summary-", ".ahead-", 1))
-        if isinstance(summary, dict) and marker.exists():
+        generation = int(path.stem.rpartition("-g")[2])
+        aborted = isinstance(summary, dict) and summary.get("aborted") is True
+        # A round that was sent ahead and failed in its own turn, on the standing of that turn.
+        own_turn = aborted and generation == newest + 1 and round_ahead.fits(run_dir, summary)
+        if isinstance(summary, dict) and marker.exists() and not own_turn:
             round_ahead.settle(
                 run_dir,
                 directory,
-                int(path.stem.rpartition("-g")[2]),
+                generation,
                 summary,
                 knew=layout.read_json(marker)["knew"],
                 committed=newest,
             )
-        elif isinstance(summary, dict) and summary.get("aborted") is True:
+        elif aborted:
             events = summary.get("events", [])
             added += append_aborted(run_dir, events)
             if events and summary.get("ledger_delta") is not None:

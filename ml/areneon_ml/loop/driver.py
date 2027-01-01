@@ -117,7 +117,7 @@ from areneon_ml.loop.own_model_check import (
     settle,
     unrevoked_difference,
 )
-from areneon_ml.loop.play import GenerationPlayer, PlayRequest
+from areneon_ml.loop.play import GenerationPlayer, PlayError, PlayRequest
 from areneon_ml.loop.play_round import PlayRound
 from areneon_ml.loop.population_provenance import (
     PopulationProvenanceError,
@@ -135,7 +135,13 @@ from areneon_ml.loop.records import (
     team_set_hash,
     team_set_manifest,
 )
-from areneon_ml.loop.round_ahead import MARKER, StandingGoneError, lay_aside, unsettled
+from areneon_ml.loop.round_ahead import (
+    MARKER,
+    StandingGoneError,
+    lay_aside,
+    must_show_again,
+    unsettled,
+)
 from areneon_ml.loop.round_ahead import settle as settle_ahead
 from areneon_ml.loop.routed_id import routed_policy_id_of
 from areneon_ml.loop.sheet_cost import sheet_cost
@@ -559,10 +565,15 @@ class Loop:
                 "--next-round-early needs ppo.rounds_behind in the run config: without it a round "
                 "is played by the pair that the round before it makes"
             )
-        if self.native is None or self.native.workers is None or self.native.units > 1:
+        if (
+            self.native is None
+            or self.native.workers is None
+            or self.native.units > 1
+            or self.config.generation.inference_device is not None
+        ):
             raise ConfigRefusedError(
                 "--next-round-early is for a run with one play unit whose inference service lives "
-                "for the run (--native-workers)"
+                "for the run (--native-workers), with no policy workers on a GPU"
             )
 
     def _run_locked(self, generations: int) -> RunResult:
@@ -593,10 +604,8 @@ class Loop:
                     bind_sizes(summary_dir(self.run_dir), self.native.sizes, last)
             except (NativeStandingError, ProfileError, SizesError) as error:
                 raise LoopError(str(error)) from error
-            # Events an aborted generation wrote (a canary halt, revocations) that a crash kept out
-            # the run log; this also drops the scratch files of a killed play.
-            recover_aborted(self.run_dir)
-            # Events a committed generation staged and a crash kept out of the run log.
+            # Events a committed generation staged and a crash kept out of the run log. They come
+            # first: a later round was perhaps played before they were logged.
             reconcile_run(
                 self.run_dir,
                 [
@@ -605,6 +614,9 @@ class Loop:
                     if layout.generation_dir(self.run_dir, g).is_dir()
                 ],
             )
+            # Events an aborted generation wrote (a canary halt, revocations) that a crash kept out
+            # the run log; this also drops the scratch files of a killed play.
+            recover_aborted(self.run_dir)
             self._revoke_difference(self.native, newest.generation if newest else 0)
         if newest is None:
             with phase_log.whole("loop", "generation"):
@@ -855,15 +867,20 @@ class Loop:
         ahead = TrainAhead(learner, self.config.threads) if self.train_beside_checks else None
         try:
             with phase_log.phase("loop", "start_loaders"):
-                early = self._early_load(previous.generation + 1, ahead)
+                early = self._early_load(previous.generation + 1, ahead, begun=ready is not None)
             played = ready or self._begin_round(plays, previous.generation)
             if self.next_round_early:
                 if ready is None:
                     self._send(played)
                 if played.generation < self._last:
                     # It is played by the newest pair there is: the round in between makes the next.
-                    self._upcoming = self._begin_round(previous, previous.generation, ahead=1)
-                    self._send(self._upcoming)
+                    upcoming = self._begin_round(previous, previous.generation, ahead=1)
+                    try:
+                        self._send(upcoming)
+                    except PlayError:
+                        self._play_round(played)  # if this one has failed, that is the cause
+                        raise
+                    self._upcoming = upcoming
             return self._play_and_train(previous, played, result, pending, early, ahead)
         finally:
             if played is not None:
@@ -912,8 +929,11 @@ class Loop:
             "aux_opponent": ppo.aux_opponent.heads if ppo.aux_opponent is not None else (),
         }
 
-    def _early_load(self, generation: int, ahead: TrainAhead | None = None) -> EarlyLoad | None:
-        """The workers that encode this generation's Episodes while it plays, when asked for."""
+    def _early_load(
+        self, generation: int, ahead: TrainAhead | None = None, *, begun: bool = False
+    ) -> EarlyLoad | None:
+        """The workers that encode this generation's Episodes while it plays, when asked for.
+        ``begun``: its play was started before, and may have left word already."""
         if not self.early_load_workers:
             return None
         if self.keep_loaders and self._crew is None:
@@ -932,12 +952,12 @@ class Loop:
             marker = self._played_marker(generation)
             stream = Follow(marker, marker.with_name(f".stream-g{generation:06d}.jsonl"))
             if ahead is None:
-                found.follow(stream)
+                found.follow(stream, begun=begun)
             else:
                 word = self._finished_marker(generation)
                 games = Follow(word, word.with_name(f".episode-g{generation:06d}.jsonl"))
                 asked = games if self.train_before_stream else None
-                found.follow(stream, ahead.begin, ahead.close, asked, self.hand_over_early)
+                found.follow(stream, ahead.begin, ahead.close, asked, self.hand_over_early, begun)
         return found
 
     def _played_marker(self, generation: int) -> Path:
@@ -1218,6 +1238,7 @@ class Loop:
             committed=last_committed,
         )
         if cause is not None:
+            self._drop_scratch(played.generation)  # or the next start would log it again
             raise LoopError(
                 f"generation {played.generation}, which was played before the one in front of it "
                 f"was committed, has halted native play ({cause}). Its games are not kept and the "
@@ -1425,8 +1446,8 @@ class Loop:
         self._note_environment(generation, work, request)
         summary = layout.read_json(request.summary_path)
         assert_run_lock_held(self.run_dir)
-        shows_again = summary["events"] or on_showdown(read_run_log(self.run_dir))
-        if unsettled(summary_dir(self.run_dir), generation).exists() and not shows_again:
+        found_early = must_show_again(self.run_dir, summary_dir(self.run_dir), generation)
+        if found_early and not summary["events"]:
             raise LoopError(
                 f"generation {generation} found a difference when it was played before the one in "
                 "front of it was committed, and none when it was played again. Look at "
