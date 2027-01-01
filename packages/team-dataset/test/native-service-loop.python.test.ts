@@ -368,11 +368,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     for (const g of [1, 2, 3]) expect(json<{ native: { native_games: number } }>(together, "generations", gen(g), "league-run.json").native.native_games, gen(g)).toBeGreaterThanOrEqual(WORKERS);
 
     const killed = join(dir, "side-by-side-killed");
-    const first = start(killed, flags, service, GENERATIONS, behind);
+    // With everything that keeps threads from round to round or has more games and calls on the way.
+    const more = [...flags, "--early-checks", "--writer-threads", "--keep-writer-threads", "--all-games-at-once", "--halves-go-on", "--calls-ahead", "2"];
+    const first = start(killed, more, service, GENERATIONS, behind);
     await watch(killed, first, 3);
     expect(first.child.signalCode).toBe("SIGKILL");
     expect(existsSync(join(killed, "generations", gen(2)))).toBe(false);
-    await watch(killed, start(killed, flags, service, GENERATIONS, behind));
+    await watch(killed, start(killed, more, service, GENERATIONS, behind));
     sameRun(killed, WORKERS, inOrder);
   }, 2_400_000);
 
