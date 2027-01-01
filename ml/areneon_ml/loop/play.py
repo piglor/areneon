@@ -223,6 +223,9 @@ class NodePlayer:
     #: workers' device counts are read from a scratch directory made for each ``play`` call).
     #: Operational: no config, hash or file byte depends on it.
     session: bool = False
+    #: A session may be sent the next generation while one plays (``send``, ``receive``): its games
+    #: then start when the last game of that one is written. Operational.
+    next_round_early: bool = False
     #: How long a session may take to print its first line (the run's set-up: config, engine,
     #: pool); ``None`` takes the generation time limit, else ``START_WAIT_S``. Operational.
     session_start_wait_s: float | None = None
@@ -363,11 +366,7 @@ class NodePlayer:
 
     def play(self, request: PlayRequest) -> None:
         self._guard(1, request.native)
-        self.resource_usage.clear()
-        self.last_profile.clear()
-        self.last_divergence.clear()
-        self.last_sheet_cost.clear()
-        self.last_inference_device.clear()
+        self._forget()
         if self.session and not self.gpu_inference:
             self._note(self._session_for(request).play(_session_request(request)))
             return
@@ -394,6 +393,26 @@ class NodePlayer:
             self.last_inference_device.update(
                 reported or no_inference_stats(forced=self.inference_cpu)
             )
+
+    def send(self, request: PlayRequest) -> None:
+        """Ask the run's session for a generation, perhaps while it plays the one before. The
+        memory guard looks when nothing else is in play."""
+        session = self.slot.session
+        if session is None or not session.busy:
+            self._guard(1, request.native)
+        self._session_for(request).send(_session_request(request))
+
+    def receive(self, request: PlayRequest) -> None:
+        """Wait for a generation that was sent, in the order of sending; then as ``play``."""
+        self._forget()
+        self._note(self._session_for(request).receive(_session_request(request)))
+
+    def _forget(self) -> None:
+        self.resource_usage.clear()
+        self.last_profile.clear()
+        self.last_divergence.clear()
+        self.last_sheet_cost.clear()
+        self.last_inference_device.clear()
 
     def _play(self, request: PlayRequest, gpu: tuple[str, ...]) -> None:
         out = self._run(
@@ -538,6 +557,7 @@ class NodePlayer:
             *native_flags(request.native),
             *(("--profile",) if self.profile else ()),
             *(("--batch-seam",) if self.batch_seam else ()),
+            *(("--next-round-early",) if self.next_round_early else ()),
             *self._starts(),
         ]
 

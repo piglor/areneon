@@ -22,20 +22,24 @@ from typing import TYPE_CHECKING, Any
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
-from areneon_ml.loop import layout
-from areneon_ml.loop.backend_events import append_aborted, read_run_log
+from areneon_ml.loop import layout, round_ahead
+from areneon_ml.loop.backend_events import (
+    ABORTED_DELTA,
+    NATIVE_HISTORY,
+    append_aborted,
+    read_run_log,
+)
 
 if TYPE_CHECKING:  # audit_schedule reads this module
     from areneon_ml.loop.audit_schedule import ProgramFiles
     from areneon_ml.loop.machine_sizes import Settled
     from areneon_ml.loop.native_profile import NativeProfile, Start
 
-HISTORY = "native-history.json"
+HISTORY = NATIVE_HISTORY
 #: The ledger in force after a generation's revisions, as a delta from the root ledger: staged
 #: in the generation (hashed with it) as ``{after_seq, delta}``; the same shape in the run-level
 #: sidecar below for a generation that did not commit.
 LEDGER_DELTA = "native-ledger-delta.json"
-ABORTED_DELTA = "ledger-delta.json"
 SUMMARY_DIR = "native"
 HASH_LENGTH = 64
 
@@ -189,11 +193,15 @@ def journaled_heads(native: NativeRun, events: list[dict[str, Any]]) -> list[dic
 def recover_aborted(run_dir: Path) -> int:
     """At a resume: append the events an aborted generation's summary holds and the log lacks
     (a crash between the failed play and the append), then drop every scratch file of the
-    native directory. Needs the run lock."""
+    native directory. What a round found that was played before the one in front of it was
+    committed is settled first (``round_ahead``). Needs the run lock."""
     directory = summary_dir(run_dir)
     if not directory.is_dir():
         return 0
     added = 0
+    last = layout.latest_complete(run_dir)
+    newest = 0 if last is None else last.generation
+    round_ahead.lay_aside(directory, newest)
     for path in sorted(directory.glob(".summary-g*.json")):
         try:
             summary = layout.read_json(path)
@@ -202,7 +210,17 @@ def recover_aborted(run_dir: Path) -> int:
             raise NativeStandingError(
                 f"{path.name} cannot be read: repair or remove it by hand ({error})"
             ) from error
-        if isinstance(summary, dict) and summary.get("aborted") is True:
+        marker = path.with_name(path.name.replace(".summary-", ".ahead-", 1))
+        if isinstance(summary, dict) and marker.exists():
+            round_ahead.settle(
+                run_dir,
+                directory,
+                int(path.stem.rpartition("-g")[2]),
+                summary,
+                knew=layout.read_json(marker)["knew"],
+                committed=newest,
+            )
+        elif isinstance(summary, dict) and summary.get("aborted") is True:
             events = summary.get("events", [])
             added += append_aborted(run_dir, events)
             if events and summary.get("ledger_delta") is not None:

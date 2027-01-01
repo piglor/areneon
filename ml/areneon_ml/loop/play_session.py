@@ -78,7 +78,10 @@ class SessionGeneration:
 
 
 class PlaySession:
-    """A started ``--session`` process; ``play`` one generation at a time, ``close`` at the end."""
+    """A started ``--session`` process; ``play`` one generation at a time, ``close`` at the end.
+
+    A process with ``--next-round-early`` may be sent the next generation while one plays (``send``
+    and ``receive``, which ``play`` is made of); it answers them in the order they were sent."""
 
     def __init__(
         self,
@@ -99,6 +102,7 @@ class PlaySession:
         self._noted_at = 0.0
         self._child: subprocess.Popen[str] | None = None
         self.generations_played = 0
+        self._sent: list[int] = []
 
     # -- life ----------------------------------------------------------------
 
@@ -131,6 +135,11 @@ class PlaySession:
     @property
     def alive(self) -> bool:
         return self._child is not None and self._child.poll() is None
+
+    @property
+    def busy(self) -> bool:
+        """Whether a generation was sent whose answer has not been received."""
+        return bool(self._sent)
 
     def close(self) -> None:
         """End the session after the generation in play: ``end``, then wait for the process.
@@ -195,10 +204,16 @@ class PlaySession:
         Raises ``PlayError`` and leaves the session dead for any failure, and re-raises an
         interrupt after killing the process tree.
         """
+        self.send(request)
+        return self.receive(request)
+
+    def send(self, request: SessionGeneration) -> None:
+        """Ask for ``request``; ``receive`` is its answer."""
         child = self._child
         if child is None or child.poll() is not None:
             raise self._fail("the play session is not running")
-        self._stderr.truncate(0)  # the tail of an error is this generation's own
+        if not self._sent:
+            self._stderr.truncate(0)  # the tail of an error is this generation's own
         self._note_tree()
         try:
             assert child.stdin is not None
@@ -207,6 +222,13 @@ class PlaySession:
         except OSError as exc:
             self.abort()
             raise self._fail(f"cannot send generation {request.generation}: {exc}") from exc
+        self._sent.append(request.generation)
+
+    def receive(self, request: SessionGeneration) -> str:
+        """What ``play`` returns or raises, for the oldest generation sent and not received."""
+        if self._sent[:1] != [request.generation]:
+            raise PlayError(f"generation {request.generation} is not the next one to be received")
+        self._sent.pop(0)
         collected: list[str] = []
         deadline = None if self._timeout_s is None else time.monotonic() + self._timeout_s
         try:

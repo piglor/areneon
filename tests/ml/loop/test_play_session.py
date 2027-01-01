@@ -701,3 +701,39 @@ def test_the_tree_is_noted_on_a_timer_even_when_the_node_never_goes_quiet(
     late = int(pidfile.read_text())
     assert late in session._tree  # noted mid-generation, while Node was still talking
     assert wait_gone(late)
+
+
+def test_two_generations_can_be_sent_and_are_received_in_the_order_of_sending(rig: Rig) -> None:
+    player = replace(rig.player, next_round_early=True)
+    first, second = rig.request(1), rig.request(2)
+    player.send(first)
+    player.send(second)
+    session = player.slot.session
+    assert session is not None
+    assert session.busy
+    with pytest.raises(PlayError, match="generation 2 is not the next one"):
+        player.receive(second)
+    player.receive(first)
+    assert session.busy
+    player.receive(second)
+    assert not session.busy
+    assert rig.starts() == 1
+    assert "--next-round-early" in rig.argv.read_text()
+    session.close()
+
+
+def test_the_memory_guard_looks_only_when_nothing_is_in_play(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[int] = []
+    monkeypatch.setattr(NodePlayer, "_guard", lambda *_: looked.append(1))
+    for generation in (1, 2):
+        rig.player.send(rig.request(generation))
+    assert looked == [1]
+    for generation in (1, 2):
+        rig.player.receive(rig.request(generation))
+    rig.player.send(rig.request(3))
+    assert looked == [1, 1]
+    rig.player.receive(rig.request(3))
+    assert rig.player.slot.session is not None
+    rig.player.slot.session.close()

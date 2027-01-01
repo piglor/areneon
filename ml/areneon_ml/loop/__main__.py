@@ -387,7 +387,7 @@ def _add_native_switches(run: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_run(commands: Any) -> None:
+def _add_run(commands: Any) -> None:  # noqa: PLR0915
     """The ``run`` command and its operational flags."""
     run = commands.add_parser("run", help="play, train and freeze generations")
     run.add_argument("--config", type=Path, required=True, help="a TrainingRunConfig JSON file")
@@ -487,6 +487,13 @@ def _add_run(commands: Any) -> None:
         help="with --native-workers: let the inference service load and check the next pair while "
         "the generation that made it is written and committed, not after (operational; no game "
         "starts before the commit and a passed check)",
+    )
+    run.add_argument(
+        "--next-round-early",
+        action="store_true",
+        help="with --native-workers and ppo.rounds_behind in the run config: play the games of the "
+        "next generation while this one is checked and trained on (operational; they are kept "
+        "only if this one changed nothing that they were played on, else played again)",
     )
     run.add_argument(
         "--check-processes",
@@ -1551,11 +1558,16 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
 
 def _check_units(args: argparse.Namespace) -> None:
     """Refuses a number of play units this run cannot have, and what needs a single one."""
-    if args.early_start_check and (
-        args.native_workers is None or args.per_generation_process or args.native_units > 1
+    for flag, given in (
+        ("--early-start-check", args.early_start_check),
+        ("--next-round-early", args.next_round_early),
     ):
+        if not given or (
+            args.native_workers and not args.per_generation_process and args.native_units == 1
+        ):
+            continue
         raise ConfigRefusedError(
-            "--early-start-check is for a run with one play unit whose inference service lives "
+            f"{flag} is for a run with one play unit whose inference service lives "
             "for the run (--native-workers, without --per-generation-process)"
         )
     if not 1 <= args.native_units <= MAX_UNITS:
@@ -1699,6 +1711,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
         ("--hand-over-early", args.hand_over_early),
         ("--hash-beside-training", args.hash_beside_training),
         ("--early-start-check", args.early_start_check),
+        ("--next-round-early", args.next_round_early),
         ("--learner-shared-parts", args.learner_shared_parts),
         ("--learner-ready-actions", args.learner_ready_actions),
         ("--switch-learner-path", args.switch_learner_path),
@@ -1790,7 +1803,7 @@ def _refuse_config(config: RunConfig) -> None:
         sys.stderr.write(f"areneon loop: WARNING: {older}\n")
 
 
-def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
+def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:  # noqa: PLR0915
     config = read_run_config(raw)
     _refuse_config(config)
     problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
@@ -1865,6 +1878,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
         profile=args.profile,
         batch_seam=args.batch_seam,
         session=not args.per_generation_process,
+        next_round_early=args.next_round_early,
         session_start_wait_s=(
             None if args.session_start_minutes is None else args.session_start_minutes * 60.0
         ),
@@ -1905,6 +1919,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
     loop.keep_records = args.keep_records
     loop.profile = args.profile
     loop.native, loop.early_start_check = native, args.early_start_check
+    loop.next_round_early = args.next_round_early
     result = loop.run(args.generations)
     return result.as_dict(loop.frozen)
 

@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 from areneon_contracts.backend_admission import fresh_seed
-from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import (
     native_check_result_text,
@@ -41,6 +40,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import (
     append_aborted,
     cut_torn_line,
+    next_event,
     read_run_log,
     whole_lines,
 )
@@ -112,7 +112,7 @@ def _write(run_dir: Path, state: dict[str, Any], cause: str, now: float) -> None
     committed = 0 if newest is None else newest.generation
     events = read_run_log(run_dir)
     body = {"kind": "check", "cause": cause, "state_hash": sha256_hex(jcs(state))}
-    append_aborted(run_dir, [_next_event(events, committed, now, body)])
+    append_aborted(run_dir, [next_event(events, committed, now, body)])
     settle(run_dir)
 
 
@@ -179,32 +179,12 @@ def open_causes(events: list[dict[str, Any]]) -> set[str]:
     return since
 
 
-def _next_event(
-    events: list[dict[str, Any]], committed: int, now: float, body: dict[str, Any]
-) -> dict[str, Any]:
-    """The next line of the log. It belongs to what is finished, so the next generation still
-    starts at attempt 1."""
-    last = events[-1] if events else None
-    place = (committed, 1)
-    if last is not None:
-        place = max(place, (last["generation"], last["attempt"]))
-    return {
-        "schema_version": 1,
-        "seq": len(events),
-        "prev": GENESIS if last is None else line_hash(last),
-        "at": max(int(now), 0 if last is None else last["at"]),
-        "generation": place[0],
-        "attempt": place[1],
-        **body,
-    }
-
-
 def mode_event(
     events: list[dict[str, Any]], committed: int, to: str, cause: str, now: float
 ) -> dict[str, Any]:
     """A switch of the run's play, as the next line of the log."""
     body = {"kind": "mode", "cause": cause, "backend_mode": to}
-    return _next_event(events, committed, now, body)
+    return next_event(events, committed, now, body)
 
 
 def hold_to_check(

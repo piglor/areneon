@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from areneon_ml.loop.play import PlayRequest
+
 if TYPE_CHECKING:  # the driver reads this module
     from areneon_ml.loop.audit_schedule import Programs
     from areneon_ml.loop.driver import Frozen, Timing
@@ -48,6 +50,25 @@ class PlayRound:
     summary: dict[str, Any] | None = None
     #: The process that hashes the round's files beside the training (``--hash-beside-training``).
     hashing: TreeHash | None = None
+
+    #: Whether the play side has been asked for it without waiting.
+    sent: bool = False
+
+    @property
+    def ahead(self) -> bool:
+        """Whether it was started before the round in front of it was committed."""
+        return self.last_committed < self.generation - 1
+
+    def play_request(self) -> PlayRequest:
+        names = self.plays.checkpoints
+        return PlayRequest(
+            self.generation,
+            self.pair,
+            names["preview"],
+            names["battle"],
+            self.work,
+            self.request,
+        )
 
     @property
     def pair(self) -> str:
