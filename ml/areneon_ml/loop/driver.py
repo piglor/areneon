@@ -117,7 +117,7 @@ from areneon_ml.loop.own_model_check import (
     settle,
     unrevoked_difference,
 )
-from areneon_ml.loop.play import GenerationPlayer
+from areneon_ml.loop.play import GenerationPlayer, PlayRequest
 from areneon_ml.loop.play_round import PlayRound
 from areneon_ml.loop.population_provenance import (
     PopulationProvenanceError,
@@ -1133,40 +1133,42 @@ class Loop:
         work = layout.begin_generation(self.run_dir, generation)
         return PlayRound(generation, plays, work, Timing(self.clock), last_committed)
 
-    def _ask(self, played: PlayRound) -> None:
+    def _ask(self, played: PlayRound) -> PlayRequest:
         """Make the request of the round, on the standing that holds now."""
         played.teams = self._training_teams(played.last_committed)
         with phase_log.phase("loop", "play_standing"):
-            played.request = self._native_request(
-                played.generation, played.pair, played.last_committed
-            )
+            native = self._native_request(played.generation, played.pair, played.last_committed)
             if self.native is not None:
                 played.standing = standing_mark(self.native, self.run_dir, played.last_committed)
                 played.audit, played.programs = self._audit, self._programs
+        names = played.plays.checkpoints
+        played.request = PlayRequest(
+            played.generation, played.pair, names["preview"], names["battle"], played.work, native
+        )
+        return played.request
 
     def _send(self, played: PlayRound) -> None:
         """Ask the play side for the round without waiting for it."""
-        self._ask(played)
+        request = self._ask(played)
         if played.ahead:
             marker = summary_dir(self.run_dir) / MARKER.format(played.generation)
             layout.write_json(marker, {"knew": played.last_committed})
-        self.player.send(played.play_request())  # type: ignore[attr-defined]
+        self.player.send(request)  # type: ignore[attr-defined]
         played.sent = True
 
     def _play_round(self, played: PlayRound) -> None:
         """Let the play side play the round on the standing that holds now, or wait for the end of
         one that was sent."""
-        if not played.sent:
-            self._ask(played)
+        request = played.request or self._ask(played)
         try:
             with phase_log.phase("loop", "play_session"):
                 if played.sent:
-                    self.player.receive(played.play_request())  # type: ignore[attr-defined]
+                    self.player.receive(request)  # type: ignore[attr-defined]
                 else:
-                    self.player.play(played.play_request())
+                    self.player.play(request)
         except Exception as play_error:
             # A generation that did not commit still leaves its events: a canary halt must survive.
-            if played.request is not None:
+            if request.native is not None:
                 try:
                     assert_run_lock_held(self.run_dir)
                     recover_aborted(self.run_dir)
@@ -1205,7 +1207,8 @@ class Loop:
     def _settle(self, played: PlayRound, last_committed: int) -> dict[str, Any]:
         """Keep what a round found that was sent ahead. The run stops if native play has halted."""
         assert played.request is not None
-        summary: dict[str, Any] = layout.read_json(played.request.summary_path)
+        assert played.request.native is not None
+        summary: dict[str, Any] = layout.read_json(played.request.native.summary_path)
         cause = settle_ahead(
             self.run_dir,
             summary_dir(self.run_dir),
@@ -1406,7 +1409,8 @@ class Loop:
         """Read what the play script says it did, and stage the generation's part of it: the
         whole event chain so far (the contract's reader needs a chain from seq 0) and the native
         entities a later revocation taints. Both are part of the generation, so hashed with it."""
-        generation, work, request = played.generation, played.work, played.request
+        generation, work = played.generation, played.work
+        request = None if played.request is None else played.request.native
         if request is None:
             return
         self._played_native = True

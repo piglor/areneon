@@ -11,8 +11,8 @@ nothing. Otherwise they are played again, and what the round found must not be l
   comes and goes is for a person to look at, who removes the file to let the run go on. A run that
   is on Showdown by then goes on: nothing could show the difference again.
 
-A start after a crash does the same from the round's summary (``native_run.recover_aborted``),
-which the play side writes before it tells anybody that the round has ended.
+A start after a crash does the same from the round's summary, which the
+play side writes before it tells anybody that the round has ended.
 """
 
 from __future__ import annotations
