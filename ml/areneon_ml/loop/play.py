@@ -293,6 +293,8 @@ class NodePlayer:
             native.check_processes,
             native.rows_threads,
             native.writers if native.writer_threads else 0,
+            all_games=native.overlap.all_games,
+            calls_ahead=native.overlap.calls_ahead > 1,
         )
 
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:

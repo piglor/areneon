@@ -81,6 +81,27 @@ class _Slot:
     """The leading rows of ``static`` that may hold something other than filler."""
 
 
+@dataclass
+class _Lane:
+    """The host buffers of one call on its way: one (role, bucket)'s whole fixed shape, in pinned
+    memory on CUDA. The card reads and writes them while the thread does other work, so a lane
+    belongs to one call from its issue to its end."""
+
+    fields: dict[str, torch.Tensor]
+    probabilities: torch.Tensor
+
+
+@dataclass
+class Issued:
+    """A forward given to the device whose answers have not been taken yet."""
+
+    role: str
+    index: int
+    count: int
+    lane: _Lane
+    done: Any = None  # the event behind its last copy on CUDA, None for the CPU twin
+
+
 def token_rows_of(networks: Mapping[str, PolicyNetwork]) -> int:
     """The fixed token rows of the captured graphs: both sides' ``max_team`` Pokémon.
 
@@ -181,6 +202,7 @@ class BucketedInference:
         )
         self.config_hash = graph_config_hash(self.config)
         self._slots: dict[tuple[str, int], _Slot] = {}
+        self._lanes: dict[tuple[str, int], list[_Lane]] = {}  # the lanes no call holds
         self.replays = 0
         pool = torch.cuda.graph_pool_handle() if self.use_graphs else None
         for role, index in capture_order(self._networks, self.buckets, largest_first):
@@ -287,13 +309,7 @@ class BucketedInference:
         collated, copied in and read back. The static rows an earlier, longer forward left are
         reset to the filler first.
         """
-        if not queries:
-            raise InferenceError("a forward needs at least one query")
-        bucket = self._checked(role, index, queries)
-        host = collate(list(queries), self.token_rows, bucket.max_candidates)
-        slot = self._slots[(role, index)]
-        if set(_fields(host)) != set(_fields(slot.static)):
-            raise InferenceError("the queries' tensor layout is not the static buffers' layout")
+        slot, host = self._collated(role, index, queries)
         stale, count = slot.live, len(queries)
         slot.live = max(stale, count)  # a failure below leaves the stale rows to reset next time
         stream = self.stream
@@ -304,6 +320,73 @@ class BucketedInference:
             self.replays += 1
             return logits[:count].clone(), value[:count].clone(), probabilities[:count].clone()
         return self._forward_cuda(slot, host, count, stale, stream)  # pragma: no cover
+
+    def _collated(
+        self, role: str, index: int, queries: Sequence[EncodedQuery]
+    ) -> tuple[_Slot, Batch]:
+        """The bucket's slot and the queries' own rows in its fixed shape, on the host."""
+        if not queries:
+            raise InferenceError("a forward needs at least one query")
+        bucket = self._checked(role, index, queries)
+        host = collate(list(queries), self.token_rows, bucket.max_candidates)
+        slot = self._slots[(role, index)]
+        if set(_fields(host)) != set(_fields(slot.static)):
+            raise InferenceError("the queries' tensor layout is not the static buffers' layout")
+        return slot, host
+
+    def issue_rows(self, role: str, index: int, queries: Sequence[EncodedQuery]) -> Issued:
+        """``forward_rows`` without the wait: the same rows through the same static buffers and the
+        same graph, on the same stream, so a later call starts on the device after this one and
+        reads nothing of it. The queries' memory is no longer read once this returns.
+        """
+        slot, host = self._collated(role, index, queries)
+        spare = self._lanes.setdefault((role, index), [])
+        lane = spare.pop() if spare else self._new_lane(slot)
+        stale, count = slot.live, len(queries)
+        for name, buffer in lane.fields.items():
+            buffer[:count].copy_(getattr(host, name))
+        rows: dict[str, Any] = {name: b[:count] for name, b in lane.fields.items()}
+        staged = dataclasses.replace(host, **rows)
+        issued = Issued(role, index, count, lane)
+        slot.live = max(stale, count)  # as in ``forward_rows``
+        if self.stream is None:
+            self._load(slot, staged, count, stale)
+            lane.probabilities[:count].copy_(self._forward(role, slot.static)[2][:count])
+        else:  # pragma: no cover (needs a CUDA device)
+            with torch.cuda.stream(self.stream):
+                self._load(slot, staged, count, stale)
+                slot.graph.replay()
+                lane.probabilities[:count].copy_(slot.probabilities[:count], non_blocking=True)
+                issued.done = torch.cuda.Event(blocking=True)  # type: ignore[no-untyped-call]
+                issued.done.record(self.stream)
+        slot.live = count
+        return issued
+
+    def _new_lane(self, slot: _Slot) -> _Lane:
+        pin = self.stream is not None
+
+        def like(tensor: torch.Tensor) -> torch.Tensor:
+            return torch.zeros(tensor.shape, dtype=tensor.dtype, pin_memory=pin)
+
+        return _Lane(
+            {name: like(getattr(slot.static, name)) for name in _fields(slot.static)},
+            like(slot.probabilities),
+        )
+
+    @staticmethod
+    def finished(issued: Issued) -> bool:
+        """Whether the answers of a call are there, so that ``finish_rows`` does not wait."""
+        return issued.done is None or bool(issued.done.query())
+
+    def finish_rows(self, issued: Issued) -> torch.Tensor:
+        """Wait for a call; its probabilities [n, N], as ``forward_rows`` gives them. A call that is
+        never finished keeps its lane: no later call writes where the device may still read."""
+        if issued.done is not None:  # pragma: no cover (needs a CUDA device)
+            _wait(issued.done)
+        probabilities = issued.lane.probabilities[: issued.count].clone()
+        self._lanes[(issued.role, issued.index)].append(issued.lane)
+        self.replays += 1
+        return probabilities
 
     @staticmethod
     def _load(slot: _Slot, host: Batch, count: int, stale: int) -> None:

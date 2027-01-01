@@ -1336,6 +1336,7 @@ class Loop:
             self.native.check_processes,
             rows_threads(self.native, features_hash(self.config) is not None),
             self.native.writer_threads,
+            self.native.overlap,
         )
 
     def _hold_to_check(self, last_committed: int) -> None:

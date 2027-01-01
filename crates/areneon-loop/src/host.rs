@@ -56,10 +56,16 @@ pub const EXPORTS: [&str; 11] = [
     "seat_reports",
 ];
 
-/// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-in to skipping a game that
-/// cannot be played on, and the games skipped and forfeited. A source scan holds the public methods to
-/// [`EXPORTS`] and these.
-pub const WORKER_ONLY: [&str; 4] = ["skipping", "skipped", "refused_games", "forfeits"];
+/// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-ins to skipping a game that
+/// cannot be played on and to half-waves that go on by themselves, and the games skipped and forfeited. A source scan
+/// holds the public methods to [`EXPORTS`] and these.
+pub const WORKER_ONLY: [&str; 5] = [
+    "skipping",
+    "going_on",
+    "skipped",
+    "refused_games",
+    "forfeits",
+];
 
 /// Why a call on the host failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +234,8 @@ pub struct Host<E: Engine> {
     forfeits: Vec<Forfeit>,
     observer: Arc<dyn Observer>,
     stats: Stats,
+    /// Whether a half-wave goes on by itself after its choices (see [`Host::going_on`]).
+    goes_on: bool,
 }
 
 impl<E: Engine> Host<E> {
@@ -278,7 +286,18 @@ impl<E: Engine> Host<E> {
             forfeits: Vec::new(),
             observer: cfg.observer.clone(),
             stats: Stats::default(),
+            goes_on: false,
         })
+    }
+
+    /// Let a half-wave go on to its next policy rows in the job that submits its choices, instead of when the caller next turns
+    /// to it: the other half-wave can then be answered meanwhile. Only once every game of the plan has started, since
+    /// a free slot takes the next game in plan order and the caller's turn decides which half-wave has that slot. The records
+    /// are the same either way; the order in which [`Host::take_records`] hands them over may differ. Call it before the first `advance`.
+    #[must_use]
+    pub const fn going_on(mut self) -> Self {
+        self.goes_on = true;
+        self
     }
 
     /// Let the attempt skip a game whose reader refuses a line for capacity, whose engine refuses a candidate it listed as
@@ -521,7 +540,8 @@ impl<E: Engine> Host<E> {
     }
 
     /// Draw and submit one choice per parked row from the buffer's probabilities, on the pool. Returns at
-    /// once; the next call on the half-wave is `wait`.
+    /// once; the next call on the half-wave is `wait`, which finds the next rows already parked when the host
+    /// lets its half-waves go on ([`Host::going_on`]).
     ///
     /// # Errors
     /// The half-wave has no parked rows.
@@ -537,7 +557,11 @@ impl<E: Engine> Host<E> {
         let Phase::Parked(parked) = self.take(half)? else {
             return Err(self.state(half, "apply"));
         };
-        let handle = parked.apply(&self.pool, answers);
+        let handle = if self.goes_on && self.cursor == self.plan.len() {
+            parked.apply_and_advance(&self.pool, answers)
+        } else {
+            parked.apply(&self.pool, answers)
+        };
         self.put(half, Phase::Applying(handle));
         Ok(())
     }

@@ -738,6 +738,22 @@ impl<E: Engine> Half<E> {
         })
     }
 
+    /// [`Half::apply`], and in the same job the [`Half::advance`] after it that starts no game. A half whose games have all
+    /// ended is not advanced. Returns at once.
+    pub fn apply_and_advance(self, pool: &rayon::ThreadPool, answers: Vec<f32>) -> Handle<Self>
+    where
+        E: 'static,
+    {
+        spawn(pool, move || {
+            let mut half = self;
+            half.apply_now(&answers)?;
+            if half.live() > 0 {
+                half.advance_now(&[])?;
+            }
+            Ok(half)
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn advance_now(&mut self, starts: &[(Slot, Arc<PlanEntry>)]) -> Result<(), AttemptError> {
         if !starts.is_empty() {
