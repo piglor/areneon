@@ -79,6 +79,26 @@ export class ValueStandInWorker extends StandInWorker implements EvaluationClien
   }
 }
 
+/** A stand-in worker that also answers stated batches of value queries, and remembers the size of every group it was asked. */
+export class BatchStandInWorker extends ValueStandInWorker {
+  readonly groups: number[] = [];
+  #inGroup = false;
+  override async value(battle: string, query: Parameters<NonNullable<EvaluationClient["value"]>>[1]): ReturnType<NonNullable<EvaluationClient["value"]>> {
+    if (!this.#inGroup) this.groups.push(1);
+    return super.value(battle, query);
+  }
+  async values(battle: string, queries: Parameters<NonNullable<EvaluationClient["values"]>>[1]): ReturnType<NonNullable<EvaluationClient["values"]>> {
+    if (queries.some((query) => query.sampling.batch !== queries.length)) throw new Error("the queries do not state their number");
+    this.groups.push(queries.length);
+    this.#inGroup = true;
+    try {
+      return await Promise.all(queries.map((query) => this.value(battle, query)));
+    } finally {
+      this.#inGroup = false;
+    }
+  }
+}
+
 export const portFor = (arm: PriorKind = "generator-matched"): WorldSamplePort => createSearchWorlds({ engine, vocabulary, reader_sha256: readerSha256(), manifest, arm });
 
 export const setupFor = (port: WorldSamplePort = portFor(), change: Partial<SearchSetupInput> = {}): SearchSetup =>

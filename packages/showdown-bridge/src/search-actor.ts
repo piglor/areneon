@@ -6,7 +6,7 @@
 // every candidate against the same M replies (the probe's max-damage reply at weight max_damage_ppm and `uniform_draws` uniform
 // draws over the non-pending legal replies, `reply-model.ts`) for ONE turn on a clone of the world with the same engine seed
 // (`search-engine/1`). The player's view of the turn, appended to the real channel, is a hypothetical channel that ends at the
-// world's next own request; the worker's value head scores it (batch 1, one query at a time). A turn that ends the game scores
+// world's next own request; the worker's value head scores it (one query at a time, or `leaf.batch` at a time). A turn that ends the game scores
 // the game; a `wait` request is played on with the opponent's forced switch (the first legal choice in canonical order: the
 // `actor-rule` choice, because the only options of a forced switch are switches, which the max-damage reply never plays). The
 // candidate with the highest weighted sum wins, ties by prior rank.
@@ -63,7 +63,7 @@ import { sheetRegimeOf } from "./team-sheet-binding.ts";
 /** The search was set up, or asked to run, in a way it does not support. A defect of the caller, not a refusal of a decision. */
 export class SearchError extends Error {
   override name = "SearchError";
-  readonly code: "features_pair" | "missing_context" | "setup_mismatch" | "policy_mismatch";
+  readonly code: "features_pair" | "leaf_batch" | "missing_context" | "setup_mismatch" | "policy_mismatch";
   constructor(code: SearchError["code"], message: string) {
     super(message);
     this.code = code;
@@ -308,6 +308,8 @@ export function searchActor(options: SearchActorOptions): SearchActor {
   const stated = client.featureSet ?? null;
   // The leaves are value-only exactly when the worker stated `value_query` (and the client can send one).
   const valueOnly = client.valueQuery === true && client.value !== undefined;
+  // A config that states a batch is another search than one leaf at a time: it is never played by a worker that cannot do it.
+  if (config.leaf.batch !== undefined && (!valueOnly || client.values === undefined)) throw new SearchError("leaf_batch", "the config scores its leaves in batches of value queries, which this worker does not answer");
   if ((client.sheetSource ?? null) !== null) throw new SearchError("features_pair", "a pair that reads the opponent sheet is not supported by the search");
   if (stated !== null) {
     if (stated.feature_set === FEATURE_SET_BELIEF) throw new SearchError("features_pair", "a pair that reads the belief feature set is not supported by the search");

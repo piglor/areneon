@@ -45,6 +45,7 @@ const SEARCH_CONFIG_DIR = new URL("../../../config/search/", import.meta.url);
 export function readSearchConfig(value: unknown): SearchConfig {
   if (!validConfig(value)) throw new SearchConfigError(`invalid SearchConfig: ${JSON.stringify(validConfig.errors)}`);
   const config = structuredClone(value) as unknown as SearchConfig;
+  if (config.leaf.batch !== undefined && config.leaf.kind !== "value-head") throw new SearchConfigError("only the value-head leaf is scored in batches");
   if (config.min_valid_worlds > config.worlds.n) throw new SearchConfigError("min_valid_worlds exceeds the worlds per decision");
   if ((config.top_k_rule === "slot-cover") !== (config.k_max !== undefined)) throw new SearchConfigError("k_max is present exactly when top_k_rule is slot-cover");
   if (config.top_k_rule === "slot-cover" && config.top_k !== config.k_max) throw new SearchConfigError("with slot-cover top_k equals k_max (top_k is not otherwise read)");
