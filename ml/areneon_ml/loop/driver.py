@@ -399,6 +399,9 @@ class Loop:
         #: ``run`` and give them one generation after another.
         self.keep_loaders = False
         self._crew: Crew | None = None
+        #: ``--share-loader-memory`` (operational): with early load workers, read their results
+        #: where they wrote them instead of through a pipe.
+        self.share_loader_memory = False
         #: ``--load-beside-checks`` (operational): with early load workers, read the stream while
         #: the checks after the games still run. Used only once they have passed.
         self.load_beside_checks = False
@@ -872,6 +875,7 @@ class Loop:
             workers=self.early_load_workers,
             limit_mb=self.early_load_mb,
             crew=self._crew,
+            share=self.share_loader_memory,
             **self._label_options(),
         )
         if found is None:

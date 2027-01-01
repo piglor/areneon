@@ -228,6 +228,7 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--hash-beside-training` | flush and hash a generation's files in another process while the learner trains, so that the commit after the training only has the new files left. Every file and hash is the same: an early hash counts only for a file that has not changed since, and everything else is hashed at the commit. A file that cannot be written to disk fails the round, as without the option. | off |
 | `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to about 750 MB for each worker beside it on a large machine | 4096 |
 | `--keep-loaders` | with `--early-load-workers`: start these workers once, in the first generation of this start of the run, and give them one generation after another, together with the process that compares the stream for `--train-before-stream`. Without it every generation starts new ones and ends them, which takes longer the more workers there are and the more memory the learner's process holds. Every hash is the same. A worker gives its memory back after each generation and does nothing until the next. All are replaced when one of them has ended, does not answer or did not hand over everything. With one or two workers there is little to save | off |
+| `--share-loader-memory` | with `--early-load-workers`: read these workers' results in memory they share with the learner's process. Without it every result goes through a pipe and is copied twice in one thread of that process, which the start of the update waits for. Every hash is the same. The results count towards `--early-load-mb` as before; those of a voided attempt keep their place until the generation is over, so after one the results may take up to twice as much. With `--keep-loaders` the workers keep this memory from one generation to the next. A result that has no room there goes through the pipe, also when the results of the generation before are still in use. The line `early load` a generation prints says how many results were read this way | off |
 | `--no-teacher-prefetch` | with `ppo.imitation`, fetch the teacher draw in the train phase instead of while the generation plays. By default the draw's first indices (a quarter more than the previous generation's K, from the learner's own seed) are read and encoded in forked workers during the play and found in memory by the update, which reads only a shortfall; every file is the same bytes either way. The prefetch holds that draw, for every member of a population, in memory from the play on and runs its workers beside the play | off |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
 | `--learner-micro-batch N` | run each learner minibatch through the network in chunks of at most `N` decisions, backpropagating each chunk at once scaled by its share (gradient accumulation); also on `learner clone` and `learner bench`; recorded as `learner_micro_batch` in `metrics/g*.json` | none (one pass) |
@@ -1762,7 +1763,7 @@ a resume included, is the full one.
   | `writers` | 2 | 12 | 2 | 6 | 12 |
   | `--early-load-workers` | 2 | 24 | 2 | 6 | 24 |
   | `--check-processes` | 4 | 6 | 1 | 3 | 6 |
-  | `--rows-check-threads` | 3 | 8 | 1 | 4 | 8 |
+  | `--rows-check-threads` | 3 | 4 | 1 | 4 | 4 |
 
   When the memory is short, there are fewer early load workers first, then fewer writers. The sizes are meant to change only how
   fast a run is. That a round has the same bytes with other numbers is measured for the early load workers and the engine's threads, not yet
@@ -1819,14 +1820,16 @@ a resume included, is the full one.
   of its own, which start when the last native game is written, so they also work while the stream is made. The same rows are checked, and a
   difference or a thread that dies fails the generation as before. Without damage rows it does nothing. It is off by default. The gain was calculated from a
   measured L4 run with 12 CPUs, not measured: with N = 4, about 20 s a generation of 2,304 games. To measure it, compare the
-  phase `checks` in the file `ARENEON_PHASE_LOG` names. Memory: 0.5 GB for each of the N threads instead of each of the
+  phase `checks` in the file `ARENEON_PHASE_LOG` names. On a G4 with 48 processors 8 threads were no faster than 4 and made the stream
+  slower: the stream took 6 to 9 s with 4 and 10 to 13 s with 8, the row check 16 to 20 s and 18 to 20 s. Memory: 0.5 GB for each of the N threads instead of each of the
   `--check-processes` ones; the memory guard counts it.
 - **The other checks earlier (`--early-checks`).** With `--parallel-checks` the processes that score decisions again and the
   replays against Showdown start after the training stream is written. With this option the processes start, and with
   `--check-processes` above 1 the replays begin, when the last native game is written, so they also work while the stream is made.
   The same decisions and games are checked and the same things fail; a process that does not start that early is started again at the usual
-  point. It is off by default, is refused with `--native-units` above 1, and its gain is not measured yet: compare the
-  phase `checks` in the file `ARENEON_PHASE_LOG` names. It takes no more memory than the checks do, only sooner.
+  point. It is off by default and is refused with `--native-units` above 1. On a G4 with 48 processors it gained nothing:
+  the stream took 13 s with it and 6 to 9 s without (4 row check threads), and the rounds were not shorter. To measure it elsewhere, compare the
+  phases `stream` and `checks` in the file `ARENEON_PHASE_LOG` names. It takes no more memory than the checks do, only sooner.
 - **Finished games written on threads (`--writer-threads`).** Without it the writers of finished native games take turns on one
   thread of the play process. With it each writer (their number is in the native profile) has a thread with its own copy of the engine
   and its own audit process, so games are written at the same time. The files, checks and failures are the same: each

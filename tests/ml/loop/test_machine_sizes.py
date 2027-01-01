@@ -41,9 +41,9 @@ def sizes(processors: int, memory_mb: int | None = PLENTY, needs: Needs = NEEDS)
         (4, (1, 2, 2, 2, 1, 1)),
         (8, (2, 4, 4, 4, 2, 2)),
         (12, (3, 6, 6, 6, 3, 4)),
-        (24, (6, 12, 12, 12, 6, 8)),
-        (48, (6, 12, 12, 24, 6, 8)),
-        (128, (6, 12, 12, 24, 6, 8)),
+        (24, (6, 12, 12, 12, 6, 4)),
+        (48, (6, 12, 12, 24, 6, 4)),
+        (128, (6, 12, 12, 24, 6, 4)),
     ],
 )
 def test_the_rule_for_some_machines(processors: int, expected: tuple[int, ...]) -> None:
