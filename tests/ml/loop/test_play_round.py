@@ -69,6 +69,28 @@ def test_another_routing_is_another_standing(run: Path) -> None:
     assert standing_mark(other, run, 3) != standing_mark(NATIVE, run, 3)
 
 
+def test_the_journaled_heads_may_change_while_a_round_plays(tmp_path: Path) -> None:
+    """Their file lies outside the run and nothing locks it. It decides no game, so the round and
+    the event it found are kept, also when the file is only half written at that moment."""
+    heads = tmp_path / "heads.json"
+    heads.write_text("[]")
+
+    class Journals(NativePlayer):
+        def play(self, request: PlayRequest) -> None:
+            super().play(request)
+            if request.generation == 2:
+                assert request.native is not None
+                summary = layout.read_json(request.native.summary_path)
+                summary["events"] = [next_event(self.states[-1]["events"], 2, **MODE)]
+                layout.write_json(request.native.summary_path, summary)
+                heads.write_text('[{"seq": ')
+
+    made = loop(tmp_path / "run", Journals())
+    made.native = replace(made.native, journaled_heads=heads)
+    made.run(2)
+    assert read_run_log(tmp_path / "run")[-1]["cause"] == "canary_failure"
+
+
 def test_a_round_whose_standing_no_longer_holds_is_not_taken_over(tmp_path: Path) -> None:
     """An event that another one wrote while the games were played: nothing of the round is kept,
     and the next start plays it on the standing that holds."""

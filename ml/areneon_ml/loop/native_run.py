@@ -242,15 +242,14 @@ def standing_mark(native: NativeRun, run_dir: Path, last_committed: int) -> str:
     """The hash of what in a standing decides how a round is played: the routing, every event (and
     so the mode) and the ledger in force, as its revision of the root.
 
-    The committed rounds' entities and their number are not in it. They name what an event taints,
-    and change with every round. So two standings with one mark play a round alike, as long as the
-    round adds no event of its own."""
-    events = read_run_log(run_dir)
+    The rest of a standing is not in it, because it plays no game: the committed rounds' entities
+    and their number name what an event taints and change with every round, and the journaled heads
+    only vouch for a clear event, in a file that may be written while a round plays. So two
+    standings with one mark play a round alike, as long as the round adds no event of its own."""
     parts = {
         "routing": native.routing,
-        "events": events,
+        "events": read_run_log(run_dir),
         "ledger_delta": ledger_delta_in_force(run_dir, _committed(run_dir, last_committed)),
-        "journaled": journaled_heads(native, events),
     }
     return sha256_hex(jcs(parts))
 

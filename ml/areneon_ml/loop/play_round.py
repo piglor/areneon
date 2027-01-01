@@ -1,11 +1,11 @@
 """One round of a run, from the standing it is played on to its commit.
 
-Everything that belongs to one round and not to the run is here, so that the driver keeps no
-"current round" beside it: what the games are played by and on, what the audit of this round was
-asked for, and what watches its files. ``standing`` is the mark (``native_run.standing_mark``) of
-what decided how its games are played. A round is taken over only while that still holds: the
-games of a round that was played on a ledger, a routing or a mode that an event has changed since
-are not this run's games.
+What the play side and the commit need to know of one round is here: what the games are played by
+and on, a copy of what its audit was asked for, and what watches its files. The early load and the
+training beside the checks are handed on beside it. ``standing`` is the mark
+(``native_run.standing_mark``) of what decided how its games are played. A round is taken over
+only while that still holds: the games of a round that was played on a ledger, a routing or a mode
+that an event has changed since are not this run's games.
 """
 
 from __future__ import annotations
