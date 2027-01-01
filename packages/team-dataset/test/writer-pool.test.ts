@@ -236,6 +236,11 @@ describe("rounds whose games are read and written on kept threads", () => {
     await other.close();
   }, 120_000);
 
+  it("go to the next one that asks when they could not be started", async () => {
+    await expect(keptWriterThreads(0, specOf())).rejects.toThrow();
+    await (await keptWriterThreads(1, specOf())).close();
+  }, 30_000);
+
   it("write no game whose record none of them holds", async () => {
     const threads = await keptWriterThreads(1, specOf());
     await expect(threads.write({ record: { whole: () => ({}) } } as never)).rejects.toThrow("a game is held by no thread");

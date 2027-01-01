@@ -90,13 +90,18 @@ export async function keptWriterThreads(writers: number, spec: WriterServiceSpec
   const earlier = given;
   given = mine.promise;
   await earlier;
-  const before = kept;
-  const same = before !== undefined && before.key === key && !before.pool.failed;
-  if (!same) await before?.pool.close(); // the old threads' memory is free before the new ones start
-  kept = same ? before : { key, pool: poolOf(writers, spec, module) };
-  const threads = lend(kept.pool, true);
-  let back: Promise<void> | undefined;
-  return { ...threads, close: () => (back ??= threads.close().finally(() => mine.resolve(undefined))) };
+  try {
+    const before = kept;
+    const same = before !== undefined && before.key === key && !before.pool.failed;
+    if (!same) await before?.pool.close(); // the old threads' memory is free before the new ones start
+    kept = same ? before : { key, pool: poolOf(writers, spec, module) };
+    const threads = lend(kept.pool, true);
+    let back: Promise<void> | undefined;
+    return { ...threads, close: () => (back ??= threads.close().finally(() => mine.resolve(undefined))) };
+  } catch (error) {
+    mine.resolve(undefined); // who got none keeps nobody waiting
+    throw error;
+  }
 }
 
 /** Ends the kept threads; the next attempt gets new ones. */
