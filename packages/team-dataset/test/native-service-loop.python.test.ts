@@ -368,8 +368,9 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     for (const g of [1, 2, 3]) expect(json<{ native: { native_games: number } }>(together, "generations", gen(g), "league-run.json").native.native_games, gen(g)).toBeGreaterThanOrEqual(WORKERS);
 
     const killed = join(dir, "side-by-side-killed");
-    // With everything that keeps threads from round to round or has more games and calls on the way.
-    const more = [...flags, "--early-checks", "--writer-threads", "--keep-writer-threads", "--all-games-at-once", "--halves-go-on", "--calls-ahead", "2"];
+    // With everything that keeps threads, processes and memory from round to round or has more games and calls on the way.
+    const loading = ["--train-before-stream", "--hand-over-early", "--keep-loaders", "--share-loader-memory"];
+    const more = [...flags, ...loading, "--early-checks", "--writer-threads", "--keep-writer-threads", "--all-games-at-once", "--halves-go-on", "--calls-ahead", "2"];
     const first = start(killed, more, service, GENERATIONS, behind);
     await watch(killed, first, 3);
     expect(first.child.signalCode).toBe("SIGKILL");
