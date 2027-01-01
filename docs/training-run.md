@@ -1870,10 +1870,11 @@ a resume included, is the full one.
   needs `--native-workers` and is refused with `--per-generation-process` or `--native-units` above 1. It is off by default,
   and its speed and memory are not measured yet. Two generations are in memory at once. The memory guard counts for the second
   one what each generation starts for itself: the policy workers, the writers' threads and processes, and the checks' parts and
-  threads. It looks only when no generation is in play, so at the start and before a generation that is played again. Sizes that
+  threads. It looks only before the first generation of a start. Sizes that
   are `auto` are worked out as for a machine with half the processors, because the games and the work of the generation before
-  run at the same time. Whether the engine's threads should be halved too is not measured; `--native-threads` sets them by hand.
-  A run that wrote its sizes down before keeps them: give `--work-out-sizes-again` once when you turn this on.
+  run at the same time. That halves the engine's threads too, which may cost more than it gains and is not measured;
+  `--native-threads` sets them by hand.
+  A run that wrote its sizes down before keeps them: give `--work-out-sizes-again` once when you turn this on or off.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run

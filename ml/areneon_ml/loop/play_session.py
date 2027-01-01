@@ -136,11 +136,6 @@ class PlaySession:
     def alive(self) -> bool:
         return self._child is not None and self._child.poll() is None
 
-    @property
-    def busy(self) -> bool:
-        """Whether a generation was sent whose answer has not been received."""
-        return bool(self._sent)
-
     def close(self) -> None:
         """End the session after the generation in play: ``end``, then wait for the process.
 
