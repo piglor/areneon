@@ -922,14 +922,17 @@ jobs:
           scratch="$(mktemp -d)"
           mkdir "$scratch/a" "$scratch/b"
           python3 - "$scratch" <<'PY'
+          import hashlib
           import secrets
           import sys
 
           root = sys.argv[1]
+          # Always the same digits: the scanner passes over about one random key in 500, one that spells a word such as "dead" or "feed".
+          key = hashlib.sha256(b"a key for the scanner").hexdigest()
           alphabet = "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L"
           short = "".join(secrets.choice(alphabet) for _ in range(57))
           with open(f"{root}/a/keys.json", "w") as f:
-              f.write('{"generation_key": "' + secrets.token_hex(32) + '"}\n')
+              f.write('{"generation_key": "' + key + '"}\n')
           with open(f"{root}/b/short.txt", "w") as f:
               f.write("identity = AGE-SECRET-KEY-PQ-1" + short + "\n")
           PY

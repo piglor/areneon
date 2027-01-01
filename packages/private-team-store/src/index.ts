@@ -16,6 +16,7 @@ export {
   type ImportPlanInput,
   planImport,
 } from "./import-plan.ts";
+export { type KnownTeam, type Sides, type SidesInput, sidesOf } from "./holdout-sides.ts";
 export { MAX_TAGS, parseStagedFile, type ParsedStagedFile, type StagedFile } from "./staged-file.ts";
 export { SNAPSHOT_IO_REFUSALS, SnapshotIoError, type SnapshotIoPosition, type SnapshotIoRefusal } from "./snapshot-io-error.ts";
 export { type ReadSnapshotInput, readPrivateSnapshot, type SnapshotRead } from "./snapshot-reader.ts";

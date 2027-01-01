@@ -2,15 +2,32 @@ import { ACTIVE_FORMAT, loadEngine, type PokemonSet } from "@areneon/showdown-br
 import { describe, expect, it } from "vitest";
 import { lineUp, nearCopy, nearCopyGroups } from "../src/near-copies.ts";
 
+const engine = loadEngine();
+const { mod } = engine.sim.Dex.formats.get(ACTIVE_FORMAT);
+const set = (species: string, item: string): PokemonSet => ({ species, item }) as PokemonSet;
 const of = (...names: string[]): ReadonlySet<string> => new Set(names);
 
 describe("near copies", () => {
-  it("counts a Mega forme as the Pokemon it comes from, and keeps other formes apart", () => {
-    const engine = loadEngine();
-    const { mod } = engine.sim.Dex.formats.get(ACTIVE_FORMAT);
-    const set = (species: string, item: string): PokemonSet => ({ species, item }) as PokemonSet;
-    expect([...lineUp(engine, mod, [set("Charizard-Mega-Y", "Charizardite Y"), set("Rotom-Wash", "Leftovers")])]).toEqual(["Charizard", "Rotom-Wash"]);
-    expect([...lineUp(engine, mod, [set("Charizard", "Charizardite Y")])]).toEqual(["Charizard"]);
+  it("counts a Pokemon as the same one in every forme", () => {
+    expect([...lineUp(engine, mod, [set("Charizard-Mega-Y", "Charizardite Y"), set("Rotom-Wash", "Leftovers")])]).toEqual(["Charizard", "Rotom"]);
+    expect([...lineUp(engine, mod, [set("Charizard", "Charizardite Y"), set("Greninja-Bond", ""), set("Greninja", "")])]).toEqual(["Charizard", "Greninja"]);
+  });
+
+  it("sees the same Pokemon whether the validator has given it another forme name or not", () => {
+    const validator = engine.sim.TeamValidator.get(ACTIVE_FORMAT);
+    const dex = engine.sim.Dex.mod(mod) as unknown as { species: { all: () => { name: string; exists: boolean; abilities: Record<string, string> }[] } };
+    const renamed: string[] = [];
+    for (const { name, abilities, exists } of dex.species.all()) {
+      if (!exists) continue;
+      for (const ability of Object.values(abilities)) {
+        const before = { ...set(name, "Leftovers"), ability, moves: ["Protect"] };
+        const after = structuredClone(before);
+        validator.validateSet(after, {});
+        if (after.species !== name) renamed.push(`${name} ${ability}`);
+        expect(lineUp(engine, mod, [after])).toEqual(lineUp(engine, mod, [before]));
+      }
+    }
+    expect(renamed).toContain("Greninja Battle Bond");
   });
 
   it("needs the shared number of species, not fewer", () => {

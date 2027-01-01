@@ -124,6 +124,17 @@ const refusal = async (run: () => Promise<unknown>): Promise<string> => {
 const [A, B, C, D, E, F] = apart as [Team, Team, Team, Team, Team, Team];
 
 describe("the pool of a run on the owner's teams", () => {
+  // The validator gives a Greninja with Battle Bond a forme name of its own; with another ability it keeps its name.
+  it.each([["Battle Bond", "Torrent"], ["Battle Bond", "Protean"], ["Torrent", "Battle Bond"], ["Protean", "Battle Bond"], ["Battle Bond", "Battle Bond"]])("leaves out a near copy of a test team: Greninja with %s there, with %s here", async (theirs, mine) => {
+    const greninja = (ability: string): PokemonSet => at(importPaste(engine, `Greninja @ Focus Sash\nAbility: ${ability}\nEVs: 2 HP / 32 SpA / 32 Spe\nTimid Nature\n- Protect\n- Ice Beam\n- Dark Pulse\n- Hydro Pump`), 0);
+    const free = at(apart.filter((team) => !team.some((set) => baseOf(set) === "Greninja" || set.item === "Focus Sash")), 0);
+    const team = (ability: string, last: number): Team => [greninja(ability), ...free.slice(0, 4), at(free, last)];
+    expect(validateTeam(engine, format, structuredClone(team(mine, 4))).valid).toBe(true);
+    const other = at(apart.filter((one) => one !== free && shared(one, team(mine, 4)) < 4 && shared(one, team(mine, 5)) < 4), 0);
+    const pool = await poolOf(await world([record(team(mine, 4), 1), record(team(theirs, 5), 2, { holdout: true }), record(other, 3)], []));
+    expect(pool.private).toMatchObject([{ source: "owner", count: 1, left_out: 1 }]);
+  });
+
   it("joins the training teams of both snapshots, private, and its guard accepts it", async () => {
     const made = await world([record(A, 1), record(B, 2), record(C, 3, { holdout: true }), record(D, 4, { status: "retired" })], [{ team: E, holdout: false }, { team: F, holdout: true }]);
     const pool = await poolOf(made);

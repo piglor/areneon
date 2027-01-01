@@ -8,6 +8,7 @@ runs the same check with the pinned binary.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -96,6 +97,9 @@ class TestWithTheBinary:
         assert self.scan(tmp_path, CONFIG, f"identity: {identity(57)}\n") == []
 
     def test_a_generic_key_line_elsewhere_is_still_reported(self, tmp_path: Path) -> None:
-        text = f'{{"generation_key": "{secrets.token_hex(32)}"}}\n'
+        # Always the same digits: about one random key in 500 spells a word such as
+        # "dead" or "feed", and the scanner passes over it.
+        key = hashlib.sha256(b"a key for the scanner").hexdigest()
+        text = f'{{"generation_key": "{key}"}}\n'
         findings = self.scan(tmp_path, CONFIG, text, "notes/keys.json")
         assert [f["RuleID"] for f in findings] == ["generic-api-key"]

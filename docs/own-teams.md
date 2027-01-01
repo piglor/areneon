@@ -71,12 +71,20 @@ It checks the files again and makes nothing unless every one is ready. The last 
 
 ```text
 Snapshot made: 150 new, 0 changed or back again, 0 taken out.
-Teams in it: 150. For training: 117. Kept back for testing: 30. Too much like a test team to train on: 3.
+Teams in it: 150. For training: 120. Kept back for testing: 30. Too much like a test team to train on: 0.
+Groups of teams that are alike: 110. The largest has 6 teams. Too large to be kept back: 0.
 Snapshot hash: <64 characters>
 Pool commitment: <64 characters>
 ```
 
-About one team in five is kept back for testing, by chance. No run may train on those, nor on a team with five or more of the same Pokemon.
+Up to one team in five is kept back for testing, by chance. No run may train on those, nor on a team with five or more of the same Pokemon.
+Teams that share five or more Pokemon are a group, and so is a chain of them. New teams go to one side together with their group, so that few
+teams are lost for training. A Pokemon counts as the same one in every forme (Mega, regional, by ability or item):
+
+- A team of an earlier snapshot never changes its side.
+- New teams in the group of a test team are kept back too, even when one in five is reached.
+- A group with more than one fifth of all your teams is never kept back as a whole; it trains. If one of its teams is a test team from
+  before, that team stays one, and only the teams with five or more of its Pokemon cannot train.
 Give the snapshot hash and the pool commitment to whoever sets up the run. They do not show your teams. The commitment is made with a secret
 number in `private-data/pool-salt`: do not share or delete that file.
 

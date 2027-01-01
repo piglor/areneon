@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type OwnerSession } from "@areneon/showdown-bridge";
+import { canonicalTeamHash, importPaste, type OwnerSession } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectNoLeak, findLeaks, makeCanaryWorld, observe, worldIsPrivate } from "../../showdown-bridge/test/support/private-canary.ts";
 import { readActiveRecords } from "../src/active-records.ts";
@@ -208,15 +208,30 @@ describe("the command", () => {
     expect((await w.run(["snapshot"])).out).toContain("0 new, 1 changed or back again");
   });
 
-  it("counts a training team that is too much like a test team", async () => {
-    const blocks = A.split("\n\n");
-    // Thirty teams with the same five Pokemon: with a fifth held out, both sides hold some (each run draws its own key).
-    const moved = Array.from({ length: 30 }, (_, i) => [blocks[0], ...blocks.slice(1)].join("\n\n").replace(/EVs: [^\n]*?(\s*\n)/, `EVs: ${i + 1} HP / ${31 - i} Atk / 32 Spe / 2 Def$1`));
-    const w = world(moved.map((paste) => paste.replace(/EVs: (\d+) HP \/ (\d+) Atk \/ 32 Spe \/ 2 Def/, "EVs: $1 HP / $2 Atk / 2 Def / 32 Spe")));
+  /** `n` teams of one line-up: only the Stat Points of a Pokemon differ. */
+  const alike = (paste: string, n: number): string[] => Array.from({ length: n }, (_, i) => edit(paste, /EVs: [^\n]*?(\s*\n)/, `EVs: ${i + 1} HP / ${31 - i} Atk / 2 Def / 32 Spe$1`));
+
+  it("keeps near copies together: a large group trains whole, and teams of their own are kept back", async () => {
+    const w = world([...alike(A, 20), ...pastes.slice(1, 11)]);
     const { code, out } = await w.run(["snapshot"]);
     expect(code).toBe(0);
-    const held = (await records(w.dir, hashIn(out))).filter((r) => r.holdout).length;
-    expect(out).toContain(held === 0 ? "Too much like a test team to train on: 0." : `For training: 0. Kept back for testing: ${held}. Too much like a test team to train on: ${30 - held}.`);
+    const made = await records(w.dir, hashIn(out));
+    expect(out).toContain("Teams in it: 30. For training: 24. Kept back for testing: 6. Too much like a test team to train on: 0.");
+    expect(out).toContain("Groups of teams that are alike: 11. The largest has 20 teams. Too large to be kept back: 1.");
+    const mine = new Set(alike(A, 20).map((paste) => canonicalTeamHash(importPaste(engine, paste))));
+    expect(made.filter((r) => mine.has(r.canonical_team_hash) && r.holdout)).toEqual([]);
+    expect(made.filter((r) => r.holdout)).toHaveLength(6);
+  });
+
+  it("lets new teams follow a team that is held out, and never changes the side of an old one", async () => {
+    const w = world(pastes.slice(0, 20));
+    const first = await records(w.dir, hashIn((await w.run(["snapshot"])).out));
+    const held = at(first.filter((r) => r.holdout), 0);
+    w.put([...pastes.slice(0, 20), ...alike(held.paste, 3)]);
+    const second = await records(w.dir, hashIn((await w.run(["snapshot"])).out));
+    for (const record of first) expect(second).toContainEqual(record);
+    const added = second.filter((r) => !first.some((one) => one.team_id === r.team_id));
+    expect(added.map((r) => r.holdout)).toEqual([true, true, true]);
   });
 
   it("refuses an agent session and a pipe before it reads anything", async () => {

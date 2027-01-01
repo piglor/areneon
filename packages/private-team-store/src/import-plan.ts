@@ -53,8 +53,13 @@ export interface ImportPlanInput {
   readonly labels: (sets: PokemonSet[]) => PrivateTeamRecord["labels"];
   /** The hold-out flag of a team_id (HMAC with the snapshot's key; the snapshot layer plugs it in). */
   readonly holdout: (teamId: string) => boolean;
-  /** A fresh random team_id (32 lowercase hex); asked once per new team. */
+  /** A fresh random team_id (32 lowercase hex); asked once per new team, and again while the id is of the side that `sides` does not want. */
   readonly newTeamId: () => string;
+  /**
+   * Which new teams are to be held out, asked once with the records that are there already (as the result holds them) and the new teams. Each new
+   * team gets an id that `holdout` puts on that side. Without this port the id alone decides, so each team is drawn by itself.
+   */
+  readonly sides?: (known: readonly PrivateTeamRecord[], fresh: readonly { readonly paste: string }[]) => readonly boolean[];
 }
 
 /**
@@ -76,6 +81,8 @@ export interface ImportPlan {
 }
 
 const TEAM_ID = /^[0-9a-f]{32}$/;
+/** With a fifth held out, about 1 in 10^97 draws of this many ids has none of the smaller side. */
+const MOST_IDS = 1000;
 const codeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, k) => v === b[k]);
 
@@ -142,7 +149,6 @@ export function planImport(input: ImportPlanInput): ImportPlan {
   for (const record of parent) next.set(record.team_id, { record, file: null });
   let created = 0;
   let revised = 0;
-  let duplicate = 0;
   const stagedIds = new Set<string>();
 
   const make = (file: number | null, base: Omit<PrivateTeamRecord, "holdout" | "schema_version" | "data_class">): PrivateTeamRecord => {
@@ -208,15 +214,27 @@ export function planImport(input: ImportPlanInput): ImportPlan {
 
   // A file without an id: new, unless it is an active record's team already.
   const held = new Set([...next.values()].filter((e) => e.record.status === "active").map((e) => e.record.canonical_team_hash));
-  for (const item of fresh) {
-    const at = { subject: "file", index: item.file } as const;
-    if (held.has(item.canonical)) {
-      duplicate++;
-      continue;
-    }
-    const id = hook(() => input.newTeamId());
-    if (!TEAM_ID.test(id) || next.has(id)) throw new ImportPlanError("id_source_invalid", at);
+  const added = fresh.filter((item) => {
+    const first = !held.has(item.canonical);
     held.add(item.canonical);
+    return first;
+  });
+  const duplicate = fresh.length - added.length;
+  const { sides } = input;
+  const wanted = sides === undefined ? undefined : hook(() => sides([...next.values()].map((e) => e.record), added.map((item) => ({ paste: exportPaste(engine, item.sets) }))));
+  if (wanted !== undefined && wanted.length !== added.length) throw new ImportPlanError("hook_failed");
+  for (const [k, item] of added.entries()) {
+    const at = { subject: "file", index: item.file } as const;
+    const drawn = (): string => {
+      const id = hook(() => input.newTeamId());
+      if (!TEAM_ID.test(id) || next.has(id)) throw new ImportPlanError("id_source_invalid", at);
+      return id;
+    };
+    let id = drawn();
+    for (let tries = 1; wanted !== undefined && hook(() => input.holdout(id)) !== wanted[k]; tries++) {
+      if (tries === MOST_IDS) throw new ImportPlanError("id_source_invalid", at);
+      id = drawn();
+    }
     next.set(id, {
       file: item.file,
       record: make(item.file, {
