@@ -360,6 +360,8 @@ class Loop:
         #: rounding, so a run that goes on keeps its choice unless ``switch_learner_path`` is set.
         self.learner_shared_parts = False
         self.switch_learner_path = False
+        #: ``--learner-ready-actions`` (operational): see ``Learner.ready_actions``; bit-identical.
+        self.learner_ready_actions = False
         #: ``--keep-records`` (operational): keep a copy of the run's changing records beside the
         #: run before each generation, for the results push (``loop.kept_records``).
         self.keep_records = False
@@ -448,6 +450,7 @@ class Loop:
             resident,
             cuda_graphs=self._cuda_graphs,
             shared_parts=self.learner_shared_parts,
+            ready_actions=self.learner_ready_actions,
         )
 
     @property
@@ -468,6 +471,12 @@ class Loop:
             raise ConfigRefusedError(
                 "cuda_graphs and --learner-shared-parts exclude each other: a graph is captured "
                 "for one shape, and those of shared parts follow the decisions"
+            )
+        if self.learner_ready_actions and not (
+            self.learner_shared_parts and self.learner_resident_mb is not None
+        ):
+            raise ConfigRefusedError(
+                "--learner-ready-actions needs --learner-shared-parts and --learner-resident-mb"
             )
         self._refuse_training_ahead()
         with layout.run_lock(self.run_dir):
@@ -1089,6 +1098,7 @@ class Loop:
             "parallel_checks": self.native.parallel_checks,
             "rescore_every_graph": self.native.rescore_every_graph,
             "writer_threads": self.native.writer_threads,
+            "early_checks": self.native.early_checks,
         }
         standing |= {name: True for name, given in asked.items() if given}
         standing |= self._words_asked(generation)

@@ -97,6 +97,9 @@ class NativeRun:
     #: Each writer of finished native games has a thread of its own (``--writer-threads``). The same
     #: files, checks and failures, so it enters no hash.
     writer_threads: bool = False
+    #: The re-score's workers and the shadow's replays start when the last native game is written
+    #: (``--early-checks``). The same samples and comparisons, so it enters no hash.
+    early_checks: bool = False
     #: The play units a generation's native games are divided over (``--native-units``), each a
     #: play process with its own service, workers and GPU. Operational: any number at any start.
     units: int = 1

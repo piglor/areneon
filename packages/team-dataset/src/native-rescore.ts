@@ -304,6 +304,44 @@ interface PartScore {
   unmatched: boolean;
 }
 
+/** Batch-1 workers that start before the sample is known (`early_checks`). */
+export interface ReadyWorkers {
+  /** The next worker for `rescoreAttempt`: one that has begun to start, or a new one when there is none left. */
+  worker: () => RescoreWorker;
+  /** Ends those that were not handed out. */
+  close: () => Promise<void>;
+}
+
+/** Begins to start `count` workers now. One whose early start failed is replaced by a new one when it is used: only a start that fails then fails the re-score, as without this. */
+export function readyWorkers(make: () => RescoreWorker, count: number): ReadyWorkers {
+  const begin = (): { worker: RescoreWorker; started: Promise<boolean> } => {
+    const worker = make();
+    return { worker, started: worker.start().then(() => true, () => false) };
+  };
+  const waiting = Array.from({ length: count }, begin);
+  return {
+    worker: () => {
+      const next = waiting.shift();
+      if (next === undefined) return make();
+      let used = next.worker;
+      return {
+        start: async () => {
+          if (await next.started) return;
+          await used.close().catch(() => undefined);
+          used = make();
+          await used.start();
+        },
+        ask: (battle, query) => used.ask(battle, query),
+        evaluate: (battle, query) => used.evaluate(battle, query),
+        close: () => used.close(),
+      };
+    },
+    close: async () => {
+      await Promise.all(waiting.splice(0).map(({ worker, started }) => worker.close().catch(() => undefined).then(() => started)));
+    },
+  };
+}
+
 /** Scores one part of the sample on a worker of its own. A part that fails asks the others to stop: the attempt is void. */
 async function scorePart(input: RescoreInput, queries: readonly ScoredDecision[], played: ReadonlyMap<string, readonly number[]>, halt: { asked: boolean }): Promise<PartScore> {
   const worker = input.worker();

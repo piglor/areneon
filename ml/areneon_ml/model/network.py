@@ -26,7 +26,7 @@ import torch
 from torch import nn
 
 from areneon_ml.model import sheet as sheet_of
-from areneon_ml.model.batch import Batch
+from areneon_ml.model.batch import Batch, real_candidates
 from areneon_ml.model.candidates import EVENTS, SLOTS
 from areneon_ml.model.encoder import (
     BASE_CAND_COLUMNS,
@@ -702,27 +702,14 @@ class PolicyNetwork(nn.Module):
         x, mask, state, mons, mega = trunk
         b, n = batch.cand_mask.shape
         d = x.shape[-1]
-        flat = batch.cand_mask.flatten().nonzero()[:, 0]
-        own = flat // n
+        real = real_candidates(batch)
+        flat, own = real.flat, real.own
         halves = []
-        for s in range(SLOTS):
-            cat = batch.cand_cat[:, :, s].flatten(0, 1)[flat]
-            tok = batch.cand_tok[:, :, s].flatten(0, 1)[flat]
-            keys = [own[:, None], cat, tok]
-            num = None
-            if batch.cand_num is not None:  # equal numbers by their bits
-                num = batch.cand_num[:, :, s].flatten(0, 1)[flat]
-                keys.append(num.contiguous().view(torch.int32).long())
-            rows, back = torch.unique(torch.cat(keys, 1), dim=0, return_inverse=True)
-            who, cat, tok, bits = rows.split(
-                [1, cat.shape[1], tok.shape[1], 0 if num is None else num.shape[1]], 1
-            )
-            if num is not None:
-                num = bits.int().view(torch.float32)
-            gather = partial(_rows_of, who[:, 0])
-            part = self._slot_part(s, cat, tok, num, gather, mons, mega)
+        for s, found in enumerate(real.slots):
+            gather = partial(_rows_of, found.who)
+            part = self._slot_part(s, found.cat, found.tok, found.num, gather, mons, mega)
             half = nn.functional.linear(part, self.candidate.weight[:, s * d : (s + 1) * d])
-            halves.append(half.index_select(0, back))
+            halves.append(half.index_select(0, found.back))
         c = sum(halves[1:], halves[0]) + self.candidate.bias
         c = c + self.pending(batch.pending.flatten()[flat][:, None])
         # Each decision's keys and values serve all of its candidates: back to [B, N, d] for the

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 import torch
-from areneon_ml.model.batch import collate
+from areneon_ml.model.batch import ResidentQueries, collate, real_candidates
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.network import PolicyNetwork, init_network
 
@@ -126,3 +126,57 @@ def test_a_preview_network_and_the_checkpoint_are_left_as_they_are() -> None:
     network.shared_parts = True
     assert torch.equal(network(batch).logits, before)
     assert list(network.state_dict()) == names
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_a_store_has_the_slot_actions_of_every_batch_ready(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    network, queries = of_case(name)
+    monkeypatch.setattr("areneon_ml.model.batch.BUILD_CHUNK", 4)  # more than one chunk
+    store = ResidentQueries(queries, torch.device("cpu"))
+    alone = store.nbytes
+    assert store.gather([0]).real is None
+    assert store.share()
+    assert store.nbytes > alone
+    network.shared_parts = True
+    last = len(queries) - 1
+    for index in ([0], [last, 0, 1, 1], [last, 1], list(range(len(queries)))):
+        batch = store.gather(index)
+        plain = collate([queries[i] for i in index])
+        ready, found = batch.real, real_candidates(plain)
+        assert ready is not None
+        assert plain.real is None
+        for one, other in zip(tensors_of(ready), tensors_of(found), strict=True):
+            assert (one is None) == (other is None)
+            if one is not None and other is not None:
+                assert one.dtype == other.dtype
+                assert torch.equal(bits(one), bits(other))
+        loss, out, grads = gradients(network, plain)
+        loss_r, out_r, grads_r = gradients(network, batch)
+        assert torch.equal(loss, loss_r)
+        assert torch.equal(out.logits, out_r.logits)
+        assert grads.keys() == grads_r.keys()
+        assert all(torch.equal(grads[n], grads_r[n]) for n in grads)
+
+
+def bits(found: torch.Tensor) -> torch.Tensor:
+    return found.contiguous().view(torch.int32) if found.is_floating_point() else found
+
+
+def tensors_of(real: Any) -> list[torch.Tensor | None]:
+    slots = [t for s in real.slots for t in (s.who, s.cat, s.tok, s.num, s.back)]
+    return [real.flat, real.own, *slots]
+
+
+def test_slot_actions_that_do_not_fit_are_not_held() -> None:
+    _, queries = of_case("plain")
+    store = ResidentQueries(queries, torch.device("cpu"))
+    alone = store.nbytes
+    assert not store.share(alone)
+    assert store.nbytes == alone
+    assert store.gather([0]).real is None
+    assert store.share()
+    both = store.nbytes
+    again = ResidentQueries(queries, torch.device("cpu"))
+    assert again.share(both)
