@@ -715,3 +715,5 @@ def test_a_first_round_that_came_lower_than_the_second_may_go_still_starts_it() 
     used.look()
     assert used.measured("a", 37 * GIB) == 25 * GIB + guard.LATER_ROUNDS_BYTES
     assert used.measured("a", 60 * GIB) == 48 * GIB  # never more than the round took
+    # Another program took the rest: what it holds is not the session's, so half the fall stays.
+    assert used.measured("a", 12 * GIB) == 24 * GIB

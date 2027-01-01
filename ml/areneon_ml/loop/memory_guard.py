@@ -227,7 +227,9 @@ class RoundMemory:
         if len(taken) > 1:
             return max(taken[1:])
         held = max(0, self._first - available)
-        return min(taken[0], max(0, taken[0] - held) + LATER_ROUNDS_BYTES)
+        # Another program may hold a part of that, so at least half of the fall counts: a second
+        # round took 0.58 to 0.79 of the first one's in the runs above.
+        return min(taken[0], max(taken[0] // 2, taken[0] - held + LATER_ROUNDS_BYTES))
 
     def watch(self) -> None:
         if self._thread is None:
