@@ -12,7 +12,7 @@ nothing. Otherwise they are played again, and what the round found must not be l
   who removes the file to let the run go on.
 * A difference on a standing that has changed since need not show again: the change may be what
   removes it. It is kept in ``void-g<N>.json`` only, for a person; the file above becomes one too
-  when its round is committed.
+  at the first start, or failed play, after its round is committed.
 
 A start after a crash does the same from the round's summary, which the
 play side writes before it tells anybody that the round has ended.
@@ -71,16 +71,16 @@ def _head(run_dir: Path) -> str:
     return line_hash(log[-1]) if log else GENESIS
 
 
-def fits(run_dir: Path, summary: dict[str, Any]) -> bool:
+def _fits(run_dir: Path, summary: dict[str, Any]) -> bool:
     """Whether the summary's events, if it has any, follow the log as it is now."""
     events = summary.get("events") or []
     return not events or bool(events[0]["prev"] == _head(run_dir))
 
 
 def must_show_again(run_dir: Path, directory: Path, generation: int) -> bool:
-    """Whether the round found a difference when it was played ahead, on the standing of now."""
+    """Whether the round found a difference when it was played ahead, on the log of now."""
     path = unsettled(directory, generation)
-    return path.exists() and fits(run_dir, layout.read_json(path))
+    return path.exists() and _fits(run_dir, layout.read_json(path))
 
 
 def settle(  # noqa: PLR0913
@@ -103,7 +103,7 @@ def settle(  # noqa: PLR0913
     events = summary.get("events") or []
     if not events:
         return None
-    log, on_it = read_run_log(run_dir), fits(run_dir, summary)
+    log, on_it = read_run_log(run_dir), _fits(run_dir, summary)
     halts = [e for e in events if e["kind"] == "mode" and e["backend_mode"] == "showdown"]
     name = UNSETTLED if on_it and not halts else VOID
     layout.write_atomic(directory / name.format(generation), jcs(summary) + b"\n")
