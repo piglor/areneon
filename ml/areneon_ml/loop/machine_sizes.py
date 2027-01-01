@@ -41,14 +41,15 @@ class _Rule:
 #: hand for such machines, except for the early load workers on 12 (4 by hand). 12 writers are as
 #: many as the play script's own thread budget holds beside its other parts. 24 engine threads, not
 #: the 12 of the hand-made file for 48 processors: there a wave of games took 10.8 s with 24 and
-#: 13.3 s with 12, and had the same bytes.
+#: 13.3 s with 12, and had the same bytes. More than 4 threads for the damage rows were no faster on
+#: 48 processors, and the stream beside them took longer.
 RULES = {
     "native_workers": _Rule(4, 6),
     "native_threads": _Rule(2, 24),
     "writers": _Rule(2, 12),
     "early_load_workers": _Rule(2, 24),
     "check_processes": _Rule(4, 6),
-    "rows_check_threads": _Rule(3, 8),
+    "rows_check_threads": _Rule(3, 4),
 }
 NAMES = tuple(RULES)
 #: What is made smaller first when the memory is short: what costs the least time.
