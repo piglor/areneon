@@ -146,6 +146,12 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       expect(value.value_ppm).toBe(evaluation.value_ppm);
       expect(value.identity).toEqual(evaluation.identity);
       expect(await client.value("g1", valueQuery as unknown as ValueQueryInput)).toEqual(value);
+      // a stated batch of the same state: one pass, one reply a query, and the same numbers up to rounding
+      const batch = Array.from({ length: 3 }, () => ({ ...valueQuery, sampling: { kind: "value", batch: 3 } }) as unknown as ValueQueryInput);
+      const values = await client.values("g1", batch);
+      expect(values).toHaveLength(3);
+      for (const one of values) expect(Math.abs(one.value_ppm - value.value_ppm)).toBeLessThanOrEqual(2);
+      expect(await client.values("g1", batch)).toEqual(values);
     } finally {
       await client.close();
     }

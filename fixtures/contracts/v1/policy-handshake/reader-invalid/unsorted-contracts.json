@@ -21,7 +21,7 @@
       {
         "name": "PolicyQuery",
         "schema_version": 1,
-        "schema_sha256": "545aeb69a1a531735dcfa9498b149b2dda4cb59343934be5085bcc2a4c2c57d5"
+        "schema_sha256": "9e719bec66864eef4b19e5d4a0ab978b95fda61edeea3cdf31ad5c35bd2951e8"
       },
       {
         "name": "BattleObservation",

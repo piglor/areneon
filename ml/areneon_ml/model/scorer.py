@@ -144,6 +144,38 @@ class NetworkScorer:
 
         return self._apply(role, call)
 
+    def values(self, views: Sequence[dict[str, Any]]) -> list[float | Exception]:
+        """``value`` for several states, one padded pass for each role among them, in order.
+
+        Each state is reduced and encoded alone; the ``ReducerError`` or ``EncodingError`` of one
+        takes its place in the result and the others are scored. A value depends on the states it
+        is padded with by rounding, so the grouping is the client's (``sampling.batch``), never
+        a matter of what happens to be queued: the same states give the same values.
+        """
+        results: list[float | Exception | None] = [None] * len(views)
+        groups: dict[str, list[tuple[int, EncodedQuery]]] = {}
+        for index, view in enumerate(views):
+            role = view["observation"]["kind"]
+            try:
+                encoded = self._encoders[role].encode(view, value_only=True)
+            except (ReducerError, EncodingError) as exc:
+                results[index] = exc
+                continue
+            groups.setdefault(role, []).append((index, encoded))
+        for role, members in groups.items():
+            batch = collate([encoded for _, encoded in members])
+
+            def call(
+                network: PolicyNetwork, device: torch.device, batch: Batch = batch
+            ) -> list[float]:
+                with torch.inference_mode():
+                    output = network.value_output(_on(batch, device))
+                return [float(value) for value in output.tolist()]
+
+            for (index, _), value in zip(members, self._apply(role, call), strict=True):
+                results[index] = value
+        return [found for found in results if found is not None]
+
     def score_batch(
         self, items: Sequence[tuple[dict[str, Any], int | None]]
     ) -> list[tuple[list[float], float] | Exception]:

@@ -79,6 +79,8 @@ export interface EvaluationClient {
   readonly valueQuery?: boolean;
   /** The policy's value of a state with no candidates and no rows, from the trunk and value head alone (same session rules as `evaluate`). */
   value?(battle: string, query: ValueQueryInput): Promise<ValueEvaluation>;
+  /** The values of several states from one forward pass: every query states their number (`sampling.batch`). One value per query, in order. */
+  values?(battle: string, queries: readonly ValueQueryInput[]): Promise<ValueEvaluation[]>;
 }
 
 /** The error a worker's typed refusal of a query stands for. */
@@ -310,11 +312,30 @@ export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
    */
   async value(battle: string, input: ValueQueryInput): Promise<ValueEvaluation> {
     if (input.sampling.kind !== "value") throw new PolicyProtocolError("value() takes a query whose sampling is value");
+    if (input.sampling.batch !== undefined) throw new PolicyProtocolError("a query of a stated batch is sent with values()");
     if (!this.#valueQuery) throw new PolicyProtocolError("the worker stated no value_query: it answers no value query");
     return (await this.#send(battle, input as unknown as PolicyQueryInput)) as ValueEvaluation;
   }
 
+  /**
+   * Ask for the values of several states in one forward pass: each query states their number, and they are written one after the other with
+   * nothing between them. The battle is held until all are answered. The batch goes out as soon as there is room for one query, so it may
+   * exceed `n_parallel`; the other battles wait meanwhile. The first failure in the queries' order is thrown, once every reply is in.
+   */
+  async values(battle: string, inputs: readonly ValueQueryInput[]): Promise<ValueEvaluation[]> {
+    if (inputs.length === 0 || inputs.some(({ sampling }) => sampling.kind !== "value" || sampling.batch !== inputs.length)) {
+      throw new PolicyProtocolError("values() takes value queries of which each states the number of queries as its batch");
+    }
+    if (!this.#valueQuery) throw new PolicyProtocolError("the worker stated no value_query: it answers no value query");
+    return (await this.#sendAll(battle, inputs as unknown as readonly PolicyQueryInput[])) as ValueEvaluation[];
+  }
+
   async #send(battle: string, input: PolicyQueryInput): Promise<Recommendation | Evaluation | ValueEvaluation> {
+    return (await this.#sendAll(battle, [input]))[0] as Recommendation | Evaluation | ValueEvaluation;
+  }
+
+  /** Check every query, then write them in one go; nothing is sent when one is refused here. */
+  async #sendAll(battle: string, inputs: readonly PolicyQueryInput[]): Promise<(Recommendation | Evaluation | ValueEvaluation)[]> {
     if (this.#failure !== undefined) throw this.#failure;
     if (this.#child === undefined) throw new PolicyWorkerError("crash", "the policy worker is not started");
     if (this.#battles.has(battle)) {
@@ -326,17 +347,29 @@ export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
         await new Promise<void>((resolve) => this.#waiting.push(resolve));
         if (this.#failure !== undefined) throw this.#failure;
       }
-      const query = readPolicyQuery({ ...input, query_id: this.#nextId++ });
-      this.#checkFeatures(query);
-      this.#checkSheet(query);
-      const frame = encodeFrame(query, this.#options.max_line_bytes);
-      return await new Promise<Recommendation | Evaluation | ValueEvaluation>((resolve, reject) => {
-        this.#outstanding.set(query.query_id, { query, resolve, reject });
-        (this.#child as ChildProcessWithoutNullStreams).stdin.write(frame);
+      const framed = inputs.map((input) => {
+        const query = readPolicyQuery({ ...input, query_id: this.#nextId++ });
+        this.#checkFeatures(query);
+        this.#checkSheet(query);
+        return { query, frame: encodeFrame(query, this.#options.max_line_bytes) };
+      });
+      const replies = await Promise.allSettled(
+        framed.map(
+          ({ query, frame }) =>
+            new Promise<Recommendation | Evaluation | ValueEvaluation>((resolve, reject) => {
+              this.#outstanding.set(query.query_id, { query, resolve, reject });
+              (this.#child as ChildProcessWithoutNullStreams).stdin.write(frame);
+            }),
+        ),
+      );
+      return replies.map((reply) => {
+        if (reply.status === "rejected") throw reply.reason as Error;
+        return reply.value;
       });
     } finally {
       this.#battles.delete(battle);
-      this.#waiting.shift()?.();
+      // A batch frees several places at once: every waiting query looks again. One query frees one.
+      for (const resume of this.#waiting.splice(0, inputs.length > 1 ? this.#waiting.length : 1)) resume();
     }
   }
 

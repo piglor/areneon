@@ -8,6 +8,7 @@ return chosen values.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Protocol
 
 
@@ -45,5 +46,12 @@ class ValueScorer(Scorer, Protocol):
 
         Batch of one, like ``evaluate``. The worker offers it (``ready.value_query``) only for a
         scorer whose encoders read nothing of the candidates in the trunk.
+        """
+        ...
+
+    def values(self, views: Sequence[dict[str, Any]]) -> list[float | Exception]:
+        """The value of each state from one padded pass, or the error that refused that state alone.
+
+        Only for queries that state their batch: a value can differ from ``value`` by rounding.
         """
         ...
