@@ -39,14 +39,15 @@ class _Rule:
 #: The parts are not all busy at the same time and the loading gives way to the games, so their sum
 #: may be more than the processors. For 12 and 48 processors these are the sizes that were chosen by
 #: hand for such machines, except for the early load workers on 12 (4 by hand). 12 writers are as
-#: many as the play script's own thread budget holds beside its other parts.
+#: many as the play script's own thread budget holds beside its other parts. More than 4 threads for
+#: the damage rows were no faster on 48 processors, and the stream beside them took longer.
 RULES = {
     "native_workers": _Rule(4, 6),
     "native_threads": _Rule(2, 12),
     "writers": _Rule(2, 12),
     "early_load_workers": _Rule(2, 24),
     "check_processes": _Rule(4, 6),
-    "rows_check_threads": _Rule(3, 8),
+    "rows_check_threads": _Rule(3, 4),
 }
 NAMES = tuple(RULES)
 #: What is made smaller first when the memory is short: what costs the least time.

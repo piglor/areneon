@@ -1761,7 +1761,7 @@ a resume included, is the full one.
   | `writers` | 2 | 12 | 2 | 6 | 12 |
   | `--early-load-workers` | 2 | 24 | 2 | 6 | 24 |
   | `--check-processes` | 4 | 6 | 1 | 3 | 6 |
-  | `--rows-check-threads` | 3 | 8 | 1 | 4 | 8 |
+  | `--rows-check-threads` | 3 | 4 | 1 | 4 | 4 |
 
   When the memory is short, there are fewer early load workers first, then fewer writers. The sizes are meant to change only how
   fast a run is. That a round has the same bytes with other numbers is measured for the early load workers and the engine's threads, not yet
@@ -1818,14 +1818,16 @@ a resume included, is the full one.
   of its own, which start when the last native game is written, so they also work while the stream is made. The same rows are checked, and a
   difference or a thread that dies fails the generation as before. Without damage rows it does nothing. It is off by default. The gain was calculated from a
   measured L4 run with 12 CPUs, not measured: with N = 4, about 20 s a generation of 2,304 games. To measure it, compare the
-  phase `checks` in the file `ARENEON_PHASE_LOG` names. Memory: 0.5 GB for each of the N threads instead of each of the
+  phase `checks` in the file `ARENEON_PHASE_LOG` names. On a G4 with 48 processors 8 threads were no faster than 4 and made the stream
+  slower: the stream took 6 to 9 s with 4 and 10 to 13 s with 8, the row check 16 to 20 s and 18 to 20 s. Memory: 0.5 GB for each of the N threads instead of each of the
   `--check-processes` ones; the memory guard counts it.
 - **The other checks earlier (`--early-checks`).** With `--parallel-checks` the processes that score decisions again and the
   replays against Showdown start after the training stream is written. With this option the processes start, and with
   `--check-processes` above 1 the replays begin, when the last native game is written, so they also work while the stream is made.
   The same decisions and games are checked and the same things fail; a process that does not start that early is started again at the usual
-  point. It is off by default, is refused with `--native-units` above 1, and its gain is not measured yet: compare the
-  phase `checks` in the file `ARENEON_PHASE_LOG` names. It takes no more memory than the checks do, only sooner.
+  point. It is off by default and is refused with `--native-units` above 1. On a G4 with 48 processors it gained nothing:
+  the stream took 13 s with it and 6 to 9 s without (4 row check threads), and the rounds were not shorter. To measure it elsewhere, compare the
+  phases `stream` and `checks` in the file `ARENEON_PHASE_LOG` names. It takes no more memory than the checks do, only sooner.
 - **Finished games written on threads (`--writer-threads`).** Without it the writers of finished native games take turns on one
   thread of the play process. With it each writer (their number is in the native profile) has a thread with its own copy of the engine
   and its own audit process, so games are written at the same time. The files, checks and failures are the same: each

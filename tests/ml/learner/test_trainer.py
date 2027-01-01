@@ -16,7 +16,13 @@ from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.learner.data import Trajectory, trajectories
 from areneon_ml.learner.ppo import LossWeights, gae, policy_terms, ppo_loss, terminal_rewards
-from areneon_ml.learner.trainer import Learner, LearnerError, configure_learner, to_device
+from areneon_ml.learner.trainer import (
+    Learner,
+    LearnerError,
+    configure_learner,
+    deterministic,
+    to_device,
+)
 from areneon_ml.model.batch import collate
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.network import ROLES
@@ -87,6 +93,32 @@ def test_the_same_inputs_give_the_same_weights_and_another_seed_does_not() -> No
     )
     third.train(work)
     assert weights_id(third) != weights_id(first)
+
+
+def test_an_update_leaves_new_memory_unfilled_and_gives_the_same_weights(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tiny_config()
+    monkeypatch.setattr(deterministic, "fill_uninitialized_memory", True)
+    seen = []
+    real = Learner._train_role
+
+    def watched(self: Learner, *given: Any, **named: Any) -> Any:
+        seen.append(deterministic.fill_uninitialized_memory)
+        return real(self, *given, **named)
+
+    monkeypatch.setattr(Learner, "_train_role", watched)
+    bare, filled = learner(config), learner(config)
+    bare.train(trajs(config))
+    assert seen == [False, False]
+    assert deterministic.fill_uninitialized_memory is True
+    # the same update with every new float NaN: one that is read before it is written would show
+    Learner.train.__wrapped__(filled, trajs(config))  # type: ignore[attr-defined]
+    assert seen == [False, False, True, True]
+    assert weights_id(bare) == weights_id(filled)
+    with pytest.raises(LearnerError, match="labels are given exactly"):
+        bare.train(trajs(config), labels=())
+    assert deterministic.fill_uninitialized_memory is True
 
 
 def test_a_role_with_no_trajectory_is_left_alone() -> None:
