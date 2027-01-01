@@ -29,25 +29,40 @@ TAKE_SECONDS = 30.0
 Known = dict[str, tuple[tuple[int, ...], str]]
 
 
+PROGRAM = __file__
+#: The program's exit code when a file could not be flushed.
+FLUSH_FAILED = 3
+
+
+class FlushError(Exception):
+    """A file could not be flushed. The system says so once, so the commit could not find out."""
+
+
 def seen(stat: os.stat_result) -> tuple[int, ...]:
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
 def hash_files(root: Path, recent_ns: int) -> Known:
     """Flush and hash every file under ``root``; one that cannot be read or is written meanwhile is
-    left out. A file that changed a moment ago is waited for."""
+    left out. A file that changed a moment ago is waited for, once for all of them. A flush that
+    fails ends it with a ``FlushError``."""
     out: Known = {}
+    waited = False
     for directory, _, names in os.walk(root):
         for name in names:
             path = os.path.join(directory, name)
             try:
                 with open(path, "rb") as handle:
                     age = time.time_ns() - os.fstat(handle.fileno()).st_ctime_ns
-                    if age < recent_ns:
+                    if age < recent_ns and not waited:
+                        waited = True
                         time.sleep(min(recent_ns, recent_ns - age) / 1e9)
                     before = os.fstat(handle.fileno())
                     now = time.time_ns()
-                    os.fsync(handle.fileno())
+                    try:
+                        os.fsync(handle.fileno())
+                    except OSError as error:
+                        raise FlushError from error
                     digest = hashlib.file_digest(handle, "sha256").hexdigest()
                     after = os.fstat(handle.fileno())
             except OSError:
@@ -62,7 +77,7 @@ class TreeHash:
 
     def __init__(self, root: Path) -> None:
         self.process: subprocess.Popen[bytes] | None = None
-        command = [sys.executable, "-I", __file__, str(root), str(RECENT_NS)]
+        command = [sys.executable, "-I", PROGRAM, str(root), str(RECENT_NS)]
         try:
             self.process = subprocess.Popen(
                 command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
@@ -71,11 +86,14 @@ class TreeHash:
             return
 
     def take(self) -> Known:
-        """What it found; nothing if it failed or does not answer."""
+        """What it found; nothing if it failed or does not answer. An ``OSError`` if a file could
+        not be flushed, as the commit's own flush would raise."""
         if self.process is None:
             return {}
         try:
             answer, _ = self.process.communicate(timeout=TAKE_SECONDS)
+            if self.process.returncode == FLUSH_FAILED:
+                raise OSError("a file of the generation could not be flushed to disk")
             if self.process.returncode != 0:
                 return {}
             return {
@@ -95,4 +113,8 @@ class TreeHash:
 
 
 if __name__ == "__main__":
-    json.dump(hash_files(Path(sys.argv[1]), int(sys.argv[2])), sys.stdout)
+    try:
+        found = hash_files(Path(sys.argv[1]), int(sys.argv[2]))
+    except FlushError:
+        sys.exit(FLUSH_FAILED)
+    json.dump(found, sys.stdout)

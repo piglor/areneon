@@ -135,6 +135,48 @@ def test_a_hashing_process_that_gives_nothing_costs_only_time(
     layout.verify_generation(layout.commit_generation(tmp_path, 1, {}, {}), 1)
 
 
+def test_a_flush_that_fails_is_not_left_for_the_commit_to_repeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The system tells of a failed write once: the commit's own flush would then succeed."""
+    (tmp_path / "a").write_bytes(b"1")
+
+    def fsync(_descriptor: int) -> None:
+        raise OSError("the disk failed")
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    with pytest.raises(tree_hash.FlushError):
+        tree_hash.hash_files(tmp_path, 0)
+
+
+def test_a_failed_flush_in_the_other_process_stops_the_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = tmp_path / "program.py"
+    program.write_text(
+        "import os, runpy\n\ndef fsync(_):\n    raise OSError('the disk failed')\n\n"
+        f"os.fsync = fsync\nrunpy.run_path({tree_hash.__file__!r}, run_name='__main__')\n"
+    )
+    monkeypatch.setattr(tree_hash, "PROGRAM", str(program))
+    running = TreeHash(build(tmp_path, 1, OLD))
+    with pytest.raises(OSError, match="could not be flushed"):
+        layout.commit_generation(tmp_path, 1, {}, running.take())
+    running.close()
+    assert not layout.generation_dir(tmp_path, 1).exists()
+
+
+def test_a_clock_that_was_set_back_costs_one_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = build(tmp_path, 1, OLD)
+    earlier = time.time_ns() - 3_600_000_000_000
+    waits: list[float] = []
+    monkeypatch.setattr(time, "time_ns", lambda: earlier)
+    monkeypatch.setattr(time, "sleep", waits.append)
+    assert tree_hash.hash_files(work, 1_000_000_000) == {}
+    assert waits == [1.0]
+
+
 def passes(_out: Path) -> None:
     """The checks find nothing."""
 
