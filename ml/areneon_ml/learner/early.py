@@ -927,9 +927,10 @@ class EarlyLoad:
 
     def take_the_rest(self) -> None:
         """After the last game: take over what each worker finishes while it goes on with the
-        others, until they all have a verdict for every Episode or ``FINISH_SECONDS`` are over. So
-        the results are unpacked while the rest is encoded, not after it. What is not here then is
-        asked for as without this."""
+        others, until they all have a verdict for every Episode or none has had a new result for
+        ``FINISH_SECONDS``: a machine with few processors may need longer than that for all. So the
+        results are unpacked while the rest is encoded, not after it. What is not here then is asked
+        for as without this."""
         end = _now() + FINISH_SECONDS
         busy = list(zip(self.processes, self._connections, strict=True))
         while busy and _now() < end:
@@ -942,6 +943,8 @@ class EarlyLoad:
                     busy.remove(pair)
             if len(self._taken) == before:
                 time.sleep(AGAIN_SECONDS)
+            else:
+                end = _now() + FINISH_SECONDS
 
     def _take(self, worker: BaseProcess, connection: Connection, which: str = "new") -> bool | None:
         """What one worker has that is not here yet; None if it has ended, else whether it has

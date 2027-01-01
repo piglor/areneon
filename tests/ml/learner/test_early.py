@@ -1107,6 +1107,28 @@ def test_results_come_over_while_the_workers_still_encode(
     assert made[0].voided == []
 
 
+def test_a_slow_machine_has_time_as_long_as_results_come(
+    tmp_path: Path, started: list[EarlyLoad], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One worker needs far longer for all the games than the longest wait for one result."""
+    real = early._Keeper._encode
+
+    def encode(self: early._Keeper, key: Any, body: bytes) -> None:
+        time.sleep(0.25)
+        real(self, key, body)
+
+    monkeypatch.setattr(early._Keeper, "_encode", encode)
+    monkeypatch.setattr(early, "FINISH_SECONDS", 1.0)
+    made = before_stream(tmp_path, started, True, 1)
+    made.finish()
+    until(lambda: bool(made.given))
+    made.play()
+    until(made.beside.link.exists)
+    found = made.beside.found(adopt(made.beside.out, 1))
+    assert found is made.given[0]
+    same(found, made.beside.plain())
+
+
 def test_a_game_that_is_refused_does_not_keep_the_taking_over_waiting(
     tmp_path: Path, started: list[EarlyLoad]
 ) -> None:
