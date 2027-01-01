@@ -1091,7 +1091,7 @@ class Loop:
                 played.generation, played.pair, played.last_committed
             )
             if self.native is not None:
-                played.standing = self._standing_mark(self.native, played.last_committed)
+                played.standing = standing_mark(self.native, self.run_dir, played.last_committed)
                 played.audit, played.programs = self._audit, self._programs
         try:
             with phase_log.phase("loop", "play_session"):
@@ -1120,7 +1120,10 @@ class Loop:
         """Make the played round the one that follows ``last_committed``: what it was played on
         still holds, and its events are staged. A training teams file is recorded with it."""
         native = self.native
-        if native is not None and self._standing_mark(native, last_committed) != played.standing:
+        if (
+            native is not None
+            and standing_mark(native, self.run_dir, last_committed) != played.standing
+        ):
             raise LoopError(
                 f"generation {played.generation} was played on a standing that no longer holds: "
                 "the run log or the ledger has changed since. Nothing of it is committed; a "
@@ -1131,12 +1134,6 @@ class Loop:
         if self._training_teams(last_committed) != played.teams:
             raise LoopError("the training teams file changed while a generation was played")
         training_teams.record(played.work, played.teams)
-
-    def _standing_mark(self, native: NativeRun, last_committed: int) -> str:
-        try:
-            return standing_mark(native, self.run_dir, last_committed)
-        except NativeStandingError as error:
-            raise LoopError(str(error)) from error
 
     def _training_teams(self, last: int) -> str | None:
         try:
