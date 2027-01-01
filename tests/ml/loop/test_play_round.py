@@ -10,10 +10,9 @@ from typing import Any
 
 import pytest
 from areneon_ml.loop import layout
-from areneon_ml.loop.backend_events import append_aborted, read_run_log
+from areneon_ml.loop.backend_events import ABORTED_DELTA, append_aborted, read_run_log
 from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.native_run import (
-    ABORTED_DELTA,
     LEDGER_DELTA,
     NativeRun,
     standing_mark,

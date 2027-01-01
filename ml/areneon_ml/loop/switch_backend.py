@@ -75,9 +75,9 @@ def switch_backend(
         # What a crash kept out of the log comes first, as at a resume.
         cut_torn_line(run_dir)
         settle(run_dir)
-        recover_aborted(run_dir)
         directories = [layout.generation_dir(run_dir, g) for g in range(1, committed + 1)]
         reconcile_run(run_dir, [path for path in directories if path.is_dir()])
+        recover_aborted(run_dir)
         events = read_run_log(run_dir)
         before = _mode_event(events)
         mode = "native" if before is None else before["backend_mode"]

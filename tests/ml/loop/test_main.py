@@ -898,19 +898,40 @@ def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers
     assert asked == [False, True]
 
 
-def test_the_early_start_check_is_for_a_service_that_lives_for_the_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("flag", ["--early-start-check", "--next-round-early"])
+def test_what_a_service_does_early_is_for_one_that_lives_for_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flag: str
 ) -> None:
     built = fake_node(monkeypatch)
     config, ledger = backend_config(tmp_path)
-    wave = ("--backend-ledger", str(ledger), "--native-wave", "--early-start-check")
+    wave = ("--backend-ledger", str(ledger), "--native-wave", flag)
     workers = ("--native-workers", "2")
     for number, more in enumerate(
         [(), (*workers, "--per-generation-process"), (*workers, "--native-units", "2")]
     ):
         assert main(run(config, tmp_path / f"no{number}", 1, *wave, *more)) != 0
-        assert "--early-start-check is for a run with one play unit" in capsys.readouterr().err
+        assert f"{flag} is for a run with one play unit" in capsys.readouterr().err
     assert built == []
+
+
+def test_the_next_round_early_is_asked_of_the_loop_and_of_the_player(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", ON_CPU)
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.next_round_early)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    wave = ("--backend-ledger", str(ledger), "--native-wave", "--native-workers", "2")
+    for number, more in enumerate([(), ("--next-round-early",)]):
+        assert main(run(config, tmp_path / f"r{number}", 1, *wave, *more)) != 0
+    assert asked == [False, True]
+    assert [kwargs["next_round_early"] for kwargs in built] == [False, True]
 
 
 def test_a_native_wave_run_refused_by_the_predicate_never_builds_a_player(
@@ -1186,6 +1207,17 @@ def test_a_run_works_its_sizes_out_once_and_keeps_them_on_another_machine(
     native, play = started_on(monkeypatch, 48, [*args, "--work-out-sizes-again"])
     assert (native.workers, native.threads, native.check_processes) == (6, 24, 6)
     assert play["early_load_workers"] == 24
+
+
+def test_two_rounds_at_once_get_the_sizes_of_half_the_processors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, ledger = backend_config(tmp_path)
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(ANY_MACHINE))
+    args = run(config, tmp_path / "r", 1, *flags, "--next-round-early")
+    native, _ = started_on(monkeypatch, 24, args)
+    assert native.profile is not None
+    assert (native.workers, native.threads, native.profile.writers) == (3, 6, 6)
 
 
 def test_a_typed_number_wins_over_a_size_left_to_the_machine(

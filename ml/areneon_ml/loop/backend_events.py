@@ -25,7 +25,9 @@ from pathlib import Path
 from typing import Any
 
 from areneon_contracts.backend_event import (
+    GENESIS,
     backend_event_log_text,
+    line_hash,
     read_backend_event_log,
     read_backend_events,
     reconcile,
@@ -38,6 +40,10 @@ from areneon_ml.loop.layout import RunDirError, sync_dir, write_file
 #: The run's log, and the name of a generation's staged events inside its directory.
 EVENT_LOG = "backend-events.jsonl"
 STAGED = "backend-events.jsonl"
+#: The entities of a generation's native games, inside its directory: absent without such a game.
+NATIVE_HISTORY = "native-history.json"
+#: The ledger delta of a generation that did not commit, in the run's ``native/``.
+ABORTED_DELTA = "ledger-delta.json"
 
 
 def stage_events(directory: Path, events: Sequence[dict[str, Any]]) -> None:
@@ -235,3 +241,24 @@ def append_aborted(run_dir: Path, events: Sequence[dict[str, Any]]) -> int:
         os.fsync(handle.fileno())
     sync_dir(run_dir)
     return len(todo)
+
+
+def next_event(
+    events: list[dict[str, Any]], generation: int, now: float, body: dict[str, Any]
+) -> dict[str, Any]:
+    """The next line of the log, under ``generation`` or the last one in it if that is later. One
+    that belongs to what is finished names the newest committed one: the next generation then still
+    starts at attempt 1."""
+    last = events[-1] if events else None
+    place = (generation, 1)
+    if last is not None:
+        place = max(place, (last["generation"], last["attempt"]))
+    return {
+        "schema_version": 1,
+        "seq": len(events),
+        "prev": GENESIS if last is None else line_hash(last),
+        "at": max(int(now), 0 if last is None else last["at"]),
+        "generation": place[0],
+        "attempt": place[1],
+        **body,
+    }

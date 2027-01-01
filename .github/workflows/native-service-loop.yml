@@ -125,6 +125,8 @@ jobs:
         include:
           - part: same bytes
             cases: plays native games in every generation|holds no file that storing the run|gives the bytes of the run|two checks after the games|plays nothing with a program
+          - part: rounds side by side
+            cases: plays the next round while
           - part: stops and starts
             cases: gives the same bytes after a kill|goes on when its play is moved|stops when the run
           - part: sheets

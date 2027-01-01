@@ -1872,6 +1872,19 @@ a resume included, is the full one.
   `--per-generation-process` or `--native-units` above 1. It is off by default. On an L4 with
   2,304 games a generation the wait for the check fell from about 20.5 to 6.9 s. In the file `ARENEON_PHASE_LOG` names,
   `reload_ahead` is the whole check and `reload` what the next generation still waited for it.
+- **The games of the next generation, early (`--next-round-early`).** With `ppo.rounds_behind` in the run config a generation
+  is played by an older pair, which is there before the generation in front of it is trained. With this flag its games start
+  when the last game of that one is written, and not after its commit. They are kept only if that generation changed nothing
+  that they were played on; if it did, they are played again, and the run says so. The games and the networks are the same either way. If such a
+  generation halts native play, or finds a difference that does not show again, the run stops and says what to look at. It
+  needs `--native-workers` and is refused with `--per-generation-process` or `--native-units` above 1. It is off by default,
+  and its speed and memory are not measured yet. Two generations are in memory at once. The memory guard counts for the second
+  one what each generation starts for itself: the policy workers, the writers' threads and processes, the checks' parts and
+  threads, and the early load workers with what they hold (each generation has its own, as if `--keep-loaders` were given). It looks only before the first generation of a start. Sizes that
+  are `auto` are worked out as for a machine with half the processors, because the games and the work of the generation before
+  run at the same time. That halves the engine's threads too, which may cost more than it gains and is not measured;
+  `--native-threads` sets them by hand.
+  A run that wrote its sizes down before keeps them: give `--work-out-sizes-again` once when you turn this on or off.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
   (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run

@@ -701,3 +701,39 @@ def test_the_tree_is_noted_on_a_timer_even_when_the_node_never_goes_quiet(
     late = int(pidfile.read_text())
     assert late in session._tree  # noted mid-generation, while Node was still talking
     assert wait_gone(late)
+
+
+def test_two_generations_can_be_sent_and_are_received_in_the_order_of_sending(rig: Rig) -> None:
+    player = replace(rig.player, next_round_early=True)
+    first, second = rig.request(1), rig.request(2)
+    player.send(first)
+    player.send(second)
+    session = player.slot.session
+    assert session is not None
+    assert session._sent == [1, 2]
+    with pytest.raises(PlayError, match="generation 2 is not the next one"):
+        player.receive(second)
+    player.receive(first)
+    assert session._sent == [2]
+    player.receive(second)
+    assert session._sent == []
+    assert rig.starts() == 1
+    assert "--next-round-early" in rig.argv.read_text()
+    session.close()
+
+
+def test_the_memory_guard_looks_only_before_the_first_of_overlapping_generations(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[int] = []
+    monkeypatch.setattr("areneon_ml.loop.play.guard.check", lambda **_: looked.append(1))
+    rig.player = replace(rig.player, next_round_early=True, memory_guard=True)
+    rig.player.send(rig.request(1))
+    for generation in (1, 2, 3):
+        rig.player.send(rig.request(generation + 1))
+        rig.player.receive(rig.request(generation))
+    rig.player.receive(rig.request(4))
+    rig.player.play(rig.request(5))  # one that is played again, when nothing is in play
+    assert looked == [1]
+    assert rig.player.slot.session is not None
+    rig.player.slot.session.close()

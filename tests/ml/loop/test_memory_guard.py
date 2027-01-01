@@ -418,6 +418,22 @@ def test_what_a_native_play_starts_is_counted_as_an_estimate(tmp_path: Path) -> 
     assert "largest --game-processes that fits is 1" in said
 
 
+def test_a_second_round_at_once_counts_what_is_not_the_runs() -> None:
+    one = guard.NativePlay(
+        3, 4, 4, 2, 64, check_processes=3, rows_threads=3, writer_threads=4, unit_policy_workers=2
+    )
+    two = replace(one, rounds=2)
+    more = {name: size for name, size in two.parts.items() if name not in one.parts}
+    loaders = "2 early load workers and what they hold"
+    assert list(more) == ["the round that is played at the same time", f"2 times {loaders}"]
+    # The service, its game workers and the sheet threads are the run's: they count once.
+    shared = [size for name, size in one.parts.items() if "service" in name or "sheet" in name]
+    assert len(shared) == 2
+    both = sum(two.parts.values()) - 2 * guard.DEFAULT_POLICY_WORKER_BYTES
+    assert both == 2 * sum(one.parts.values()) - sum(shared)
+    assert two.parts[f"2 times {loaders}"] == 2 * one.parts[loaders]
+
+
 def test_the_play_counts_what_its_session_does_not_hold_yet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -445,9 +461,13 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player._guard(1, NativeRequest(tmp_path, tmp_path, "policy:x"))
     player._guard(1, replace(native, units=2))
     player._guard(1)
+    early = replace(player, next_round_early=True, policy_workers=3)
+    early._guard(1, native)
     player.slot.session = cast("Any", object())
     player._guard(1, native)  # the audit's processes start anew in every generation
     player._guard(1, replace(native, units=2))  # and so do the units' policy workers
+    # Rounds that overlap are looked at before the first one only.
+    early._guard(1, native)
     # Writer threads are new ones in every generation unless the session keeps them.
     written = replace(native, sheet=False, writer_threads=True)
     player._guard(1, written)
@@ -465,6 +485,7 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         guard.NativePlay(),
         guard.NativePlay(3, 4, 4, units=2, unit_policy_workers=1),
         None,
+        guard.NativePlay(3, 4, 4, unit_policy_workers=3, rounds=2),
         guard.NativePlay(None, 0, 4, units_up=True),
         guard.NativePlay(None, 0, 4, units=2, unit_policy_workers=1, units_up=True),
         guard.NativePlay(None, 0, 4, writer_threads=4, units_up=True),

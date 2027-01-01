@@ -991,8 +991,13 @@ class Early:
         played(one.out, 1, one.text, one.manifest, one.marker)
 
 
-def before_stream(
-    tmp_path: Path, started: list[EarlyLoad], take_over: bool, workers: int = 2
+def before_stream(  # noqa: PLR0913, PLR0917
+    tmp_path: Path,
+    started: list[EarlyLoad],
+    take_over: bool,
+    workers: int = 2,
+    may_begin: threading.Event | None = None,
+    stream_only: bool = False,
 ) -> Early:
     text, manifest = stream_of(examples_of())
     coded = encoders()
@@ -1004,9 +1009,51 @@ def before_stream(
     made = Early(Beside(out, load, text, manifest, coded, marker, link), finished, [], [])
     games = Follow(finished, tmp_path / ".episode.jsonl")
     load.follow(
-        Follow(marker, link), made.given.append, lambda: made.voided.append(True), games, take_over
+        Follow(marker, link),
+        made.given.append,
+        lambda: made.voided.append(True),
+        None if stream_only else games,
+        take_over,
+        may_begin,
     )
     return made
+
+
+@pytest.mark.parametrize("stream_only", [False, True])
+def test_results_are_loaded_but_not_given_away_before_that_is_allowed(
+    tmp_path: Path, started: list[EarlyLoad], stream_only: bool
+) -> None:
+    """The whole play may have ended by then, and its attempt's directory is gone."""
+    may_begin = threading.Event()
+    made = before_stream(
+        tmp_path, started, not stream_only, may_begin=may_begin, stream_only=stream_only
+    )
+    made.finish()
+    made.play()
+    load = made.beside.load
+    until(lambda: load._over == len(load.processes))
+    until(made.beside.link.exists)
+    path = adopt(made.beside.out, 1)
+    time.sleep(3 * early.MARKER_SECONDS)
+    assert made.given == []
+    may_begin.set()
+    until(lambda: made.given != [])
+    found = made.beside.found(path)
+    assert made.given[0] is found
+    same(found, made.beside.plain())
+    assert made.voided == []
+
+
+def test_a_load_that_ends_before_its_results_may_be_given_away_keeps_them(
+    tmp_path: Path, started: list[EarlyLoad]
+) -> None:
+    made = before_stream(tmp_path, started, True, may_begin=threading.Event())
+    made.finish()
+    load = made.beside.load
+    until(lambda: load._over == len(load.processes))
+    load.close()
+    assert made.given == []
+    assert not any(thread.name == "load-beside" for thread in threading.enumerate())
 
 
 def test_a_play_that_ends_before_the_results_are_here_throws_nothing_away(

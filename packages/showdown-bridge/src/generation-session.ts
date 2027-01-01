@@ -7,6 +7,8 @@
 //   {"kind":"reload","generation":N,"preview":ID,"battle":ID}  between two generations: the run's host may load and check the pair of
 //     generation N now. Nothing is answered: the next request has to be generation N with that pair, and it plays only once the check has passed.
 //   {"kind":"end"}  ends the session: a generation still playing is abandoned (its `generation_end` has code 1) and the process closes.
+// With `--next-round-early` a generation that is asked for while another one plays begins when the last game of that one is written, beside its checks.
+// Its lines and its `generation_end` follow those of the one before. Without the flag it waits for the end of that one.
 // Output: first `{"kind":"session","format":"generation-session/1"}`, then for each generation the lines the one-shot command prints and
 // `{"kind":"generation_end","generation":N,"code":C}`. A generation that ends with a code other than 0 ends the session with that code
 // (the caller starts a new process); a refused request ends it with code 2. The end of stdin ends the session once the generation
@@ -84,6 +86,16 @@ function isEnd(line: string): boolean {
   }
 }
 
+/** The generation a line asks for; undefined for any other line, which waits for its turn. */
+function generationOf(line: string): GenerationRequest | undefined {
+  try {
+    const message = parseSessionLine(line);
+    return message.kind === "generation" ? message.request : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const ORPHANED = { code: 1 };
 /** How often an input that has ended is held against the parent process, in ms. */
 const ORPHAN_POLL_MS = 100;
@@ -104,47 +116,109 @@ async function whenOrphaned(orphaned: () => boolean, over: Promise<unknown>): Pr
   await new Promise(() => undefined);
 }
 
-/** Play the requests of `input` one after the other with `play` (which returns the generation's exit code); the process's exit code. `reload` starts a reload and returns at once. */
-export async function runSession(options: { input: AsyncIterable<string>; print: (line: string) => void; play: (request: GenerationRequest) => Promise<number>; reload?: (request: ReloadRequest) => void; orphaned?: () => boolean; leave?: (code: number) => void }): Promise<number> {
-  const { print, play, reload = () => { throw new SessionRequestError("this session has no host to reload"); }, orphaned = parentGone, leave = (code) => process.exit(code) } = options;
+/** What a generation tells its session while it plays. */
+export interface SessionRound {
+  /** Takes the generation's own lines. Those of a generation that began beside another one are kept until that one has ended, so the lines of two never mix. */
+  print: (line: string) => void;
+  /** The last game of the generation is written: with `early`, the next one may begin. */
+  written: () => void;
+}
+
+interface Playing {
+  generation: number;
+  ended: Promise<{ code: number }>;
+  written: Promise<void>;
+  /** Hands on the lines kept so far, and from now on each as it comes. */
+  lead: () => void;
+}
+
+/**
+ * Play the requests of `input` with `play` (which returns the generation's exit code), one after the other; the process's exit code. `reload` starts a reload and returns at once.
+ * With `early` a generation that is asked for while another one plays begins as soon as the games of that one are written. Two are in play at most, and they end, for the
+ * caller, in the order in which they were asked for: one that fails is heard of when the one before it has ended.
+ */
+export async function runSession(options: { input: AsyncIterable<string>; print: (line: string) => void; play: (request: GenerationRequest, round: SessionRound) => Promise<number>; early?: boolean; reload?: (request: ReloadRequest) => void; orphaned?: () => boolean; leave?: (code: number) => void }): Promise<number> {
+  const { print, play, early = false, reload = () => { throw new SessionRequestError("this session has no host to reload"); }, orphaned = parentGone, leave = (code) => process.exit(code) } = options;
   const say = (value: Record<string, Json>): void => print(jcs(value));
+  const begin = (request: GenerationRequest): Playing => {
+    let kept: string[] | undefined = [];
+    const { promise: games, resolve } = Promise.withResolvers<undefined>();
+    const ended = play(request, { print: (line) => (kept === undefined ? print(line) : void kept.push(line)), written: () => resolve(undefined) }).then((code) => ({ code }));
+    ended.catch(() => undefined); // it is heard of when it is this generation's turn, or never, when it is abandoned
+    return {
+      generation: request.generation,
+      ended,
+      written: games,
+      lead: () => {
+        const lines = kept ?? [];
+        kept = undefined;
+        for (const line of lines) print(line);
+      },
+    };
+  };
   const lines = options.input[Symbol.asyncIterator]();
   recordStarted("play");
   say({ kind: "session", format: GENERATION_SESSION_FORMAT });
   let next = lines.next();
+  /** With `early`: the generation asked for while another one plays, before and after it has begun. */
+  let waiting: GenerationRequest | undefined;
+  let beside: Playing | undefined;
   for (;;) {
-    const got = await next;
-    if (got.done === true) return 0;
-    let message: SessionMessage;
-    try {
-      message = parseSessionLine(got.value);
-      if (message.kind === "reload") reload(message.request);
-    } catch (error) {
-      console.error(`play-generation: ${(error as Error).message}`);
-      return 2;
+    let round = beside;
+    beside = undefined;
+    if (round === undefined && waiting !== undefined) {
+      const request = waiting;
+      waiting = undefined;
+      round = begin(request);
     }
-    if (message.kind === "end") return 0;
-    if (message.kind === "reload") {
+    if (round === undefined) {
+      const got = await next;
+      if (got.done === true) return 0;
+      let message: SessionMessage;
+      try {
+        message = parseSessionLine(got.value);
+        if (message.kind === "reload") reload(message.request);
+      } catch (error) {
+        console.error(`play-generation: ${(error as Error).message}`);
+        return 2;
+      }
+      if (message.kind === "end") return 0;
+      // The next line is read while this generation plays, so an `end` reaches it; any other line waits for its turn.
       next = lines.next();
-      continue;
+      if (message.kind === "reload") continue;
+      round = begin(message.request);
     }
-    // The next line is read while this generation plays, so an `end` reaches it; any other line waits for its turn.
-    next = lines.next();
-    const playing = play(message.request).then((code) => ({ code }));
-    const ended = next.then(async (read) => {
-      if (read.done === true) await whenOrphaned(orphaned, playing);
-      return read.done === true ? ORPHANED : isEnd(read.value) ? { code: undefined } : new Promise<never>(() => undefined);
-    });
-    const outcome = await Promise.race([playing, ended]);
-    const { generation } = message.request;
+    const leading = round;
+    leading.lead();
+    let over = false;
+    const interrupted = async (): Promise<typeof ORPHANED | { code: undefined }> => {
+      for (;;) {
+        const read = await next;
+        if (read.done === true) {
+          await whenOrphaned(orphaned, leading.ended);
+          return ORPHANED;
+        }
+        if (isEnd(read.value)) return { code: undefined };
+        const request = early && !over && waiting === undefined && beside === undefined ? generationOf(read.value) : undefined;
+        if (request === undefined) return new Promise<never>(() => undefined);
+        waiting = request;
+        void leading.written.then(() => {
+          if (over || waiting !== request) return;
+          waiting = undefined;
+          beside = begin(request);
+        });
+        next = lines.next();
+      }
+    };
+    const outcome = await Promise.race([leading.ended, interrupted()]);
+    over = true;
+    const { generation } = leading;
     if (outcome === ORPHANED) {
-      playing.catch(() => undefined);
       leave(ORPHANED.code); // now: the generation goes on writing while a session is closed, and what the session started ends with it
       return ORPHANED.code;
     }
     if (outcome.code === undefined) {
-      playing.catch(() => undefined); // abandoned: the process ends with the session
-      say({ kind: "generation_end", generation, code: 1 });
+      say({ kind: "generation_end", generation, code: 1 }); // abandoned: the process ends with the session
       return 0;
     }
     say({ kind: "generation_end", generation, code: outcome.code });
