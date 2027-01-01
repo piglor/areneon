@@ -160,6 +160,12 @@
             "value-head",
             "hp-ko-differential"
           ]
+        },
+        "batch": {
+          "description": "Only with the value-head leaf: the leaves of a decision are collected in a fixed order and scored this many to a forward pass (the last pass takes the rest). Absent: one pass for each leaf. It is part of the identity because a value can differ by rounding.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 1024
         }
       }
     },

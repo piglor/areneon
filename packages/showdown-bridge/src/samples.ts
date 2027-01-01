@@ -1348,6 +1348,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "policy-query/preview-evaluate": queryOf("preview", { kind: "evaluate" }),
     "policy-query/battle-features-evaluate": withFeatures(evalQuery, featureRows),
     "policy-query/battle-value": valueQuery,
+    "policy-query/battle-value-batch": { ...valueQuery, sampling: { kind: "value", batch: 64 } },
     "evaluation-reply/value": valueOf(620000),
     // ADR-027 section 2, ADR-025 erratum E4: the optional opponent_sheet (absent in every sample above, so their digests are unchanged).
     "opponent-sheet/belief": beliefSheet,

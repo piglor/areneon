@@ -729,6 +729,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/sealed-set-commitment/reader-invalid/unsorted-strata.json",
       "v1/sealed-team-set-manifest/reader-invalid/quota-sum-mismatch.json",
       "v1/sealed-team-set-manifest/reader-invalid/unsorted-strata.json",
+      "v1/search-config/reader-invalid/batch-without-value-head.json",
       "v1/search-config/reader-invalid/inexact-uniform-share.json",
       "v1/search-config/reader-invalid/k-max-without-slot-cover.json",
       "v1/search-config/reader-invalid/min-worlds-over-n.json",

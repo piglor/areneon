@@ -63,7 +63,7 @@ import { sheetRegimeOf } from "./team-sheet-binding.ts";
 /** The search was set up, or asked to run, in a way it does not support. A defect of the caller, not a refusal of a decision. */
 export class SearchError extends Error {
   override name = "SearchError";
-  readonly code: "features_pair" | "missing_context" | "setup_mismatch" | "policy_mismatch";
+  readonly code: "features_pair" | "leaf_batch" | "missing_context" | "setup_mismatch" | "policy_mismatch";
   constructor(code: SearchError["code"], message: string) {
     super(message);
     this.code = code;
@@ -308,6 +308,8 @@ export function searchActor(options: SearchActorOptions): SearchActor {
   const stated = client.featureSet ?? null;
   // The leaves are value-only exactly when the worker stated `value_query` (and the client can send one).
   const valueOnly = client.valueQuery === true && client.value !== undefined;
+  // A config that states a batch is another search than one leaf at a time: it is never played by a worker that cannot do it.
+  if (config.leaf.batch !== undefined && (!valueOnly || client.values === undefined)) throw new SearchError("leaf_batch", "the config scores its leaves in batches of value queries, which this worker does not answer");
   if ((client.sheetSource ?? null) !== null) throw new SearchError("features_pair", "a pair that reads the opponent sheet is not supported by the search");
   if (stated !== null) {
     if (stated.feature_set === FEATURE_SET_BELIEF) throw new SearchError("features_pair", "a pair that reads the belief feature set is not supported by the search");
