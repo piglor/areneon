@@ -68,6 +68,9 @@ describe("blame: a state difference is classified against an item, an unmodelled
     expect(blameOf("opponent:pp", none)).toMatchObject({ cause: "information", detail: "opponent_pp" });
     expect(blameOf("opponent:drag", none)).toMatchObject({ cause: "information", detail: "opponent_drag" });
     expect(blameOf("own:pp", none)).toMatchObject({ cause: "information", detail: "bench_pp" });
+    expect(blameOf("own:pp_in_play", none)).toEqual({ cause: "unclassified", item: null });
+    expect(blameOf("opponent:item_repeat:metronome", none)).toEqual({ cause: "writer", item: "trigger:metronome" });
+    expect(blameOf("own:given_ability_state", none)).toEqual({ cause: "writer", item: "ability_changed" });
     expect(blameOf("opponent:volatile:mustrecharge", none)).toEqual({ cause: "unmodelled", item: null, detail: "mustrecharge" });
     expect(blameOf("own:volatile:stall", none)).toEqual({ cause: "writer", item: "protect_counter" });
     expect(blameOf("own:volatile:choicelock", none)).toEqual({ cause: "writer", item: "choice_lock" });
@@ -257,6 +260,10 @@ describe("the committed full report", () => {
 
   it("a writer is W in the record exactly when the report passes it (toxic_stage passes since #1187)", () => {
     const classOf = new Map(writers.items.map((i) => [i.id as string, i.class]));
+    // A W item without a row would be a writer without evidence.
+    const rows = new Set(committed.writers.map((row) => row.item));
+    // (What a start trigger changed is counted under the trigger's own id.)
+    expect(writers.items.filter((i) => i.class === "W" && !rows.has(i.id)).map((i) => i.id)).toEqual(["start_trigger_restore"]);
     for (const row of committed.writers) expect(classOf.get(row.item) === "W", `${row.item}: W only with evidence`).toBe(row.admitted);
     const toxic = committed.writers.find((r) => r.item === "toxic_stage") as Report["writers"][number];
     expect(toxic).toMatchObject({ admitted: true, f1: { blamed: 0, missed: 0 }, f2: { blamed: 0, missed: 0 } });

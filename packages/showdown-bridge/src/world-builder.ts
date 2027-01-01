@@ -40,7 +40,7 @@ import type { Engine, PokemonSet, SimBattle } from "./engine.ts";
 import { startScenario } from "./mechanics-scenario.ts";
 import { exportPaste, importPaste } from "./teams.ts";
 import { type Remainder, v2Candidates, v2Request, v4Conditions, v4Durations } from "./world-checks.ts";
-import { type WBattle, type WMon, type WSide, STAGES, conditionKind, slotLetter, toId } from "./world-engine.ts";
+import { type WBattle, type WMon, type WSide, STAGES, conditionKind, keepsState, slotLetter, toId } from "./world-engine.ts";
 import { Refuse, WORLD_CHECKS, WORLD_REFUSAL_CODES, type WorldCheck, type WorldRefusal, type WorldRefusalCode, need } from "./world-refusal.ts";
 import {
   type Classified,
@@ -302,14 +302,35 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
     return mon as WMon;
   }
 
-  /** The engine ignores the item of a Pokemon on the bench, but the one that began a condition was in play then: its item decides the length. */
-  function fromPlay(source: WMon, begin: (source: WMon) => void): void {
-    const { isActive } = source;
+  /**
+   * Begin a condition as its source did: in play (the engine ignores the item of a Pokemon on the bench) and with the item it held THEN, which
+   * the condition's length can depend on. An item that came or went in the turn the condition began, or an effect that kept items from
+   * working, leaves more than one length possible: refused when they differ.
+   */
+  function fromPlay(battle: WBattle, seat: number, stay: WorldInput["stay"], id: string, source: WMon, began: { started_turn: number } | undefined, begin: (source: WMon) => void): void {
+    const changes = stay.item_changes[battle.sides[seat]?.pokemon.includes(source) === true ? "own" : "opponent"][source.name] ?? [];
+    const start = began?.started_turn ?? 0;
+    const before = changes.filter((change) => change.turn < start).at(-1)?.item ?? toId(source.set.item);
+    const possible = new Set([before, ...changes.filter((change) => change.turn === start).map((change) => change.item), ...(stay.items_were_off ? [""] : [])]);
+    const { isActive, item } = source;
+    const { pseudoWeather } = battle.field;
     source.isActive = true;
     try {
+      if (possible.size > 1) {
+        battle.field.pseudoWeather = {}; // a Magic Room that is up now says nothing about the turn the condition began
+        const lengths = new Set([...possible].map((held) => {
+          source.item = held;
+          return battle.dex.conditions.get(id).durationCallback?.call(battle, source, source, null);
+        }));
+        battle.field.pseudoWeather = pseudoWeather;
+        if (lengths.size > 1) refuseItem(plan, "condition_duration", "a condition's length depends on an item its source may not have held or used");
+      }
+      source.item = before;
       begin(source);
     } finally {
+      battle.field.pseudoWeather = pseudoWeather;
       source.isActive = isActive;
+      source.item = item;
     }
   }
 
@@ -372,6 +393,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       written.add("item_replaced");
     }
     if (monPlan.ability !== null) {
+      if (keepsState(battle, monPlan.ability)) refuseItem(plan, "ability_changed", `${where} was given an ability with a state of its own`);
       writeAbility(battle, mon, monPlan.ability);
       written.add("ability_changed");
     }
@@ -405,6 +427,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       const sourceSide = from === null ? undefined : from.side === whose ? mon.side : battle.sides.find((side) => side !== mon.side);
       writeVolatile(battle, mon, volatile.id, began, sourceSide?.pokemon.find((other) => other.name === from?.name) ?? null, sourceSide === undefined ? null : `${sourceSide.id}${from?.letter}`);
       need(mon.volatiles[volatile.id] !== undefined, "engine_refused", `${where} cannot take a volatile shown`);
+      if (plan.rowOf(volatile.id) === "substitute") written.add("substitute");
       if (volatile.began !== null) {
         const remaining = remainingTurns(mon.volatiles[volatile.id], volatile.began, turn);
         if (remaining !== null) remainders.push({ what: "volatile", remaining });
@@ -569,7 +592,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       if (locked.locks.length > 0) {
         const move = locked.facts?.last_move ?? "";
         const drains = foes.some((foe, at) => [foe.set.ability, foe.mon.ability ?? "", classified.foes[at]?.ability ?? ""].some((ability) => battle.dex.abilities.get(ability).onDeductPP !== undefined));
-        if (!pp.has(move) || drains) refuseItem(plan, "locked_moves", `own Pokemon ${index} is locked and its PP is not known`);
+        if (!pp.has(move) || drains || locked.facts?.pp_drained === true) refuseItem(plan, "locked_moves", `own Pokemon ${index} is locked and its PP is not known`);
         pp.set(move, (pp.get(move) as number) - 1);
       }
       writePP(mon, pp, `own Pokemon ${index}`);
@@ -636,7 +659,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       need(conditionKind(battle, state.weather) === "Weather", "engine_refused", "the weather shown is not an engine weather");
       need(worldFacts.weather?.id === state.weather, "facts_mismatch", "the world facts show another weather than the state");
       const { weather } = state;
-      fromPlay(sourceOf(battle, seatIndex, worldFacts.weather?.source, "own", defaulted), (source) => battle.field.setWeather(weather, source));
+      fromPlay(battle, seatIndex, input.stay, weather, sourceOf(battle, seatIndex, worldFacts.weather?.source, "own", defaulted), worldFacts.weather ?? undefined, (source) => battle.field.setWeather(weather, source));
       need(battle.field.weather === state.weather, "engine_refused", "the engine refused the weather shown");
       timed(battle.field.weatherState, worldFacts.weather ?? undefined, "weather");
     }
@@ -644,13 +667,13 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       need(conditionKind(battle, state.terrain) === "Terrain", "engine_refused", "the terrain shown is not an engine terrain");
       need(worldFacts.terrain?.id === state.terrain, "facts_mismatch", "the world facts show another terrain than the state");
       const { terrain } = state;
-      fromPlay(sourceOf(battle, seatIndex, worldFacts.terrain?.source ?? input.stay.fields[terrain], "own", defaulted), (source) => battle.field.setTerrain(terrain, source));
+      fromPlay(battle, seatIndex, input.stay, terrain, sourceOf(battle, seatIndex, worldFacts.terrain?.source, "own", defaulted), worldFacts.terrain ?? undefined, (source) => battle.field.setTerrain(terrain, source));
       need(battle.field.terrain === state.terrain, "engine_refused", "the engine refused the terrain shown");
       timed(battle.field.terrainState, worldFacts.terrain ?? undefined, "terrain");
     }
     for (const id of state.field_conditions) {
       need(conditionKind(battle, id) !== "none", "engine_refused", "a field condition shown is not an engine condition");
-      fromPlay(sourceOf(battle, seatIndex, worldFacts.field_conditions[id]?.source, "own", defaulted), (source) => battle.field.addPseudoWeather(id, source));
+      fromPlay(battle, seatIndex, input.stay, id, sourceOf(battle, seatIndex, worldFacts.field_conditions[id]?.source, "own", defaulted), worldFacts.field_conditions[id], (source) => battle.field.addPseudoWeather(id, source));
       need(battle.field.pseudoWeather[id] !== undefined, "engine_refused", "the engine refused a field condition shown");
       timed(battle.field.pseudoWeather[id], worldFacts.field_conditions[id], "field");
     }
@@ -663,7 +686,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
         need(conditionKind(battle, id) !== "none", "engine_refused", "a side condition shown is not an engine condition");
         need(Number.isInteger(layers) && layers >= 1, "engine_refused", "a side condition has no layer count");
         for (let layer = 0; layer < layers; layer += 1) {
-          fromPlay(sourceOf(battle, seatIndex, began[id]?.source, whose, defaulted), (source) => side.addSideCondition(id, source));
+          fromPlay(battle, seatIndex, input.stay, id, sourceOf(battle, seatIndex, began[id]?.source, whose, defaulted), began[id], (source) => side.addSideCondition(id, source));
         }
         const held = side.sideConditions[id];
         need(held !== undefined && (held.layers === undefined ? layers === 1 : held.layers === layers), "engine_refused", "the engine refused a side condition or its layers");

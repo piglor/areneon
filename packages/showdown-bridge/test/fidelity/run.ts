@@ -225,7 +225,7 @@ export async function runFidelity(options: RunOptions, engine: Engine = loadEngi
 }
 
 /** The version of the oracle, its arms and its rules; bump it when a number the report holds would change meaning. */
-export const FIDELITY_FORMAT = 3;
+export const FIDELITY_FORMAT = 4;
 
 /** What the report depends on, so that a committed report can be checked for staleness without a run. */
 export function reportInputs(engine: Engine, writers: WorldWriters, corpora: readonly Corpus[] = CORPORA): Inputs {

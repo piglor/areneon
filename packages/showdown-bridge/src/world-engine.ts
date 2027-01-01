@@ -39,6 +39,7 @@ export interface WMon {
   lastMoveUsed: ActiveMoveLike | null;
   canMegaEvo: unknown;
   side: WSide;
+  set: { item: string };
   faint(): unknown;
   setStatus(status: string, source: null, sourceEffect: null, ignoreImmunities: boolean): unknown;
   sethp(hp: number): unknown;
@@ -80,7 +81,7 @@ export interface WBattle {
   };
   actions: { runMegaEvo(pokemon: WMon): boolean };
   dex: {
-    conditions: { get(id: string): { exists: boolean; effectType: string } };
+    conditions: { get(id: string): { exists: boolean; effectType: string; durationCallback?(this: WBattle, target: WMon, source: WMon, effect: null): number } };
     items: { get(id: string): { exists: boolean; isChoice?: boolean } };
     abilities: { get(id: string): { onDeductPP?: unknown } };
     moves: { get(id: string): { id: string; exists: boolean } };
@@ -99,6 +100,13 @@ export const conditionKind = (battle: WBattle, id: string): string => {
   const found = battle.dex.conditions.get(id);
   return found.exists ? found.effectType : "none";
 };
+
+/**
+ * Whether an ability keeps a state of its own, which its handlers assign as it works (Unnerve: that it has begun): given to a Pokemon in a
+ * copied position, it would lack that state. Read from the engine's own handlers, so no list of abilities is kept here.
+ */
+export const keepsState = (battle: WBattle, ability: string): boolean =>
+  Object.values(battle.dex.abilities.get(ability)).some((handler) => typeof handler === "function" && /\beffectState\.\w+ = /.test(String(handler)));
 
 /** The position letter of an active slot (`a`, `b`, ...), as the protocol names it. */
 export const slotLetter = (position: number): string => String.fromCharCode(97 + position);

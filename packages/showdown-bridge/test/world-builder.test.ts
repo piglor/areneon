@@ -85,9 +85,6 @@ function present(input: WorldInput, rows: Record<string, readonly string[]>): Se
   return items;
 }
 
-/** The requests of the corpus (b28, seat p2) at which Oranguru, just sent in, cannot use Last Resort: the world does not know which moves it has used, so V2 refuses it. A refusal, never a wrong world. */
-const KNOWN_LAST_RESORT = ["b28/p2/215", "b28/p2/242"];
-
 describe("worlds at every move request of the committed channels", () => {
   it("build, pass all five checks, and are refused only for state the record classifies R, facts that refuse or an Illusion", () => {
     const builder = createWorldBuilder(context);
@@ -116,8 +113,6 @@ describe("worlds at every move request of the committed channels", () => {
           // The own request says it is trapped and the world has nothing that traps it (a Mean Look or Block volatile the reader never shows, or an ability the sampled opponent does not hold): evidence, so a redraw can try again.
           expect(result.refusal).toMatchObject({ check: "V2", state_class: null, redraw: true });
           trapped += 1;
-        } else if (KNOWN_LAST_RESORT.includes(id) && result.refusal.code === "v2_request") {
-          expect(result.refusal).toMatchObject({ check: "V2", item: "choice_lock" });
         } else if (result.refusal.code !== "reader_flagged" && !disguised && !noFacts) other.push(`${id}: ${result.refusal.code} ${result.refusal.detail}`);
       } else {
         expect(result.world.battle.turn).toBe(input.state.turn);
@@ -127,7 +122,7 @@ describe("worlds at every move request of the committed channels", () => {
     }
     expect(other).toEqual([]);
     const counts = builder.counts();
-    expect(counts.refusals.v2_request).toBe(trapped + KNOWN_LAST_RESORT.length);
+    expect(counts.refusals.v2_request).toBe(trapped);
     expect(counts.requests).toBe(all.length);
     expect(counts.built + counts.refused).toBe(all.length);
     // 479 of 1124 at the M-D corpus (870 of 1380 on M-C): more Trace users and persistent ability and item changes refuse more requests (see the world sampler bound)

@@ -10,7 +10,7 @@ const HEAD = [
   "|turn|1",
 ];
 const run = (lines: string[], player: "p1" | "p2" = "p1") => stayFacts({ channel: ownChannel(player, [...HEAD, ...lines]), data: { action_sources: ["move: Round"] } });
-const FRESH = { ability: null, starts: {}, same_moves: 0, last_move_hit: null, item_move: null, item_was_off: false };
+const FRESH = { ability: null, starts: {}, same_moves: 0, last_move_hit: null, item_move: null, item_was_off: false, pp_drained: false };
 
 describe("positions", () => {
   it("hold who stands in them, as the viewer sees the sides, and start anew at a switch, a drag and a faint", () => {
@@ -32,18 +32,17 @@ describe("positions", () => {
   });
 });
 
-describe("who set a field condition", () => {
-  const grassy = "|-fieldstart|move: Grassy Terrain";
-  it("is the Pokemon that used the move, until the condition ends", () => {
-    const used = ["|move|p2b: Delta|Grassy Terrain|p2b: Delta", grassy];
-    expect(run(used).fields).toEqual({ grassyterrain: { side: "opponent", name: "Delta" } });
-    expect(run(used, "p2").fields).toEqual({ grassyterrain: { side: "own", name: "Delta" } });
-    expect(run([...used, "|-fieldend|move: Grassy Terrain"]).fields).toEqual({});
+describe("the items a Pokemon was given and lost", () => {
+  it("are listed by side and nickname with their turn, on the bench too, and a line that only shows an item is none", () => {
+    const facts = run(["|-item|p1a: Alpha|Light Clay|[from] move: Trick", "|-item|p2a: Gamma|Air Balloon", "|-item|p2a: Gamma|Leek|[from] ability: Frisk|[of] p1a: Alpha", "|turn|2", "|-enditem|p1a: Alpha|Light Clay|[from] move: Knock Off|[of] p2a: Gamma", "|-enditem|p1: Alpha|Leek", "|switch|p1a: Eta|Eta, L50|100/100"]);
+    expect(facts.item_changes).toEqual({ own: { Alpha: [{ turn: 1, item: "lightclay" }, { turn: 2, item: "" }] }, opponent: {} });
+    expect(run(["|-enditem|p1a: Alpha|Leek"], "p2").item_changes).toEqual({ own: {}, opponent: { Alpha: [{ turn: 1, item: "" }] } });
   });
 
-  it("is not told before a move, nor by a line that is no move's", () => {
-    expect(run([grassy]).fields).toEqual({});
-    expect(run(["|move|p2b: Delta|Tackle|p1a: Alpha", "|-fieldstart|ability: Somewhere"]).fields).toEqual({});
+  it("go with whether an effect has kept items from working at any moment of the battle", () => {
+    expect(run([]).items_were_off).toBe(false);
+    expect(run(["|-fieldstart|move: Magic Room|[of] p1a: Alpha", "|-fieldend|move: Magic Room"]).items_were_off).toBe(true);
+    expect(run(["|-start|p1a: Alpha|Embargo", "|switch|p1a: Eta|Eta, L50|100/100"]).items_were_off).toBe(true);
   });
 });
 
@@ -104,10 +103,11 @@ describe("the run of one move", () => {
   const mon = (lines: string[]) => run(lines).own.a;
   const tackle = "|move|p1a: Alpha|Tackle|p2a: Gamma";
   const hit = "|-damage|p2a: Gamma|50/100";
-  it("counts the same move back from the latest, without moves another effect made it use", () => {
+  it("counts the same move back from the latest, moves another effect made it use included", () => {
     expect(mon([tackle, tackle])?.same_moves).toBe(2);
     expect(mon([tackle, "|move|p1a: Alpha|Growl|p2a: Gamma", tackle])?.same_moves).toBe(1);
-    expect(mon([tackle, "|move|p1a: Alpha|Growl|p2a: Gamma|[from] ability: Magic Bounce"])?.same_moves).toBe(1);
+    expect(mon([tackle, "|move|p1a: Alpha|Growl|p2a: Gamma|[from] ability: Magic Bounce", tackle])?.same_moves).toBe(1);
+    expect(mon([`${tackle}|[from] ability: Dancer`, tackle])?.same_moves).toBe(2);
     expect(mon(["|move|p1a: Alpha|Round|p2a: Gamma|[from] move: Round"])?.same_moves).toBe(1);
   });
 
@@ -120,6 +120,17 @@ describe("the run of one move", () => {
     expect(mon([tackle, "|-damage|p1a: Alpha|90/100", "|upkeep"])?.last_move_hit).toBeNull();
     expect(mon([tackle, "|-damage|p2a: Gamma|90/100|[from] psn", "|upkeep"])?.last_move_hit).toBeNull();
     expect(mon([tackle, hit, "|upkeep", tackle])?.last_move_hit).toBeNull();
+    expect(mon([tackle, hit, `${tackle}|[from] move: Instruct`, hit, "|upkeep"])?.last_move_hit).toBeNull();
+  });
+
+  it("tells no hit once a turn has passed without a move of its own", () => {
+    expect(mon([tackle, hit, "|turn|2"])?.last_move_hit).toBe(true);
+    for (const line of ["|cant|p1a: Alpha|flinch", "|-damage|p1a: Alpha|90/100|[from] confusion", "|upkeep"]) expect(mon([tackle, hit, "|turn|2", line, "|turn|3"])?.last_move_hit, line).toBeNull();
+  });
+
+  it("tells whether an effect took PP from it", () => {
+    expect(mon(["|-activate|p1a: Alpha|move: Spite|Tackle|4"])?.pp_drained).toBe(true);
+    expect(mon(["|-activate|p1a: Alpha|Skill Swap|Levitate|Blaze|[of] p2a: Gamma", "|-activate|p1a: Alpha|move: Protect"])?.pp_drained).toBe(false);
   });
 
   it("tells whether the item was kept from working at any moment of the stay", () => {

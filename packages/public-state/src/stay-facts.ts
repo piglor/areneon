@@ -32,21 +32,33 @@ export interface StayFacts {
   ability: { id: string | null } | null;
   /** By volatile id, from `-start` to `-end`; a type change also ends when the Pokemon takes another forme. */
   starts: Record<string, StartFacts>;
-  /** How often its latest moves were the same move (0 before the first). */
+  /** How often its latest moves, those another effect made it use included, were the same move (0 before the first). */
   same_moves: number;
-  /** True when the lines of its latest move show damage to another Pokemon and no miss, failure or block; null when they do not tell. */
+  /**
+   * True when its latest move was its own, used in the turn that ended last (or this one), and its lines show damage to another Pokemon and no
+   * miss, failure or block. Null when they do not tell, and once a turn has passed in which it used no move (a flinch, sleep, a confusion hit).
+   */
   last_move_hit: true | null;
   /** The first move it chose with its item at work since the switch-in and since an item was last given or taken: the move a choice lock names. Null before one. */
   item_move: string | null;
   /** Whether Magic Room or Embargo kept its item from working at any moment of the stay: what the item began is then not known. */
   item_was_off: boolean;
+  /** Whether an effect took PP from one of its moves during the stay (Spite): a move count alone then does not give its PP. */
+  pp_drained: boolean;
 }
 
-/** Each side as the viewer sees it, by position letter; null for a position that is empty now. `fields`: who used the move that set a field condition or terrain, by its id, for the lines that do not name the Pokemon themselves. */
+/** An item that came (`item` is its id) or went (`item` is empty), and the turn it did. */
+export interface ItemChange {
+  turn: number;
+  item: string;
+}
+
+/** Each side as the viewer sees it, by position letter; null for a position that is empty now. `item_changes`: by nickname, in order, for the whole battle. `items_were_off`: whether Magic Room or Embargo was up at any moment of the battle. */
 export interface StayFactsSides {
   own: Record<string, StayFacts | null>;
   opponent: Record<string, StayFacts | null>;
-  fields: Record<string, FactsSource>;
+  item_changes: { own: Record<string, ItemChange[]>; opponent: Record<string, ItemChange[]> };
+  items_were_off: boolean;
 }
 
 interface Ref {
@@ -81,6 +93,11 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
   let mover: Ref | null = null;
   /** Magic Room is up: no held item works. */
   let itemsOff = false;
+  let itemsWereOff = false;
+  let turn = 0;
+  /** Who used a move of its own this turn. */
+  const moved = new Set<StayFacts>();
+  const itemChanges: Record<FactsPlayer, Record<string, ItemChange[]>> = { p1: {}, p2: {} };
   let running: { mon: StayFacts; hit: boolean; setback: boolean } | null = null;
 
   const inPlay = (ref: Ref | null): StayFacts | null => (ref?.letter === undefined ? null : (sides[ref.side].get(ref.letter) ?? null));
@@ -89,7 +106,6 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
     const id = toId(ability ?? "");
     if (mon !== null) mon.ability = { id: id === "" ? null : id };
   };
-  const fieldSetters: Record<string, FactsSource> = {};
   const sourceOf = (tags: ReadonlyMap<string, string>): StartFacts["source"] => {
     const ref = refOf(tags.get("of")) ?? mover;
     if (ref === null) return null;
@@ -119,9 +135,14 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
     }
 
     switch (kind) {
+      case "turn":
+        turn = Number(args[0]);
+        for (const side of Object.values(sides)) for (const held of side.values()) if (held !== null && !moved.has(held)) held.last_move_hit = null;
+        moved.clear();
+        break;
       case "switch":
       case "drag":
-        if (ref?.letter !== undefined) sides[ref.side].set(ref.letter, { name: ref.name, ability: null, starts: {}, same_moves: 0, last_move_hit: null, item_move: null, item_was_off: itemsOff });
+        if (ref?.letter !== undefined) sides[ref.side].set(ref.letter, { name: ref.name, ability: null, starts: {}, same_moves: 0, last_move_hit: null, item_move: null, item_was_off: itemsOff, pp_drained: false });
         break;
       case "faint":
         if (ref?.letter !== undefined) sides[ref.side].set(ref.letter, null);
@@ -136,30 +157,30 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
       }
       case "move": {
         mover = ref;
-        // A move another effect made the Pokemon use (called, reflected, copied) is not its own choice.
-        if (mon === null || (from !== undefined && /^(move|ability|item):/.test(from) && !actionSources.has(toId(from)))) break;
+        if (mon === null) break;
         const move = toId(args[1] ?? "");
         mon.same_moves = lastMoves.get(mon) === move ? mon.same_moves + 1 : 1;
         lastMoves.set(mon, move);
         mon.last_move_hit = null;
+        // A move another effect made the Pokemon use (called, reflected, copied) is not its own choice.
+        if (from !== undefined && /^(move|ability|item):/.test(from) && !actionSources.has(toId(from))) break;
+        moved.add(mon);
         if (!itemsOff && mon.starts.embargo === undefined) mon.item_move ??= move;
         running = { mon, hit: false, setback: tags.has("miss") || tags.has("notarget") };
         break;
       }
       case "-fieldstart":
       case "-fieldend": {
-        const field = effectId(args[0] ?? "");
-        Reflect.deleteProperty(fieldSetters, field);
-        if (kind === "-fieldstart" && mover !== null && args[0]?.startsWith("move: ") === true) fieldSetters[field] = { side: mover.side === viewer ? "own" : "opponent", name: mover.name };
-        if (field !== "magicroom") break;
+        if (effectId(args[0] ?? "") !== "magicroom") break;
         itemsOff = kind === "-fieldstart";
+        itemsWereOff = true;
         for (const side of Object.values(sides)) for (const held of side.values()) if (held !== null) held.item_was_off = true;
         break;
       }
       case "-start": {
         const id = effectId(args[1] ?? "");
         if (mon === null) break;
-        if (id === "embargo") mon.item_was_off = true;
+        if (id === "embargo") mon.item_was_off = itemsWereOff = true;
         const known = mon.starts[id];
         const origin = from ?? null;
         if (known === undefined) mon.starts[id] = { detail: args[2] ?? null, origin, source: sourceOf(tags), hit: false };
@@ -188,7 +209,9 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
       case "-item":
       case "-enditem":
         // `-item` without `[from]`, or from Frisk, only shows the item the Pokemon holds.
-        if (mon !== null && (kind === "-enditem" || (from !== undefined && toId(from) !== "abilityfrisk"))) mon.item_move = null;
+        if (ref === null || mon === null || (kind === "-item" && (from === undefined || toId(from) === "abilityfrisk"))) break;
+        mon.item_move = null;
+        (itemChanges[ref.side][ref.name] ??= []).push({ turn, item: kind === "-item" ? toId(args[1] ?? "") : "" });
         break;
       case "-activate": {
         const effect = args[1] ?? "";
@@ -200,7 +223,7 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
         else if (tags.has("damage")) {
           const struck = mon?.starts[effectId(effect)];
           if (struck !== undefined) struck.hit = true;
-        }
+        } else if (mon !== null && /^[0-9]+$/.test(args[3] ?? "")) mon.pp_drained = true; // the move and the PP it lost
         break;
       }
       default:
@@ -208,5 +231,6 @@ export function stayFacts(input: { readonly channel: OwnChannel; readonly data: 
     }
   }
   const shown = (side: FactsPlayer): Record<string, StayFacts | null> => Object.fromEntries([...sides[side]].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
-  return { own: shown(viewer), opponent: shown(viewer === "p1" ? "p2" : "p1"), fields: fieldSetters };
+  const foe = viewer === "p1" ? "p2" : "p1";
+  return { own: shown(viewer), opponent: shown(foe), item_changes: { own: itemChanges[viewer], opponent: itemChanges[foe] }, items_were_off: itemsWereOff };
 }

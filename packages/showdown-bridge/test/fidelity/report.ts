@@ -34,6 +34,7 @@ const WRITER_OF_FIELD: Record<string, string> = {
   status_state: "toxic_stage",
   item: "item_removed",
   ability: "ability_changed",
+  given_ability_state: "ability_changed",
   types: "volatile:typechange",
   active_turns: "active_turns",
   last_move: "last_move",
@@ -55,6 +56,9 @@ export function blameOf(tag: string, admitted: ReadonlySet<string>): Blame {
   }
   if (field === "hp") return who === "opponent" ? { cause: "information", item: null, detail: "opponent_hp" } : { cause: "engine", item: null, detail: "own_hp" };
   if (field === "drag") return { cause: "information", item: null, detail: "opponent_drag" };
+  // The request or the writer of a locked Pokemon gives it: no known cause excuses a difference.
+  if (field === "pp_in_play") return { cause: "unclassified", item: null };
+  if (field === "item_repeat") return { cause: "writer", item: `trigger:${parts[2]}` };
   if (field === "pp") return { cause: "information", item: null, detail: who === "opponent" ? "opponent_pp" : "bench_pp" };
   if (field === "status" || field === "status_state") {
     if (field === "status_state") return { cause: "writer", item: "toxic_stage" };
@@ -230,7 +234,7 @@ export function buildReport(data: RunData, writers: WorldWriters, inputs: Inputs
     }
   }
   for (const [item, r] of [...rows].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
-    const entry: ItemRow = { item, class: classOf.get(item) ?? (item.startsWith("volatile:") ? candidates.find((c) => `volatile:${c.id}` === item)?.class ?? "W" : "W"), f1: r.f1, f2: r.f2, admitted: passes(r.f1, r.f2) };
+    const entry: ItemRow = { item, class: classOf.get(item) ?? (item.startsWith("volatile:") ? candidates.find((c) => c.kind === "volatile" && `volatile:${c.id}` === item)?.class ?? "W" : "W"), f1: r.f1, f2: r.f2, admitted: passes(r.f1, r.f2) };
     (item.startsWith("volatile:") || item.startsWith("trigger:") ? report.ids : report.writers).push(entry);
   }
   for (const e of report.ids.filter((e) => e.admitted)) {
@@ -316,7 +320,7 @@ export function renderReport(report: Report): string {
   out();
   out("## Limits of the classification");
   out();
-  out("- A difference is attributed by the tags of the pre-turn state difference (`stateDelta`), not by a counterfactual run. Fields it does not compare (`slotConditions`, `abilityState`, `itemState`, `lastMoveUsed`, trapping flags, some per-turn fields) cannot be named: a turn that differs because of one of them AND carries an information tag (the opponent's hit points or PP differ in most differing turns) is classified `information`. For that reason an item passes only on its EQUAL exercising turns (at least N_ex of them in F1 and in F2), and the turns that differ for another cause are not evidence for it.");
+  out("- A difference is attributed by the tags of the pre-turn state difference (`stateDelta`), not by a counterfactual run. Fields it does not compare (`slotConditions`, `itemState`, an ability's own state unless an effect gave the ability, the last move's result unless an item counts repeats, `lastMoveUsed`, trapping flags, some per-turn fields) cannot be named: a turn that differs because of one of them AND carries an information tag (the opponent's hit points or PP differ in most differing turns) is classified `information`. For that reason an item passes only on its EQUAL exercising turns (at least N_ex of them in F1 and in F2), and the turns that differ for another cause are not evidence for it.");
   out("- \"Exercised\" for a writer means it is present and some Pokemon acted: the writers that are written every turn (`active_turns`, `last_move`, `turn_number`) are exercised in every turn, so their rows say little beyond \"no difference is classified against them\".");
   out("- F2 samples a fixed stride of the canonical candidate list, not a ranked top-k; a turn is one unit however many pairs it has.");
   out("- The committed record is evaluated with `admitted` emptied, over the worlds it builds: refused decisions (the table at the top) are not compared.");

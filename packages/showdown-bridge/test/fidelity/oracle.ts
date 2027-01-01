@@ -246,6 +246,9 @@ export type { StateItemId };
 const NOISE = new Set(["effectOrder", "source", "sourceSlot", "sourceEffect", "target", "id", "name", "effectType", "noCopy"]);
 const bare = (state: unknown): string => JSON.stringify(state, (key, value) => (NOISE.has(key) ? undefined : value));
 
+/** The fields of an ability's own state that are on, apart from the ones every state has. */
+const abilityFlags = (mon: any): string => Object.keys(mon.abilityState).filter((key) => !NOISE.has(key) && Boolean(mon.abilityState[key])).sort().join(",");
+
 /**
  * The state differences between the fork and the world just before the turn, as tags (fixed words, no line of the
  * battle): the classification of a divergent turn. `opponent:` tags are on the side the player cannot see.
@@ -278,11 +281,15 @@ export function stateDelta(fork: any, world: any, seat: Player): string[] {
       if (fm.ability !== wm.ability) tags.add(`${who}:ability`);
       if (fm.isActive && wm.isActive && fm.types.join("/") !== wm.types.join("/")) tags.add(`${who}:types`);
       if (bare(fm.boosts) !== bare(wm.boosts)) tags.add(`${who}:boosts`);
-      if (fm.moveSlots.some((slot: any, i: number) => slot.id !== wm.moveSlots[i]?.id || slot.pp !== wm.moveSlots[i]?.pp)) tags.add(`${who}:pp`);
+      if (fm.moveSlots.some((slot: any, i: number) => slot.id !== wm.moveSlots[i]?.id || slot.pp !== wm.moveSlots[i]?.pp)) tags.add(who === "own" && fm.isActive && wm.isActive ? "own:pp_in_play" : `${who}:pp`);
       if (!fm.isActive && !wm.isActive) continue;
       // A benched Pokemon's status counter is reset when it switches in, so only a Pokemon in play is compared.
       if (fm.status !== "" && fm.status === wm.status && bare(fm.statusState) !== bare(wm.statusState)) tags.add(fm.status === "tox" ? `${who}:status_state` : `${who}:status_state_${fm.status}`);
       if (fm.activeTurns !== wm.activeTurns || fm.activeMoveActions !== wm.activeMoveActions) tags.add(`${who}:active_turns`);
+      // An ability an effect gave it: one that keeps a state of its own (Unnerve, that it has begun) must have it.
+      if (fm.ability === wm.ability && fm.ability !== fm.set.ability.toLowerCase().replace(/[^a-z0-9]/g, "") && !fm.species.isMega && abilityFlags(fm) !== abilityFlags(wm)) tags.add(`${who}:given_ability_state`);
+      // The state an item keeps as a volatile of its own name (one that counts repeats) goes on from the result of the last move.
+      if (fm.item !== "" && fm.volatiles[fm.item] !== undefined && Boolean(fm.moveLastTurnResult) !== Boolean(wm.moveLastTurnResult)) tags.add(`${who}:item_repeat:${fm.item}`);
       if ((fm.lastMove?.id ?? null) !== (wm.lastMove?.id ?? null)) tags.add(`${who}:last_move`);
       for (const id of new Set([...Object.keys(fm.volatiles), ...Object.keys(wm.volatiles)])) {
         if (bare(fm.volatiles[id]) !== bare(wm.volatiles[id])) tags.add(`${who}:volatile:${id}`);
