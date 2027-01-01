@@ -1,6 +1,9 @@
-// Which side new teams take: whole groups of near copies, and no more kept back than the share. Line-ups of letters, no team.
+// Which side new teams take: whole groups of near copies, and no more kept back than the share. Line-ups of letters, and a few of Pokemon.
+import { importPaste } from "@areneon/showdown-bridge";
+import { lineUp } from "@areneon/team-dataset";
 import { describe, expect, it } from "vitest";
 import { type KnownTeam, sidesOf } from "../src/holdout-sides.ts";
+import { engine, FORMAT_ID } from "./snapshot-support.ts";
 
 const SHARE = 200_000;
 const team = (letters: string): ReadonlySet<string> => new Set(letters);
@@ -62,5 +65,14 @@ describe("sidesOf", () => {
   it("gives an answer for no new team", () => {
     expect(sides([old("ABCDEF", true)], [])).toEqual({ holdout: [], groups: 1, largest: 1, too_large: 1 });
     expect(sides([], [])).toEqual({ holdout: [], groups: 0, largest: 0, too_large: 0 });
+  });
+
+  it.each([["Greninja|Battle Bond", "Greninja|Torrent"], ["Greninja|Protean", "Greninja|Battle Bond"], ["Greninja-Bond|Battle Bond", "Greninja|Torrent"], ["Charizard-Mega-Y|Drought", "Charizard|Blaze"], ["Rotom-Wash|Levitate", "Rotom-Heat|Levitate"]])("keeps %s with %s in one group, whichever is held out", (one, other) => {
+    const { mod } = engine.sim.Dex.formats.get(FORMAT_ID);
+    const with_ = (first: string, last: string): ReadonlySet<string> => {
+      const [name, ability] = first.split("|");
+      return lineUp(engine, mod, importPaste(engine, [`${name}\nAbility: ${ability}`, "Incineroar", "Garchomp", "Kingambit", "Sinistcha", last].map((text) => `${text}\n- Protect`).join("\n\n")));
+    };
+    for (const [there, added] of [[one, other], [other, one]] as const) expect(sides([{ lineUp: with_(there, "Pelipper"), holdout: true }], [...alone(12), with_(added, "Whimsicott")]).holdout.at(-1)).toBe(true);
   });
 });

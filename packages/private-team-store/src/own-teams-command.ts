@@ -29,13 +29,12 @@ import {
   teamVocabularyHash,
   validateTeam,
 } from "@areneon/showdown-bridge";
-import { type DuckdbPin, DuckdbWriter, labelTeam, loadFixtureInputs, locateDuckdb, nearCopy, readPin } from "@areneon/team-dataset";
+import { type DuckdbPin, DuckdbWriter, labelTeam, lineUp, loadFixtureInputs, locateDuckdb, nearCopy, readPin } from "@areneon/team-dataset";
 import { type Sides, sidesOf } from "./holdout-sides.ts";
 import { ImportPlanError } from "./import-error.ts";
 import { planImport } from "./import-plan.ts";
 import { ensurePrivateDirectory, writeLocalCopy } from "./local-copy.ts";
 import { checkOwnTeams, OWN_TEAM_RULES, reportLines } from "./own-team-check.ts";
-import { playedLineUps } from "./played-line-up.ts";
 import { ensurePoolSalt, poolCommitment } from "./pool-commitment.ts";
 import { PrivatePoolRefusal } from "./private-pool.ts";
 import { SnapshotIoError } from "./snapshot-io-error.ts";
@@ -155,7 +154,8 @@ async function makeSnapshot(engine: Engine, files: readonly StagedFile[], privat
   const { read: parent, count } = await latestSnapshot(engine, snapshotsDir, labelSet);
   const { staged, missing } = withEarlierIds(engine, files, parent?.records ?? []);
   const holdoutKey = parent?.manifest.holdout.key ?? randomBytes(32).toString("hex");
-  const lineUpOf = playedLineUps(engine, ACTIVE_FORMAT);
+  const { mod } = engine.sim.Dex.formats.get(ACTIVE_FORMAT);
+  const lineUpOf = ({ paste }: Pick<PrivateTeamRecord, "paste">): ReturnType<typeof lineUp> => lineUp(engine, mod, importPaste(engine, paste));
   const newTeamId = (): string => randomBytes(16).toString("hex");
   let split = {} as Sides; // the planner always asks for the sides
   const { records, summary } = planImport({

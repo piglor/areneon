@@ -79,7 +79,7 @@ Pool commitment: <64 characters>
 
 Up to one team in five is kept back for testing, by chance. No run may train on those, nor on a team with five or more of the same Pokemon.
 Teams that share five or more Pokemon are a group, and so is a chain of them. New teams go to one side together with their group, so that few
-teams are lost for training:
+teams are lost for training. A Pokemon counts as the same one in every forme (Mega, regional, by ability or item):
 
 - A team of an earlier snapshot never changes its side.
 - New teams in the group of a test team are kept back too, even when one in five is reached.
