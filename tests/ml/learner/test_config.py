@@ -120,6 +120,13 @@ def test_cuda_graphs_is_off_unless_the_learner_block_turns_it_on() -> None:
     assert graphed.device == "cuda"
 
 
+def test_an_older_pair_plays_only_when_the_config_says_so() -> None:
+    assert read_run_config(raw()).ppo.rounds_behind == 0
+    behind = read_run_config(raw("valid/rounds-behind.json"))
+    assert behind.ppo.rounds_behind == 1
+    assert behind.hash != read_run_config(raw()).hash
+
+
 def test_no_baselines_is_a_valid_run() -> None:
     assert read_run_config(raw("valid/no-baselines.json")).generation.baselines == ()
 
@@ -135,6 +142,13 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("picks-exceed-team.json", "max_picks cannot exceed max_team"),
         ("duplicate-baseline.json", "may be listed once"),
         ("warm-start-same-id.json", "one checkpoint for both roles"),
+        ("rounds-behind-population.json", r"rounds_behind cannot be combined with a population"),
+        (
+            "rounds-behind-shared-trunk.json",
+            r"rounds_behind cannot be combined with model\.options.shared_trunk",
+        ),
+        ("rounds-behind-start-from.json", r"rounds_behind cannot be combined with start_from"),
+        ("rounds-behind-warm-start.json", r"rounds_behind cannot be combined with warm_start"),
         ("same-games-no-start.json", r"seeds\.games_key needs start_from"),
         ("start-from-same-id.json", "start_from: names one checkpoint for both roles"),
         ("start-from-warm-start.json", "start_from: cannot be combined with warm_start"),
@@ -196,7 +210,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 62
+    assert len(READER_INVALID) == 66
 
 
 @pytest.mark.parametrize("name", INVALID)

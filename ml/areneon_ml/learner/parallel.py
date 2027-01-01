@@ -21,13 +21,17 @@ from __future__ import annotations
 
 import ctypes
 import dataclasses
+import gc
 import importlib
 import json
+import math
 import multiprocessing
 import os
 import sys
+from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -206,42 +210,96 @@ def check_bytes(data: bytes, first: int, checker: StreamChecker, collector: _Col
 
 _DTYPES = {"int64": torch.int64, "float32": torch.float32}
 _ALIGN = 8
+_FIELDS = tuple(f.name for f in dataclasses.fields(EncodedQuery))
+
+
+class _Columns:
+    """The tensors of a piece's steps, one block for each field: the rows of every step's tensor,
+    one step after the other. A field has another block for each width or number type it comes in.
+    So the reader makes a few large tensors and cuts all the small ones out of them at once."""
+
+    def __init__(self) -> None:
+        self._at: dict[tuple[str, torch.dtype, torch.Size], int] = {}
+        self._parts: list[list[torch.Tensor]] = []
+        self._heads: list[dict[str, Any]] = []
+        self._kinds: dict[tuple[tuple[str, int], ...], int] = {}
+
+    def add(self, query: EncodedQuery) -> list[Any]:
+        """Take a query's tensors: which blocks they are in, and its other fields."""
+        blocks, others = [], {}
+        for name in _FIELDS:
+            value = getattr(query, name)
+            if isinstance(value, torch.Tensor):
+                blocks.append((name, self._add(name, value)))
+            else:
+                others[name] = value
+        return [self._kinds.setdefault(tuple(blocks), len(self._kinds)), others]
+
+    def _add(self, name: str, value: torch.Tensor) -> int:
+        dtype = str(value.dtype).removeprefix("torch.")
+        if dtype not in _DTYPES:
+            raise LearnerDataError(f"a worker cannot send a {dtype} tensor")
+        if value.dim() == 0:
+            raise LearnerDataError("a worker cannot send a tensor without rows")
+        key = (name, value.dtype, value.shape[1:])
+        if key not in self._at:
+            self._at[key] = len(self._parts)
+            self._parts.append([])
+            self._heads.append({"t": dtype, "width": list(value.shape[1:]), "rows": []})
+        at = self._at[key]
+        self._parts[at].append(value)
+        self._heads[at]["rows"].append(value.shape[0])
+        return at
+
+    def packed(self) -> tuple[dict[str, Any], list[bytes]]:
+        """The header's part, and the blocks' bytes, each block at a multiple of ``_ALIGN``."""
+        chunks = []
+        for parts in self._parts:
+            block = torch.cat([part.detach().cpu() for part in parts]).contiguous()
+            data = ctypes.string_at(block.data_ptr(), block.numel() * block.element_size())
+            chunks.append(data + bytes(-len(data) % _ALIGN))
+        return {"blocks": self._heads, "kinds": list(self._kinds)}, chunks
+
+
+def _queries(coded: dict[str, Any], data: memoryview) -> Callable[[list[Any]], EncodedQuery]:
+    """What makes the query of each step again from its entry (``_Columns.add``). The entries are to
+    be given in the order they were made in: each takes the next rows of its blocks."""
+    at = 0
+    cut: list[Callable[[], torch.Tensor]] = []
+    for head in coded["blocks"]:
+        dtype, rows = _DTYPES[head["t"]], head["rows"]
+        shape = (sum(rows), *head["width"])
+        size = math.prod(shape) * dtype.itemsize
+        block = (
+            torch.frombuffer(data[at : at + size], dtype=dtype).reshape(shape)
+            if size
+            else torch.empty(shape, dtype=dtype)
+        )
+        cut.append(iter(torch.split(block, rows)).__next__)
+        at += size + -size % _ALIGN
+    kinds = [[(name, cut[block]) for name, block in kind] for kind in coded["kinds"]]
+
+    def query(entry: list[Any]) -> EncodedQuery:
+        kind, others = entry
+        return EncodedQuery(**others, **{name: take() for name, take in kinds[kind]})
+
+    return query
 
 
 def pack_piece(piece: _Piece) -> bytes:
     """A piece as one blob: an 8-byte header length, a JSON header, the tensors' bytes.
 
     Neither pickle nor numpy (a guard bans both in this package): the header names every Episode,
-    step and field, the tensors are raw little-endian bytes, each at an offset a multiple of 8.
+    step and field, the tensors are raw little-endian bytes, one block for each field
+    (``_Columns``).
     """
     if sys.byteorder != "little":
         raise LearnerDataError("the loader's workers send little-endian bytes; this machine is not")
-    chunks: list[bytes] = []
-    size = 0
-
-    def tensor(value: torch.Tensor) -> dict[str, Any]:
-        nonlocal size
-        name = str(value.dtype).removeprefix("torch.")
-        if name not in _DTYPES:
-            raise LearnerDataError(f"a worker cannot send a {name} tensor")
-        flat = value.detach().cpu().contiguous()
-        data = ctypes.string_at(flat.data_ptr(), flat.numel() * flat.element_size())
-        spec = {"t": name, "shape": list(flat.shape), "at": size, "n": len(data)}
-        pad = -len(data) % _ALIGN
-        chunks.append(data + bytes(pad))
-        size += len(data) + pad
-        return spec
-
+    columns = _Columns()
     steps = []
     for (episode, role), items in piece.collected.steps.items():
         coded = []
         for step in items:
-            fields = {
-                f.name: tensor(v)
-                if isinstance(v := getattr(step.query, f.name), torch.Tensor)
-                else v
-                for f in dataclasses.fields(step.query)
-            }
             # potential_d and the Threatened flag (None, 0 or 1) travel as entries 3 and 4, the
             # move-reveal targets (ppo.aux_moves; None or [row, known, next] lists) as entry 5 and
             # their masked count as entry 6, the situation group (clone.situation_weights) as entry
@@ -251,7 +309,7 @@ def pack_piece(piece: _Piece) -> bytes:
             coded.append(
                 [
                     step.chosen,
-                    fields,
+                    columns.add(step.query),
                     step.potential_d,
                     None if step.threatened is None else int(step.threatened),
                     None
@@ -272,11 +330,13 @@ def pack_piece(piece: _Piece) -> bytes:
                 ]
             )
         steps.append([episode, role, coded])
+    tensors, chunks = columns.packed()
     header = json.dumps(
         {
             "order": piece.collected.order,
             "scores": piece.collected.scores,
             "steps": steps,
+            "tensors": tensors,
             "seen": sorted(piece.seen),
             "classes": sorted(piece.classes),
             "contract_error": piece.contract_error,
@@ -288,25 +348,31 @@ def pack_piece(piece: _Piece) -> bytes:
     return len(header).to_bytes(8, "little") + header + b"".join(chunks)
 
 
+@contextmanager
+def _no_collections() -> Iterator[None]:
+    """Keep the garbage collector from starting. Unpacking makes very many small objects and leaves
+    no cycle behind, and every collection on the way would go through them in vain."""
+    collects = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if collects:
+            gc.enable()
+
+
+@_no_collections()
 def unpack_piece(blob: bytes) -> _Piece:
     """The piece ``pack_piece`` made; its tensors equal the sent ones bit for bit."""
     length = int.from_bytes(blob[:8], "little")
     header = json.loads(blob[8 : 8 + length])
-    base = memoryview(bytearray(blob[8 + length :]))
-
-    def tensor(spec: dict[str, Any]) -> torch.Tensor:
-        if spec["n"] == 0:
-            return torch.empty(spec["shape"], dtype=_DTYPES[spec["t"]])
-        found = torch.frombuffer(
-            base[spec["at"] : spec["at"] + spec["n"]], dtype=_DTYPES[spec["t"]]
-        )
-        return found.reshape(spec["shape"])
+    query = _queries(header["tensors"], memoryview(bytearray(memoryview(blob)[8 + length :])))
 
     steps: dict[tuple[str, str], list[Step]] = {}
     for episode, role, coded in header["steps"]:
         steps[(episode, role)] = [
             Step(
-                EncodedQuery(**_decoded(fields, tensor)),
+                query(entry),
                 chosen,
                 potential,
                 None if threatened is None else bool(threatened),
@@ -321,7 +387,7 @@ def unpack_piece(blob: bytes) -> _Piece:
             )
             for (
                 chosen,
-                fields,
+                entry,
                 potential,
                 threatened,
                 aux,
@@ -353,11 +419,6 @@ def _opp(coded: list[Any] | None) -> OppLabels | None:
         tuple((r, label) for r, label in ability),
         (masked[0], masked[1], masked[2]),
     )
-
-
-def _decoded(fields: dict[str, Any], tensor: Any) -> dict[str, Any]:
-    """The constructor arguments of an ``EncodedQuery`` from its header entry."""
-    return {k: tensor(v) if isinstance(v, dict) else v for k, v in fields.items()}
 
 
 def _raised(kind: str, message: str) -> Exception:

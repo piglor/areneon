@@ -19,13 +19,22 @@ _STD_FLOOR = 1e-8
 
 
 def gae(
-    rewards: torch.Tensor, values: torch.Tensor, discount: float, gae_lambda: float
+    rewards: torch.Tensor,
+    values: torch.Tensor,
+    discount: float,
+    gae_lambda: float,
+    weights: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Generalised advantages and returns of one finished trajectory.
 
     ``rewards`` and ``values`` are [T]; the game has ended after step T-1, so the
     value after it is 0. ``delta_t = r_t + discount * V_{t+1} - V_t`` and
     ``A_t = delta_t + discount * lambda * A_{t+1}``; the return is ``A_t + V_t``.
+
+    With ``weights`` [T] (``ppo.rounds_behind``: how likely the learning policy is to make the
+    choice, against the one that played it, at most 1) what follows a decision counts by that
+    decision's weight: ``A_t = delta_t + discount * lambda * w_{t+1} * A_{t+1}``, and the return is
+    ``w_t * A_t + V_t``. Weights of 1 give the very bits of no weights.
     """
     steps = rewards.shape[0]
     advantages = torch.zeros_like(rewards)
@@ -35,7 +44,10 @@ def gae(
         delta = rewards[t] + discount * following - values[t]
         running = delta + discount * gae_lambda * running
         advantages[t] = running
-    return advantages, advantages + values
+        if weights is not None:
+            running = weights[t] * running
+    weighted = advantages if weights is None else weights * advantages
+    return advantages, weighted + values
 
 
 def terminal_rewards(steps: int, score: float) -> torch.Tensor:
@@ -195,6 +207,8 @@ class Targets:
     old_log_prob: torch.Tensor
     advantages: torch.Tensor
     returns: torch.Tensor
+    #: What the policy loss of a decision counts (``ppo.rounds_behind``); ``None`` is 1 for each.
+    weight: torch.Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -223,13 +237,16 @@ def ppo_loss(
 
     ``total = policy + value_coef * value - entropy_coef * entropy`` where
     ``policy = -mean(min(ratio * A, clip(ratio, 1 - clip, 1 + clip) * A))`` and
-    ``value = mean((V - return)^2)``.
+    ``value = mean((V - return)^2)``. With ``targets.weight`` each decision's ``min`` is multiplied
+    by its weight.
     """
     clip = weights.clip
     log_ratio = terms.log_prob - targets.old_log_prob
     ratio = log_ratio.exp()
     advantages = targets.advantages
     surrogate = torch.minimum(ratio * advantages, ratio.clamp(1.0 - clip, 1.0 + clip) * advantages)
+    if targets.weight is not None:
+        surrogate = targets.weight * surrogate
     policy = -surrogate.mean()
     value_loss = (value - targets.returns).pow(2).mean()
     entropy = terms.entropy.mean()

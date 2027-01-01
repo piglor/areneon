@@ -43,6 +43,7 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
     throw new TrainingRunConfigError("model.options.shared_trunk cannot be combined with a warm_start that names the preview role: two cloned trunks conflict (use a Battle-only warm start)");
   }
   checkStartFrom(config);
+  checkRoundsBehind(config);
   if (config.ppo.value_warmup !== undefined && config.warm_start === undefined) {
     throw new TrainingRunConfigError("ppo.value_warmup needs warm_start: only a cloned start has an untrained value head to warm up");
   }
@@ -93,6 +94,18 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
 
 /** What a run's games are drawn from: `seeds.games_key`, or without it the run key. */
 export const gamesKey = (config: TrainingRunConfig): string => config.seeds.games_key ?? config.seeds.run_key;
+
+/** `ppo.rounds_behind`: what has not been built for an older pair that plays is refused. */
+function checkRoundsBehind(config: TrainingRunConfig): void {
+  if (config.ppo.rounds_behind === undefined) return;
+  const refused: readonly (readonly [boolean, string])[] = [
+    [config.population !== undefined, "a population"],
+    [config.warm_start !== undefined, "warm_start"],
+    [config.start_from !== undefined, "start_from"],
+    [config.model.options?.shared_trunk !== undefined, "model.options.shared_trunk"],
+  ];
+  for (const [wrong, what] of refused) if (wrong) throw new TrainingRunConfigError(`ppo.rounds_behind cannot be combined with ${what}`);
+}
 
 /** The rules of `start_from` the profile cannot say. That the other settings are the earlier run's is checked by the loop, which holds both configs. */
 function checkStartFrom(config: TrainingRunConfig): void {
