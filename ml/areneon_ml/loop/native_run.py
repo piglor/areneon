@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from areneon_contracts.contracts import jcs
+from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
@@ -234,12 +234,30 @@ def ledger_delta_in_force(run_dir: Path, generations: list[int]) -> dict[str, An
     return max(found, key=lambda entry: entry["after_seq"])["delta"]  # type: ignore[no-any-return]
 
 
+def _committed(run_dir: Path, last: int) -> list[int]:
+    return [g for g in range(1, last + 1) if layout.generation_dir(run_dir, g).is_dir()]
+
+
+def standing_mark(native: NativeRun, run_dir: Path, last_committed: int) -> str:
+    """The hash of what in a standing decides how a round is played: the routing, every event (and
+    so the mode) and the ledger in force, as its revision of the root.
+
+    The rest of a standing is not in it, because it plays no game: the committed rounds' entities
+    and their number name what an event taints and change with every round, and the journaled heads
+    only vouch for a clear event, in a file that may be written while a round plays. So two
+    standings with one mark play a round alike, as long as the round adds no event of its own."""
+    parts = {
+        "routing": native.routing,
+        "events": read_run_log(run_dir),
+        "ledger_delta": ledger_delta_in_force(run_dir, _committed(run_dir, last_committed)),
+    }
+    return sha256_hex(jcs(parts))
+
+
 def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dict[str, Any]:
     """The JSON the play script resumes its standing from."""
     events = read_run_log(run_dir)
-    committed_generations = [
-        g for g in range(1, last_committed + 1) if layout.generation_dir(run_dir, g).is_dir()
-    ]
+    committed_generations = _committed(run_dir, last_committed)
     delta = ledger_delta_in_force(run_dir, committed_generations)
     if delta is not None and not any(event["kind"] == "ledger" for event in events):
         raise NativeStandingError(
