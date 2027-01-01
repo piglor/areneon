@@ -1,7 +1,7 @@
 // The reviewed world writers (ADR-026 Evidence 1, B2/N5, slice W part 2): the closed list of the state items
 // a scenario world can hold, the class of each (E engine method, W reviewed writer, X resampled by the
 // engine's own draw and counted, T turn-start reset, R refusal) and the ids admitted for the generic classes,
-// as hashed reviewed data (`config/search/world-writers.v1.a2eddd7d.json`, the `WorldWriters` contract). The list of
+// as hashed reviewed data (`config/search/world-writers.v2.a2eddd7d.json`, the `WorldWriters` contract). The list of
 // ITEMS is the closed part and lives here and in the schema's enum (a test holds them equal); what each item
 // IS (its class, the engine ids a writer or a refusal row names) is data. No game rule is written here: every
 // id the record names must resolve in the pinned engine (`readWorldWriters`).
@@ -44,12 +44,12 @@ export const STATE_ITEMS = {
   opponent_pp: { classes: ["X", "R"] },
   sleep_counter: { classes: ["X", "R"] },
   per_turn_fields: { classes: ["T"] },
-  ability_changed: { classes: ["R"] },
+  ability_changed: { classes: ["W", "R"] },
   illusion_transform: { classes: ["R"], needs: "ids" },
-  item_replaced: { classes: ["R"] },
+  item_replaced: { classes: ["W", "R"] },
   locked_moves: { classes: ["R"], needs: "ids" },
   slot_conditions: { classes: ["R"], needs: "ids" },
-  substitute: { classes: ["R"], needs: "ids" },
+  substitute: { classes: ["W", "R"], needs: "ids" },
   trapping: { classes: ["R"], needs: "ids" },
   truant_slow_start: { classes: ["R"], needs: "ids" },
   unadmitted_id: { classes: ["R"] },
@@ -65,6 +65,9 @@ export const ADMITTED_CLASSES: Record<AdmittedKind, readonly StateClass[]> = {
   volatile: ["E", "W", "X"],
   start_trigger: ["W"],
 };
+
+/** The protocol's name of a type change: a start line, but no condition of the engine (the Pokemon holds other types). */
+export const TYPE_CHANGE = "typechange";
 
 export class WorldWritersError extends Error {
   override name = "WorldWritersError";
@@ -127,7 +130,7 @@ export function readWorldWriters(value: unknown, engine: Engine): WorldWriters {
     if (before !== undefined && !(before.kind < entry.kind || (before.kind === entry.kind && before.id < entry.id))) throw new WorldWritersError(`admitted: ${entry.kind} ${entry.id} is repeated or out of order`);
     if (!ADMITTED_CLASSES[entry.kind].includes(entry.class)) throw new WorldWritersError(`admitted: ${entry.kind} ${entry.id} cannot have class ${entry.class}`);
     const tables: readonly (keyof DexLookup)[] = entry.kind === "volatile" ? ["conditions"] : ["abilities", "items"];
-    if (!known(entry.id, tables)) throw new WorldWritersError(`admitted: ${entry.kind} ${entry.id} is not in the engine's data`);
+    if (!known(entry.id, tables) && !(entry.kind === "volatile" && entry.id === TYPE_CHANGE)) throw new WorldWritersError(`admitted: ${entry.kind} ${entry.id} is not in the engine's data`);
     if (entry.kind === "volatile" && seen.has(entry.id)) throw new WorldWritersError(`admitted: ${entry.id} is also a refusal row of ${seen.get(entry.id)}`);
   });
   const confusion = record.items.find((item) => item.id === "confusion_duration");
@@ -140,8 +143,8 @@ const needs = (id: StateItemId): string => (STATE_ITEMS[id] as { needs?: string 
 /** The hash the search identity names the writers by: SHA-256 of the record's JCS bytes. */
 export const worldWritersHash = (record: WorldWriters): string => sha256Hex(jcs(record as unknown as Json));
 
-/** The committed record for a format (`config/search/world-writers.v1.a2eddd7d.json`), read through the reader. */
-export function loadWorldWriters(engine: Engine, formatId: string, path: URL = new URL("../../../config/search/world-writers.v1.a2eddd7d.json", import.meta.url)): WorldWriters {
+/** The committed record for a format (`config/search/world-writers.v2.a2eddd7d.json`), read through the reader. */
+export function loadWorldWriters(engine: Engine, formatId: string, path: URL = new URL("../../../config/search/world-writers.v2.a2eddd7d.json", import.meta.url)): WorldWriters {
   const record = readWorldWriters(JSON.parse(readFileSync(path, "utf8")), engine);
   if (record.format_id !== formatId) throw new WorldWritersError(`the record is for ${record.format_id}, not ${formatId}`);
   return record;

@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "Reviewed input of scripts/capture-search-fidelity-corpus.ts --states: the battles for the states the search's world writers learned to copy after the first corpus was made. A target names the moves and abilities a team must hold to be drawn for it and the public channel lines that count as one occurrence; min_turns is set so that the fidelity report shows at least report.min_equal equal turns for the item (20 is what the admission of an id needs; 24 leaves a margin). The trigger items are shown by the same battles replayed with the items given to both teams (corpus search-states-held of the report).",
+  "attempts_per_target": 100,
+  "max_battles": 80,
+  "targets": [
+    {
+      "id": "charge",
+      "description": "Charge used",
+      "moves": [
+        "Charge"
+      ],
+      "abilities": [],
+      "occurs": [
+        "^\\|-start\\|p[12][ab]: [^|]*\\|Charge"
+      ],
+      "min_turns": 45,
+      "report": {
+        "item": "volatile:charge",
+        "min_equal": 24
+      },
+      "attempts": 250
+    },
+    {
+      "id": "leech-seed",
+      "description": "Leech Seed planted",
+      "moves": [
+        "Leech Seed"
+      ],
+      "abilities": [],
+      "occurs": [
+        "^\\|-start\\|p[12][ab]: [^|]*\\|move: Leech Seed"
+      ],
+      "min_turns": 25,
+      "report": {
+        "item": "volatile:leechseed",
+        "min_equal": 24
+      },
+      "attempts": 250
+    },
+    {
+      "id": "type-change",
+      "description": "A type changed by a move or an ability",
+      "moves": [
+        "Soak",
+        "Magic Powder",
+        "Burn Up",
+        "Reflect Type"
+      ],
+      "abilities": [
+        "Protean",
+        "Libero",
+        "Color Change"
+      ],
+      "occurs": [
+        "^\\|-start\\|p[12][ab]: [^|]*\\|typechange\\|"
+      ],
+      "min_turns": 30,
+      "report": {
+        "item": "volatile:typechange",
+        "min_equal": 24
+      },
+      "attempts": 200
+    },
+    {
+      "id": "trace",
+      "description": "Trace copied an ability",
+      "moves": [],
+      "abilities": [
+        "Trace"
+      ],
+      "occurs": [
+        "^\\|-ability\\|p[12][ab]: [^|]*\\|[^|]*\\|.*\\[from\\] ability: Trace"
+      ],
+      "min_turns": 35,
+      "report": {
+        "item": "trigger:trace",
+        "min_equal": 24
+      },
+      "attempts": 150
+    },
+    {
+      "id": "intimidate",
+      "description": "Intimidate (the scenario start uses up an Adrenaline Orb with it)",
+      "moves": [],
+      "abilities": [
+        "Intimidate"
+      ],
+      "occurs": [
+        "^\\|-ability\\|p[12][ab]: [^|]*\\|Intimidate\\|"
+      ],
+      "min_turns": 25,
+      "report": {
+        "item": "trigger:adrenalineorb",
+        "min_equal": 20
+      },
+      "attempts": 60
+    },
+    {
+      "id": "download",
+      "description": "Download (a boost at the switch-in)",
+      "moves": [],
+      "abilities": [
+        "Download"
+      ],
+      "occurs": [
+        "^\\|-ability\\|p[12][ab]: [^|]*\\|Download\\|"
+      ],
+      "min_turns": 25,
+      "attempts": 120
+    },
+    {
+      "id": "electric-surge",
+      "description": "Electric Surge, and its terrain over (a seed that came in later is then still held, and the scenario start uses it up)",
+      "moves": [],
+      "abilities": [
+        "Electric Surge"
+      ],
+      "occurs": [
+        "^\\|-fieldend\\|move: Electric Terrain"
+      ],
+      "min_turns": 30,
+      "report": {
+        "item": "trigger:electricseed",
+        "min_equal": 24
+      },
+      "attempts": 120
+    },
+    {
+      "id": "grassy-surge",
+      "description": "Grassy Surge, and its terrain over (a seed that came in later is then still held, and the scenario start uses it up)",
+      "moves": [],
+      "abilities": [
+        "Grassy Surge"
+      ],
+      "occurs": [
+        "^\\|-fieldend\\|move: Grassy Terrain"
+      ],
+      "min_turns": 30,
+      "report": {
+        "item": "trigger:grassyseed",
+        "min_equal": 24
+      },
+      "attempts": 120
+    },
+    {
+      "id": "psychic-surge",
+      "description": "Psychic Surge, and its terrain over (a seed that came in later is then still held, and the scenario start uses it up)",
+      "moves": [],
+      "abilities": [
+        "Psychic Surge"
+      ],
+      "occurs": [
+        "^\\|-fieldend\\|move: Psychic Terrain"
+      ],
+      "min_turns": 30,
+      "report": {
+        "item": "trigger:psychicseed",
+        "min_equal": 24
+      },
+      "attempts": 120
+    }
+  ],
+  "unreachable": []
+}

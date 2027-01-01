@@ -145,11 +145,13 @@ export function compare(engine: Engine, d: Decision, worldState: object, own: st
   const actors = f.lines.filter((l) => /^\|(move|cant)\|/.test(l)).map((l) => l.split("|").slice(2, 3)[0] as string);
   const make = (kind: Kind | null, where: string | null): Comparison => {
     const delta = kind === null ? [] : stateDelta(revive(engine, d.fork), revive(engine, worldState), d.player);
-    // A Dragon Tail, Roar or Whirlwind on the opponent's side drags a Pokemon the engine picks at random from a bench the player cannot see: when the turns differ
-    // in nothing but such a `|drag|` line of the opponent's side, the opponent's hidden bench is the difference.
-    if (kind === "outcome" && delta.length === 0 && f.lines.length === w.lines.length) {
-      const differing = f.lines.flatMap((line, i) => (line === w.lines[i] ? [] : [line]));
-      if (differing.length > 0 && differing.every((line) => line.startsWith("|drag|") && !line.startsWith(`|drag|${d.player}`))) delta.push("opponent:drag");
+    // A Dragon Tail, Roar or Whirlwind on the opponent's side drags a Pokemon the engine picks at random from a bench the player cannot see: when the
+    // positions are equal and the first line that differs is such a `|drag|` line in both turns, the order of the opponent's bench is the difference, and what
+    // the other Pokemon does next follows from it.
+    if (kind === "outcome" && delta.length === 0) {
+      const at = f.lines.findIndex((line, i) => line !== w.lines[i]);
+      const dragged = [f.lines[at], w.lines[at]].every((line) => line?.startsWith(`|drag|${other(d.player)}`) === true);
+      if (dragged) delta.push("opponent:drag");
     }
     return { equal: kind === null, kind, where, delta, actors, choices: [own, foe] };
   };
@@ -244,6 +246,9 @@ export type { StateItemId };
 const NOISE = new Set(["effectOrder", "source", "sourceSlot", "sourceEffect", "target", "id", "name", "effectType", "noCopy"]);
 const bare = (state: unknown): string => JSON.stringify(state, (key, value) => (NOISE.has(key) ? undefined : value));
 
+/** The fields of an ability's own state that are on, apart from the ones every state has. */
+const abilityFlags = (mon: any): string => Object.keys(mon.abilityState).filter((key) => !NOISE.has(key) && Boolean(mon.abilityState[key])).sort().join(",");
+
 /**
  * The state differences between the fork and the world just before the turn, as tags (fixed words, no line of the
  * battle): the classification of a divergent turn. `opponent:` tags are on the side the player cannot see.
@@ -274,12 +279,17 @@ export function stateDelta(fork: any, world: any, seat: Player): string[] {
       if (fm.status !== wm.status) tags.add(`${who}:status`);
       if (fm.item !== wm.item) tags.add(`${who}:item`);
       if (fm.ability !== wm.ability) tags.add(`${who}:ability`);
+      if (fm.isActive && wm.isActive && fm.types.join("/") !== wm.types.join("/")) tags.add(`${who}:types`);
       if (bare(fm.boosts) !== bare(wm.boosts)) tags.add(`${who}:boosts`);
-      if (fm.moveSlots.some((slot: any, i: number) => slot.id !== wm.moveSlots[i]?.id || slot.pp !== wm.moveSlots[i]?.pp)) tags.add(`${who}:pp`);
+      if (fm.moveSlots.some((slot: any, i: number) => slot.id !== wm.moveSlots[i]?.id || slot.pp !== wm.moveSlots[i]?.pp)) tags.add(who === "own" && fm.isActive && wm.isActive ? "own:pp_in_play" : `${who}:pp`);
       if (!fm.isActive && !wm.isActive) continue;
       // A benched Pokemon's status counter is reset when it switches in, so only a Pokemon in play is compared.
       if (fm.status !== "" && fm.status === wm.status && bare(fm.statusState) !== bare(wm.statusState)) tags.add(fm.status === "tox" ? `${who}:status_state` : `${who}:status_state_${fm.status}`);
       if (fm.activeTurns !== wm.activeTurns || fm.activeMoveActions !== wm.activeMoveActions) tags.add(`${who}:active_turns`);
+      // An ability an effect gave it: one that keeps a state of its own (Unnerve, that it has begun) must have it.
+      if (fm.ability === wm.ability && fm.ability !== fm.set.ability.toLowerCase().replace(/[^a-z0-9]/g, "") && !fm.species.isMega && abilityFlags(fm) !== abilityFlags(wm)) tags.add(`${who}:given_ability_state`);
+      // The state an item keeps as a volatile of its own name (one that counts repeats) goes on from the result of the last move.
+      if (fm.item !== "" && fm.volatiles[fm.item] !== undefined && Boolean(fm.moveLastTurnResult) !== Boolean(wm.moveLastTurnResult)) tags.add(`${who}:item_repeat:${fm.item}`);
       if ((fm.lastMove?.id ?? null) !== (wm.lastMove?.id ?? null)) tags.add(`${who}:last_move`);
       for (const id of new Set([...Object.keys(fm.volatiles), ...Object.keys(wm.volatiles)])) {
         if (bare(fm.volatiles[id]) !== bare(wm.volatiles[id])) tags.add(`${who}:volatile:${id}`);
