@@ -132,6 +132,7 @@ from areneon_ml.loop.start_point import (
 )
 from areneon_ml.loop.teacher import TEACHER_DIR, teacher_paths
 from areneon_ml.loop.train_ahead import TrainAhead
+from areneon_ml.loop.tree_hash import TreeHash
 from areneon_ml.loop.warm_start import WarmPair, WarmStartError, load_warm_start
 from areneon_ml.model.encoder import Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
@@ -390,6 +391,10 @@ class Loop:
         #: ``--train-before-stream`` (operational): with ``train_beside_checks``, start the update
         #: when the last game is finished. It counts only if the stream holds the same bytes.
         self.train_before_stream = False
+        #: ``--hash-beside-training`` (operational): while the learner trains, another process
+        #: flushes and hashes the generation's files for the commit.
+        self.hash_beside_training = False
+        self._hashing: TreeHash | None = None
         #: ``--hand-over-early`` (operational): with ``train_before_stream``, take the early load
         #: workers' results over while games are still played.
         self.hand_over_early = False
@@ -778,6 +783,9 @@ class Loop:
                 early = self._early_load(previous.generation + 1, ahead)
             return self._play_and_train(previous, result, pending, early, ahead)
         finally:
+            if self._hashing is not None:
+                self._hashing.close()
+                self._hashing = None
             with phase_log.phase("loop", "end_loaders"):
                 if early is not None:
                     early.close()
@@ -907,6 +915,9 @@ class Loop:
         finally:
             if timed:
                 stopwatch.disable()
+        if self.hash_beside_training:
+            # The play has returned and the games are loaded: nobody writes those files again.
+            self._hashing = TreeHash(work)
         with timing.phase("train"):
             report = self._update(generation, ahead, found, labels, teacher)
         if self.device.type == "cuda":
@@ -1470,6 +1481,7 @@ class Loop:
                         else {}
                     ),
                 },
+                None if self._hashing is None else self._hashing.take(),
             )
         self._on_stage(generation, "committed")
         with phase_log.phase("loop", "metrics"):
