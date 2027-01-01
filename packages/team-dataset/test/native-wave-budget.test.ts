@@ -30,7 +30,9 @@ describe("threadBudget", () => {
 describe("the settings files", () => {
   // As the play does it: a file names no thread total, so its writers have to fit the default one, whatever the machine has.
   it.each(readdirSync(PROFILES))("%s leaves the Rust pool a thread", (file) => {
-    expect(threadBudget({ writers: profile(file).writers ?? 2, routed: DEFAULT_ROUTED }).rust).toBeGreaterThanOrEqual(1);
+    const { writers = 2 } = profile(file);
+    // `auto` is never more than 12 (`RULES` of the training loop's `machine_sizes.py`).
+    expect(threadBudget({ writers: writers === "auto" ? 12 : writers, routed: DEFAULT_ROUTED }).rust).toBeGreaterThanOrEqual(1);
   });
 
   it("has room for 15 writers and not for 16, also on a machine with 48 processors", () => {
@@ -41,14 +43,14 @@ describe("the settings files", () => {
   it("has a file for an L4 with 12 processors, with two engine threads for each worker", () => {
     const l4 = profile("colab-l4-6-writers-6-threads-v3.json");
     expect(machineDifferences(l4, { logical_cpus: 12, gpu_name: "NVIDIA L4", gpu_memory_mib: 23034 })).toEqual([]);
-    expect(l4.native_threads / l4.native_workers).toBe(2);
+    expect(Number(l4.native_threads) / Number(l4.native_workers)).toBe(2);
     expect(threadBudget({ writers: l4.writers as number, routed: DEFAULT_ROUTED }).rust).toBe(10);
   });
 
   it("has a file for a G4 with 48 processors, with two engine threads for each worker", () => {
     const g4 = profile("g4-12-writers-v1.json");
     expect(machineDifferences(g4, { logical_cpus: 48, gpu_name: "NVIDIA RTX PRO 6000 Blackwell Server Edition", gpu_memory_mib: 97887 })).toEqual([]);
-    expect(g4.native_threads / g4.native_workers).toBe(2);
+    expect(Number(g4.native_threads) / Number(g4.native_workers)).toBe(2);
   });
 });
 

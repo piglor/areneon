@@ -1748,6 +1748,26 @@ a resume included, is the full one.
 - **Which file.** One per kind of machine; `status` says whether a measurement on that machine chose its settings
   (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
   `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
+- **Sizes worked out from the machine (`auto`).** `config/native-play/any-machine-v1.json` names no machine: its workers, engine threads
+  and writers are `auto`. So can be `--early-load-workers`, `--check-processes` and `--rows-check-threads`. A start works them out from
+  the processors and the free memory it may use; a container's limits count. A number, typed or in the file, always wins, but
+  `--early-load-workers auto` is used instead of the number in a `--learner-profile`.
+
+  | Size | One for every | At most | 4 processors | 12 | 48 |
+  |---|---|---|---|---|---|
+  | `native_workers` | 4 processors | 6 | 1 | 3 | 6 |
+  | `native_threads` | 2 | 12 | 2 | 6 | 12 |
+  | `writers` | 2 | 12 | 2 | 6 | 12 |
+  | `--early-load-workers` | 2 | 24 | 2 | 6 | 24 |
+  | `--check-processes` | 4 | 6 | 1 | 3 | 6 |
+  | `--rows-check-threads` | 3 | 8 | 1 | 4 | 8 |
+
+  When the memory is short, there are fewer early load workers first, then fewer writers. The sizes are meant to change only how
+  fast a run is. That a round has the same bytes with other numbers is measured for the early load workers and the engine's threads, not yet
+  for the other four. They are in `native/sizes.json` of the run, with the machine they come from. **A run keeps them when it goes on, also
+  on another machine**, and says so there; give `--work-out-sizes-again` once to have new ones. The service's rows and slots and the
+  learner's part size are never `auto`: they belong to what a run computes. Not for more than one play unit. The rule gives the sizes that were
+  chosen by hand for 12 and 48 processors (4 early load workers on 12); with `auto` no machine has been measured yet.
 - **The writers.** `writers` says how many finished games are written at once. For a pair that reads the opponent sheet, as many
   threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
   own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
