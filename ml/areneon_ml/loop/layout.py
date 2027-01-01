@@ -27,6 +27,7 @@ from typing import Any
 from areneon_contracts.contracts import CanonicalError, jcs
 
 from areneon_ml.loop.left_out import LeftOutError, left_out
+from areneon_ml.loop.tree_hash import Known, seen
 
 MANIFEST = "manifest.json"
 CONFIG = "run-config.json"
@@ -135,14 +136,23 @@ def sync_dir(path: Path) -> None:
         os.close(descriptor)
 
 
-def fsync_tree(root: Path) -> None:
-    """Flush every file and every directory under ``root`` (and ``root``) to disk.
+def _unchanged(path: Path, root: Path, known: Known) -> str | None:
+    """The hash ``known`` has for this file, if it is still the file that was hashed."""
+    found = known.get(path.relative_to(root).as_posix())
+    return found[1] if found is not None and found[0] == seen(path.stat()) else None
+
+
+def fsync_tree(root: Path, known: Known | None = None) -> None:
+    """Flush every file and every directory under ``root`` (and ``root``) to disk. A file of
+    ``known`` that has not changed since was flushed when it was hashed.
 
     Files written by another process (the Node side) are made durable here, before their
     bytes are hashed into the manifest and before the one rename that commits them.
     """
     for path in sorted(root.rglob("*")):
         if path.is_file():
+            if known and _unchanged(path, root, known) is not None:
+                continue
             descriptor = os.open(path, os.O_RDONLY)
             try:
                 os.fsync(descriptor)
@@ -152,11 +162,13 @@ def fsync_tree(root: Path) -> None:
         sync_dir(path)
 
 
-def hash_tree(root: Path) -> dict[str, str]:
-    """SHA-256 of every file under ``root`` except the manifest, by relative path."""
+def hash_tree(root: Path, known: Known | None = None) -> dict[str, str]:
+    """SHA-256 of every file under ``root`` except the manifest, by relative path; a file of
+    ``known`` that has not changed since is not read again."""
     out = {}
     for path in sorted(p for p in root.rglob("*") if p.is_file() and p.name != MANIFEST):
-        out[path.relative_to(root).as_posix()] = sha256_file(path)
+        digest = _unchanged(path, root, known) if known else None
+        out[path.relative_to(root).as_posix()] = digest or sha256_file(path)
     return out
 
 
@@ -169,15 +181,18 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def commit_generation(run_dir: Path, generation: int, facts: Mapping[str, Any]) -> Path:
+def commit_generation(
+    run_dir: Path, generation: int, facts: Mapping[str, Any], known: Known | None = None
+) -> Path:
     """Write the manifest into the partial directory, then rename it into place.
 
     ``facts`` (checkpoint ids and hashes the driver recorded) go into the manifest
-    beside the file hashes.
+    beside the file hashes. ``known``: what was flushed and hashed already (``tree_hash``).
     """
     work = partial_dir(run_dir, generation)
-    fsync_tree(work)
-    manifest = {"schema_version": 1, "generation": generation, **facts, "files": hash_tree(work)}
+    fsync_tree(work, known)
+    files = hash_tree(work, known)
+    manifest = {"schema_version": 1, "generation": generation, **facts, "files": files}
     write_json(work / MANIFEST, manifest)
     sync_dir(work)
     target = generation_dir(run_dir, generation)

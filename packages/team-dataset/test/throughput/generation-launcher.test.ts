@@ -230,6 +230,7 @@ describe("the native run", () => {
       };
       await refused(setup("native-wave", "4"), ["--native-profile", L4], /would not measure colab-l4-v1: native_threads is 4, not the profile's 2/);
       await refused(setup(), ["--native-profile", L4, "--policy-workers", "4"], /policy_workers is 4/);
+      await refused(setup(), ["--native-profile", fileOf("any-machine-v1")], /any-machine-v1 leaves sizes to the machine/);
       await refused(setup(), ["--native-profile", "/absent.json"], /not a readable JSON file/);
       const s = setup();
       await refused(s, ["--native-profile", L4], /gives --rows/, service(s, "--rows", "1"));

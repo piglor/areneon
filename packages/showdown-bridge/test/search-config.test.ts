@@ -63,9 +63,17 @@ describe("the committed SearchConfig", () => {
     for (const name of ["extra-field", "fractional-top-k", "zero-top-k", "unknown-algorithm", "unknown-leaf", "unknown-hp-rounding", "bad-seed-derivation", "short-belief-hash", "missing-replies", "next-version", "k-max-too-small"]) {
       expect(() => readSearchConfig(sample("invalid", name)), name).toThrow(/invalid SearchConfig/);
     }
-    for (const name of ["min-worlds-over-n", "inexact-uniform-share", "no-uniform-without-full-weight", "slot-cover-without-k-max", "k-max-without-slot-cover", "slot-cover-top-k-differs"]) {
+    for (const name of ["min-worlds-over-n", "inexact-uniform-share", "no-uniform-without-full-weight", "slot-cover-without-k-max", "k-max-without-slot-cover", "slot-cover-top-k-differs", "batch-without-value-head"]) {
       expect(() => readSearchConfig(sample("reader-invalid", name)), name).toThrow(SearchConfigError);
     }
+  });
+
+  it("takes the number of leaves scored in one pass only with the value-head leaf, as another search", () => {
+    const batched = loadSearchConfig(ACTIVE_FORMAT, "rerank-1.v4.a2eddd7d");
+    expect(batched).toEqual({ ...config, leaf: { kind: "value-head", batch: 64 } });
+    expect(searchConfigHash(batched)).not.toBe(CONFIG_HASH);
+    for (const batch of [0, 1, 1025, 2.5]) expect(() => readSearchConfig({ ...config, leaf: { kind: "value-head", batch } })).toThrow(/invalid SearchConfig/);
+    expect(() => readSearchConfig({ ...config, leaf: { kind: "hp-ko-differential", batch: 64 } })).toThrow(/only the value-head leaf/);
   });
 
   it("accepts a max-damage reply alone", () => {

@@ -21,6 +21,7 @@ export function searchConfigSamples(formatId: string): { valid: Cases; invalid: 
     valid: {
       "search-config/rerank-1": base,
       "search-config/slot-cover": label,
+      "search-config/batched-leaves": change((c) => (c.leaf = { kind: "value-head", batch: 64 })),
       "search-config/uniform-replies-hp-leaf": change((c) => {
         c.replies = { max_damage_ppm: 0, uniform_draws: 4 };
         c.leaf = { kind: "hp-ko-differential" };
@@ -33,6 +34,7 @@ export function searchConfigSamples(formatId: string): { valid: Cases; invalid: 
       "search-config/zero-top-k": change((c) => (c.top_k = 0)),
       "search-config/unknown-algorithm": change((c) => (c.algorithm = { kind: "rerank-2" })),
       "search-config/unknown-leaf": change((c) => (c.leaf = { kind: "rollout" })),
+      "search-config/batch-of-one": change((c) => (c.leaf = { kind: "value-head", batch: 1 })),
       "search-config/unknown-hp-rounding": change((c) => (c.worlds.hp_rounding = "round")),
       "search-config/bad-seed-derivation": change((c) => (c.seed_derivation = "search/2")),
       "search-config/short-belief-hash": change((c) => (c.belief_identity_hash = "abc")),
@@ -44,6 +46,7 @@ export function searchConfigSamples(formatId: string): { valid: Cases; invalid: 
       "search-config/slot-cover-without-k-max": labelChange((c) => delete c.k_max),
       "search-config/k-max-without-slot-cover": change((c) => (c.k_max = 4)),
       "search-config/slot-cover-top-k-differs": labelChange((c) => (c.top_k = 4)),
+      "search-config/batch-without-value-head": change((c) => (c.leaf = { kind: "hp-ko-differential", batch: 64 })),
       "search-config/min-worlds-over-n": change((c) => (c.min_valid_worlds = c.worlds.n + 1)),
       "search-config/inexact-uniform-share": change((c) => (c.replies = { max_damage_ppm: 500000, uniform_draws: 3 })),
       "search-config/no-uniform-without-full-weight": change((c) => (c.replies = { max_damage_ppm: 500000, uniform_draws: 0 })),

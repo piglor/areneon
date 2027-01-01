@@ -22,7 +22,7 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
@@ -33,8 +33,19 @@ from areneon_ml.loop.native_service import profiled_flags
 #: rebuilds its opponent sheet blocks. A file of ``/1`` leaves it to the play script (2).
 #: ``/3`` adds ``service_rows``: the rows of every inference graph. An older file leaves them to the
 #: service (512, and 128 for the widest graph).
-PROFILE_FORMATS = ("native-play-profile/1", "native-play-profile/2", "native-play-profile/3")
-_ADDED: tuple[set[str], ...] = (set(), {"writers"}, {"writers", "service_rows"})
+#: ``/4`` has the fields of ``/3``. The sizes of ``MACHINE_SIZES`` may be ``auto`` in it: worked out
+#: from the machine a run starts on (``machine_sizes``). Its ``machine`` may be ``any``.
+PROFILE_FORMATS = (
+    "native-play-profile/1",
+    "native-play-profile/2",
+    "native-play-profile/3",
+    "native-play-profile/4",
+)
+_ROWS_TOO = {"writers", "service_rows"}
+_ADDED: tuple[set[str], ...] = (set(), {"writers"}, _ROWS_TOO, _ROWS_TOO)
+AUTO: Literal["auto"] = "auto"
+MACHINE_SIZES = ("native_workers", "native_threads", "writers")
+ANY = "any"
 #: The one audit rule there is (``loop.audit_schedule``): a profile states it and cannot weaken it.
 AUDIT = "full:5,sampled:13"
 STATUSES = ("provisional", "measured")
@@ -80,18 +91,19 @@ class NativeProfile:
     name: str
     sha256: str
     status: str
-    native_workers: int
-    native_threads: int
+    native_workers: int | Literal["auto"]
+    native_threads: int | Literal["auto"]
     service_slots: int
     policy_workers: int
-    logical_cpus: int
-    gpu_name: str
-    gpu_memory_mib: int
+    #: The machine it was made for; all three are None for any machine.
+    logical_cpus: int | None
+    gpu_name: str | None
+    gpu_memory_mib: int | None
     #: How often the damage-aware seat replays its own decisions, and with which seed.
     shadow_rate_ppm: int
     shadow_seed: int
     #: The writers of finished games, or None: the file is older than the setting.
-    writers: int | None = None
+    writers: int | Literal["auto"] | None = None
     #: The rows of every inference graph, or None: the service's own.
     service_rows: int | None = None
 
@@ -132,24 +144,29 @@ def parse_profile(raw: object) -> NativeProfile:
     rule(raw["status"] in STATUSES, "status", f"is one of {list(STATUSES)}")
     said = isinstance(raw["basis"], str) and raw["basis"].strip() != ""
     rule(said, "basis", "says where its settings come from")
-    for name, most in _COUNTS.items():
-        rule(_count(raw[name], most), name, f"is a whole number from 1 to {most}")
-    if "writers" in raw:
-        rule(_count(raw["writers"], _WRITERS), "writers", f"is a whole number from 1 to {_WRITERS}")
+    general = named_format == PROFILE_FORMATS[3]
+    for name, most in {**_COUNTS, "writers": _WRITERS}.items():
+        auto = general and name in MACHINE_SIZES
+        held = name not in raw or _count(raw[name], most) or (auto and raw[name] == AUTO)
+        rule(held, name, f"is a whole number from 1 to {most}{f' or {AUTO}' if auto else ''}")
     if "service_rows" in raw:
         rows, (least, most) = raw["service_rows"], _ROWS
         held = _count(rows, most) and rows >= least
         rule(held, "service_rows", f"is a whole number from {least} to {most}")
     rule(raw["audit"] == AUDIT, "audit", f"is {AUDIT}: a profile cannot weaken the audit")
     machine: dict[str, Any] = raw["machine"] if isinstance(raw["machine"], dict) else {}
+    anywhere = general and raw["machine"] == ANY
     rule(
-        set(machine) == _MACHINE
-        and _count(machine["logical_cpus"], 4096)
-        and _count(machine["gpu_memory_mib"], 1 << 24)
-        and isinstance(machine["gpu_name"], str)
-        and machine["gpu_name"].strip() != "",
+        anywhere
+        or (
+            set(machine) == _MACHINE
+            and _count(machine["logical_cpus"], 4096)
+            and _count(machine["gpu_memory_mib"], 1 << 24)
+            and isinstance(machine["gpu_name"], str)
+            and machine["gpu_name"].strip() != ""
+        ),
         "machine",
-        "names its logical_cpus, gpu_name and gpu_memory_mib",
+        f"names its logical_cpus, gpu_name and gpu_memory_mib{f' or is {ANY}' if general else ''}",
     )
     shadow: dict[str, Any] = raw["seat_shadow"] if isinstance(raw["seat_shadow"], dict) else {}
     rule(
@@ -159,12 +176,14 @@ def parse_profile(raw: object) -> NativeProfile:
         "seat_shadow",
         "names its rate_ppm and seed",
     )
+    counts: dict[str, Any] = {name: raw[name] for name in _COUNTS}
+    made_for: dict[str, Any] = {name: machine.get(name) for name in _MACHINE}
     return NativeProfile(
         raw["name"],
         sha256_hex(jcs(raw)),
         raw["status"],
-        **{name: raw[name] for name in _COUNTS},
-        **{name: machine[name] for name in _MACHINE},
+        **counts,
+        **made_for,
         shadow_rate_ppm=shadow["rate_ppm"],
         shadow_seed=shadow["seed"],
         writers=raw.get("writers"),
@@ -313,16 +332,18 @@ class MadeFor(Protocol):
     """The machine a settings file was made for."""
 
     @property
-    def logical_cpus(self) -> int: ...
+    def logical_cpus(self) -> int | None: ...
     @property
-    def gpu_name(self) -> str: ...
+    def gpu_name(self) -> str | None: ...
     @property
-    def gpu_memory_mib(self) -> int: ...
+    def gpu_memory_mib(self) -> int | None: ...
 
 
 def machine_differences(profile: MadeFor, machine: Machine) -> list[str]:
     """How the machine differs from the one the profile was made for: a warning, never a refusal
     (an equal machine may be rented under another name)."""
+    if profile.logical_cpus is None or profile.gpu_name is None or profile.gpu_memory_mib is None:
+        return []  # made for any machine
     out = []
     if machine.logical_cpus != profile.logical_cpus:
         out.append(f"{machine.logical_cpus} logical CPUs, not {profile.logical_cpus}")

@@ -505,6 +505,10 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   // `--native-profile`: the native arm plays with the settings of that file, the ones the training loop takes from it, or it does not start. The Showdown arm has none of them.
   const profile = native && values["native-profile"] !== undefined ? readProfileFile(resolve(io.repoRoot, values["native-profile"])) : undefined;
   const policyWorkers = whole("policy-workers", values["policy-workers"] ?? String(profile?.policy_workers ?? 1), 1, 64);
+  const named = profile?.writers ?? null;
+  // The training loop works such sizes out from its machine; what is measured here is written down.
+  if (named === "auto" || profile?.native_workers === "auto" || profile?.native_threads === "auto") throw new GenerationRefusal(`native profile: ${profile?.name} leaves sizes to the machine (auto): measure a file that names them`);
+  const writers: number | null = named;
   if (profile !== undefined) {
     const differences = profileDifferences(profile, { native_workers: plan.native_workers, native_threads: setting, service_slots: (plan as { service_slots: number }).service_slots, policy_workers: policyWorkers, audit_mode: plan.audit_mode, seat_shadow: plan.seat_shadow });
     if (differences.length > 0) throw new GenerationRefusal(`native profile: this launch would not measure ${profile.name}: ${differences.join("; ")}`);
@@ -582,7 +586,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
     // A native generation's standing is what a fresh play of that generation is handed: built per generation, by the driver's own code, inside the generation's window.
     const statePath = join(workDir, "play", `native-state-g${generation}.json`);
     return native
-      ? { generation, prepare: () => standingServer().build({ generation, statePath, threads: setting, writers: profile?.writers ?? null }), request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
+      ? { generation, prepare: () => standingServer().build({ generation, statePath, threads: setting, writers }), request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
       : { generation, request: common, read: (stdout) => readShowdownGeneration({ playDir, policyId: own.policyId }, stdout) };
   });
   const script = resolve(io.repoRoot, values["play-script"] as string);

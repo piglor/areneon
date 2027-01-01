@@ -55,6 +55,7 @@ SWITCHES = (
     "--train-beside-checks",
     "--train-before-stream",
     "--hand-over-early",
+    "--hash-beside-training",
     "--early-start-check",
     "--rescore-every-graph",
     "--writer-threads",

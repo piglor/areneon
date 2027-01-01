@@ -5,6 +5,10 @@ with its own ``ready`` and, if the two differ in the contracts they speak,
 ends the session (the client refuses it too). Then each frame is a
 PolicyQuery, answered in order, one at a time: this skeleton scores one query
 per pass, which is also what evaluation and sealed runs require.
+
+A client that wants several states valued in one pass says so in the queries
+(``sampling.batch``): the grouping is part of what it asks, so it does not depend
+on timing and the same session gives the same bytes again.
 """
 
 from __future__ import annotations
@@ -43,6 +47,9 @@ BATCHED = "batched"
 
 #: The smallest batched forward pass; batch 1 is stated by omission.
 MIN_BATCH = 2
+
+#: The sizes a client may state for a batch of value queries (``sampling.batch``; the contract).
+STATED_BATCH = range(2, 1025)
 
 EXIT_OK = 0
 EXIT_FRAME = 2
@@ -157,6 +164,19 @@ def _read_value_query(frame: dict[str, Any], value_query: bool) -> dict[str, Any
     if jcs(frame["identity"]) != jcs(frame["observation"]["identity"]):
         raise QueryError("the query's identity differs from its observation's identity")
     return frame
+
+
+def stated_batch(frame: dict[str, Any]) -> int | None:
+    """How many value queries in a row, this one first, the frame says belong together.
+
+    ``None`` for every other frame, and for a size outside the contract: that frame is answered
+    alone, and the schema refuses it.
+    """
+    sampling = frame.get("sampling")
+    if not isinstance(sampling, dict) or sampling.get("kind") != "value":
+        return None
+    batch = sampling.get("batch")
+    return batch if type(batch) is int and batch in STATED_BATCH else None
 
 
 class Worker:
@@ -392,19 +412,55 @@ class Worker:
 
     def _answer_value(self, query_id: object, query: dict[str, Any]) -> dict[str, Any]:
         """The EvaluationReply of a ``value`` query: the value in ppm."""
+        if "batch" in query["sampling"]:
+            return self._error(
+                query_id, "invalid_query", "this session does not answer a stated batch"
+            )
         scorer = cast(ValueScorer, self._value_scorer)  # read_query refused a value query otherwise
         try:
             value = scorer.value(encoder_input(query))
-        except ReducerError as exc:
-            return self._error(query_id, "invalid_query", f"{type(exc).__name__}: {exc.message}")
-        except EncodingError as exc:
-            return self._encoding_error(query_id, exc)
+        except (ReducerError, EncodingError) as exc:
+            return self._value_reply(query, exc)
+        return self._value_reply(query, value)
+
+    def answer_values(self, frames: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The replies of one stated batch, in order: each query is read and refused alone, and
+        the states that are left go through the network in one pass."""
+        replies: list[dict[str, Any] | None] = [None] * len(frames)
+        asked: list[tuple[int, dict[str, Any]]] = []
+        for index, frame in enumerate(frames):
+            try:
+                query = read_query(
+                    frame, self._features, self._sheet, self._value_scorer is not None
+                )
+            except QueryError as exc:
+                replies[index] = self._error(frame.get("query_id"), "invalid_query", str(exc))
+                continue
+            asked.append((index, query))
+        if asked:
+            scorer = cast(ValueScorer, self._value_scorer)  # read_query refused them otherwise
+            found = scorer.values([encoder_input(query) for _, query in asked])
+            for (index, query), value in zip(asked, found, strict=True):
+                replies[index] = self._value_reply(query, value)
+        return [reply for reply in replies if reply is not None]
+
+    @classmethod
+    def _value_reply(cls, query: dict[str, Any], found: float | Exception) -> dict[str, Any]:
+        """The reply of a value query: its value in ppm, or the refusal of its state."""
+        query_id = query["query_id"]
+        if isinstance(found, ReducerError):
+            # The channel is the player's own, but the line is not echoed back.
+            detail = f"{type(found).__name__}: {found.message}"
+            return cls._error(query_id, "invalid_query", detail)
+        if isinstance(found, EncodingError):
+            return cls._encoding_error(query_id, found)
+        assert isinstance(found, float)  # a scorer returns no other error
         reply = {
             "schema_version": 1,
             "query_id": query["query_id"],
             "reply": {
                 "kind": "value",
-                "value": {"identity": query["identity"], "value_ppm": to_ppm(value)},
+                "value": {"identity": query["identity"], "value_ppm": to_ppm(found)},
             },
         }
         check("evaluation-reply", reply)
@@ -490,13 +546,32 @@ class Worker:
             if self._inference_max_batch is not None:
                 return self._serve_batched(stdin, stdout, self._inference_max_batch)
             while (frame := read_frame(stdin, self._max)) is not None:
-                stdout.write(encode_frame(self.answer(frame), self._max))
+                size = stated_batch(frame)
+                if size is None:
+                    replies = [self.answer(frame)]
+                else:
+                    replies = self.answer_values(self._rest_of_batch(frame, size, stdin))
+                for reply in replies:
+                    stdout.write(encode_frame(reply, self._max))
                 stdout.flush()
         except SessionRefused:
             return EXIT_REFUSED
         except (FrameError, QueryError):
             return EXIT_FRAME
         return EXIT_OK
+
+    def _rest_of_batch(
+        self, first: dict[str, Any], size: int, stdin: BinaryIO
+    ) -> list[dict[str, Any]]:
+        """The ``size`` frames of a stated batch. Anything else among them ends the session: a
+        batch cut short could only be scored in another grouping than the client stated."""
+        frames = [first]
+        while len(frames) < size:
+            frame = read_frame(stdin, self._max)
+            if frame is None or stated_batch(frame) != size:
+                raise FrameError("a stated batch of value queries was broken off")
+            frames.append(frame)
+        return frames
 
     def _serve_batched(self, stdin: BinaryIO, stdout: BinaryIO, max_batch: int) -> int:
         """The batched session (ADR-028 section 2 F2): answer what is queued, up to ``max_batch``.

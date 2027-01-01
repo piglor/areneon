@@ -730,7 +730,7 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
 def test_the_writers_have_no_threads_for_a_pair_that_reads_opponent_sheets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(module, "_native_profile", lambda args, config: None)
+    monkeypatch.setattr(module, "_native_profile", lambda args, config, sizes: None)
     monkeypatch.setattr(module, "_check_native_wave", lambda args, raw, profile: None)
     config, _ = backend_config(tmp_path)
     raw = json.loads(config.read_text())
@@ -789,6 +789,24 @@ def test_training_before_the_stream_is_asked_for_and_only_with_training_beside_t
     assert main(run(config, tmp_path / "yes", 1, *more, "--train-beside-checks")) != 0
     assert main(run(config, tmp_path / "too", 1, *late, "--train-before-stream")) != 0
     assert asked == [(True, False), (True, True)]
+
+
+def test_hashing_beside_the_training_is_off_unless_it_is_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    asked: list[bool] = []
+
+    def stop(loop: Loop, *_: Any, **__: Any) -> None:
+        asked.append(loop.hash_beside_training)
+        raise LoopError("only the option is wanted")
+
+    monkeypatch.setattr(Loop, "run", stop)
+    wave = ("--backend-ledger", str(ledger), "--native-wave")
+    for name, more in (("no", ()), ("yes", ("--hash-beside-training",))):
+        assert main(run(config, tmp_path / name, 1, *wave, *more)) != 0
+    assert asked == [False, True]
 
 
 def test_loading_beside_the_checks_is_asked_for_and_only_with_early_load_workers(
@@ -1036,6 +1054,108 @@ def test_a_profile_takes_the_place_of_the_typed_settings(
     )
     main(run(config, tmp_path / "s", 1, *flags, "--native-workers", "3", "--switch-native-profile"))
     assert made[1][11] is True
+
+
+ANY_MACHINE = PROFILE.with_name("any-machine-v1.json")
+LEARNER_L4 = PROFILE.parents[1] / "learner" / "colab-l4-shared-v1.json"
+
+
+def started_on(
+    monkeypatch: pytest.MonkeyPatch, processors: int, run_args: list[str]
+) -> tuple[NativeRun, Any]:
+    """The native settings and the play side of a start on a machine with these processors."""
+    built = fake_node(monkeypatch)
+    made: list[NativeRun] = []
+
+    def record(*args: Any, **named: Any) -> NativeRun:
+        made.append(NativeRun(*args, **named))
+        return made[-1]
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    monkeypatch.setattr(module, "read_machine", lambda: Machine(processors, None, None))
+    monkeypatch.setattr(module, "allowed_processors", lambda: processors)
+    monkeypatch.setattr(module, "allowed_memory_mb", lambda: None)
+    main(run_args)
+    return made[0], built[0]
+
+
+def test_a_run_works_its_sizes_out_once_and_keeps_them_on_another_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, ledger = backend_config(tmp_path)
+    flags = ["--backend-ledger", str(ledger), "--native-profile", str(ANY_MACHINE)]
+    flags += ["--check-processes", "auto", "--parallel-checks", "--rows-check-threads", "auto"]
+    flags += ["--early-load-workers", "auto", "--learner-profile", str(LEARNER_L4)]
+    args = run(config, tmp_path / "r", 1, *flags)
+
+    native, play = started_on(monkeypatch, 12, args)
+    assert native.profile is not None
+    assert (native.workers, native.threads, native.profile.writers) == (3, 6, 6)
+    assert (native.check_processes, native.rows_check_threads) == (3, 4)
+    assert play["early_load_workers"] == 6  # not the 4 of the learner's file
+    assert native.profile.sha256 == read_profile(ANY_MACHINE).sha256
+    assert "sizes worked out for 12 processors" in capsys.readouterr().err
+    written = (tmp_path / "r" / "native" / "sizes.json").read_bytes()
+
+    native, _ = started_on(monkeypatch, 48, args)
+    assert (native.workers, native.threads, native.check_processes) == (3, 6, 3)
+    assert "keeps the sizes worked out for 12 processors" in capsys.readouterr().err
+    assert (tmp_path / "r" / "native" / "sizes.json").read_bytes() == written
+
+    native, play = started_on(monkeypatch, 48, [*args, "--work-out-sizes-again"])
+    assert (native.workers, native.threads, native.check_processes) == (6, 12, 6)
+    assert play["early_load_workers"] == 24
+
+
+def test_a_typed_number_wins_over_a_size_left_to_the_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, ledger = backend_config(tmp_path)
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(ANY_MACHINE))
+    args = run(config, tmp_path / "r", 1, *flags, "--native-workers", "2", "--native-threads", "5")
+    native, _ = started_on(monkeypatch, 48, args)
+    assert native.profile is not None
+    assert (native.workers, native.threads, native.profile.writers) == (2, 5, 12)
+    assert native.sizes is not None
+    assert native.sizes.sizes == {"writers": 12}
+
+
+@pytest.mark.parametrize(
+    ("flags", "rule"),
+    [
+        (("--native-profile", str(PROFILE), "--work-out-sizes-again"), "no size of this run is au"),
+        (("--native-profile", str(ANY_MACHINE), "--native-units", "2"), "with one play unit"),
+        (("--early-load-workers", "auto", "--native-profile", "/absent.json"), "cannot be read"),
+    ],
+)
+def test_sizes_that_cannot_be_worked_out_are_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: tuple[str, ...],
+    rule: str,
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    assert main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), *flags)) != 0
+    assert rule in capsys.readouterr().err
+    assert built == []
+
+
+def test_a_damaged_record_of_the_sizes_stops_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    (tmp_path / "r" / "native").mkdir(parents=True)
+    (tmp_path / "r" / "native" / "sizes.json").write_text("{")
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(ANY_MACHINE))
+    assert main(run(config, tmp_path / "r", 1, *flags)) != 0
+    assert "native/sizes.json cannot be read" in capsys.readouterr().err
+    assert built == []
 
 
 @pytest.mark.parametrize(

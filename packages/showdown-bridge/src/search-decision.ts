@@ -124,6 +124,18 @@ function repliesOf(deps: SearchDecisionDeps, world: number, built: Parameters<Re
 }
 
 
+/** The value of one leaf; with `leaf.batch` it is filled in after the turns are played. */
+interface Leaf {
+  value_ppm: number;
+}
+
+/** One (candidate, reply) of a scored world: its share of the candidate's sum (integers, so the order of adding changes nothing). */
+interface Term {
+  readonly candidate: number;
+  readonly weight: number;
+  readonly leaf: Leaf;
+}
+
 export async function searchDecision(input: SearchInput, deps: SearchDecisionDeps): Promise<SearchDecision> {
   const { engine, config, sampler, client, battle, player, team, manifest, channel_class, regime, policy_id, valueOnly, counts, cost } = deps;
   const timeSync = <T>(component: CostComponent, run: () => T): T => {
@@ -148,13 +160,15 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
   if (worlds.kind === "refused") return { kind: "fallback", reason: "belief_refused" };
   if (!worlds.searched) return { kind: "fallback", reason: "below_min_valid" };
 
-  const memo = new Map<string, number>();
+  const memo = new Map<string, Leaf>();
+  // With `leaf.batch` the leaves are only collected while the turns are played, and asked for together afterwards.
+  const collected: { readonly leaf: Leaf; readonly query: ValueQueryInput }[] | null = config.leaf.batch === undefined ? null : [];
 
   /**
    * The value head on the hypothetical channel `input.channel + lines`, which ends at the seat's request (the engine sends it last).
    * `ownChoice` is the seat's simulated choice of the turn: a forced switch does not offer what its waiting switch takes.
    */
-  async function valueOf(lines: readonly string[], request: string, ownChoice: string): Promise<number> {
+  async function valueOf(lines: readonly string[], request: string, ownChoice: string): Promise<Leaf> {
     const decoded = withTurnChoice(decodeRequest(request), lines, ownChoice);
     // Two own choices can show the same lines while one of them still waits: their lists differ.
     const key = [...lines, ...(decoded.waiting_switches ?? [])].join("\n");
@@ -165,22 +179,15 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
     }
     const observation = await timeAsync("observation_build", () => observe({ channel: playerChannel({ schema_version: 1, data_class: channel_class, player, lines: [...input.channel, ...lines] }, regime), team, manifest }));
     counts.leaf_queries += 1;
-    let value_ppm: number;
+    const leaf: Leaf = { value_ppm: 0 };
     if (valueOnly) {
       // Value-only: no candidates and no rows (E2 decision 7); the hypothetical request is not even enumerated.
-      value_ppm = (
-        await timeAsync("worker_round_trip", () => (client.value as NonNullable<EvaluationClient["value"]>)(battle, {
-          schema_version: 1,
-          identity: observation.identity,
-          observation,
-          candidates: [],
-          sampling: { kind: "value" },
-          policy_id,
-        } as ValueQueryInput))
-      ).value_ppm;
+      const query = { schema_version: 1, identity: observation.identity, observation, candidates: [], sampling: { kind: "value" }, policy_id } as ValueQueryInput;
+      if (collected === null) leaf.value_ppm = await askOne(query);
+      else collected.push({ leaf, query });
     } else {
       const candidates = enumerateCandidates(decoded).candidates;
-      value_ppm = (
+      leaf.value_ppm = (
         await timeAsync("worker_round_trip", () =>
           client.evaluate(battle, {
             schema_version: 1,
@@ -193,12 +200,33 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
         )
       ).value_ppm;
     }
-    memo.set(key, value_ppm);
-    return value_ppm;
+    memo.set(key, leaf);
+    return leaf;
+  }
+
+  async function askOne(query: ValueQueryInput): Promise<number> {
+    return (await timeAsync("worker_round_trip", () => (client.value as NonNullable<EvaluationClient["value"]>)(battle, query))).value_ppm;
+  }
+
+  /** Ask for the collected leaves in the order they were met, `size` to a pass: the grouping follows from the decision alone, never from timing. */
+  async function askCollected(leaves: NonNullable<typeof collected>, size: number): Promise<void> {
+    for (let start = 0; start < leaves.length; start += size) {
+      const group = leaves.slice(start, start + size);
+      const [only] = group;
+      if (group.length === 1 && only !== undefined) {
+        only.leaf.value_ppm = await askOne(only.query);
+        continue;
+      }
+      const queries = group.map(({ query }) => ({ ...query, sampling: { kind: "value", batch: group.length } }) as ValueQueryInput);
+      const values = await timeAsync("worker_round_trip", () => (client.values as NonNullable<EvaluationClient["values"]>)(battle, queries));
+      group.forEach(({ leaf }, i) => {
+        leaf.value_ppm = (values[i] as { value_ppm: number }).value_ppm;
+      });
+    }
   }
 
   /** One (candidate, reply) of a world: the leaf value, or the reason the world cannot be scored. */
-  async function simulate(serialised: string, seedHex: string, ownChoice: string, foeChoice: string): Promise<{ value: number } | { drop: DropReason }> {
+  async function simulate(serialised: string, seedHex: string, ownChoice: string, foeChoice: string): Promise<{ leaf: Leaf } | { drop: DropReason }> {
     const clone = timeSync("turn_simulation", () => cloneWorld(engine, serialised, seedHex));
     let turn: TurnResult = timeSync("turn_simulation", () => playChoices(clone, player, { own: ownChoice, foe: foeChoice }));
     counts.turns += 1;
@@ -214,16 +242,16 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
     }
     if (turn.ended !== null) {
       counts.leaf_game_end += 1;
-      return { value: outcomeScore(turn.ended) };
+      return { leaf: { value_ppm: outcomeScore(turn.ended) } };
     }
     if (config.leaf.kind === "hp-ko-differential") {
       counts.leaf_hp_ko += 1;
-      return { value: hpKoDifferential(clone, player) };
+      return { leaf: { value_ppm: hpKoDifferential(clone, player) } };
     }
-    return { value: await valueOf(lines, turn.request as string, ownChoice) };
+    return { leaf: await valueOf(lines, turn.request as string, ownChoice) };
   }
 
-  const sums = input.top.map(() => 0);
+  const terms: Term[] = [];
   let scored = 0;
   for (const valid of worlds.valid) {
     let replies;
@@ -236,7 +264,7 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
     }
     const serialised = JSON.stringify(valid.built.battle.toJSON());
     const seedHex = engineSeed(input.stream, valid.world);
-    const own = input.top.map(() => 0);
+    const own: Term[] = [];
     let dropped: DropReason | null = null;
     for (let c = 0; c < input.top.length && dropped === null; c += 1) {
       for (const reply of replies) {
@@ -245,7 +273,7 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
           dropped = result.drop;
           break;
         }
-        own[c] = (own[c] as number) + reply.weight * result.value;
+        own.push({ candidate: c, weight: reply.weight, leaf: result.leaf });
       }
     }
     if (dropped !== null) {
@@ -253,12 +281,13 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
       continue;
     }
     scored += 1;
-    own.forEach((value, c) => {
-      sums[c] = (sums[c] as number) + value;
-    });
+    terms.push(...own);
   }
+  if (collected !== null) await askCollected(collected, config.leaf.batch as number);
   counts.worlds_scored += scored;
   if (scored < config.min_valid_worlds) return { kind: "fallback", reason: "below_min_valid" };
+  const sums = input.top.map(() => 0);
+  for (const { candidate, weight, leaf } of terms) sums[candidate] = (sums[candidate] as number) + weight * leaf.value_ppm;
   const scores = input.top.map((candidate, c) => ({ choice: candidate.choice, sum: sums[c] as number, q_ppm: qPpm(sums[c] as number, scored) }));
   let best = 0;
   for (let c = 1; c < scores.length; c += 1) if ((scores[c] as { sum: number }).sum > (scores[best] as { sum: number }).sum) best = c;

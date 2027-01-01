@@ -34,7 +34,7 @@ import { sampleFormat } from "../../showdown-bridge/src/sample-format.ts";
 import { loadRandomCorpus, type RandomBattleFile } from "../../showdown-bridge/src/random-corpus.ts";
 import { comparable, mutated, withGenders } from "../../showdown-bridge/test/damage-aware-invariance-support.ts";
 import { engine, FORMAT } from "./support.ts";
-import { manifest, playSearch, portFor, setupFor, snapshot, StandInWorker, ValueStandInWorker, vocabulary } from "./search-actor-support.ts";
+import { manifest, playSearch, portFor, setupFor, snapshot, StandInWorker, ValueStandInWorker, vocabulary, BatchStandInWorker } from "./search-actor-support.ts";
 
 const corpus = loadRandomCorpus();
 const battles = corpus.slice(0, 3);
@@ -62,6 +62,42 @@ describe("value-only leaves (ADR-026 erratum E2 decision 7)", () => {
     // a worker that does not state value_query is asked evaluate for its leaves, as before
     expect(plain.worker.queries.filter((q) => q.kind === "value")).toHaveLength(0);
     expect(plain.worker.queries.filter((q) => q.kind === "evaluate").length).toBe(roots.length + counts.leaf_queries);
+  }, 300_000);
+
+  it("scores its leaves in stated batches: the same leaves, counts, scores and choices, in a grouping that follows from the decision", async () => {
+    const config = loadSearchConfig(FORMAT);
+    const batched = (batch: number) => setupFor(portFor(), { config: { ...config, leaf: { kind: "value-head", batch } } });
+    const one = await scored(battle, { maxTurns: 3, worker: new ValueStandInWorker() });
+    // A batch is another search identity, hence another search stream: both get the same policy id here, so that they draw the same worlds.
+    const { policy_id, identity_hash } = one.actor.report();
+    const leaves = one.worker.queries.filter((q) => q.kind === "value");
+    for (const batch of [7, 1024]) {
+      const worker = new BatchStandInWorker();
+      const many = await scored(battle, { maxTurns: 3, worker, setup: batched(batch), options: { policy_id } });
+      expect(many.actor.report().identity_hash).not.toBe(identity_hash);
+      expect(many.record.choices).toEqual(one.record.choices);
+      expect(many.scores).toEqual(one.scores);
+      expect(many.actor.report().counts).toEqual(one.actor.report().counts);
+      // the same states in the same order; whole groups, and at most one shorter group a decision
+      expect(worker.queries.filter((q) => q.kind === "value")).toEqual(leaves);
+      expect(worker.groups.reduce((a, b) => a + b, 0)).toBe(leaves.length);
+      expect(Math.max(...worker.groups)).toBeGreaterThan(1);
+      expect(Math.max(...worker.groups)).toBeLessThanOrEqual(batch);
+      expect(worker.groups.filter((n) => n < batch).length).toBeLessThanOrEqual(one.scores.size);
+    }
+    // never a silent change to one leaf at a time
+    await expect(playSearch(battle, { worker: new ValueStandInWorker(), setup: batched(7) })).rejects.toMatchObject({ code: "leaf_batch" });
+    await expect(playSearch(battle, { setup: batched(7) })).rejects.toMatchObject({ code: "leaf_batch" });
+  }, 300_000);
+
+  it("asks a last leaf that is alone as a plain value query", async () => {
+    const config = loadSearchConfig(FORMAT);
+    const one = await playSearch(battle, { maxTurns: 1, worker: new ValueStandInWorker() });
+    const leaves = one.actor.report().counts.leaf_queries;
+    expect(one.actor.report().counts.searched_decisions).toBe(1);
+    const worker = new BatchStandInWorker();
+    await playSearch(battle, { maxTurns: 1, worker, setup: setupFor(portFor(), { config: { ...config, leaf: { kind: "value-head", batch: leaves - 1 } } }), options: { policy_id: one.actor.report().policy_id } });
+    expect(worker.groups).toEqual([leaves - 1, 1]);
   }, 300_000);
 
   it("searches a pair that reads probe-damage/1 rows: the root carries them, the leaves do not", async () => {

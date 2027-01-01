@@ -225,6 +225,7 @@ the load flags by a digest over every tensor). None is in the run config.
 | `--train-beside-checks` | with `--load-beside-checks`: make the learner's update while those checks still run. It starts once every game is played and the stream is read. Until the checks have passed, its result is in the learner's memory only: no checkpoint, learner state, report or metric is written and the inference service gets nothing. When a check fails, or the generation is played again, or the update runs out of memory, the weights, the optimiser and the random stream go back to what they were; a generation that is still good is then trained as without the option. Every hash is the same. The run prints `trained beside the checks in N s` for a generation that used it, and `train` in `metrics/g*.json` is then only the time the run still waited for the update; the phase `train_beside` in the file `ARENEON_PHASE_LOG` names is the whole of it. The update and the checks share the processors and the GPU, so both can take longer. Not with CUDA graphs, `ppo.imitation` or `ppo.search_distill` | off |
 | `--train-before-stream` | with `--train-beside-checks`: start that update as soon as the generation's last game is finished, before its training stream is written and read. It needs the early result of every Episode: when one is missing (an early worker that ended, the memory limit), the update starts from the stream as without the option. The update counts only if the stream then holds, Episode by Episode and in the same order, exactly the bytes it was made from, its TrainingSet is the one it belongs to, and every check passes; otherwise it is undone as described above. Every hash is the same. The phase `load_games` in the file `ARENEON_PHASE_LOG` names is the time from the last game to the start of the update. The comparison with the stream is the phase `confirm_stream` and is made by a process of its own, so that it does not slow the update down; if that process ends or does not answer, the learner's process compares. A generation with `load_beside` instead started its update from the stream. The update, the stream and the checks share the processors | off |
 | `--hand-over-early` | with `--train-before-stream`: take the early load workers' results over while games are still played, at the workers' low priority, so that little is left to take when the last game is finished. Every hash is the same. The learner's process then holds the results during the games as well; together they stay under the memory limit of `--early-load-mb`. The phase `take_over` in the file `ARENEON_PHASE_LOG` names is the time during which it did so | off |
+| `--hash-beside-training` | flush and hash a generation's files in another process while the learner trains, so that the commit after the training only has the new files left. Every file and hash is the same: an early hash counts only for a file that has not changed since, and everything else is hashed at the commit. A file that cannot be written to disk fails the round, as without the option. | off |
 | `--early-load-mb M` | the memory the results of those workers may take in all; above it the rest is read in the load phase. Expect about 0.7 GB for 768 games and 2.1 GB for 2,304, and up to 400 MB for each worker beside it | 4096 |
 | `--no-teacher-prefetch` | with `ppo.imitation`, fetch the teacher draw in the train phase instead of while the generation plays. By default the draw's first indices (a quarter more than the previous generation's K, from the learner's own seed) are read and encoded in forked workers during the play and found in memory by the update, which reads only a shortfall; every file is the same bytes either way. The prefetch holds that draw, for every member of a population, in memory from the play on and runs its workers beside the play | off |
 | `--load-memory-mb M` | cap on what the load workers may add (about 400 MB each); fewer run if `N` does not fit | none |
@@ -1748,6 +1749,26 @@ a resume included, is the full one.
 - **Which file.** One per kind of machine; `status` says whether a measurement on that machine chose its settings
   (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
   `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
+- **Sizes worked out from the machine (`auto`).** `config/native-play/any-machine-v1.json` names no machine: its workers, engine threads
+  and writers are `auto`. So can be `--early-load-workers`, `--check-processes` and `--rows-check-threads`. A start works them out from
+  the processors and the free memory it may use; a container's limits count. A number, typed or in the file, always wins, but
+  `--early-load-workers auto` is used instead of the number in a `--learner-profile`.
+
+  | Size | One for every | At most | 4 processors | 12 | 48 |
+  |---|---|---|---|---|---|
+  | `native_workers` | 4 processors | 6 | 1 | 3 | 6 |
+  | `native_threads` | 2 | 12 | 2 | 6 | 12 |
+  | `writers` | 2 | 12 | 2 | 6 | 12 |
+  | `--early-load-workers` | 2 | 24 | 2 | 6 | 24 |
+  | `--check-processes` | 4 | 6 | 1 | 3 | 6 |
+  | `--rows-check-threads` | 3 | 8 | 1 | 4 | 8 |
+
+  When the memory is short, there are fewer early load workers first, then fewer writers. The sizes are meant to change only how
+  fast a run is. That a round has the same bytes with other numbers is measured for the early load workers and the engine's threads, not yet
+  for the other four. They are in `native/sizes.json` of the run, with the machine they come from. **A run keeps them when it goes on, also
+  on another machine**, and says so there; give `--work-out-sizes-again` once to have new ones. The service's rows and slots and the
+  learner's part size are never `auto`: they belong to what a run computes. Not for more than one play unit. The rule gives the sizes that were
+  chosen by hand for 12 and 48 processors (4 early load workers on 12); with `auto` no machine has been measured yet.
 - **The writers.** `writers` says how many finished games are written at once. For a pair that reads the opponent sheet, as many
   threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
   own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
