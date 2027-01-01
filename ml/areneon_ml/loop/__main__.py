@@ -371,6 +371,14 @@ def _add_native_switches(run: argparse.ArgumentParser) -> None:
         "that reads the opponent sheet, and only with one play unit)",
     )
     run.add_argument(
+        "--keep-writer-threads",
+        action="store_true",
+        help="with --writer-threads: keep those threads from round to round, so each starts once "
+        "in a play session, and let them read the finished games' records themselves (operational; "
+        "the same files are written, the same things are checked and the same things fail; their "
+        "memory is taken for the whole session)",
+    )
+    run.add_argument(
         "--early-checks",
         action="store_true",
         help="with --parallel-checks: start the processes that score decisions again, and with "
@@ -1589,6 +1597,13 @@ def _check_switches(args: argparse.Namespace) -> None:
             raise ConfigRefusedError(f"{name} is for a --native-wave run")
     if args.writer_threads and args.native_units > 1:
         raise ConfigRefusedError("--writer-threads is for a run with one play unit")
+    if args.keep_writer_threads and not args.writer_threads:
+        raise ConfigRefusedError("--keep-writer-threads needs --writer-threads")
+    if args.keep_writer_threads and args.per_generation_process:
+        raise ConfigRefusedError(
+            "--keep-writer-threads is for a run that keeps one play session: "
+            "--per-generation-process ends the threads with each round"
+        )
     if args.early_checks and not args.parallel_checks:
         raise ConfigRefusedError("--early-checks needs --parallel-checks")
     if args.early_checks and args.native_units > 1:
@@ -1840,6 +1855,7 @@ def _train(args: argparse.Namespace, raw: Any) -> dict[str, object]:
             rows_check_threads=args.rows_check_threads,
             rescore_every_graph=args.rescore_every_graph,
             writer_threads=args.writer_threads,
+            keep_writer_threads=args.keep_writer_threads,
             early_checks=args.early_checks,
             units=args.native_units,
             sizes=sizes,

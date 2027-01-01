@@ -19,7 +19,7 @@ const backendOf = (host: WaveHost, extra: Record<string, unknown> = {}) =>
 const collect = async (host: WaveHost, plan: GamePlan[], extra: Record<string, unknown> = {}): Promise<{ items: (NativeGameRecord | NativeForfeit | NativeSkip)[]; backend: ReturnType<typeof backendOf> }> => {
   const backend = backendOf(host, extra);
   const items: (NativeGameRecord | NativeForfeit | NativeSkip)[] = [];
-  for await (const item of backend.play(plan, null as never, CTX)) items.push(item);
+  for await (const item of backend.play(plan, null as never, CTX)) items.push(item as NativeGameRecord | NativeForfeit | NativeSkip);
   return { items, backend };
 };
 

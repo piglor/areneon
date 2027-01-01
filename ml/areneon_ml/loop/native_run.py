@@ -98,6 +98,9 @@ class NativeRun:
     #: Each writer of finished native games has a thread of its own (``--writer-threads``). The same
     #: files, checks and failures, so it enters no hash.
     writer_threads: bool = False
+    #: Those threads stay for the play session and read the games' records themselves
+    #: (``--keep-writer-threads``). The same files, checks and failures, so it enters no hash.
+    keep_writer_threads: bool = False
     #: The re-score's workers and the shadow's replays start when the last native game is written
     #: (``--early-checks``). The same samples and comparisons, so it enters no hash.
     early_checks: bool = False
@@ -147,6 +150,7 @@ class NativeRequest:
     check_processes: int = 1
     rows_threads: int = 0
     writer_threads: bool = False
+    keep_writer_threads: bool = False
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

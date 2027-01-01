@@ -59,6 +59,7 @@ SWITCHES = (
     "--early-start-check",
     "--rescore-every-graph",
     "--writer-threads",
+    "--keep-writer-threads",
     "--early-checks",
     "--learner-ready-actions",
     REGIMES_TOGETHER,

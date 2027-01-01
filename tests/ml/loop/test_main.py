@@ -695,6 +695,16 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
             (("--native-wave", "--check-processes", "9"), "a whole number from 1 to 8"),
             (("--native-wave", "--rows-check-threads", "4"), "needs --parallel-checks"),
             (("--writer-threads",), "--writer-threads is for a --native-wave run"),
+            (("--native-wave", "--keep-writer-threads"), "needs --writer-threads"),
+            (
+                (
+                    "--native-wave",
+                    "--writer-threads",
+                    "--keep-writer-threads",
+                    "--per-generation-process",
+                ),
+                "a run that keeps one play session",
+            ),
             (("--early-checks",), "--early-checks is for a --native-wave run"),
             (("--native-wave", "--early-checks"), "--early-checks needs --parallel-checks"),
             *(
@@ -721,10 +731,22 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--check-processes", "3"))
     own = ("--native-wave", "--parallel-checks", "--rows-check-threads", "4")
     main(run(config, tmp_path / "r3", 1, *with_ledger, *own, "--writer-threads", "--early-checks"))
-    assert [native.check_processes for native in made] == [1, 3, 1]
-    assert [native.rows_check_threads for native in made] == [None, None, 4]
-    assert [native.writer_threads for native in made] == [False, False, True]
-    assert [native.early_checks for native in made] == [False, False, True]
+    main(
+        run(
+            config,
+            tmp_path / "r4",
+            1,
+            *with_ledger,
+            *own,
+            "--writer-threads",
+            "--keep-writer-threads",
+        )
+    )
+    assert [native.keep_writer_threads for native in made] == [False, False, False, True]
+    assert [native.check_processes for native in made] == [1, 3, 1, 1]
+    assert [native.rows_check_threads for native in made] == [None, None, 4, 4]
+    assert [native.writer_threads for native in made] == [False, False, True, True]
+    assert [native.early_checks for native in made] == [False, False, True, False]
 
 
 def test_the_writers_have_no_threads_for_a_pair_that_reads_opponent_sheets(

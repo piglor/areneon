@@ -478,6 +478,10 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
 - With `writer_threads` (the loop's `--writer-threads`) each writer of finished games is a worker thread (`writer-pool.ts`, `writer-service.ts`) that calls the same `writeRecord` as the play process,
   from a task of plain data (`native-record-task.ts`), with its own engine, feature set and audit process. It is refused when its engine or feature set is not the play process's. The threads end with
   the last written game. One that fails or ends fails the attempt, and its directory is removed only when every thread has ended. A run that reads opponent sheet blocks is refused.
+- With `keep_writer_threads` as well (`--keep-writer-threads`) the play process keeps those threads (`keptWriterThreads`) and lends them to one attempt at a time. The run-long wave host then hands each
+  record line to a thread as bytes in shared memory (`held-record.ts`). The thread parses it, makes the checks of `parseWaveEvent` and `compareLists`, answers with the few fields the play process decides from, and
+  holds the record until the play process has held those fields to the plan and asks for the game to be written; it takes no other game meanwhile. The play process keeps the line, and parses it only when the shadow
+  check or the floor of a sampled audit asks for that game. A line that breaks a rule ends the run's host as a line read by the play process does; a lost thread fails the attempt and is no failure of the host.
 - The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
   `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).

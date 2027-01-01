@@ -12,8 +12,8 @@ import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native
 import { AuditPortError, defaultAuditPort, type DigestPort } from "../src/native-audit-port.ts";
 import { NativeGenerationAborted, type NativeGenerationInput, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
-import { writerThreads, WriterPoolError } from "../src/writer-pool.ts";
-import { createWriterService, errorOf, failureOf, type WriterServiceSpec } from "../src/writer-service.ts";
+import { endKeptWriters, keptWriterThreads, writerThreads, WriterPoolError } from "../src/writer-pool.ts";
+import { createWriterService, errorOf, failureOf, type ReadAnswer, type WriterAnswer, type WriterServiceSpec } from "../src/writer-service.ts";
 import type { FailingWriterSpec } from "./support/failing-writer-service.ts";
 
 const engine = loadEngine();
@@ -44,6 +44,7 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "areneon-writer-pool-"));
   ledger = ledgerOf([{ count: 60, entities: TEAM }, { count: 22, entities: ["ability:p", "ability:q"], exercised: ["ability:p"] }, { count: 25, entities: ["ability:p"] }, { count: 25, entities: ["ability:q"] }]);
 }, 300_000);
+afterAll(endKeptWriters);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 // The audit's process, here and in the threads: it answers with the digest of the seat's own channel.
 const audited = (mode = "ok"): void => {
@@ -63,6 +64,7 @@ const client = {
   beginGame: () => Promise.resolve(),
   ask: (_battle: unknown, query: Parameters<PolicyClient["ask"]>[1]) => Promise.resolve({ schema_version: 1 as const, identity: query.identity, choice: choiceOf(query), source_policy_id: query.policy_id, elapsed_ms: 0, deadline_outcome: "in_time" }),
 };
+const lineOf = (record: unknown): Uint8Array => Buffer.from(JSON.stringify({ kind: "record", record }));
 /** The stand-in engine; every decision's digest is the one the audit recomputes, unless `change` plants another. */
 const standIn = (change: (record: NativeGameRecord) => NativeGameRecord): NativeBackend => {
   const real = showdownBattleBackend(engine) as never;
@@ -78,7 +80,9 @@ const standIn = (change: (record: NativeGameRecord) => NativeGameRecord): Native
         // The rows the pair's seats attached to their queries, with a digest, as a native loop records them (this host records none).
         const kept = tools.finish(item.plan_index);
         const seqs = new Map(item.choices.map(({ player, request_seq }) => [`${player}:${String(request_seq)}`, { player, request_seq }]));
-        yield change({ ...item, decisions: [...seqs.values()].map(({ player, request_seq }) => ({ player, request_seq, rows: (kept[player]?.get(request_seq) ?? null) as never, tensor_sha256: digestAt(item.channels[player], request_seq) })) });
+        const played = change({ ...item, decisions: [...seqs.values()].map(({ player, request_seq }) => ({ player, request_seq, rows: (kept[player]?.get(request_seq) ?? null) as never, tensor_sha256: digestAt(item.channels[player], request_seq) })) });
+        // A wave host hands the line of each game to who reads it.
+        yield ctx.read === undefined ? played : await ctx.read(lineOf(played));
       }
     },
   };
@@ -161,11 +165,88 @@ describe("a round whose games are written on threads", () => {
   }, 600_000);
 });
 
+describe("rounds whose games are read and written on kept threads", () => {
+  const port: DigestPort = { digest: () => Promise.reject(new Error("not here")), close: () => Promise.resolve() };
+  const kept = (threads: number, spec = specOf(), module?: string) => ({ port, writer_threads: () => keptWriterThreads(threads, spec, module) });
+
+  it("have the files, the summary and the standing of rounds written by the play process, with the full audit and with a sampled one and its floor", async () => {
+    audited();
+    for (const sampled of [false, true]) {
+      const audit = (digest: DigestPort["digest"]) => (sampled ? { audit: { mode: "sampled" as const, stride: 4, digest, seat: (side: string) => side === POLICY } } : {});
+      for (const generation of [1, 2]) {
+        const name = `${String(sampled)}-${String(generation)}`;
+        const own = defaultAuditPort(1);
+        try {
+          const alone = await play(`kept-alone-${name}`, { generation, ...audit(own.digest) });
+          // The floor of a sampled audit is filled by the play process: it reads those games' lines itself.
+          const run = await play(`kept-${name}`, { generation, ...kept(2), ...audit(own.digest) });
+          expect(files(`kept-${name}`)).toEqual(files(`kept-alone-${name}`));
+          expect(untimed(run.summary)).toEqual(untimed(alone.summary));
+          expect(run.standing).toEqual(alone.standing);
+          expect(run.summary.tensor_audit.checked).toBeGreaterThan(0);
+        } finally {
+          await own.close();
+        }
+      }
+    }
+  }, 900_000);
+
+  it("find a planted digest, and the same threads write the next round", async () => {
+    audited();
+    const plant = (record: NativeGameRecord): NativeGameRecord => (record.plan_index === 2 ? { ...record, decisions: record.decisions.map((decision) => ({ ...decision, tensor_sha256: "0".repeat(64) })) } : record);
+    const alone = await play("kept-planted-alone", { plant });
+    const run = await play("kept-planted", { plant, ...kept(2) });
+    expect(JSON.stringify(alone.summary)).toContain("tensor_digest");
+    expect(untimed(run.summary)).toEqual(untimed(alone.summary));
+    expect(files("kept-planted")).toEqual(files("kept-planted-alone"));
+    await play("kept-after", kept(2));
+    await play("alone-after");
+    expect(files("kept-after")).toEqual(files("alone-after"));
+  }, 900_000);
+
+  it("fail when a thread ends at one game, leave no Episode, and the next round has new threads", async () => {
+    audited();
+    const spec: FailingWriterSpec = { ...specOf(), at: 2, how: "ends" };
+    const run = play("kept-dies", kept(2, spec, FAILING));
+    const error = (await run.catch((e: unknown) => e)) as Error;
+    expect(error).toBeInstanceOf(NativeGenerationAborted);
+    expect(error.message).toContain("a thread that writes native games ended");
+    expect(Object.keys(files("kept-dies")).filter((path) => path.includes("episodes"))).toEqual([]);
+    const next = await keptWriterThreads(2, spec, FAILING);
+    await expect(next.read?.(Buffer.from("{"))).rejects.toThrow("a wave host line is not JSON");
+    await next.close();
+  }, 600_000);
+
+  it("are at one attempt at a time, and are not those of another config", async () => {
+    const asked = keptWriterThreads(1, specOf());
+    await expect(keptWriterThreads(1, specOf())).rejects.toThrow("are at another attempt");
+    const first = await asked;
+    await expect(keptWriterThreads(1, specOf())).rejects.toThrow("are at another attempt");
+    await first.close();
+    await first.close();
+    const second = await keptWriterThreads(1, specOf());
+    await first.close(); // who gave them back does not take them from the next one
+    await expect(keptWriterThreads(1, specOf())).rejects.toThrow("are at another attempt");
+    await second.close();
+    const other = await keptWriterThreads(1, specOf({ known_synthetic: [] }));
+    await expect(second.read?.(Buffer.from("{"))).rejects.toThrow(WriterPoolError);
+    await other.close();
+  }, 120_000);
+
+  it("write no game whose record none of them holds", async () => {
+    const threads = await keptWriterThreads(1, specOf());
+    await expect(threads.write({ record: { whole: () => ({}) } } as never)).rejects.toThrow("a game is held by no thread");
+    await threads.close();
+    await endKeptWriters();
+    await endKeptWriters();
+  }, 120_000);
+});
+
 describe("the writer of a thread", () => {
   /** A task of a played round, with directories of its own. */
   const taskOf = async (name: string): Promise<RecordTask> => {
     const tasks: RecordTask[] = [];
-    const seen = play(`${name}-round`, { writer_threads: () => ({ write: (task) => (tasks.push(structuredClone(task)), Promise.reject(new Error("only the task is wanted"))), digestMs: () => 0, close: () => Promise.resolve() }) });
+    const seen = play(`${name}-round`, { writer_threads: () => ({ write: (task) => (tasks.push(structuredClone(task as RecordTask)), Promise.reject(new Error("only the task is wanted"))), digestMs: () => 0, close: () => Promise.resolve() }) });
     await expect(seen).rejects.toThrow("only the task is wanted");
     const [task] = tasks as [RecordTask];
     const at = join(dir, name);
@@ -174,11 +255,35 @@ describe("the writer of a thread", () => {
     return { ...task, attempt: { ...task.attempt, dir: at, features_dir: join(at, "rows"), train: { ...(task.attempt.train as NonNullable<RecordTask["attempt"]["train"]>), spool_dir } } };
   };
 
+  it("reads a line, holds its record until it is written or the thread rests, and writes what the whole record gives", async () => {
+    audited();
+    const { record, ...game } = await taskOf("held");
+    const service = createWriterService(specOf(), engine);
+    const plan_index = record.plan_index;
+    const read = (await service.answer({ line: lineOf(record) })) as Extract<ReadAnswer, { head: unknown }>;
+    expect(read.head).toMatchObject({ plan_index, seed: record.seed, winner: record.winner, turns: record.turns, decided: record.decisions.length });
+    expect(JSON.stringify(read).length).toBeLessThan(JSON.stringify(record).length / 4);
+    const held = await service.answer({ held: game, plan_index });
+    expect(held).toMatchObject({ written: { stored: [{}, {}] } });
+    expect((held as Extract<WriterAnswer, { written: unknown }>).written).toEqual(((await service.answer({ ...game, record })) as Extract<WriterAnswer, { written: unknown }>).written);
+    const gone = { failure: { message: "a thread was asked to write a game whose record it does not hold" } };
+    expect(await service.answer({ held: game, plan_index })).toMatchObject(gone);
+    await service.answer({ line: lineOf(record) });
+    expect(await service.answer({ held: game, plan_index: plan_index + 1 })).toMatchObject(gone);
+    await service.answer({ line: lineOf(record) });
+    await service.answer("rest");
+    expect(await service.answer({ held: game, plan_index })).toMatchObject(gone);
+    expect(await service.answer({ line: Buffer.from("{}") })).toEqual({ refused: "a wave host line has an unknown kind" });
+    // A record the list check cannot even look at is a fault of this program or the engine, not a line that breaks a rule.
+    await expect(service.answer({ line: lineOf({ ...record, channels: {} }) })).rejects.toThrow(TypeError);
+    await service.close();
+  }, 300_000);
+
   it("writes a record, counts the digests' time and starts no digest process for a game that is not audited", async () => {
     audited();
     const task = await taskOf("one");
     const service = createWriterService(specOf()); // with an engine of its own, as in a thread
-    const answer = await service.answer(task);
+    const answer = (await service.answer(task)) as WriterAnswer;
     if ("failure" in answer) throw new Error(answer.failure.kind);
     expect(answer.digest_ms).toBeGreaterThan(0);
     expect(answer.written.checked).toBeGreaterThan(0);
@@ -195,7 +300,7 @@ describe("the writer of a thread", () => {
     audited("refuse");
     const service = createWriterService(specOf(), engine);
     const task = await taskOf("refused");
-    const answer = await service.answer(task);
+    const answer = (await service.answer(task)) as WriterAnswer;
     await service.close();
     expect(answer).toMatchObject({ failure: { kind: "port" } });
     if ("failure" in answer) expect(errorOf(answer.failure)).toBeInstanceOf(AuditPortError);
@@ -213,7 +318,7 @@ describe("the writer of a thread", () => {
     const none = createWriterService(specOf({ config: readTrainingRunConfig(raw), feature_set_hash: null }), engine);
     await none.close();
     const threads = writerThreads(1, specOf({ showdown_commit: "0".repeat(40) }));
-    const refused = threads.write({} as RecordTask);
+    const refused = threads.write({ record: {} } as RecordTask);
     await expect(refused).rejects.toThrow(WriterPoolError);
     await expect(refused).rejects.toThrow("a thread that writes native games failed");
     expect(threads.digestMs()).toBe(0);

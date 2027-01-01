@@ -5,7 +5,7 @@
 // every run of it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { auditNativeTensors, decisionObservations, episodeSheets, type NativeAttemptResult, NativeAuditError, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeWriterOptions, readEpisode, type TrainingPool, type WrittenSeat, type SheetSetup } from "@areneon/showdown-bridge";
+import { auditNativeTensors, decisionObservations, episodeSheets, type HeldRecord, type NativeAttemptResult, NativeAuditError, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeWriterOptions, readEpisode, type TrainingPool, type WrittenSeat, type SheetSetup } from "@areneon/showdown-bridge";
 
 /** The decisions a sampled audit compares at least, of `eligible` auditable ones. */
 export const auditFloor = (eligible: number): number => Math.min(eligible, Math.max(Math.ceil(eligible / 20), 1024));
@@ -21,18 +21,24 @@ export interface AuditFloorSeen {
 }
 
 type Recorded = NativeGameRecord["decisions"];
+/** A game's recorded decisions, read only when a check asks for them: a record that another thread holds is then read here. */
+export type RecordedDigests = () => Recorded;
 
-/** The records of a play as they pass, with each game's recorded digests kept in `into` (a digest per decision; never the channels). */
-export async function* keepingDigests<T extends NativeGameRecord | NativeForfeit | NativeSkip>(played: AsyncIterable<T>, into: Map<number, Recorded>): AsyncGenerator<T> {
+/** The records of a play as they pass, with each game's recorded digests kept in `into` (a digest per decision; never the channels, but for a held record, whose line is kept). */
+export async function* keepingDigests<T extends NativeGameRecord | HeldRecord | NativeForfeit | NativeSkip>(played: AsyncIterable<T>, into: Map<number, RecordedDigests>): AsyncGenerator<T> {
   for await (const one of played) {
-    if ("decisions" in one) into.set(one.plan_index, one.decisions);
+    if ("whole" in one) into.set(one.plan_index, () => one.whole().decisions);
+    else if ("decisions" in one) {
+      const { decisions } = one;
+      into.set(one.plan_index, () => decisions);
+    }
     yield one;
   }
 }
 
 export interface AuditFloorInput {
   written: NativeAttemptResult;
-  recorded: ReadonlyMap<number, Recorded>;
+  recorded: ReadonlyMap<number, RecordedDigests>;
   stride: number;
   seat: (side: string) => boolean;
   digest: NonNullable<NativeWriterOptions["audit"]>;
@@ -61,7 +67,7 @@ export async function auditToFloor(input: AuditFloorInput): Promise<AuditFloorSe
     const began = performance.now();
     const sheets = seat.sheet === undefined || input.sheet === undefined ? undefined : episodeSheets(episode, seat.hash, input.sheet.setup, input.sheet.formats, observed);
     if (sheets !== undefined) sheetMs += performance.now() - began;
-    const result = await auditNativeTensors({ decisions: input.recorded.get(plan_index) } as unknown as NativeGameRecord, seat.player, episode, input.digest, observed, sheets?.blocks);
+    const result = await auditNativeTensors({ decisions: input.recorded.get(plan_index)?.() } as unknown as NativeGameRecord, seat.player, episode, input.digest, observed, sheets?.blocks);
     checked += result.checked;
     if (result.mismatched.length > 0) throw new NativeAuditError({ comparison: "tensor_digest", plan_index, player: seat.player, request_seqs: result.mismatched });
   }

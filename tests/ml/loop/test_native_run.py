@@ -202,6 +202,18 @@ def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
     assert asked.rows_threads == 0
 
 
+def test_the_writers_threads_stay_only_when_the_run_says_so(tmp_path: Path) -> None:
+    for keep in (False, True):
+        player = NativePlayer()
+        made = make_loop(tmp_path / str(keep), player=player)
+        made.native = NativeRun({}, {}, wave=True, writer_threads=True, keep_writer_threads=keep)
+        made.run(1)
+        assert player.states[0].get("keep_writer_threads", False) is keep
+        native = player.requests[0].native
+        assert native is not None
+        assert native.keep_writer_threads is keep
+
+
 @pytest.mark.parametrize(
     ("parts", "at_once", "threads"), [(1, False, 0), (1, True, 1), (3, False, 3), (3, True, 3)]
 )

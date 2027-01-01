@@ -445,6 +445,12 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player.slot.session = cast("Any", object())
     player._guard(1, native)  # the audit's processes start anew in every generation
     player._guard(1, replace(native, units=2))  # and so do the units' policy workers
+    # Writer threads are new ones in every generation unless the session keeps them.
+    written = replace(native, sheet=False, writer_threads=True)
+    player._guard(1, written)
+    player._guard(1, replace(written, keep_writer_threads=True))
+    player.slot.session = None
+    player._guard(1, replace(written, keep_writer_threads=True))
     assert seen == [
         guard.NativePlay(3, 4, 4),
         guard.NativePlay(3, 0, 4),
@@ -456,6 +462,9 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         None,
         guard.NativePlay(None, 0, 4, units_up=True),
         guard.NativePlay(None, 0, 4, units=2, unit_policy_workers=1, units_up=True),
+        guard.NativePlay(None, 0, 4, writer_threads=4, units_up=True),
+        guard.NativePlay(None, 0, 4, units_up=True),
+        guard.NativePlay(3, 0, 4, writer_threads=4),
     ]
 
 

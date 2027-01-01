@@ -1833,6 +1833,15 @@ a resume included, is the full one.
   Episode is still read back and verified, and an audit difference or a thread that dies fails the attempt. It is off by default, is
   refused for a run that reads opponent sheets or has `--native-units` above 1, and is not measured on an L4 yet. To measure it,
   compare the phase `writing` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.2 GB for each thread on a PC; the memory guard counts 0.25 GB.
+- **Writer threads that stay (`--keep-writer-threads`).** With `--writer-threads` alone each round starts new threads, and each loads
+  the engine and compiles its code again. With this flag they start once in a play session and stay from round to round; only
+  their audit processes end with each round's last written game. The thread that writes a game also reads the game's record: the
+  play process only cuts the game workers' output into lines and hands each line on. Nothing is checked less. The record's shape
+  and its lists of forced switches are checked in the thread, its place in the plan in the play process, and the few games that the
+  checks afterwards look at again are read a second time there. A record that breaks a rule, an audit difference or a thread that
+  dies fails the attempt as before; after a thread has died the next attempt gets new ones. The files of a round are the same with and
+  without it, so it can be turned on or off at any start. It needs `--writer-threads`, is refused with `--per-generation-process`, is off by
+  default and is not measured on a rented machine yet. The threads' memory is taken for the whole session.
 - **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
   generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
   none among them. With this flag at least 32 decisions of each graph the generation used are scored again (all of them when
