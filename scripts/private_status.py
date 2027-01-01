@@ -41,6 +41,22 @@ SHEET_COST = (
     "episodes",
     "rebuilt_episodes",
 )
+#: The status file of the fast training loop, in its run directory. It counts updates, and has no generations.
+FAST_STATUS, FAST_FORMAT = "status.json", "fast-status/1"
+FAST_STATES = ("starting", "running", "stopping", "stopped", "halted", "finished")
+FAST_LEVELS = ("ok", "wait", "halt")
+FAST_ALARMS = (
+    *("fault", "finite", "difference", "check_failed", "check_silent", "check_behind"),
+    *("strength", "kl", "loop_silent", "disk", "disk_c", "memory"),
+)
+#: Shown as whole numbers.
+FAST_COUNTS = (
+    *("update", "games", "games_s", "turns", "matches", "checked_games", "listed_games"),
+    *("check_update", "lanes", "disk_gb", "disk_c_gb", "memory_gb", "rare_few", "rare_all"),
+    *("restarts", "session", "hours"),
+)
+#: Shown in millionths, with `_ppm` after the name.
+FAST_PARTS = ("explained", "entropy", "kl", "against_before", "against_random")
 #: How many of the last generations are shown.
 LAST = 5
 
@@ -75,6 +91,28 @@ def generation(run: Path, index: int) -> dict[str, Any]:
         "phase_ms": {name: number(times.get(name)) for name in PHASES},
         # Left out when it was not measured, or the networks read no sheet.
         **({"sheet_cost": {name: number(cost.get(name)) for name in SHEET_COST}} if "sheet_cost" in metrics else {}),
+    }  # fmt: skip
+
+
+def known(value: object, words: Sequence[str]) -> str:
+    return next((word for word in words if value == word), "other")
+
+
+def fast_report(run: Path, now: float) -> dict[str, Any] | None:
+    """The fast loop's own status, word by word; None when this is no run of it."""
+    path = run / FAST_STATUS
+    said = run_status.read(path)
+    if said.get("format") != FAST_FORMAT:
+        return None
+    alarms = said.get("alarms")
+    parts = {name: float(said[name]) if type(said.get(name)) in (int, float) else float("nan") for name in FAST_PARTS}  # fmt: skip
+    return {
+        "state": known(said.get("state"), FAST_STATES),
+        "level": known(said.get("level"), FAST_LEVELS),
+        "alarms": [known(part(one).get("alarm"), FAST_ALARMS) for one in (alarms if isinstance(alarms, list) else [])],
+        "silent_seconds": number(now - path.stat().st_mtime),
+        **{name: number(said.get(name)) for name in FAST_COUNTS},
+        **{f"{name}_ppm": number(value * 1e6) for name, value in parts.items()},
     }  # fmt: skip
 
 
@@ -114,7 +152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.private_status", allow_abbrev=False)
     parser.add_argument("--run-dir", type=Path, required=True)
     args = parser.parse_args(argv)
-    found = report(args.run_dir.resolve(), time.time(), run_status.watching)
+    run, now = args.run_dir.resolve(), time.time()
+    found = fast_report(run, now) or report(run, now, run_status.watching)
     print(json.dumps(found, sort_keys=True))
     return 0
 

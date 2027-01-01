@@ -110,3 +110,56 @@ def test_every_cause_of_a_stop_is_known(run: Path) -> None:
     assert named - {"watch", "limits"} <= ps.CAUSES
     write(run.with_name("run.watch") / "stop.json", {"cause": "forfeits"})
     assert ps.report(run, 100, lambda _: False)["stop_cause"] == "forfeits"
+
+
+FAST: dict[str, Any] = {
+    "format": "fast-status/1",
+    "state": "running",
+    "level": "wait",
+    "alarms": [{"alarm": "memory", "text": CANARY}],
+    "at": "2027-01-02 04:00:00",
+    "update": 40,
+    "games": 520_000,
+    "games_s": 211.7,
+    "kl": 0.0151,
+    "against_before": 0.5625,
+    "disk_c_gb": None,
+    CANARY: 1,
+}
+
+
+def test_it_shows_the_status_of_the_fast_loop(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path / "status.json", FAST)
+    assert ps.main(["--run-dir", str(tmp_path)]) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert (found["state"], found["level"], found["alarms"]) == ("running", "wait", ["memory"])
+    assert (found["update"], found["games"], found["games_s"]) == (40, 520_000, 211)
+    assert (found["kl_ppm"], found["against_before_ppm"]) == (15_100, 562_500)
+    assert (found["disk_c_gb"], found["entropy_ppm"]) == (None, None)
+    assert found["silent_seconds"] in range(60)
+    words = {"state", "level", "alarms", "silent_seconds"}
+    assert set(found) == words | set(ps.FAST_COUNTS) | {f"{name}_ppm" for name in ps.FAST_PARTS}
+
+
+def test_no_word_of_the_fast_loop_comes_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = {**poisoned(FAST), "format": FAST["format"]}
+    for state in (bad, bad | {"alarms": CANARY}, bad | {"alarms": [CANARY]}):
+        write(tmp_path / "status.json", state | {"kl": float("nan"), "state": [CANARY]})
+        ps.main(["--run-dir", str(tmp_path)])
+        said = capsys.readouterr().out
+        found = json.loads(said)
+        assert (found["state"], found["level"], found["kl_ppm"]) == ("other", "other", None)
+        assert set(found["alarms"]) <= {"other"}
+        assert "Secret" not in said
+
+
+def test_another_status_file_is_not_the_fast_loops(
+    run: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(run / "status.json", FAST | {"format": CANARY})
+    ps.main(["--run-dir", str(run)])
+    assert json.loads(capsys.readouterr().out)["generation"] == 7
