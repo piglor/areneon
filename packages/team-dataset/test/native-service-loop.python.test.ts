@@ -178,13 +178,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     gateEvents(runDir)
       .map((event) => `${event.generation} ${event.gate}${event.passed ? "" : " failed"}`);
 
-  /** Holds a run to the persistent one, but for the three files that say which service played; `workers`: its game workers, which the environment names. */
-  const sameRun = (other: string, workers = WORKERS): void => {
+  /** Holds a run to the persistent one (or to `reference`), but for the three files that say which service played; `workers`: its game workers, which the environment names. */
+  const sameRun = (other: string, workers = WORKERS, reference = persistent): void => {
     const checkpoints = (runDir: string): Map<string, Buffer> => filesOf(join(runDir, "checkpoints"));
-    expect([...checkpoints(other).keys()]).toEqual([...checkpoints(persistent).keys()]);
-    for (const [name, bytes] of checkpoints(persistent)) expect(checkpoints(other).get(name)?.equals(bytes), name).toBe(true);
+    expect([...checkpoints(other).keys()]).toEqual([...checkpoints(reference).keys()]);
+    for (const [name, bytes] of checkpoints(reference)) expect(checkpoints(other).get(name)?.equals(bytes), name).toBe(true);
     for (let g = 0; g <= GENERATIONS; g++) {
-      const [a, b] = [persistent, other].map((runDir) => join(runDir, "generations", gen(g))) as [string, string];
+      const [a, b] = [reference, other].map((runDir) => join(runDir, "generations", gen(g))) as [string, string];
       const [ours, theirs] = [filesOf(a), filesOf(b)];
       expect([...theirs.keys()], gen(g)).toEqual([...ours.keys()]);
       for (const [name, bytes] of ours) if (!SERVICE_FILES.includes(name)) expect(theirs.get(name)?.equals(bytes), `${gen(g)} ${name}`).toBe(true);
@@ -326,6 +326,55 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       expect(stderr).toMatch(new RegExp(`generation ${g}: early load: .*loaded beside the checks`));
     }
   }, 1_800_000);
+
+  it("plays the next round while one is checked and trained on, to the bytes of the run in order, also after a kill between the two", async () => {
+    const behind = join(dir, "behind.json");
+    const plain = json<{ ppo: object }>(config);
+    writeFileSync(behind, JSON.stringify({ ...plain, ppo: { ...plain.ppo, rounds_behind: 1 } }));
+    /** The rounds whose play had written a file while the round before them was not committed yet. */
+    const watch = async (runDir: string, { child, ended }: ReturnType<typeof start>, kill?: number): Promise<number[]> => {
+      const early = new Set<number>();
+      const left: Seen[] = [];
+      while (child.exitCode === null && child.signalCode === null) {
+        for (let g = 2; g <= GENERATIONS; g++) {
+          let begun = false;
+          try {
+            begun = readdirSync(join(runDir, "generations", `.${gen(g)}.partial`)).length > 0;
+          } catch {
+            // not there, or committed since
+          }
+          if (!begun || existsSync(join(runDir, "generations", gen(g - 1)))) continue;
+          early.add(g);
+          if (g !== kill || child.killed) continue;
+          left.push(...below(child.pid as number)); // what the driver started must end by itself
+          child.kill("SIGKILL");
+        }
+        await pause(5);
+      }
+      const { code, stderr } = await ended;
+      await goneSoon(left);
+      if (kill === undefined) expect(code, stderr).toBe(0);
+      expect(stderr).not.toContain("is played again");
+      return [...early].sort();
+    };
+    const inOrder = join(dir, "behind-in-order");
+    expect(await watch(inOrder, start(inOrder, [], service, GENERATIONS, behind))).toEqual([]);
+    const flags = ["--next-round-early", "--parallel-checks", "--early-load-workers", "1", "--early-load-mb", "64", "--load-beside-checks", "--train-beside-checks", "--hash-beside-training"];
+    const together = join(dir, "side-by-side");
+    expect(await watch(together, start(together, flags, service, GENERATIONS, behind))).toEqual([2, 3]);
+    sameRun(together, WORKERS, inOrder);
+    expect(serviceStarts(together)).toHaveLength(1);
+    expect(gateEvents(together).every((event) => event.passed)).toBe(true);
+    for (const g of [1, 2, 3]) expect(json<{ native: { native_games: number } }>(together, "generations", gen(g), "league-run.json").native.native_games, gen(g)).toBeGreaterThanOrEqual(WORKERS);
+
+    const killed = join(dir, "side-by-side-killed");
+    const first = start(killed, flags, service, GENERATIONS, behind);
+    await watch(killed, first, 3);
+    expect(first.child.signalCode).toBe("SIGKILL");
+    expect(existsSync(join(killed, "generations", gen(2)))).toBe(false);
+    await watch(killed, start(killed, flags, service, GENERATIONS, behind));
+    sameRun(killed, WORKERS, inOrder);
+  }, 2_400_000);
 
   it("gives the same bytes after a kill in the second generation and a new start, which takes the full gate; nothing outlives the kill", async () => {
     const killed = join(dir, "killed");
