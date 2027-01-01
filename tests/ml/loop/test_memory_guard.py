@@ -462,10 +462,13 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
     player._guard(1, NativeRequest(tmp_path, tmp_path, "policy:x"))
     player._guard(1, replace(native, units=2))
     player._guard(1)
+    early = replace(player, next_round_early=True, policy_workers=3)
+    early._guard(1, native)
     player.slot.session = cast("Any", object())
     player._guard(1, native)  # the audit's processes start anew in every generation
     player._guard(1, replace(native, units=2))  # and so do the units' policy workers
-    replace(player, next_round_early=True, policy_workers=3)._guard(1, native)
+    # Rounds that overlap are looked at before the first one only.
+    early._guard(1, native)
     assert seen == [
         guard.NativePlay(3, 4, 4),
         guard.NativePlay(3, 0, 4),
@@ -477,9 +480,9 @@ def test_the_play_counts_what_its_session_does_not_hold_yet(
         guard.NativePlay(),
         guard.NativePlay(3, 4, 4, units=2, unit_policy_workers=1),
         None,
+        guard.NativePlay(3, 4, 4, unit_policy_workers=3, rounds=2),
         guard.NativePlay(None, 0, 4, units_up=True),
         guard.NativePlay(None, 0, 4, units=2, unit_policy_workers=1, units_up=True),
-        guard.NativePlay(None, 0, 4, units_up=True, unit_policy_workers=3, rounds=2),
     ]
 
 
