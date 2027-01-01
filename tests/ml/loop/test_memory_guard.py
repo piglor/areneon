@@ -425,9 +425,11 @@ def test_a_second_round_at_once_counts_what_is_not_the_runs() -> None:
     two = replace(one, rounds=2)
     more = {name: size for name, size in two.parts.items() if name not in one.parts}
     assert list(more) == ["the round that is played at the same time"]
-    # The service, its game workers and the early load workers are the run's: they count once.
-    shared = [size for name, size in one.parts.items() if "service" in name or "early" in name]
-    assert len(shared) == 2
+    # The service, its game workers, the sheet threads and the early load workers are the run's:
+    # they count once.
+    once = ("service", "sheet", "early")
+    shared = [size for name, size in one.parts.items() if any(word in name for word in once)]
+    assert len(shared) == 3
     own = sum(one.parts.values()) - sum(shared)
     assert sum(more.values()) == own + 2 * guard.DEFAULT_POLICY_WORKER_BYTES
     assert {name: size for name, size in two.parts.items() if name not in more} == one.parts

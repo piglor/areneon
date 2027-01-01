@@ -156,7 +156,8 @@ class NativePlay:
         if self.rounds > 1:
             # All of a round's own parts, though they are not all busy at the same time. An
             # estimate, high on purpose: two rounds at once have not been measured.
-            shared = found.get(self._service_name, 0)
+            # The service and the sheet threads are the session's.
+            shared = found.get(self._service_name, 0) + found.get(self._sheet_name, 0)
             found["the round that is played at the same time"] = (
                 sum(found.values())
                 - shared
@@ -173,6 +174,10 @@ class NativePlay:
         return f"the inference service and its {self.service_workers} game workers"
 
     @property
+    def _sheet_name(self) -> str:
+        return f"{self.sheet_threads} opponent sheet threads"
+
+    @property
     def _of_a_unit(self) -> dict[str, int]:
         found = {}
         if self.service_workers is not None:
@@ -182,9 +187,7 @@ class NativePlay:
                 + (SERVICE_WORKER_BYTES + ALL_GAMES_BYTES * self.all_games) * self.service_workers
             )
         if self.sheet_threads > 0:
-            found[f"{self.sheet_threads} opponent sheet threads"] = (
-                SHEET_THREAD_BYTES * self.sheet_threads
-            )
+            found[self._sheet_name] = SHEET_THREAD_BYTES * self.sheet_threads
         if self.audit_processes > 0:
             found[f"{self.audit_processes} audit processes"] = (
                 AUDIT_PROCESS_BYTES * self.audit_processes
