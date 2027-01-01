@@ -108,6 +108,17 @@ describe("the length of a condition", () => {
     }
   }, 120_000);
 
+  it("is taken without giving the source an item it has used up: a Seed works once", async () => {
+    const { live, world } = await play({ p1: [mon("Raichu", "Static", "Electric Seed", ["Electric Terrain", "Protect"]), SNORLAX, GARCHOMP, WHIMSICOTT], p2: [MILOTIC, mon("Mimikyu", "Disguise", "", ["Swords Dance", "Protect"]), INCINEROAR, mon("Aerodactyl", "Unnerve", "", ["Protect", "Dragon Claw"])] }, [["move 1, move 2", "move 2, move 1"], ["move 2, move 2", "move 2, move 1"]]);
+    const raichu = live.sides[0].active[0];
+    expect([raichu.item, raichu.boosts.def, live.field.terrain]).toEqual(["", 1, "electricterrain"]);
+    for (const player of ["p1", "p2"] as const) {
+      const copy = battleOf(world(player));
+      const mine = copy.sides.find((side: any) => side.id === "p1").active[0];
+      expect([mine.item, mine.boosts.def, copy.field.terrainState.duration], player).toEqual(["", 1, live.field.terrainState.duration]);
+    }
+  }, 60_000);
+
   it("is refused when the item came or went in the turn it began and the item matters", async () => {
     const { world } = await play(trick("p2"), [["move 1, move 2", "move 1 1, move 1"]]);
     for (const player of ["p1", "p2"] as const) expect(refusedFor(world(player)), player).toBe("condition_duration");
@@ -132,5 +143,15 @@ describe("the PP of a Pokemon that must recharge", () => {
     for (const { live } of [plain, spited]) expect(live.sides[0].active[0].volatiles.mustrecharge).toBeDefined();
     expect(spited.live.sides[0].active[0].moveSlots[0].pp).toBeLessThan(plain.live.sides[0].active[0].moveSlots[0].pp);
     expect(refusedFor(spited.world("p1"))).toBe("locked_moves");
+  }, 60_000);
+});
+
+describe("a Choice item", () => {
+  it("makes no lock for a Pokemon whose own ability keeps its item from working (Klutz)", async () => {
+    for (const [ability, locked] of [["Klutz", false], ["Limber", true]] as const) {
+      const { live, world } = await play({ p1: [mon("Lopunny", ability, "Choice Scarf", ["Facade", "Protect"]), SNORLAX, GARCHOMP, WHIMSICOTT], p2: [MILOTIC, mon("Mimikyu", "Disguise", "", ["Swords Dance", "Protect"]), INCINEROAR, mon("Aerodactyl", "Unnerve", "", ["Protect", "Dragon Claw"])] }, [["move 1 1, move 2", "move 2, move 1"]]);
+      expect(live.sides[0].active[0].volatiles.choicelock !== undefined, ability).toBe(locked);
+      for (const player of ["p1", "p2"] as const) expect(battleOf(world(player)).sides.find((side: any) => side.id === "p1").active[0].volatiles.choicelock !== undefined, `${ability} ${player}`).toBe(locked);
+    }
   }, 60_000);
 });

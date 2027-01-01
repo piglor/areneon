@@ -314,23 +314,24 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
     const possible = new Set([before, ...changes.filter((change) => change.turn === start).map((change) => change.item), ...(stay.items_were_off ? [""] : [])]);
     const { isActive, item } = source;
     const { pseudoWeather } = battle.field;
+    const lengthWith = (held: string): number | undefined => {
+      source.item = held;
+      return battle.dex.conditions.get(id).durationCallback?.call(battle, source, source, null);
+    };
     source.isActive = true;
     try {
-      if (possible.size > 1) {
-        battle.field.pseudoWeather = {}; // a Magic Room that is up now says nothing about the turn the condition began
-        const lengths = new Set([...possible].map((held) => {
-          source.item = held;
-          return battle.dex.conditions.get(id).durationCallback?.call(battle, source, source, null);
-        }));
-        battle.field.pseudoWeather = pseudoWeather;
-        if (lengths.size > 1) refuseItem(plan, "condition_duration", "a condition's length depends on an item its source may not have held or used");
-      }
-      source.item = before;
+      battle.field.pseudoWeather = {}; // a Magic Room that is up now says nothing about the turn the condition began
+      const lengths = new Set([...possible].map(lengthWith));
+      const same = lengths.has(lengthWith(item));
+      battle.field.pseudoWeather = pseudoWeather;
+      if (lengths.size > 1) refuseItem(plan, "condition_duration", "a condition's length depends on an item its source may not have held or used");
+      // Only an item that decides the length is given back: another one would work again as the condition begins (a Seed it has used up).
+      source.item = same ? item : before;
       begin(source);
+      if (!same) source.item = item;
     } finally {
       battle.field.pseudoWeather = pseudoWeather;
       source.isActive = isActive;
-      source.item = item;
     }
   }
 
@@ -402,7 +403,8 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       holds(plan, "last_move", `${where} has a last move`);
       writeLastMove(battle, mon, facts.last_move);
       written.add("last_move");
-      if (battle.dex.items.get(mon.item).isChoice === true && facts.item_move !== null) {
+      // Its own ability can keep the item from working all along (Klutz): no lock then.
+      if (battle.dex.items.get(mon.item).isChoice === true && facts.item_move !== null && !(monPlan.ability === null && mon.ignoringItem())) {
         holds(plan, "choice_lock", `${where} holds a Choice item and has chosen a move`);
         if (writeChoiceLock(battle, mon, plan.conditionOf("choice_lock"), facts.item_move)) written.add("choice_lock");
       }

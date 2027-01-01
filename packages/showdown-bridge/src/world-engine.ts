@@ -41,6 +41,7 @@ export interface WMon {
   side: WSide;
   set: { item: string };
   faint(): unknown;
+  ignoringItem(): boolean;
   setStatus(status: string, source: null, sourceEffect: null, ignoreImmunities: boolean): unknown;
   sethp(hp: number): unknown;
   deductPP(move: string, amount: number): number;
