@@ -1,8 +1,9 @@
 """Allow AI agents to work with the owner's own teams, and to start rented sessions with them.
 
 ``python -m areneon_ml.private.allow_agents``, in the owner's own terminal. It says what is allowed
-and asks for one yes. It refuses an agent's session whatever is allowed already. What it writes is
-in ``agent_permission.py``.
+and asks for one yes. An agent runs it with ``--owner-said-yes``, and only after the owner has told
+it to in their own words; the program cannot check that. Without the option it refuses an agent's
+session. What it writes is in ``agent_permission.py``.
 """
 
 from __future__ import annotations
@@ -39,19 +40,26 @@ def main(
     session: OwnerSession | None = None,
     ask: Callable[[str], str] = input,
 ) -> int:
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="python -m areneon_ml.private.allow_agents",
         description="Allow AI agents to work with your own teams and to start rented sessions.",
-    ).parse_args(argv)
+    )
+    parser.add_argument(
+        "--owner-said-yes",
+        action="store_true",
+        help="for an agent whose owner has told it, in their own words, to record this permission",
+    )
+    told = parser.parse_args(argv).owner_said_yes
     place = agent_permission.PLACE
     try:
-        assert_owner_session(session)
+        if not told:
+            assert_owner_session(session)
         own, rented = (agent_permission.permits(word) for word in (OWN_TEAMS, RENTED_SESSION))
         if own and rented:
             print("allow-agents: both are allowed already.")
         else:
             print(WHAT)
-            if ask("Type yes to allow both: ").strip().lower() != "yes":
+            if not told and ask("Type yes to allow both: ").strip().lower() != "yes":
                 print("allow-agents: nothing was changed.")
                 return 1
             if own:  # allowed with the first word alone: replaced after the yes

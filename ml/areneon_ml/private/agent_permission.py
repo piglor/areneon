@@ -2,8 +2,8 @@
 
 ``private-data/agent-permission.json`` of this checkout names what the owner has allowed, one word
 each. A guard that is asked with one of these words lets an agent's session pass; every other one
-refuses it as before. Only ``allow_agents.py`` writes the file, in the owner's own terminal. The
-owner deletes it to take the permission back.
+refuses it as before. Only ``allow_agents.py`` writes the file: in the owner's own terminal, or for
+an agent that the owner has told to. The owner deletes it to take the permission back.
 
 The file counts only as a private one of the invoking user (mode 0600, in a directory of mode 0700,
 no link) and in exactly the form that is written. Anything else is no permission. Later words may
