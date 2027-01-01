@@ -418,7 +418,9 @@ def _serve(keeper: _Keeper | None, connection: Connection, parent: int, keep: bo
     try:
         while keeper is not None:
             over = _serve_generation(keeper, connection, parent)
-            share, keeper = keeper.share, None
+            share = keeper.share
+            vars(keeper).clear()  # the process object holds on to the first one
+            keeper = None
             if over and keep:
                 keeper = _next_generation(share, connection, parent)
     except Exception as error:
@@ -809,8 +811,7 @@ class Crew:
     ) -> list[_Worker] | None:
         """The workers, each with the next generation; None, and none is left, if one of them does
         not take it or they were made for something else."""
-        workers, self._workers = self._workers, []
-        made = self._made_for
+        workers, made = self._workers, self._made_for  # still the crew's: an error may end it here
         if (
             made is not None
             and len(workers) == count
@@ -819,8 +820,10 @@ class Crew:
             and all([_give_next(*worker, source) for worker in workers])
             and all([_receive(*worker) == b"true" for worker in workers])
         ):
+            self._workers = []
             return workers
         _end(workers)
+        self._workers = []
         return None
 
     def take_reader(self) -> _Worker | None:
@@ -1184,8 +1187,12 @@ class EarlyLoad:
         private_pool = self.options.private_pool
         if self._reader is not None:
             ask = {"path": str(path), "manifest": manifest, "private_pool": private_pool}
-            sent = _send(*self._reader, ask)
-            answer = _receive(*self._reader, CONFIRM_SECONDS) if sent else None
+            try:
+                sent = _send(*self._reader, ask)
+                answer = _receive(*self._reader, CONFIRM_SECONDS) if sent else None
+            except BaseException:  # its answer may still come, and must not be the next one's
+                self._reader[0].kill()
+                raise
             if answer is not None:
                 return [(EpisodeSpan(**span), digest) for span, digest in json.loads(answer)]
             self._reader[0].kill()

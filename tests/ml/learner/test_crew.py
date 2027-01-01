@@ -250,3 +250,50 @@ def test_the_comparing_process_is_kept_as_well_and_replaced_when_it_has_ended(
             reader.kill()
             reader.join()
     assert seen[0] == seen[1] != seen[2]
+
+
+def test_an_error_while_the_workers_are_asked_leaves_them_to_the_crew(
+    tmp_path: Path, crew: Crew, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coded = encoders()
+    first = begin(crew, tmp_path / "1", coded)
+    processes = list(first.processes)
+    play(first, tmp_path / "1", ONE)
+
+    def stop(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(early, "_receive", stop)
+    with pytest.raises(KeyboardInterrupt):
+        begin(crew, tmp_path / "2", coded)
+    crew.end()
+    assert not any(process.is_alive() for process in processes)
+
+
+def test_a_comparing_process_whose_answer_was_not_read_is_ended(
+    tmp_path: Path, crew: Crew, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load = begin(crew, tmp_path, encoders())
+    load._reader = process, _ = load._start_reader()
+
+    def no_memory(*_: Any) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(early, "_receive", no_memory)
+    with pytest.raises(MemoryError):
+        load._stream_digests(tmp_path / "stream.jsonl", {})
+    process.join(WAIT)
+    assert not process.is_alive()
+    load.close()
+
+
+def test_a_worker_drops_what_was_not_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served(monkeypatch)
+    ours, theirs = multiprocessing.Pipe()
+    ours.send_bytes(json.dumps({"path": None, "episodes": [], "finish_s": 0.0}).encode())
+    ours.send_bytes(b"null")
+    first = keeper(tmp_path)
+    early._serve(first, theirs, os.getppid(), keep=True)
+    assert vars(first) == {}
