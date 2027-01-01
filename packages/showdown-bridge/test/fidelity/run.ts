@@ -11,13 +11,13 @@ import { GOLDEN_FORMAT } from "../../src/golden.ts";
 import { loadMechanicsConfig } from "../../src/mechanics-config.ts";
 import { checkScenario } from "../../src/mechanics-scenario.ts";
 import { loadRandomCorpus, RANDOM_DIR, UNAVAILABLE_DIR } from "../../src/random-corpus.ts";
-import { FIDELITY_DIR, loadFidelityTargets } from "../../src/search-fidelity-corpus.ts";
+import { FIDELITY_DIR, loadFidelityTargets, SEARCH_STATES_DIR } from "../../src/search-fidelity-corpus.ts";
 import { type WorldContext, createWorldBuilder } from "../../src/world-builder.ts";
-import { type WorldWriters, loadWorldWriters, STATE_ITEMS } from "../../src/world-writers.ts";
+import { type WorldWriters, loadWorldWriters, STATE_ITEMS, TYPE_CHANGE } from "../../src/world-writers.ts";
 import { type Decision, captureDecisions, type OracleSpec } from "./oracle.ts";
 import { type Arm, evaluate, type Options, type TurnRecord } from "./evaluate.ts";
 
-export const CORPORA = ["random", "random-choice-lock", "unavailable", "search-fidelity"] as const;
+export const CORPORA = ["random", "random-choice-lock", "unavailable", "search-fidelity", "search-states", "search-states-held"] as const;
 export type Corpus = (typeof CORPORA)[number];
 
 export interface RunOptions extends Options {
@@ -62,14 +62,25 @@ export function evidenceRecord(record: WorldWriters): WorldWriters {
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+const dirOf = (corpus: Corpus): string => (corpus === "random" || corpus === "random-choice-lock" ? RANDOM_DIR : corpus === "unavailable" ? UNAVAILABLE_DIR : corpus === "search-fidelity" ? FIDELITY_DIR : SEARCH_STATES_DIR);
+
+/** An item a switch-in ability uses up, with the abilities that do. `search-states-held` gives each team one of every item its battle can use up, and a Metronome, in three replays on other Pokemon each. */
+const HELD_FOR: readonly (readonly [item: string, abilities: readonly string[]])[] = [
+  ["Adrenaline Orb", ["intimidate"]],
+  ["Electric Seed", ["electricsurge"]],
+  ["Grassy Seed", ["grassysurge"]],
+  ["Mirror Herb", ["download"]],
+  ["Misty Seed", ["mistysurge"]],
+  ["Psychic Seed", ["psychicsurge"]],
+];
+
 /**
  * The committed battles of a corpus. `random-choice-lock` is the random corpus replayed with a Choice Scarf on one
  * Pokemon of each side (the committed teams hold none in play), the rule `world-writers-live.test.ts` uses: the
  * choice-lock writer needs exercising turns the natural corpora lack. The battles are the same seeds on those teams.
  */
 function specsOf(corpus: Corpus, limit: number | undefined): OracleSpec[] {
-  const dir = corpus === "random" || corpus === "random-choice-lock" ? undefined : corpus === "unavailable" ? UNAVAILABLE_DIR : FIDELITY_DIR;
-  let all = loadRandomCorpus(dir) as unknown as (OracleSpec & { actors?: OracleSpec["actors"] })[];
+  let all = loadRandomCorpus(dirOf(corpus)) as unknown as (OracleSpec & { actors?: OracleSpec["actors"] })[];
   if (corpus === "random-choice-lock") {
     all = all.map((spec, index) => {
       const teams = structuredClone(spec.teams);
@@ -81,12 +92,28 @@ function specsOf(corpus: Corpus, limit: number | undefined): OracleSpec[] {
       return { ...spec, id: `${spec.id}+scarf`, teams };
     });
   }
+  if (corpus === "search-states-held") {
+    all = [0, 2, 4].flatMap((turned) => all.map((spec, battle) => {
+      const teams = structuredClone(spec.teams);
+      const both = [...teams.p1, ...teams.p2].map((set) => toId(set.ability));
+      const items = [...HELD_FOR.filter(([, abilities]) => abilities.some((ability) => both.includes(ability))).map(([item]) => item), "Metronome"];
+      for (const side of ["p1", "p2"] as const) {
+        const team = teams[side];
+        for (const set of team) if (items.some((item) => toId(item) === toId(set.item))) set.item = "";
+        items.forEach((item, index) => { (team[(battle + turned + index) % team.length] as PokemonSet).item = item; });
+      }
+      return { ...spec, id: `${spec.id}+held${turned}`, teams };
+    }));
+  }
   return limit === undefined ? all : all.slice(0, limit);
 }
 
+/** The names of the Pokemon in play whose facts show a state by id (a recharge turn, which the reader does not show). */
+const lockedBy = (d: Decision, id: string): string[] => [d.input.facts?.own, d.input.facts?.opponent].flatMap((side) => Object.values(side?.active ?? {})).flatMap((mon) => (mon?.locks.includes(id) === true ? [mon.name] : []));
+
 /** The ids of the active Pokemon of a side carrying a volatile, by name. */
 const carriersOf = (id: string) => (d: Decision): string[] => {
-  const out: string[] = [];
+  const out: string[] = lockedBy(d, id);
   for (const side of [d.input.state.own, d.input.state.opponent]) {
     for (const index of Object.values(side.slots)) {
       const mon = index === null ? undefined : side.roster[index];
@@ -105,6 +132,7 @@ function shownVolatiles(d: Decision): Set<string> {
       for (const id of mon?.volatiles ?? []) out.add(id);
     }
   }
+  for (const side of [d.input.facts?.own, d.input.facts?.opponent]) for (const mon of Object.values(side?.active ?? {})) for (const id of mon?.locks ?? []) out.add(id);
   return out;
 }
 
@@ -113,12 +141,17 @@ const withAdmitted = (base: WorldWriters, admitted: WorldWriters["admitted"]): W
 export async function runFidelity(options: RunOptions, engine: Engine = loadEngine()): Promise<RunData> {
   const t0 = Date.now();
   // The arms start from the committed record with no id admitted, so the evidence never depends on the admissions it supports.
-  const writers = evidenceRecord(loadWorldWriters(engine, GOLDEN_FORMAT));
+  const committed = loadWorldWriters(engine, GOLDEN_FORMAT);
+  const writers = evidenceRecord(committed);
   const context: WorldContext = { engine, format_id: GOLDEN_FORMAT, scenario_id: checkScenario(engine, loadMechanicsConfig(GOLDEN_FORMAT)), hp_rounding: "ceil", writers };
   const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod) as any;
   const refused = new Set(writers.items.flatMap((item) => item.ids ?? []));
   const confusion = writers.items.find((item) => item.id === "confusion_duration")?.condition;
+  // An id the committed record admits is tried in the class it has there (Leech Seed has no duration, yet its writer needs the source the log names).
+  const given = new Map(committed.admitted.filter((entry) => entry.kind === "volatile").map((entry) => [entry.id, entry.class as "E" | "W"]));
   const volatileClass = (id: string): "E" | "W" | null => {
+    if (id === TYPE_CHANGE) return "W";
+    if (given.has(id)) return given.get(id) as "E" | "W";
     const c = dex.conditions.get(id);
     if (!c.exists || c.effectType !== "Condition" || refused.has(id) || id === confusion) return null;
     return c.duration !== undefined || c.durationCallback !== undefined ? "W" : "E";
@@ -192,13 +225,13 @@ export async function runFidelity(options: RunOptions, engine: Engine = loadEngi
 }
 
 /** The version of the oracle, its arms and its rules; bump it when a number the report holds would change meaning. */
-export const FIDELITY_FORMAT = 2;
+export const FIDELITY_FORMAT = 4;
 
 /** What the report depends on, so that a committed report can be checked for staleness without a run. */
 export function reportInputs(engine: Engine, writers: WorldWriters, corpora: readonly Corpus[] = CORPORA): Inputs {
   const hash = createHash("sha256");
   for (const corpus of corpora) {
-    const dir = corpus === "random" || corpus === "random-choice-lock" ? RANDOM_DIR : corpus === "unavailable" ? UNAVAILABLE_DIR : FIDELITY_DIR;
+    const dir = dirOf(corpus);
     for (const name of readdirSync(dir).filter((n) => /^b\d+\.json$/.test(n)).sort()) hash.update(`${corpus}/${name}\n`).update(readFileSync(join(dir, name)));
   }
   const record = evidenceRecord(writers);

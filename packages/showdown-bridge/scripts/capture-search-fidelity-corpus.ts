@@ -1,7 +1,8 @@
 // Re-capture the targeted fidelity corpus (src/search-fidelity-corpus.ts, ADR-026
 // Evidence 1, slice T) after a Showdown pin bump, an engine-facing change or an
 // edit of `targets.json`:
-//   node packages/showdown-bridge/scripts/capture-search-fidelity-corpus.ts [--dataset DIR]...
+//   node packages/showdown-bridge/scripts/capture-search-fidelity-corpus.ts [--states] [--extend] [--dataset DIR]...
+// `--states` works on the second corpus (`search-states/`, its own `targets.json`) in place of the first.
 // Teams come from the committed fixtures-v1 dev split and from every `--dataset DIR`
 // (a `generate` output; its records.dev.jsonl is read), because the committed split
 // holds no Last Respects or Mirror Coat team. Only the battles kept, with their teams,
@@ -18,6 +19,7 @@ import {
   checkUnreachable,
   FIDELITY_DIR,
   FIDELITY_SUMMARY,
+  SEARCH_STATES_DIR,
   fidelitySummary,
   loadFidelityTargets,
   type FidelityBattleFile,
@@ -30,14 +32,17 @@ const extra: string[] = [];
 const args = process.argv.slice(2);
 const extend = args.includes("--extend");
 if (extend) args.splice(args.indexOf("--extend"), 1);
+const states = args.includes("--states");
+if (states) args.splice(args.indexOf("--states"), 1);
+const corpusDir = states ? SEARCH_STATES_DIR : FIDELITY_DIR;
 for (let i = 0; i < args.length; i += 2) {
-  if (args[i] !== "--dataset" || args[i + 1] === undefined) throw new Error("usage: [--extend] [--dataset DIR]...");
+  if (args[i] !== "--dataset" || args[i + 1] === undefined) throw new Error("usage: [--states] [--extend] [--dataset DIR]...");
   extra.push(args[i + 1] as string);
 }
 
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const format = resolveFormat(engine, GOLDEN_FORMAT);
-const targets = loadFidelityTargets();
+const targets = loadFidelityTargets(corpusDir);
 checkUnreachable(targets.unreachable, goldenTeamVocabulary().roster);
 
 interface DatasetRecord {
@@ -79,20 +84,20 @@ for (const source of sources) {
 
 // --extend keeps the committed battles as they are and adds only what a target still lacks. The seeds start at 0x7000 plus
 // 0x1000 per committed battle, so an extension never repeats the seeds of an earlier capture or extension.
-const existing = extend ? (loadRandomCorpus(FIDELITY_DIR) as unknown as FidelityBattleFile[]) : [];
+const existing = extend ? (loadRandomCorpus(corpusDir) as unknown as FidelityBattleFile[]) : [];
 const files = await captureFidelityCorpus(engine, pool, targets, {
-  seed_base: extend ? 0x7000 + existing.length * 0x1000 : 0x6000,
+  seed_base: (states ? 0x1000000 : 0) + (extend ? 0x7000 + existing.length * 0x1000 : 0x6000),
   log: console.log,
   existing,
 });
 // Only the generated files are replaced: targets.json (the reviewed input) and README.md stay as they are.
-mkdirSync(FIDELITY_DIR, { recursive: true });
-for (const name of readdirSync(FIDELITY_DIR)) {
-  if (/^b\d+\.json$/.test(name)) rmSync(join(FIDELITY_DIR, name));
+mkdirSync(corpusDir, { recursive: true });
+for (const name of readdirSync(corpusDir)) {
+  if (/^b\d+\.json$/.test(name)) rmSync(join(corpusDir, name));
 }
-for (const file of files) writeFileSync(join(FIDELITY_DIR, `${file.id}.json`), `${JSON.stringify(file)}\n`);
+for (const file of files) writeFileSync(join(corpusDir, `${file.id}.json`), `${JSON.stringify(file)}\n`);
 writeFileSync(
-  join(FIDELITY_DIR, RANDOM_MANIFEST),
+  join(corpusDir, RANDOM_MANIFEST),
   `${JSON.stringify(
     {
       provenance: "synthetic: see b*.json; found by capture-search-fidelity-corpus.ts from the sources below",
@@ -105,6 +110,6 @@ writeFileSync(
   )}\n`,
 );
 const summary = fidelitySummary(files, targets);
-writeFileSync(join(FIDELITY_DIR, FIDELITY_SUMMARY), `${JSON.stringify(summary, null, 2)}\n`);
+writeFileSync(join(corpusDir, FIDELITY_SUMMARY), `${JSON.stringify(summary, null, 2)}\n`);
 for (const item of summary.items) console.log(`${item.id}: ${item.turns}/${item.min_turns} turns in ${item.battles} battles`);
 console.log(`${files.length} battles, ${summary.battle_turns} turns`);

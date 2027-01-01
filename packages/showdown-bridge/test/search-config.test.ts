@@ -26,7 +26,7 @@ const inputs: SearchIdentityInputs = {
   damage_aware_config_hash: h("2"),
   damage_value_format: 1,
   world_writers_hash: h("3"),
-  world_builder_format: 3,
+  world_builder_format: 4,
   world_facts_format: "world-facts/5",
   reply_model_format: 1,
   leaf_format: 2,
@@ -38,7 +38,8 @@ const inputs: SearchIdentityInputs = {
 const CONFIG_HASH = "e66597ae12fc3798f00b9b1c3150a15ad88214fc768f488a82b480514b2bb9d7";
 // Moved by #248's format bumps (WORLD_BUILDER_FORMAT 1 -> 2, world-facts/2 -> 3) and by #1282 (world-facts/3 -> 4); recomputed with Python hashlib over the
 // canonical JSON, sort_keys, separators (",", ":"), of the 13 inputs below with search_config_hash = CONFIG_HASH (world-facts/3 still gives 3508d46a...). #1287 moved it again with LEAF_FORMAT 2 (leaf_format 1 gave 17e58d7c...). The policy-id vectors below take a search hash as an opaque string, so they keep edd348bd....
-const SEARCH_HASH = "171e9fecdb60f57e74ae82818b46031f974e312e8e62cfddb994f865767db55d";
+// WORLD_BUILDER_FORMAT 4 (the writers of the stay facts) moved it once more, from 171e9fec....
+const SEARCH_HASH = "0a8fc4358524699b1673a27eb596a90f8b7c8d66921b71392f563df9dcf710ba";
 const ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9";
 
 describe("the committed SearchConfig", () => {
@@ -85,7 +86,7 @@ describe("the committed SearchConfig", () => {
 // The label search config of the search distillation (ADR-026 erratum E2 decision 2, SD-b). Hashes computed with Python hashlib over the canonical
 // JSON (sort_keys, separators (",", ":")) of the file and, for the identity, of the same 13 inputs as above with search_config_hash = LABEL_CONFIG_HASH.
 const LABEL_CONFIG_HASH = "5377c7489333aab0d985a7faeac448108fa90ade6f5bcc93ebfe51ff9718732e";
-const LABEL_SEARCH_HASH = "d0818ed0d42baddc20cfa34a861a20a6e339fc776c461436ec4788f26087f533";
+const LABEL_SEARCH_HASH = "0de74478f60f66544d8120cf3fad1298ae654ae5ef8774d89ced5e8346cbbe83";
 
 describe("the label search config", () => {
   const label = loadSearchConfig(FORMAT, "rerank-1-label.v3.a2eddd7d");
@@ -134,7 +135,7 @@ describe("the search identity", () => {
       ["damage-aware config", { damage_aware_config_hash: h("9") }],
       ["damage value", { damage_value_format: 2 }],
       ["writers", { world_writers_hash: h("9") }],
-      ["builder", { world_builder_format: 4 }],
+      ["builder", { world_builder_format: 5 }],
       ["facts", { world_facts_format: "world-facts/6" }],
       ["reply model", { reply_model_format: 2 }],
       ["leaf", { leaf_format: 3 }],
@@ -178,7 +179,7 @@ describe("the search identity", () => {
   });
 
   it("names the formats the modules export today", () => {
-    expect({ WORLD_BUILDER_FORMAT, REPLY_MODEL_FORMAT, DAMAGE_VALUE_FORMAT, LEAF_FORMAT, WORLD_FACTS_FORMAT }).toEqual({ WORLD_BUILDER_FORMAT: 3, REPLY_MODEL_FORMAT: 1, DAMAGE_VALUE_FORMAT: 1, LEAF_FORMAT: 2, WORLD_FACTS_FORMAT: "world-facts/5" });
+    expect({ WORLD_BUILDER_FORMAT, REPLY_MODEL_FORMAT, DAMAGE_VALUE_FORMAT, LEAF_FORMAT, WORLD_FACTS_FORMAT }).toEqual({ WORLD_BUILDER_FORMAT: 4, REPLY_MODEL_FORMAT: 1, DAMAGE_VALUE_FORMAT: 1, LEAF_FORMAT: 2, WORLD_FACTS_FORMAT: "world-facts/5" });
   });
 });
 

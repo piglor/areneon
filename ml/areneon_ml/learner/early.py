@@ -17,6 +17,9 @@ it. The workers write no file and end with the process that started them, also w
 With a ``Crew`` they are forked once and serve one generation after another: a worker that has
 handed over forgets everything and waits for the next generation's source. One that did not get that
 far, or is asked anything else meanwhile, ends, and the next generation forks new ones.
+
+With ``share`` a worker writes its results to memory the driver has as well (``room.Room``) and
+sends only where they are. One for which there is no room goes through the pipe as without it.
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ from areneon_ml import phase_log, stopwatch
 from areneon_ml.learner import parallel
 from areneon_ml.learner.data import LearnerDataError, Trajectory, _Collector
 from areneon_ml.learner.parallel import _Piece
+from areneon_ml.learner.room import Place, Room
 from areneon_ml.learner.situation import Groups
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.parent_death import set_pdeathsig
@@ -205,11 +209,13 @@ class EarlyReport:
     cpu_ms: int = 0
     #: The stream was read while the generation's checks ran (``EarlyLoad.follow``).
     beside: bool = False
+    #: With ``share``: how many results were read where their worker had written them.
+    shared: int | None = None
 
     def record(self) -> dict[str, Any]:
         """The ``early_load`` value of the run metrics: every reason, also those nothing met."""
         found = asdict(self)
-        del found["errors"], found["beside"]
+        del found["errors"], found["beside"], found["shared"]
         return {**found, "loaded": {reason: self.loaded.get(reason, 0) for reason in REASONS}}
 
     def words(self) -> str:
@@ -219,6 +225,7 @@ class EarlyReport:
         return (
             f"early load: {self.used} of {self.episodes} Episodes were ready"
             + (", loaded beside the checks" if self.beside else "")
+            + (f", {self.shared} results in shared memory" if self.shared is not None else "")
             + (f"; read as before: {reasons}" if reasons else "")
             + (f" (refused by {kinds})" if kinds else "")
         )
@@ -229,8 +236,9 @@ def worker_of(episode: str, workers: int) -> int:
     return int(episode[:8], 16) % workers
 
 
-#: The encoders, the options, which worker of how many, and its part of the memory limit.
-_Share = tuple[dict[str, Encoder], Options, int, int, int]
+#: The encoders, the options, which worker of how many, its part of the memory limit, and
+#: the memory it writes its results to.
+_Share = tuple[dict[str, Encoder], Options, int, int, int, Room | None]
 
 
 class _Keeper:
@@ -244,6 +252,7 @@ class _Keeper:
         index: int,
         workers: int,
         limit: int,
+        room: Room | None = None,
     ) -> None:
         self._source = source
         self._encoders = encoders
@@ -251,14 +260,15 @@ class _Keeper:
         self._index = index
         self._workers = workers
         self._limit = limit
+        self._room = room
         self._checker: StreamChecker | None = None
         self._full = False
         self._seen: set[Key] = set()
         self._queue: list[tuple[Key, Path]] = []
         self._next_look = 0.0
-        #: The SHA-256 of the lines an Episode was encoded from, and the piece as one blob.
-        #: No blob: the driver has it already.
-        self.kept: dict[Key, tuple[str, bytes | None]] = {}
+        #: The SHA-256 of the lines an Episode was encoded from, and the piece as one blob, or
+        #: where that is in the room. None: the driver has it already.
+        self.kept: dict[Key, tuple[str, bytes | Place | None]] = {}
         #: The size of every kept blob, wherever it is: the limit is for all of them.
         self._sizes: dict[Key, int] = {}
         #: What the driver has of voided batches, to be named when it asks next.
@@ -272,7 +282,14 @@ class _Keeper:
     @property
     def share(self) -> _Share:
         """What stays the same for this worker from one generation to the next."""
-        return self._encoders, self._options, self._index, self._workers, self._limit
+        return (
+            self._encoders,
+            self._options,
+            self._index,
+            self._workers,
+            self._limit,
+            self._room,
+        )
 
     def look(self) -> dict[Key, Path]:
         """This worker's finished Episodes with no verdict yet; forgets every voided batch."""
@@ -346,7 +363,8 @@ class _Keeper:
                 self._full = True
                 self.reasons[key] = "limit"
                 return
-            self.kept[key] = (hashlib.sha256(body).hexdigest(), blob)
+            place = None if self._room is None else self._room.put(blob)
+            self.kept[key] = (hashlib.sha256(body).hexdigest(), place or blob)
             self._sizes[key] = len(blob)
             self.bytes += len(blob)
 
@@ -357,7 +375,7 @@ class _Keeper:
             self._next_look = _now() + LOOK_SECONDS
         return not self._queue
 
-    def give(self) -> tuple[list[Key], list[bytes], list[Key]]:
+    def give(self) -> tuple[list[Key], list[bytes | Place], list[Key]]:
         """The results the driver has not got yet, which are its own from now on, and those it is
         to drop. All of them stay known here, so ``answer`` still says which ones count."""
         new = [(key, blob) for key, (_, blob) in self.kept.items() if blob is not None]
@@ -443,10 +461,12 @@ def _serve_generation(keeper: _Keeper, connection: Connection, parent: int) -> b
         if "give" in ask:
             keys, blobs, dropped = keeper.give()
             idle = ask["give"] == "rest" and keeper.idle()
-            head = {"keys": keys, "dropped": dropped, "idle": idle}
+            head = {"keys": keys, "dropped": dropped, "idle": idle, "places": _places(blobs)}
             connection.send_bytes(json.dumps(head).encode())
             while blobs:
-                connection.send_bytes(blobs.pop(0))  # its memory goes as it is sent
+                blob = blobs.pop(0)
+                if isinstance(blob, bytes):
+                    connection.send_bytes(blob)  # its memory goes as it is sent
             continue
         finish = _now() + ask["finish_s"]
         while _now() < finish and keeper.turn():
@@ -460,6 +480,11 @@ def _serve_generation(keeper: _Keeper, connection: Connection, parent: int) -> b
     return False
 
 
+def _places(results: list[bytes | Place | None] | list[bytes | Place]) -> list[Place | None]:
+    """Where each result is in the room; None for one that is not there."""
+    return [result if isinstance(result, tuple) else None for result in results]
+
+
 def _next_generation(share: _Share, connection: Connection, parent: int) -> _Keeper | None:
     """Wait for the next generation and take it. None when the driver is gone, or asks anything
     else: then it takes this worker for one that still has something of the last generation."""
@@ -471,6 +496,8 @@ def _next_generation(share: _Share, connection: Connection, parent: int) -> _Kee
         if not isinstance(ask, dict) or "next" not in ask:
             return None
         keeper = _Keeper(connection.recv(), *share)
+        if (room := share[-1]) is not None:
+            room.begin(ask["room"])
         keeper.cpu_before = time.process_time_ns()
         connection.send_bytes(b"true")
         return keeper
@@ -497,6 +524,7 @@ def _hand_over(keeper: _Keeper, connection: Connection, path: str | None, asked:
     head = {
         "given": given,
         "sent": [keeper.kept[key][1] is not None for key in given],
+        "places": _places([keeper.kept[key][1] for key in given]),
         "digests": [keeper.kept[key][0] for key in given],
         "reasons": reasons,
         "errors": errors,
@@ -506,7 +534,7 @@ def _hand_over(keeper: _Keeper, connection: Connection, path: str | None, asked:
     connection.send_bytes(json.dumps(head).encode())
     for key in given:
         _, blob = keeper.kept.pop(key)
-        if blob is not None:
+        if isinstance(blob, bytes):
             connection.send_bytes(blob)  # its memory goes as it is sent
 
 
@@ -794,6 +822,10 @@ def _deleted(link: Path) -> bool:
 _Worker = tuple[BaseProcess, Connection]
 
 
+#: What workers were forked with: the encoders, the options, the memory limit and ``share``.
+_MadeFor = tuple[dict[str, Encoder], Options, int, bool]
+
+
 class Crew:
     """The processes of ``EarlyLoad`` between two generations of a run (``--keep-loaders``).
 
@@ -804,28 +836,35 @@ class Crew:
 
     def __init__(self) -> None:
         self._workers: list[_Worker] = []
-        #: What the workers were forked with.
-        self._made_for: tuple[dict[str, Encoder], Options, int] | None = None
+        #: The memory each of them writes its results to; empty without ``share``.
+        self._rooms: list[Room] = []
+        self._made_for: _MadeFor | None = None
         self._reader: _Worker | None = None
 
     def take(
-        self, source: Source, encoders: dict[str, Encoder], options: Options, count: int, limit: int
-    ) -> list[_Worker] | None:
-        """The workers, each with the next generation; None, and none is left, if one of them does
-        not take it or they were made for something else."""
+        self, source: Source, made_for: _MadeFor, count: int
+    ) -> tuple[list[_Worker], list[Room]] | None:
+        """The workers, each with the next generation, and their rooms; None, and none is left, if
+        one of them does not take it or they were made for something else. A worker whose results
+        of the last generation are still in use here sends the next ones through its pipe."""
         workers, made = self._workers, self._made_for  # still the crew's: an error may end it here
+        rooms, self._rooms = self._rooms, []
+        free = [room.free() for room in rooms] or [False] * len(workers)
         if (
             made is not None
             and len(workers) == count
-            and made[0] is encoders
-            and made[1:] == (options, limit)
-            and all([_give_next(*worker, source) for worker in workers])
+            and made[0] is made_for[0]
+            and made[1:] == made_for[1:]
+            and all([_give_next(*w, source, room) for w, room in zip(workers, free, strict=True)])
             and all([_receive(*worker) == b"true" for worker in workers])
         ):
             self._workers = []
-            return workers
-        _end(workers)
-        self._workers = []
+            return workers, rooms
+        if rooms:
+            self.end()  # the comparing process too: it was forked with these rooms and holds them
+        else:
+            _end(workers)
+            self._workers = []
         return None
 
     def take_reader(self) -> _Worker | None:
@@ -840,15 +879,16 @@ class Crew:
         self,
         workers: list[_Worker],
         reader: _Worker | None,
-        made_for: tuple[dict[str, Encoder], Options, int],
+        made_for: _MadeFor,
+        rooms: list[Room],
     ) -> None:
-        self._workers, self._made_for = workers, made_for
+        self._workers, self._made_for, self._rooms = workers, made_for, rooms
         if reader is not None:
             self._reader = reader
 
     def end(self) -> None:
         """End and reap every process that is here; safe at any time, and twice."""
-        workers, self._workers = self._workers, []
+        workers, self._workers, self._rooms = self._workers, [], []
         reader, self._reader = self._reader, None
         _end(workers if reader is None else [*workers, reader])
 
@@ -861,11 +901,12 @@ def _end(workers: list[_Worker]) -> None:
         connection.close()
 
 
-def _give_next(worker: BaseProcess, connection: Connection, source: Source) -> bool:
-    """Tell an idle worker where the next generation's Episodes appear; False if it has ended."""
+def _give_next(worker: BaseProcess, connection: Connection, source: Source, room: bool) -> bool:
+    """Tell an idle worker where the next generation's Episodes appear, and whether its room is
+    free again; False if it has ended."""
     try:
         with _limited(worker):
-            connection.send_bytes(b'{"next": true}')
+            connection.send_bytes(json.dumps({"next": True, "room": room}).encode())
             connection.send(source)
     except OSError:
         return False
@@ -891,6 +932,10 @@ class EarlyLoad:
         self.report: EarlyReport | None = None
         self._limit = limit
         self._connections: list[Connection] = []
+        #: With ``share``: each worker's room, and this generation's view of it.
+        self._rooms: list[Room] = []
+        self._views: dict[Connection, memoryview] = {}
+        self._in_place = 0
         #: The results taken over while games were still played.
         self._taken: dict[Key, _Piece] = {}
         self._ahead: _Ahead | None = None
@@ -912,30 +957,37 @@ class EarlyLoad:
         groups: Groups | None = None,
         aux_opponent: tuple[str, ...] = (),
         crew: Crew | None = None,
+        share: bool = False,
     ) -> EarlyLoad | None:
         """Fork the workers and return at once; None without ``fork`` or with no worker.
 
         Call it from the main thread: the workers end when the thread that started them does.
         ``limit_mb`` is for the results of all workers together; a worker process itself takes up
         to ``parallel.WORKER_MB`` beside it. With a ``crew`` the workers of the generation before
-        are used again where they can be; the ``source`` must then be one that pickles.
+        are used again where they can be; the ``source`` must then be one that pickles. With
+        ``share`` the results are read where the workers wrote them; the trajectories are then that
+        memory. After a voided attempt the results may take up to twice ``limit_mb``.
         """
         if workers < 1 or "fork" not in multiprocessing.get_all_start_methods():
             return None
         options = Options(private_pool, shaping, aux_moves, groups, aux_opponent)
         load = cls(encoders, options, limit_mb * MIB, crew)
         if crew is not None:
-            kept = crew.take(source, encoders, options, workers, limit_mb * MIB)
-            if kept is not None:
+            taken = crew.take(source, (encoders, options, limit_mb * MIB, share), workers)
+            if taken is not None:
+                kept, load._rooms = taken
                 load.processes = [process for process, _ in kept]
                 load._connections = [connection for _, connection in kept]
+                load._open_rooms()
                 return load
         context = multiprocessing.get_context("fork")
+        limit = limit_mb * MIB // workers
         try:
+            if share:
+                load._rooms = [Room(limit) for _ in range(workers)]
             for index in range(workers):
-                keeper = _Keeper(
-                    source, encoders, options, index, workers, limit_mb * MIB // workers
-                )
+                room = load._rooms[index] if share else None
+                keeper = _Keeper(source, encoders, options, index, workers, limit, room)
                 ours, theirs = context.Pipe()
                 load._connections.append(ours)
                 process = context.Process(
@@ -949,7 +1001,13 @@ class EarlyLoad:
         except BaseException:
             load.close()
             raise
+        load._open_rooms()
         return load
+
+    def _open_rooms(self) -> None:
+        if self._rooms:
+            views = [room.read() for room in self._rooms]
+            self._views = dict(zip(self._connections, views, strict=True))
 
     def follow(  # noqa: PLR0913, PLR0917
         self,
@@ -993,8 +1051,8 @@ class EarlyLoad:
         self._closed = True
         if self._crew is not None and self._idle():
             workers = list(zip(self.processes, self._connections, strict=True))
-            made_for = (self.encoders, self.options, self._limit)
-            self._crew.bring(workers, self._reader, made_for)
+            made_for = (self.encoders, self.options, self._limit, bool(self._rooms))
+            self._crew.bring(workers, self._reader, made_for, self._rooms)
             self.processes, self._connections, self._reader = [], [], None
         if self._reader is not None:
             self._reader[0].kill()
@@ -1002,6 +1060,10 @@ class EarlyLoad:
             process.kill()
         if self._ahead is not None:
             self._ahead.close()  # it may wait for a worker's answer: they have ended
+            if self._rooms:
+                # It holds on to this, and to whom it gave the trajectories: without it all of them
+                # go as soon as nobody uses them, and with them the last hold on the rooms.
+                self._ahead = None
         for process in self.processes:
             process.join()
         for connection in self._connections:
@@ -1009,6 +1071,7 @@ class EarlyLoad:
         if self._reader is not None:
             self._reader[0].join()
             self._reader[1].close()
+        self._rooms, self._views = [], {}
 
     def _idle(self) -> bool:
         """Whether nobody waits for an answer and every worker has given its last one."""
@@ -1153,12 +1216,23 @@ class EarlyLoad:
         head = json.loads(answer)
         for attempt, episode in head["dropped"]:
             self._taken.pop((attempt, episode), None)
-        for attempt, episode in head["keys"]:
-            blob = _receive(worker, connection)
-            if blob is None:
+        for (attempt, episode), place in zip(head["keys"], head["places"], strict=True):
+            piece = self._result(worker, connection, place)
+            if piece is None:
                 return None
-            self._taken[(attempt, episode)] = parallel.unpack_piece(blob)
+            self._taken[(attempt, episode)] = piece
         return bool(head["idle"])
+
+    def _result(
+        self, worker: BaseProcess, connection: Connection, place: Place | None
+    ) -> _Piece | None:
+        """A worker's result, from its room or else its pipe; None if it does not come."""
+        if place is not None:
+            start, end = place
+            self._in_place += 1
+            return parallel.unpack_piece(self._views[connection][start:end])
+        blob = _receive(worker, connection)
+        return None if blob is None else parallel.unpack_piece(blob)
 
     def _read_games(self, episodes: list[str]) -> _Games | None:
         """The results of these Episodes in this order, before their stream is written. None, with
@@ -1263,19 +1337,21 @@ class EarlyLoad:
             given = [(attempt, episode) for attempt, episode in head["given"]]
             names = [episode for _, episode in given]
             digests.update(zip(names, head["digests"], strict=True))
-            for position, (key, sent_now) in enumerate(zip(given, head["sent"], strict=True)):
+            told = zip(given, head["sent"], head["places"], strict=True)
+            for position, (key, sent_now, place) in enumerate(told):
                 if not sent_now:
                     found[key[1]] = self._taken.pop(key)  # taken over before
                     continue
-                blob = _receive(worker, connection)
-                if blob is None:
+                piece = self._result(worker, connection, place)
+                if piece is None:
                     loaded["worker"] += len(given) - position
                     break
-                found[key[1]] = parallel.unpack_piece(blob)
+                found[key[1]] = piece
             else:
                 self._over += 1
         self._taken.clear()
         report.used = len(found)
+        report.shared = self._in_place if self._rooms else None
         report.loaded = {reason: n for reason, n in sorted(loaded.items()) if n}
         report.errors = dict(sorted(errors.items()))
         return found
