@@ -2,9 +2,10 @@
 // the generation's plan, and the `native` seam of the generation code with the writers' tensor audit.
 import { gameEntities, routePlan, type RouteCounts, type SheetRouteData, type Standing } from "@areneon/native-engine-bridge";
 import type { FormTable } from "@areneon/differential/battle";
-import type { GamePlan, GenerationOptions, NativeAttemptResult, NativeGameRecord, NativePlay, NativeWriterOptions, RecordWriter, SheetBuild } from "@areneon/showdown-bridge";
+import type { GamePlan, GenerationOptions, NativeAttemptResult, NativePlay, NativeWriterOptions, RecordWriter, SheetBuild } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
-import { keepingDigests } from "./native-audit-floor.ts";
+import type { RecordReader } from "./held-record.ts";
+import { keepingDigests, type RecordedDigests } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
 
 export type AuditDigest = NonNullable<NativeWriterOptions["audit"]>;
@@ -66,6 +67,8 @@ export interface NativeSeamInput {
   sheet_build?: SheetBuild;
   /** Writes each finished game elsewhere (`writer-pool.ts`). */
   record_writer?: RecordWriter;
+  /** Reads each finished game's line where it will be written; needs `record_writer` of the same threads. */
+  record_reader?: RecordReader;
   /** The writers' tensor audit: `game` narrows it to some plan indices, `seat` to some seats. */
   audit?: { digest: AuditDigest; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
   /** Called once the writers have ended, with what they wrote: before the pass that writes missing rows files and before the stream. */
@@ -83,7 +86,7 @@ export interface NativeSeam {
     digest_ms: number;
   };
   /** The digests the loop recorded, by game (with `keep_digests`). */
-  recorded: Map<number, NativeGameRecord["decisions"]>;
+  recorded: Map<number, RecordedDigests>;
   /** The audit's digest, timed into `seen`. */
   digest?: AuditDigest;
 }
@@ -111,7 +114,7 @@ export function nativeSeam(input: NativeSeamInput): NativeSeam {
     sheet_hashes: backend.sheet_hashes === true,
     ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
     play: (entries, tools) => {
-      const played = backend.play(entries, tools, input.ctx);
+      const played = backend.play(entries, tools, input.record_reader === undefined ? input.ctx : { ...input.ctx, read: input.record_reader });
       return input.keep_digests ? keepingDigests(played, recorded) : played;
     },
     ...(audit === undefined || digest === undefined ? {} : { audit: { digest, ...(audit.seat === undefined ? {} : { seat: audit.seat }), ...(audit.game === undefined ? {} : { game: audit.game }) } }),

@@ -8,7 +8,7 @@ import type { ChunkLimits } from "./chunked-file.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import type { VersionManifest } from "./formats.ts";
 import type { TrainingPool } from "./league-generation.ts";
-import type { NativeGameRecord } from "./native-episode.ts";
+import type { HeldRecord, NativeGameRecord } from "./native-episode.ts";
 import type { AuditDigest } from "./native-rows.ts";
 import { type WrittenRecord, writeRecord } from "./native-writer.ts";
 import { readFeatureRows } from "./feature-recompute.ts";
@@ -43,8 +43,11 @@ export interface RecordTask {
   keep: boolean;
 }
 
+/** A `RecordTask` whose record may be held by the thread that writes it. */
+export type HeldTask = Omit<RecordTask, "record"> & { record: NativeGameRecord | HeldRecord };
+
 /** Writes the records of an attempt elsewhere; the errors are those of `writeRecord`. */
-export type RecordWriter = (task: RecordTask) => Promise<WrittenRecord>;
+export type RecordWriter = (task: HeldTask) => Promise<WrittenRecord>;
 
 export interface RecordTools {
   engine: Engine;

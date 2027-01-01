@@ -31,7 +31,9 @@ use `fake::FakeEngine` and `fake::FakePolicy`, and `crates/areneon-loop-ninjask`
   games in flight in two half-waves A and B; each half owns its engine and its games. `PlanEntry` is a `league-seed/1`
   entry (`plan::league_game_streams` equals `leagueGameStreams`, four pinned vectors); a finished game's slot takes the
   next entry in plan order, assigned by the driver thread when it submits the half's next step (`RunResult::assigned` is
-  the plan's own order).
+  the plan's own order). The Rust worker asks for half of a request's games as slots, or with `--in-flight all` for all of them, up to
+  `--slots` either way. With `--halves go-on` (`Host::going_on`) `apply` also advances the half in the same job, but only once every
+  entry has started, so that the order in which slots get entries stays the driver's. The records are the same with any of these.
 - **Policy-row buffer**: each waiting policy seat is one row. Rows are grouped by role (Preview, Battle) and by candidate
   bucket (`DEFAULT_BUCKETS` 16, 32, 64, 128, 384 with 512 rows per replay and 1024 with 128), chunked per replay, padding counted in `Stats`.
   A request wider than the widest bucket (1024) fails the attempt (`AttemptError::NoBucket`); see "Findings".
@@ -478,6 +480,10 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
 - With `writer_threads` (the loop's `--writer-threads`) each writer of finished games is a worker thread (`writer-pool.ts`, `writer-service.ts`) that calls the same `writeRecord` as the play process,
   from a task of plain data (`native-record-task.ts`), with its own engine, feature set and audit process. It is refused when its engine or feature set is not the play process's. The threads end with
   the last written game. One that fails or ends fails the attempt, and its directory is removed only when every thread has ended. A run that reads opponent sheet blocks is refused.
+- With `keep_writer_threads` as well (`--keep-writer-threads`) the play process keeps those threads (`keptWriterThreads`) and lends them to one attempt at a time. The run-long wave host then hands each
+  record line to a thread as bytes in shared memory (`held-record.ts`). The thread parses it, makes the checks of `parseWaveEvent` and `compareLists`, answers with the few fields the play process decides from, and
+  holds the record until the play process has held those fields to the plan and asks for the game to be written; it takes no other game meanwhile. The play process keeps the line, and parses it only when the shadow
+  check or the floor of a sampled audit asks for that game. A line that breaks a rule ends the run's host as a line read by the play process does; a lost thread fails the attempt and is no failure of the host.
 - The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
   `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).

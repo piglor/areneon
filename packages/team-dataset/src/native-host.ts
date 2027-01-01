@@ -5,13 +5,14 @@
 import type { BattleBackend, BattleTrace } from "@areneon/differential/battle";
 import { compareBattles } from "@areneon/differential/battle";
 import { type ForcedOutcome, type NativeBattleOptions, nativeBattleBackend, PLAY_JUDGE, playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeTools, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
+import { type Engine, type GamePlan, type HeldRecord, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeTools, type PokemonSet, recordBattleTrace, replayActor } from "@areneon/showdown-bridge";
 import type { BattleStepOutput } from "@areneon/differential/battle";
+import type { RecordReader } from "./held-record.ts";
 
 /** What the generation host needs of a native backend. */
 export interface NativeBackend {
   /** Play the routed games; each record's steps and choices stay available to `steps` and `replay` until `forget`. */
-  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string; /** The native games the cap on skipped games is a share of, when `entries` are a part of a generation's (default: `entries`). */ skips_of?: number }): AsyncIterable<NativeGameRecord | NativeForfeit | NativeSkip>;
+  play(entries: readonly GamePlan[], tools: NativeTools, ctx: { generation: number; attempt: number; ledger_hash: string; /** The native games the cap on skipped games is a share of, when `entries` are a part of a generation's (default: `entries`). */ skips_of?: number; /** Reads the record lines of a wave host elsewhere; a backend without such lines leaves it unused. */ read?: RecordReader }): AsyncIterable<NativeGameRecord | HeldRecord | NativeForfeit | NativeSkip>;
   /** The id the shadow check names a played game by. */
   id(entry: Pick<GamePlan, "game">): string;
   /** Whether the game was played to an end (a forfeited game has no steps to shadow). */

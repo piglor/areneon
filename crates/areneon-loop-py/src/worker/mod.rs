@@ -123,6 +123,10 @@ pub struct Args {
     /// Whether the closed and the open games of a request are played at the same time, or one regime after the other. The
     /// games are the same; together takes fewer calls of the policy and more memory.
     pub regimes_together: bool,
+    /// Whether every game of a request may be in flight at once (up to `slots`), or half of them.
+    pub all_in_flight: bool,
+    /// Whether a half-wave goes on by itself after its choices ([`Host::going_on`]).
+    pub halves_go_on: bool,
     pub damage_aware_config: Option<String>,
     /// The ring client's arguments, exactly when the policy is [`PolicyKind::Ring`].
     pub ring: Option<RingArgs>,
@@ -161,7 +165,7 @@ pub enum PolicyKind {
 }
 
 /// The names [`parse_args`] takes.
-const KNOWN_ARGUMENTS: [&str; 17] = [
+const KNOWN_ARGUMENTS: [&str; 19] = [
     "dex",
     "open-dex",
     "root",
@@ -172,6 +176,8 @@ const KNOWN_ARGUMENTS: [&str; 17] = [
     "requests",
     "regime",
     "regimes",
+    "in-flight",
+    "halves",
     "damage-aware-config",
     "ring-fd",
     "ring-req-fd",
@@ -251,6 +257,16 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         "together" => true,
         _ => return Err(usage("--regimes is apart or together")),
     };
+    let all_in_flight = match found.get("in-flight").copied().unwrap_or("half") {
+        "half" => false,
+        "all" => true,
+        _ => return Err(usage("--in-flight is half or all")),
+    };
+    let halves_go_on = match found.get("halves").copied().unwrap_or("turn") {
+        "turn" => false,
+        "go-on" => true,
+        _ => return Err(usage("--halves is turn or go-on")),
+    };
     let requests = match found.get("requests").copied().unwrap_or("single") {
         "single" => RequestMode::Single,
         "session" => RequestMode::Session,
@@ -269,15 +285,19 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         requests,
         regime: regime.to_owned(),
         regimes_together,
+        all_in_flight,
+        halves_go_on,
         damage_aware_config: found.get("damage-aware-config").map(|v| (*v).to_owned()),
         ring,
     })
 }
 
-/// The games in flight: at most `limit`, and no more than the two half-waves can use.
+/// The games in flight, of both half-waves together: at most `limit`, and at most half of the games, or `all` of them.
+/// With half of them each slot plays one game after another, so a wave has more and smaller steps.
 #[must_use]
-pub fn slots_for(games: usize, limit: usize) -> usize {
-    limit.min(games.div_ceil(HALVES)).max(1)
+pub fn slots_for(games: usize, limit: usize, all: bool) -> usize {
+    let most = if all { games } else { games.div_ceil(HALVES) };
+    limit.min(most).max(1)
 }
 
 /// The buckets: the default widths, each with `rows` rows (512, and 128 for the widest, without).
@@ -664,7 +684,7 @@ fn make_group(
     pool: Option<Arc<ThreadPool>>,
 ) -> Result<Group, Fail> {
     let buckets = buckets_with(args.rows);
-    let slots = slots_for(request.entries.len(), args.slots);
+    let slots = slots_for(request.entries.len(), args.slots, args.all_in_flight);
     let widest = buckets.last().map_or(0, |b| b.max_candidates as usize);
     let team_sets: Vec<Value> = request
         .teams
@@ -695,10 +715,13 @@ fn make_group(
         priors_dir: Some(request.priors_dir()),
     };
     let damage_text = damage.map(|v| v.to_string());
-    let host = setup
+    let mut host = setup
         .build_on(damage_text.as_deref(), pool, |engine| engine)
         .map_err(|e| Fail::Failure(format!("the host cannot be set up: {e}")))?
         .skipping();
+    if args.halves_go_on {
+        host = host.going_on();
+    }
     Ok((host, RecordCheck::new(request)))
 }
 
@@ -985,6 +1008,25 @@ mod tests {
         let together = |value| parse_args(&argv(&["--regimes", value])).map(|a| a.regimes_together);
         assert_eq!(together("together"), Ok(true));
         assert_eq!(together("apart"), Ok(false));
+        assert!(!a.all_in_flight && !a.halves_go_on);
+        let speed =
+            |extra: &[&str]| parse_args(&argv(extra)).map(|a| (a.all_in_flight, a.halves_go_on));
+        assert_eq!(speed(&["--in-flight", "all"]), Ok((true, false)));
+        assert_eq!(speed(&["--halves", "go-on"]), Ok((false, true)));
+        assert_eq!(
+            speed(&["--in-flight", "half", "--halves", "turn"]),
+            Ok((false, false))
+        );
+        assert!(
+            refused(&["--in-flight", "most"])
+                .to_string()
+                .contains("half or all")
+        );
+        assert!(
+            refused(&["--halves", "both"])
+                .to_string()
+                .contains("turn or go-on")
+        );
         assert!(
             refused(&["--regimes", "mixed"])
                 .to_string()
@@ -1137,14 +1179,16 @@ mod tests {
     fn slots_and_buckets_follow_the_python_host() {
         assert_eq!(
             [
-                slots_for(1, 64),
-                slots_for(2, 64),
-                slots_for(3, 64),
-                slots_for(500, 64)
+                slots_for(1, 64, false),
+                slots_for(2, 64, false),
+                slots_for(3, 64, false),
+                slots_for(500, 64, false)
             ],
             [1, 1, 2, 64]
         );
-        assert_eq!(slots_for(0, 64), 1);
+        assert_eq!(slots_for(0, 64, false), 1);
+        let all = [0, 1, 2, 3, 63, 500].map(|games| slots_for(games, 64, true));
+        assert_eq!(all, [1, 1, 2, 3, 63, 64]);
         let defaults = buckets_with(None);
         assert_eq!(
             defaults

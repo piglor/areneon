@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop.audit_schedule import FULL_GENERATIONS, SAMPLED
 from areneon_ml.loop.driver import LoopError
+from areneon_ml.loop.games_overlap import GamesOverlap
 from areneon_ml.loop.native_profile import (
     AUDIT,
     Machine,
@@ -180,6 +181,9 @@ def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) ->
     assert kept.files == {"interpreter": None, "--dex": hashlib.sha256(b"{}").hexdigest()}
     rows = service_record([*command, "--rows", "128"], tmp_path, 128)
     assert (rows.command[-2:], rows.files) == (("--rows", "128"), kept.files)
+    ahead = [*command, "--calls-ahead", "2"]
+    two = service_record(ahead, tmp_path, None, GamesOverlap(calls_ahead=2))
+    assert (two.command[-2:], two.files) == (("--calls-ahead", "2"), kept.files)
     relative = [*head, "areneon_ml.native_play.service", "--dex", "dex.json"]
     assert service_record(relative, tmp_path).files == kept.files
 

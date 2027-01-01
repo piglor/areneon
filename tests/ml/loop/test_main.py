@@ -22,6 +22,7 @@ from areneon_ml.loop import layout, state_rows
 from areneon_ml.loop.__main__ import EXIT_FAULT, EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError
+from areneon_ml.loop.games_overlap import GamesOverlap
 from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
 from areneon_ml.loop.native_run import NativeRun
@@ -695,6 +696,16 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
             (("--native-wave", "--check-processes", "9"), "a whole number from 1 to 8"),
             (("--native-wave", "--rows-check-threads", "4"), "needs --parallel-checks"),
             (("--writer-threads",), "--writer-threads is for a --native-wave run"),
+            (("--native-wave", "--keep-writer-threads"), "needs --writer-threads"),
+            (
+                (
+                    "--native-wave",
+                    "--writer-threads",
+                    "--keep-writer-threads",
+                    "--per-generation-process",
+                ),
+                "a run that keeps one play session",
+            ),
             (("--early-checks",), "--early-checks is for a --native-wave run"),
             (("--native-wave", "--early-checks"), "--early-checks needs --parallel-checks"),
             *(
@@ -721,10 +732,22 @@ def test_the_parts_of_the_checks_are_asked_for_and_only_with_the_native_wave(
     main(run(config, tmp_path / "r2", 1, *with_ledger, "--native-wave", "--check-processes", "3"))
     own = ("--native-wave", "--parallel-checks", "--rows-check-threads", "4")
     main(run(config, tmp_path / "r3", 1, *with_ledger, *own, "--writer-threads", "--early-checks"))
-    assert [native.check_processes for native in made] == [1, 3, 1]
-    assert [native.rows_check_threads for native in made] == [None, None, 4]
-    assert [native.writer_threads for native in made] == [False, False, True]
-    assert [native.early_checks for native in made] == [False, False, True]
+    main(
+        run(
+            config,
+            tmp_path / "r4",
+            1,
+            *with_ledger,
+            *own,
+            "--writer-threads",
+            "--keep-writer-threads",
+        )
+    )
+    assert [native.keep_writer_threads for native in made] == [False, False, False, True]
+    assert [native.check_processes for native in made] == [1, 3, 1, 1]
+    assert [native.rows_check_threads for native in made] == [None, None, 4, 4]
+    assert [native.writer_threads for native in made] == [False, False, True, True]
+    assert [native.early_checks for native in made] == [False, False, True, False]
 
 
 def test_the_writers_have_no_threads_for_a_pair_that_reads_opponent_sheets(
@@ -1013,6 +1036,10 @@ def test_the_units_and_the_parallel_checks_are_not_taken_for_each_other(
             ON_CPU,
             "--writer-threads is for a run with one play unit",
         ),
+        *(
+            (("--native-wave", *flag), ON_CPU, "are for a run on the inference service")
+            for flag in (("--all-games-at-once",), ("--halves-go-on",), ("--calls-ahead", "2"))
+        ),
         (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
     ],
 )
@@ -1072,8 +1099,11 @@ def test_a_profile_takes_the_place_of_the_typed_settings(
     config, ledger = backend_config(tmp_path)
     made: list[Any] = []
 
+    overlaps: list[GamesOverlap] = []
+
     def record(*args: Any, **named: Any) -> NativeRun:
         made.append(args)
+        overlaps.append(named["overlap"])
         return NativeRun(*args, **named)
 
     monkeypatch.setattr(module, "NativeRun", record)
@@ -1097,6 +1127,12 @@ def test_a_profile_takes_the_place_of_the_typed_settings(
     )
     main(run(config, tmp_path / "s", 1, *flags, "--native-workers", "3", "--switch-native-profile"))
     assert made[1][11] is True
+    # What the run asks the service to do at the same time is in the record of its command.
+    asked = ("--all-games-at-once", "--halves-go-on", "--calls-ahead", "2")
+    main(run(config, tmp_path / "t", 1, *flags, *asked))
+    more = ("--in-flight", "all", "--halves", "go-on", "--calls-ahead", "2")
+    assert made[2][12].service.command == (*start.service.command, *more)
+    assert overlaps == [GamesOverlap(), GamesOverlap(), GamesOverlap(True, True, 2)]
 
 
 ANY_MACHINE = PROFILE.with_name("any-machine-v1.json")
@@ -1147,7 +1183,7 @@ def test_a_run_works_its_sizes_out_once_and_keeps_them_on_another_machine(
     assert (tmp_path / "r" / "native" / "sizes.json").read_bytes() == written
 
     native, play = started_on(monkeypatch, 48, [*args, "--work-out-sizes-again"])
-    assert (native.workers, native.threads, native.check_processes) == (6, 12, 6)
+    assert (native.workers, native.threads, native.check_processes) == (6, 24, 6)
     assert play["early_load_workers"] == 24
 
 

@@ -95,7 +95,7 @@ export interface NativeGenerationInput {
   /** Builds the writers' opponent sheet blocks elsewhere (worker threads); absent, the writers build them themselves. */
   sheet_build?: SheetBuild;
   /** Starts the threads that write an attempt's finished native games, one per writer (`writer-pool.ts`); absent, this thread writes them. */
-  writer_threads?: () => WriterThreads;
+  writer_threads?: () => WriterThreads | Promise<WriterThreads>;
   now: () => number;
   audit?: NativeAuditInput;
   max_attempts?: number;
@@ -384,7 +384,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         if (input.shadow === undefined) tellAhead(shadowInputOf(attemptPlay(games), { generation, attempt, standing }));
       };
       // They load while the first games are played, and end when the last one is written.
-      const threads = shared === undefined && routed.size > 0 ? input.writer_threads?.() : undefined;
+      const threads = shared === undefined && routed.size > 0 ? await input.writer_threads?.() : undefined;
       const { native, seen: kept, recorded: heard, digest: timedDigest } = nativeSeam({
         backend,
         ctx: { generation, attempt, ledger_hash },
@@ -392,7 +392,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         spool,
         writers: input.writers,
         ...(input.sheet_build === undefined ? {} : { sheet_build: input.sheet_build }),
-        ...(threads === undefined ? {} : { record_writer: threads.write }),
+        ...(threads === undefined ? {} : { record_writer: threads.write, ...(threads.read === undefined ? {} : { record_reader: threads.read }) }),
         ...(audit.mode === "off" || digest === undefined
           ? {}
           : { audit: { digest, ...(audit.seat === undefined ? {} : { seat: audit.seat }), ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}) } }),
@@ -404,7 +404,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         },
       });
       if (shared?.native !== null && shared !== undefined) kept.written = shared.native.written;
-      const recorded = shared?.native?.recorded ?? heard;
+      const gathered = shared?.native?.recorded;
+      const recorded = gathered === undefined ? heard : new Map([...gathered].map(([game, decisions]) => [game, () => decisions]));
       const ended = (id: string): boolean => (shared === undefined ? backend.has(id) : shared.native?.ended.has(id) === true);
       let checked: number;
       // The attempt's played priors are the ones this play leaves: a directory an earlier run of the attempt left is not read.

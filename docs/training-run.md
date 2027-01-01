@@ -1758,18 +1758,21 @@ a resume included, is the full one.
   | Size | One for every | At most | 4 processors | 12 | 48 |
   |---|---|---|---|---|---|
   | `native_workers` | 4 processors | 6 | 1 | 3 | 6 |
-  | `native_threads` | 2 | 12 | 2 | 6 | 12 |
+  | `native_threads` | 2 | 24 | 2 | 6 | 24 |
   | `writers` | 2 | 12 | 2 | 6 | 12 |
   | `--early-load-workers` | 2 | 24 | 2 | 6 | 24 |
   | `--check-processes` | 4 | 6 | 1 | 3 | 6 |
-  | `--rows-check-threads` | 3 | 8 | 1 | 4 | 8 |
+  | `--rows-check-threads` | 3 | 4 | 1 | 4 | 4 |
 
   When the memory is short, there are fewer early load workers first, then fewer writers. The sizes are meant to change only how
   fast a run is. That a round has the same bytes with other numbers is measured for the early load workers and the engine's threads, not yet
   for the other four. They are in `native/sizes.json` of the run, with the machine they come from. **A run keeps them when it goes on, also
   on another machine**, and says so there; give `--work-out-sizes-again` once to have new ones. The service's rows and slots and the
   learner's part size are never `auto`: they belong to what a run computes. Not for more than one play unit. The rule gives the sizes that were
-  chosen by hand for 12 and 48 processors (4 early load workers on 12); with `auto` no machine has been measured yet.
+  chosen by hand for 12 processors (but 6 early load workers, not 4) and for 48 (but 24 engine threads, not the 12 of
+  `config/native-play/g4-12-writers-v1.json`). On a G4 with 48 processors the games of a generation took 10.8 s with 24 engine threads and
+  13.3 s with 12, and had the same bytes; the whole round gained about 1 s, because the writing of the games then decides its end.
+  A run that wrote down 12 keeps 12.
 - **The writers.** `writers` says how many finished games are written at once. For a pair that reads the opponent sheet, as many
   threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
   own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
@@ -1819,20 +1822,42 @@ a resume included, is the full one.
   of its own, which start when the last native game is written, so they also work while the stream is made. The same rows are checked, and a
   difference or a thread that dies fails the generation as before. Without damage rows it does nothing. It is off by default. The gain was calculated from a
   measured L4 run with 12 CPUs, not measured: with N = 4, about 20 s a generation of 2,304 games. To measure it, compare the
-  phase `checks` in the file `ARENEON_PHASE_LOG` names. Memory: 0.5 GB for each of the N threads instead of each of the
+  phase `checks` in the file `ARENEON_PHASE_LOG` names. On a G4 with 48 processors 8 threads were no faster than 4 and made the stream
+  slower: the stream took 6 to 9 s with 4 and 10 to 13 s with 8, the row check 16 to 20 s and 18 to 20 s. Memory: 0.5 GB for each of the N threads instead of each of the
   `--check-processes` ones; the memory guard counts it.
 - **The other checks earlier (`--early-checks`).** With `--parallel-checks` the processes that score decisions again and the
   replays against Showdown start after the training stream is written. With this option the processes start, and with
   `--check-processes` above 1 the replays begin, when the last native game is written, so they also work while the stream is made.
   The same decisions and games are checked and the same things fail; a process that does not start that early is started again at the usual
-  point. It is off by default, is refused with `--native-units` above 1, and its gain is not measured yet: compare the
-  phase `checks` in the file `ARENEON_PHASE_LOG` names. It takes no more memory than the checks do, only sooner.
+  point. It is off by default and is refused with `--native-units` above 1. On a G4 with 48 processors it gained nothing:
+  the stream took 13 s with it and 6 to 9 s without (4 row check threads), and the rounds were not shorter. To measure it elsewhere, compare the
+  phases `stream` and `checks` in the file `ARENEON_PHASE_LOG` names. It takes no more memory than the checks do, only sooner.
 - **Finished games written on threads (`--writer-threads`).** Without it the writers of finished native games take turns on one
   thread of the play process. With it each writer (their number is in the native profile) has a thread with its own copy of the engine
   and its own audit process, so games are written at the same time. The files, checks and failures are the same: each
   Episode is still read back and verified, and an audit difference or a thread that dies fails the attempt. It is off by default, is
   refused for a run that reads opponent sheets or has `--native-units` above 1, and is not measured on an L4 yet. To measure it,
   compare the phase `writing` in the file `ARENEON_PHASE_LOG` names. Memory: about 0.2 GB for each thread on a PC; the memory guard counts 0.25 GB.
+- **More at the same time while games are played (`--all-games-at-once`, `--halves-go-on`, `--calls-ahead 2`).** Three switches for a run
+  with `--native-workers`, each of its own and off by default. Every question gets the same answer and every game has the same
+  record, so no hash changes and a run may turn them on or off at any start; `native/profile.json` keeps them in the service's command.
+  - `--all-games-at-once`: a worker starts all its games at once, up to its slots. Without it half of them wait for a free slot, and there
+    are more and smaller GPU calls. Row buffers of a worker with 384 games: about 0.12 GB in place of 0.06. The memory guard counts 0.25 GB more for each worker.
+  - `--halves-go-on`: each half of a worker's games works out its next questions right after its moves, without waiting until the other half is
+    answered. It begins when the last game has started, so use it with `--all-games-at-once`.
+  - `--calls-ahead 2`: while the GPU works on one call, the service prepares the next. It is still one thread and one stream. The memory guard counts 1 GB more.
+
+  On a PC the second call took a fixed list of calls from 14.0 to 11.8 s, with the same answers. Whole generations are not measured yet: compare the phase `wave` in the file
+  `ARENEON_PHASE_LOG` names.
+- **Writer threads that stay (`--keep-writer-threads`).** With `--writer-threads` alone each round starts new threads, and each loads
+  the engine and compiles its code again. With this flag they start once in a play session and stay from round to round; only
+  their audit processes end with each round's last written game. The thread that writes a game also reads the game's record: the
+  play process only cuts the game workers' output into lines and hands each line on. Nothing is checked less. The record's shape
+  and its lists of forced switches are checked in the thread, its place in the plan in the play process, and the few games that the
+  checks afterwards look at again are read a second time there. A record that breaks a rule, an audit difference or a thread that
+  dies fails the attempt as before; after a thread has died the next attempt gets new ones. The files of a round are the same with and
+  without it, so it can be turned on or off at any start. It needs `--writer-threads`, is refused with `--per-generation-process`, is off by
+  default and is not measured on a rented machine yet. The threads' memory is taken for the whole session.
 - **A look at every inference graph (`--rescore-every-graph`).** The decisions that are scored again are 1% of a
   generation's, at least 256. An inference graph that is rarely used, such as the one for the longest lists of choices, may have
   none among them. With this flag at least 32 decisions of each graph the generation used are scored again (all of them when

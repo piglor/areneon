@@ -6,6 +6,7 @@ import { type Actor, activeFormatSample, actorRule, GOLDEN_FORMAT, type GamePlan
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { createReplayService, type ReplaySpec, type ReplayTask, type WaveEvent, type WaveBackendOptions, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { headOf, readRecord, type RecordReader, recordOf } from "../src/held-record.ts";
 import { ReplayPool, ReplayPoolError } from "../src/native-wave-pool.ts";
 import { withForcedLists } from "./support/listed-record.ts";
 
@@ -54,16 +55,17 @@ const taskOf = (game: number, change: Partial<ReplayTask> = {}): ReplayTask => {
 };
 const small = (n: number): ReplayTask => ({ battle_id: `game-${n}` }) as ReplayTask;
 
-const backendOf = async (replays: ReplayPool | undefined, change: (record: NativeGameRecord) => NativeGameRecord = (record) => record) => {
+const lineOf = (record: unknown): Uint8Array => Buffer.from(JSON.stringify({ kind: "record", record }));
+const backendOf = async (replays: ReplayPool | undefined, change: (record: NativeGameRecord) => NativeGameRecord = (record) => record, read?: RecordReader, more: Partial<WaveBackendOptions> = {}) => {
   const host: WaveHost = {
-    async *play(): AsyncGenerator<WaveEvent> {
-      for (const record of records) yield { kind: "record", record: change(withForcedLists(record)) } as WaveEvent;
+    async *play(_request, reader): AsyncGenerator<WaveEvent> {
+      for (const record of records) yield reader !== undefined ? { kind: "read", record: await reader(lineOf(change(withForcedLists(record)))) } : { kind: "record", record: change(withForcedLists(record)) } as WaveEvent;
       yield { kind: "done", games: GAMES };
     },
     close: () => Promise.resolve(),
   };
-  const backend = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: teams.teams, team_hashes: teams.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: 300, backend_commit: COMMIT, policy_id: "policy:x", threads: 1, forced: showdown, natural: showdown, ...(replays === undefined ? {} : { replays }) });
-  for await (const _ of backend.play(plan, null as never, CTX)) void _;
+  const backend = waveBackend({ host, engine, format_id: GOLDEN_FORMAT, teams: teams.teams, team_hashes: teams.hashes, sampling: { mode: "sample", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: "inference-env.json", max_turns: 300, backend_commit: COMMIT, policy_id: "policy:x", threads: 1, forced: showdown, natural: showdown, ...(replays === undefined ? {} : { replays }), ...more });
+  for await (const _ of backend.play(plan, null as never, { ...CTX, ...(read === undefined ? {} : { read }) })) void _;
   return backend;
 };
 /** The shadow check of every game, the replays asked for ahead as `playNativeGeneration` does. */
@@ -127,6 +129,45 @@ describe("the shadow check with its replays on threads", () => {
     without.ahead?.(ids);
     expect(await without.replay("game-0")).toMatchObject({ battle_id: "game-0" });
   }, 60_000);
+});
+
+describe("the shadow check of games whose records are held elsewhere", () => {
+  it("gives the report of the check whose records this process read, reads only the games it looks at, and finds the same difference", async () => {
+    const lines: number[] = [];
+    const dropped: number[] = [];
+    const reader: RecordReader = (line) => {
+      const head = headOf(recordOf(line));
+      const record = readRecord(line, head, () => void dropped.push(head.plan_index));
+      return Promise.resolve({ ...record, whole: () => (lines.push(head.plan_index), record.whole()) });
+    };
+    const backend = await backendOf(undefined, undefined, reader);
+    expect(lines).toEqual([]);
+    expect(await shadow(backend)).toEqual(await shadow(await backendOf(undefined)));
+    expect([...new Set(lines)].sort()).toEqual(plan.map(({ game }) => game));
+    const change = (record: NativeGameRecord): NativeGameRecord => (record.plan_index === 1 ? { ...record, channels: { ...record.channels, p1: [...record.channels.p1, "|upkeep"] } } : record);
+    const words = (run: Promise<unknown>): Promise<string> => run.then(() => "none", (error: Error) => `${error.name}: ${error.message}`);
+    const said = await words(backendOf(undefined, change).then(shadow));
+    expect(said).toContain("does not reproduce its channels");
+    expect(await words(backendOf(undefined, change, reader).then(shadow))).toBe(said);
+    expect(dropped).toEqual([]);
+  }, 120_000);
+
+  it("keeps a game with another list than the pinned enumerator's and lets its thread go, with the words used for a record read here", async () => {
+    const wrong = (record: NativeGameRecord): NativeGameRecord => (record.plan_index === 1 ? ({ ...record, forced_lists: [{ player: "p1", request_seq: 1, offered: ["switch 9"] }] } as NativeGameRecord) : record);
+    const outcome = async (read?: RecordReader) => {
+      const seen: unknown[] = [];
+      const error = (await backendOf(undefined, wrong, read, { keep: (game) => Promise.resolve(void seen.push(game)) }).catch((e: unknown) => e)) as Error;
+      return { seen, name: error.name, message: error.message };
+    };
+    const dropped: number[] = [];
+    const here = await outcome();
+    expect(here.seen).toHaveLength(1);
+    expect(await outcome((line) => {
+      const head = headOf(recordOf(line));
+      return Promise.resolve(readRecord(line, head, () => void dropped.push(head.plan_index)));
+    })).toEqual(here);
+    expect(dropped).toEqual([1]);
+  }, 120_000);
 });
 
 describe("the replay pool", () => {
