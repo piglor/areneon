@@ -104,21 +104,28 @@ def test_an_update_leaves_new_memory_unfilled_and_gives_the_same_weights(
     real = Learner._train_role
 
     def watched(self: Learner, *given: Any, **named: Any) -> Any:
-        seen.append(deterministic.fill_uninitialized_memory)
+        filled = bool(torch.empty(8).isnan().all())
+        seen.append((deterministic.fill_uninitialized_memory, filled))
         return real(self, *given, **named)
 
     monkeypatch.setattr(Learner, "_train_role", watched)
     bare, filled = learner(config), learner(config)
-    bare.train(trajs(config))
-    assert seen == [False, False]
-    assert deterministic.fill_uninitialized_memory is True
-    # the same update with every new float NaN: one that is read before it is written would show
-    Learner.train.__wrapped__(filled, trajs(config))  # type: ignore[attr-defined]
-    assert seen == [False, False, True, True]
-    assert weights_id(bare) == weights_id(filled)
-    with pytest.raises(LearnerError, match="labels are given exactly"):
-        bare.train(trajs(config), labels=())
-    assert deterministic.fill_uninitialized_memory is True
+    before = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    torch.use_deterministic_algorithms(True)  # only then does PyTorch fill new memory at all
+    try:
+        bare.train(trajs(config))
+        assert [setting for setting, _ in seen] == [False, False]
+        assert deterministic.fill_uninitialized_memory is True
+        # the same update with every new float NaN: one read before it is written would show
+        Learner.train.__wrapped__(filled, trajs(config))  # type: ignore[attr-defined]
+        assert seen == [(False, False), (False, False), (True, True), (True, True)]
+        assert weights_id(bare) == weights_id(filled)
+        with pytest.raises(LearnerError, match="labels are given exactly"):
+            bare.train(trajs(config), labels=())
+        assert deterministic.fill_uninitialized_memory is True
+    finally:
+        torch.use_deterministic_algorithms(before, warn_only=warn_only)
 
 
 def test_a_role_with_no_trajectory_is_left_alone() -> None:
