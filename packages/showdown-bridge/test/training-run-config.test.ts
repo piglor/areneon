@@ -87,6 +87,23 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     }
   });
 
+  it("reads ppo.rounds_behind, hashes it apart from none and refuses what is not built for an older pair", async () => {
+    const behind = readTrainingRunConfig(sample("rounds-behind"));
+    expect(behind.ppo.rounds_behind).toBe(1);
+    expect(readTrainingRunConfig(sample("tiny")).ppo).not.toHaveProperty("rounds_behind");
+    expect(await runConfigHash(behind)).not.toBe(await runConfigHash(readTrainingRunConfig(sample("tiny"))));
+    const read = (name: string) => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/${name}.json`), "utf8"));
+    for (const [name, what] of [
+      ["population", "a population"],
+      ["warm-start", "warm_start"],
+      ["start-from", "start_from"],
+      ["shared-trunk", "model.options.shared_trunk"],
+    ] as const) {
+      expect(() => readTrainingRunConfig(read(`reader-invalid/rounds-behind-${name}`))).toThrow(`ppo.rounds_behind cannot be combined with ${what}`);
+    }
+    expect(() => readTrainingRunConfig(read("invalid/rounds-behind-two"))).toThrow(TrainingRunConfigError);
+  });
+
   it("reads ppo.uniform_kl with both schedules, hashes it apart from none and refuses the profile's violations (ADR-010 erratum A14.1)", async () => {
     const constant = readTrainingRunConfig(sample("uniform-kl-constant"));
     expect(constant.ppo.uniform_kl).toEqual({ coef_micro: 10000, schedule: { kind: "constant" } });

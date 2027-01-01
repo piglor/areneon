@@ -991,6 +991,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       (c) => (runSection(c, "ppo").entropy_schedule = { kind: "linear", final_micro: 0, generations: 4 }),
     ),
     "training-run-config/preview-bootstrap": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 500000)),
+    "training-run-config/rounds-behind": runConfigWith((c) => (runSection(c, "ppo").rounds_behind = 1)),
     "training-run-config/preview-bootstrap-zero": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 0)),
     "training-run-config/potential": runConfigWith((c) => (runSection(c, "ppo").shaping = { coef_micro: 1000000 })),
     "training-run-config/entropy-constant": runConfigWith((c) => (runSection(c, "ppo").entropy_schedule = { kind: "constant" })),
@@ -1484,6 +1485,19 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/same-games-no-start": runConfigWith((c) => (runSection(c, "seeds").games_key = "both-branches")),
     "training-run-config/start-from-same-id": startingFrom((start) => (start.preview = start.battle)),
     "training-run-config/start-from-warm-start": startingFrom((_start, c) => (c.warm_start = { battle: hexOf("b") })),
+    "training-run-config/rounds-behind-start-from": startingFrom((_start, c) => (runSection(c, "ppo").rounds_behind = 1)),
+    "training-run-config/rounds-behind-warm-start": runConfigWith((c) => {
+      runSection(c, "ppo").rounds_behind = 1;
+      c.warm_start = { battle: hexOf("b") };
+    }),
+    "training-run-config/rounds-behind-shared-trunk": runConfigWith((c) => {
+      runSection(c, "ppo").rounds_behind = 1;
+      runSection(c, "model").options = { shared_trunk: true };
+    }),
+    "training-run-config/rounds-behind-population": runConfigWith((c) => {
+      runSection(c, "ppo").rounds_behind = 1;
+      c.population = populationBlock();
+    }),
     "training-run-config/start-from-population": startingFrom((_start, c) => (c.population = populationBlock())),
     // Schema-valid, refused by the CloneRunConfig reader: the model rules the profile cannot say.
     "training-run-config/shared-trunk-warm-start": runConfigWith((c) => {
@@ -1906,6 +1920,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       (c) => (runSection(c, "ppo").entropy_schedule = { kind: "linear", final_micro: 0, generations: 0 }),
     ),
     "training-run-config/preview-bootstrap-above-one": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 1000001)),
+    "training-run-config/rounds-behind-two": runConfigWith((c) => (runSection(c, "ppo").rounds_behind = 2)),
     "training-run-config/preview-bootstrap-fractional": runConfigWith((c) => (runSection(c, "ppo").preview_bootstrap_micro = 0.5)),
     "training-run-config/potential-zero": runConfigWith((c) => (runSection(c, "ppo").shaping = { coef_micro: 0 })),
     "training-run-config/potential-fractional": runConfigWith((c) => (runSection(c, "ppo").shaping = { coef_micro: 0.5 })),
