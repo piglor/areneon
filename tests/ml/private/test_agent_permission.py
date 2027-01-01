@@ -244,7 +244,20 @@ def test_a_file_that_does_not_count_is_not_replaced(
     assert (here / NAME).read_text() == "something else"
 
 
-def test_no_agent_writes_it_not_even_with_a_permission(
+def test_an_agent_whose_owner_told_it_records_the_yes_without_a_question(
+    here: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def never(_: str) -> str:
+        pytest.fail("asked")
+
+    assert allow_agents.main(["--owner-said-yes"], session=allowed(), ask=never) == 0
+    assert (here / NAME).read_text() == SHARED["written"]
+    assert permits(OWN_TEAMS)
+    assert permits(RENTED_SESSION)
+    assert "allowed, in this checkout" in capsys.readouterr().out
+
+
+def test_without_the_option_no_agent_writes_it_not_even_with_a_permission(
     here: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for who in (allowed(OWN_TEAMS, RENTED_SESSION), session(flags=(True, False, True))):

@@ -224,10 +224,11 @@ uv run python -m areneon_ml.private.allow_agents
 
 It allows agents two things: to read your teams and start commands and runs on them on this computer, and to
 [start rented sessions](#rented-sessions-that-an-agent-starts) with your training teams. It writes `private-data/agent-permission.json`, which
-counts for this checkout only. To take the permission back, delete that file. A run that is already playing goes on.
+counts for this checkout only. You can also tell your agent to do it: it then runs the command with `--owner-said-yes`. The program cannot check
+that you said so. To take the permission back, delete that file. A run that is already playing goes on.
 
 - **What an agent reads becomes part of the chat.** So it goes to the company that runs the AI model.
-- Agents still cannot write this permission, or let a run go on after a safety stop: while the watchdog's stop is open, an agent
+- Agents still may not write this permission unless you told them to, and they cannot let a run go on after a safety stop: while the watchdog's stop is open, an agent
   can neither start that run, nor start another run from one of its rounds, nor make its reports, nor write a permit for it. They also cannot
   start the team inventory, or use a command that holds a key.
 - Your test teams stay kept back from training, and everything a run makes stays private, whoever starts it.
