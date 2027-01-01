@@ -18,6 +18,7 @@ import torch
 from areneon_ml.learner import early, parallel
 from areneon_ml.learner.data import LearnerDataError, trajectories
 from areneon_ml.learner.early import Crew, EarlyLoad, SpoolDirectory
+from areneon_ml.learner.room import Room
 
 from tests.ml.learner.support import POLICY, stream_of
 from tests.ml.learner.test_early import WAIT, bodies, commit, holds, spool
@@ -299,3 +300,68 @@ def test_a_worker_drops_what_was_not_asked_for(
     first = keeper(tmp_path)
     early._serve(first, theirs, os.getppid(), keep=True)
     assert vars(first) == {}
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_shared_results_are_the_same_and_come_from_the_room(
+    tmp_path: Path, crew: Crew, kept: bool
+) -> None:
+    coded = encoders()
+    workers = []
+    for number, games in enumerate([ONE, TWO, ONE]):
+        load = begin(crew if kept else Crew(), tmp_path / str(number), coded, share=True)
+        workers.append(pids(load))
+        processes = list(load.processes)
+        play(load, tmp_path / str(number), games)
+        assert load.report is not None
+        assert load.report.shared == len(games)
+        assert f"{len(games)} results in shared memory" in load.report.words()
+        if not kept:
+            early._end([(process, multiprocessing.Pipe()[0]) for process in processes])
+    assert (workers[0] == workers[1] == workers[2]) is kept
+
+
+def test_results_still_in_use_are_not_written_over(tmp_path: Path, crew: Crew) -> None:
+    coded = encoders()
+    text, manifest = stream_of(examples_of(episodes=ONE))
+    first = begin(crew, tmp_path / "1", coded, share=True)
+    for episode, body in bodies(text).items():
+        spool(tmp_path / "1", 1, episode, body)
+    holds(first, len(ONE))
+    held = trajectories(commit(tmp_path / "1", text), manifest, coded, POLICY, 2, early=first)
+    workers = []
+    for number, shared in ((2, 0), (3, len(TWO))):
+        load = begin(crew, tmp_path / str(number), coded, share=True)
+        workers.append(pids(load))
+        play(load, tmp_path / str(number), TWO)
+        assert load.report is not None
+        if number == 2:
+            assert load.report.shared is not None
+            assert load.report.shared < len(TWO)  # a worker whose room is in use has the pipe
+            same(held, trajectories(text, manifest, coded, POLICY))
+            del held
+        else:
+            assert load.report.shared == shared
+    assert workers[0] == workers[1]
+
+
+def test_workers_without_rooms_are_not_used_for_shared_results(tmp_path: Path, crew: Crew) -> None:
+    coded = encoders()
+    first = begin(crew, tmp_path / "1", coded)
+    processes = list(first.processes)
+    play(first, tmp_path / "1", ONE)
+    assert first.report is not None
+    assert "shared" not in first.report.words()
+    second = begin(crew, tmp_path / "2", coded, share=True)
+    assert not any(process.is_alive() for process in processes)
+    play(second, tmp_path / "2", TWO)
+
+
+def test_a_result_without_room_goes_through_the_pipe(
+    tmp_path: Path, crew: Crew, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(early, "Room", lambda _size: Room(1))
+    load = begin(crew, tmp_path, encoders(), share=True)
+    play(load, tmp_path, ONE)
+    assert load.report is not None
+    assert load.report.shared == 0
