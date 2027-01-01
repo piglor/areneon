@@ -329,6 +329,13 @@ def _add_beside_checks(run: argparse.ArgumentParser) -> None:
         "operational: every hash is the same)",
     )
     run.add_argument(
+        "--hash-beside-training",
+        action="store_true",
+        help="flush and hash the generation's files in another process while the learner trains, "
+        "so that the commit after the training is short (default: off; operational: every file and "
+        "hash is the same; a file that changed since is hashed again)",
+    )
+    run.add_argument(
         "--learner-ready-actions",
         action="store_true",
         help="with --learner-shared-parts and --learner-resident-mb: find the different slot "
@@ -1682,6 +1689,7 @@ def _single_run_flags(args: argparse.Namespace) -> None:
         ("--train-beside-checks", args.train_beside_checks),
         ("--train-before-stream", args.train_before_stream),
         ("--hand-over-early", args.hand_over_early),
+        ("--hash-beside-training", args.hash_beside_training),
         ("--early-start-check", args.early_start_check),
         ("--learner-shared-parts", args.learner_shared_parts),
         ("--learner-ready-actions", args.learner_ready_actions),
@@ -1703,6 +1711,7 @@ def _learner_path(loop: Loop, args: argparse.Namespace) -> None:
     loop.train_beside_checks = args.train_beside_checks
     loop.train_before_stream = args.train_before_stream
     loop.hand_over_early = args.hand_over_early
+    loop.hash_beside_training = args.hash_beside_training
 
 
 def _learner_profile(args: argparse.Namespace, sizes: Settled | None = None) -> None:
